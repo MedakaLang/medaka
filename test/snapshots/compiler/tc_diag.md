@@ -1,5 +1,5 @@
 # META
-source_lines=833
+source_lines=824
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -243,27 +243,21 @@ recordOncePerBinding mctx (d@(TcDiag code _ at msg help _)) =
       omInsert key () mctx.mcCells.typeErrorKeySetRef.value
     recordTypeError mctx d
 
--- #11 soundness: REPORT an obligation error only if the SAME message isn't already
--- accumulated.  A single missing impl can be detected by both checkImplObligations
--- (the original deferred obligation, once it grounds) and checkCallObligations (the
--- call-site instantiation); ERROR-QUALITY dim R/X want one diagnostic per root cause,
--- so the second detection is suppressed from the REPORT.
+-- One diagnostic per message, for a push that has no span of its own: the span it
+-- takes is that of the construct around it, and the constructs around one written
+-- type differ (a declaration's name, its field), so the message identifies the mistake.
+-- The duplicate still counts as a detection: dedup is a presentation judgment keyed on
+-- rendered text, and what an inference branch reads must not follow it.
 --
--- Suppressed from the report, NOT from the record of what happened —
--- the short-circuit still calls `noteTypeErrorDetected`.  Dedup is a presentation
--- judgment keyed on rendered text; letting it also decide "did an error occur here"
--- would let a message-rendering change flip an inference branch.
---
--- #2068: the membership test is an OrdMap lookup on `typeErrorMsgSetRef`, not a scan
--- of the channel.  A scan is O(accumulated) per push, hence O(N^2) over a program
--- whose N diagnostics are pairwise DISTINCT — the common case for this family
--- (`pushNoImplError` renders the interface AND the type into every message).  The
--- index answers the identical question: `recordTypeError` is the sole writer of
--- both, so a key is present iff a diagnostic with that rendered message is in
--- the channel.
+-- The membership test is an OrdMap lookup on `typeErrorMsgSetRef`, not a scan of the
+-- channel, which would be quadratic in a program's distinct diagnostics (#2068).
 export
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
-pushTypeErrorOnce mctx code msg = pushTypeErrorOnceAt mctx code None msg
+pushTypeErrorOnce mctx code msg =
+  recordUnlessSeen
+    mctx
+    (omHasKey msg mctx.mcCells.typeErrorMsgSetRef.value)
+    (TcDiag code 1 mctx.mcLoc msg None None)
 
 -- The dedup funnel: record [d] unless [seen] says its duplicate is already in the
 -- channel, in which case only the detection counter moves.
@@ -277,25 +271,22 @@ alreadyReportedAt mctx msg None =
 alreadyReportedAt mctx msg at =
   omHasKey (msgAtKey msg at) mctx.mcCells.typeErrorMsgSetRef.value
 
--- B.10.2c: push a deduped type error attributing it to the supplied loc: the
--- post-HM obligation check runs outside every construct, so the loc was
--- snapshotted into the obligation tuple at the record site.  `None` falls back
--- to the record's `mcLoc`, the enclosing construct's span (none after
--- inference).  The short-circuit bumps the occurrence counter (see
--- `pushTypeErrorOnce`) — dedup suppresses the REPORT only.
+-- One diagnostic per message and place.  Several checks reach one goal (the module's
+-- obligation check and the call-site instantiation; `x + x` and the `+ 1` around it),
+-- and one mistake is one diagnostic, so the place is the expression
+-- (`pushTypeErrorOncePerExpr`); the same text at two others is two mistakes.
+-- [loc] is the span recorded with the obligation, since the check of a goal runs
+-- outside every construct; `None` falls back to the record's `mcLoc`.
 export
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorOnceAt mctx code loc msg =
-  recordUnlessSeen
+  pushTypeErrorOncePerExpr
     mctx
-    (omHasKey msg mctx.mcCells.typeErrorMsgSetRef.value)
     (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg None None)
 
--- Like `pushTypeErrorOnceAt`, but the duplicate test is per SITE: the same text at
--- another span is a second diagnostic, the same text at the same span (a signature
--- elaborated twice) still folds.  For messages that describe one site's own fault,
--- where two sites with identical text must each be reported.  An ambiguous goal
--- folds on its span instead (`pushAmbiguityAt`).
+-- Like `pushTypeErrorOnceAt`, but the place is the span alone, so a span inside
+-- another is a second diagnostic too.  For messages that describe one site's own fault.
+-- An ambiguous goal folds on its span whatever its text (`pushAmbiguityAt`).
 export
 pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorOncePerSite mctx code loc msg =
@@ -328,7 +319,7 @@ pushAmbiguityAt mctx namesGoal loc msg =
   let at = orElseLoc loc mctx.mcLoc
   let code = TAmbiguousInstance
   if isNone at then
-    pushTypeErrorOnceAt mctx code at msg
+    pushTypeErrorOnce mctx code msg
   else
     let site = locKey at
     match omLookup site mctx.mcCells.ambiguitySitesRef.value
@@ -441,8 +432,8 @@ pushTypeErrorHelpFixAt mctx code loc msg help fix =
     mctx
     (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) fix)
 
--- `pushTypeErrorOnceAt` with a `help:` line: one diagnostic per message and help,
--- wherever it stands.
+-- One diagnostic per message and help, wherever it stands: the literals of one join
+-- (`numlitMismatchPush`, compiler/types/tc_solve_check.mdk) share their cause.
 export
 pushTypeErrorHelpOnceAt : ModuleCtx ->
   DiagCode ->
@@ -876,20 +867,20 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "recordOncePerBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
 (DFunDef false "recordOncePerBinding" ((PVar "mctx") (PAs "d" (PCon "TcDiag" (PVar "code") PWild (PVar "at") (PVar "msg") (PVar "help") PWild))) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "helpedKey") (EVar "msg")) (EVar "help")))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "at")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value"))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EVar "d"))))))))
 (DTypeSig true "pushTypeErrorOnce" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushTypeErrorOnce" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "None")) (EVar "msg")))
+(DFunDef false "pushTypeErrorOnce" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig false "recordUnlessSeen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "TcDiag") (TyCon "Unit")))))
 (DFunDef false "recordUnlessSeen" ((PVar "mctx") (PVar "seen") (PVar "d")) (EIf (EVar "seen") (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EVar "d"))))
 (DTypeSig false "alreadyReportedAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool")))))
 (DFunDef false "alreadyReportedAt" ((PVar "mctx") (PVar "msg") (PCon "None")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value")))
 (DFunDef false "alreadyReportedAt" ((PVar "mctx") (PVar "msg") (PVar "at")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "msgAtKey") (EVar "msg")) (EVar "at"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value")))
 (DTypeSig true "pushTypeErrorOnceAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "pushTypeErrorOnceAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None"))))
+(DFunDef false "pushTypeErrorOnceAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig true "pushTypeErrorOncePerSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorOncePerSite" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpOncePerSite") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")) (ELit (LString ""))))
 (DTypeSig true "pushTypeErrorHelpOncePerSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "pushTypeErrorHelpOncePerSite" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg") (PVar "help")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EApp (EVar "alreadyReportedAt") (EVar "mctx")) (EVar "msg")) (EVar "at"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None"))))))
 (DTypeSig true "pushAmbiguityAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "pushAmbiguityAt" ((PVar "mctx") (PVar "namesGoal") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "code") (EVar "TAmbiguousInstance")) (DoExpr (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "at")) (EVar "msg")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "locKey") (EVar "at"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "site")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "namesGoal")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (arm (PCon "Some" (PVar "named")) () (EIf (EBinOp "&&" (EVar "namesGoal") (EApp (EVar "not") (EVar "named"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "True")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "replaceAmbiguityAt") (EVar "mctx")) (EVar "site")) (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)))))))))))
+(DFunDef false "pushAmbiguityAt" ((PVar "mctx") (PVar "namesGoal") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "code") (EVar "TAmbiguousInstance")) (DoExpr (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EVar "mctx")) (EVar "code")) (EVar "msg")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "locKey") (EVar "at"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "site")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "namesGoal")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (arm (PCon "Some" (PVar "named")) () (EIf (EBinOp "&&" (EVar "namesGoal") (EApp (EVar "not") (EVar "named"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "True")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "replaceAmbiguityAt") (EVar "mctx")) (EVar "site")) (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)))))))))))
 (DTypeSig false "replaceAmbiguityAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TcDiag") (TyCon "Unit")))))
 (DFunDef false "replaceAmbiguityAt" ((PVar "mctx") (PVar "site") (PVar "d")) (EBlock (DoLet false true (PVar "same") (ELam ((PVar "e")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "locKey") (EApp (EVar "tcLoc") (EVar "e"))) (EVar "site"))))) (DoLet false true (PVar "swap") (ELam ((PVar "e")) (EIf (EApp (EVar "same") (EVar "e")) (EVar "d") (EVar "e")))) (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EVar "noteTypeError") (ELam (PWild) (EApp (EApp (EVar "tracedError") (EVar "mctx")) (EVar "d"))))) (DoExpr (EApp (EApp (EVar "indexTypeError") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items")) (EApp (EApp (EVar "map") (EVar "swap")) (EUnOp "!" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "e"))) (ETuple (EVar "m") (EApp (EVar "swap") (EVar "e"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value"))))))
 (DTypeSig true "pushBoundaryAmbiguity" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyCon "Unit"))))))))
@@ -1012,20 +1003,20 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "recordOncePerBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
 (DFunDef false "recordOncePerBinding" ((PVar "mctx") (PAs "d" (PCon "TcDiag" (PVar "code") PWild (PVar "at") (PVar "msg") (PVar "help") PWild))) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "helpedKey") (EVar "msg")) (EVar "help")))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "at")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value"))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EVar "d"))))))))
 (DTypeSig true "pushTypeErrorOnce" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushTypeErrorOnce" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "None")) (EVar "msg")))
+(DFunDef false "pushTypeErrorOnce" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig false "recordUnlessSeen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "TcDiag") (TyCon "Unit")))))
 (DFunDef false "recordUnlessSeen" ((PVar "mctx") (PVar "seen") (PVar "d")) (EIf (EVar "seen") (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EVar "d"))))
 (DTypeSig false "alreadyReportedAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool")))))
 (DFunDef false "alreadyReportedAt" ((PVar "mctx") (PVar "msg") (PCon "None")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value")))
 (DFunDef false "alreadyReportedAt" ((PVar "mctx") (PVar "msg") (PVar "at")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "msgAtKey") (EVar "msg")) (EVar "at"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value")))
 (DTypeSig true "pushTypeErrorOnceAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "pushTypeErrorOnceAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EVar "omHasKey") (EVar "msg")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None"))))
+(DFunDef false "pushTypeErrorOnceAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig true "pushTypeErrorOncePerSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorOncePerSite" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpOncePerSite") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")) (ELit (LString ""))))
 (DTypeSig true "pushTypeErrorHelpOncePerSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "pushTypeErrorHelpOncePerSite" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg") (PVar "help")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EApp (EApp (EApp (EVar "recordUnlessSeen") (EVar "mctx")) (EApp (EApp (EApp (EVar "alreadyReportedAt") (EVar "mctx")) (EVar "msg")) (EVar "at"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None"))))))
 (DTypeSig true "pushAmbiguityAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
-(DFunDef false "pushAmbiguityAt" ((PVar "mctx") (PVar "namesGoal") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "code") (EVar "TAmbiguousInstance")) (DoExpr (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "at")) (EVar "msg")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "locKey") (EVar "at"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "site")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "namesGoal")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (arm (PCon "Some" (PVar "named")) () (EIf (EBinOp "&&" (EVar "namesGoal") (EApp (EVar "not") (EVar "named"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "True")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "replaceAmbiguityAt") (EVar "mctx")) (EVar "site")) (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)))))))))))
+(DFunDef false "pushAmbiguityAt" ((PVar "mctx") (PVar "namesGoal") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "code") (EVar "TAmbiguousInstance")) (DoExpr (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EVar "mctx")) (EVar "code")) (EVar "msg")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "locKey") (EVar "at"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "site")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "namesGoal")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (arm (PCon "Some" (PVar "named")) () (EIf (EBinOp "&&" (EVar "namesGoal") (EApp (EVar "not") (EVar "named"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "site")) (EVar "True")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "ambiguitySitesRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "replaceAmbiguityAt") (EVar "mctx")) (EVar "site")) (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)))))))))))
 (DTypeSig false "replaceAmbiguityAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TcDiag") (TyCon "Unit")))))
 (DFunDef false "replaceAmbiguityAt" ((PVar "mctx") (PVar "site") (PVar "d")) (EBlock (DoLet false true (PVar "same") (ELam ((PVar "e")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "locKey") (EApp (EVar "tcLoc") (EVar "e"))) (EVar "site"))))) (DoLet false true (PVar "swap") (ELam ((PVar "e")) (EIf (EApp (EVar "same") (EVar "e")) (EVar "d") (EVar "e")))) (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EVar "noteTypeError") (ELam (PWild) (EApp (EApp (EVar "tracedError") (EVar "mctx")) (EVar "d"))))) (DoExpr (EApp (EApp (EVar "indexTypeError") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items")) (EApp (EApp (EMethodRef "map") (EVar "swap")) (EUnOp "!" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "e"))) (ETuple (EVar "m") (EApp (EVar "swap") (EVar "e"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value"))))))
 (DTypeSig true "pushBoundaryAmbiguity" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyCon "Unit"))))))))
