@@ -5013,10 +5013,12 @@ int mdk_program_file(const char *name, char *file) {
 
 /* The elements of an `Exec` authority as the file system reads them now.  One
  * with a `/` before any trailing `*` is a path, read as a file element is.  An
- * exact name is the file PATH gives for it, and a pattern `s*` is the pattern
- * `d/s*` for each directory `d` of PATH.  Either also has a form of its text,
- * MDK_NAME_EXACT or MDK_NAME_PATTERN, for a name that leads to no program. */
-enum { MDK_NAME_EXACT = 3, MDK_NAME_PATTERN = 4 };
+ * exact name is the file PATH gives for it, and a pattern `s*` is, for each
+ * directory `d` of PATH, the files of `d` itself whose names begin with `s`
+ * (MDK_NAME_FILES): a name holds no `/`, so nothing under a directory of `d`
+ * is one of them.  Either also has a form of its text, MDK_NAME_EXACT or
+ * MDK_NAME_PATTERN, for a name that leads to no program. */
+enum { MDK_NAME_EXACT = 3, MDK_NAME_PATTERN = 4, MDK_NAME_FILES = 5 };
 
 struct mdk_program_forms { size_t count, room; struct mdk_fixed_element *at; };
 
@@ -5040,6 +5042,15 @@ static void mdk_program_path_form(struct mdk_program_forms *forms, const char *e
   mdk_element_resolve(elem, length, 0, &form);
   mdk_program_form(forms, form.kind, form.has_followed ? form.followed : 0,
                    form.has_named ? form.named : 0);
+}
+
+/* The form of the name pattern `dir/stem*`, `dir` a directory of PATH: the
+ * files of `dir` whose names begin with `stem`. */
+static void mdk_program_files_form(struct mdk_program_forms *forms, const char *pattern) {
+  struct mdk_element_form form;
+  mdk_element_resolve(pattern, (long long)strlen(pattern), 0, &form);
+  if (form.kind == 1 && form.has_followed)
+    mdk_program_form(forms, MDK_NAME_FILES, form.followed, 0);
 }
 
 static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
@@ -5066,8 +5077,7 @@ static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
     int fits;
     const char *at = mdk_search_path(standard, sizeof standard);
     while (mdk_search_next(&at, file, &fits))
-      if (fits && mdk_path_append(file, name))
-        mdk_program_path_form(&forms, file, (long long)strlen(file));
+      if (fits && mdk_path_append(file, name)) mdk_program_files_form(&forms, file);
     name[length - 1] = '\0';
     mdk_program_form(&forms, MDK_NAME_PATTERN, 0, name);
   }
@@ -5083,6 +5093,10 @@ static int mdk_program_admits(const struct mdk_fixed_element *forms, const char 
     if (f->kind == 0) return 1;
     if (canon && f->kind < MDK_NAME_EXACT
         && mdk_form_admits(f->kind, f->followed, f->named, canon, 0)) return 1;
+    if (canon && f->kind == MDK_NAME_FILES) {
+      size_t stem = strlen(f->followed);
+      if (strncmp(canon, f->followed, stem) == 0 && !strchr(canon + stem, '/')) return 1;
+    }
     if (!canon && f->kind == MDK_NAME_EXACT && strcmp(f->named, name) == 0) return 1;
     if (!canon && f->kind == MDK_NAME_PATTERN && strncmp(name, f->named, strlen(f->named)) == 0)
       return 1;
@@ -5239,7 +5253,8 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * (compiler/driver/confine_profile.mdk), and mdk_program_confine hands it
  * to the kernel before any thread but the collector's is made and before
  * `main` runs.  So the kernel holds a built program, the programs it starts
- * and its foreign code to what `medaka manifest` prints for it.
+ * and the foreign code it calls to that row.  Code a linked library runs when
+ * the program is loaded comes before all of this and is held by nothing.
  *
  * Such a program defines the two symbols below
  * (compiler/backend/llvm_emit.mdk, emitProgramProfile): the profile's text,

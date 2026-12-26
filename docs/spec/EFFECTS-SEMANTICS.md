@@ -383,12 +383,16 @@ bounds in force, as it holds a file operation, by the real file that would run:
   order, and judged by the canonical form of the first executable regular file
   found.
 - An element that is a path is read as a file element is. An exact name is the
-  file `PATH` gives for it, and a pattern `s*` without a `/` is the pattern
-  `d/s*` for each directory `d` of `PATH`. The elements of a declared bound are
-  taken once, when it is entered, so a program that appears earlier in `PATH`
-  afterwards is not the one the bound names. An exact element that is a link
-  admits what the link names; a link in a pattern's directory that leads
-  outside it is refused.
+  file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
+  directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
+  a name holds no `/`, so a file under a directory of `d` is not one of them,
+  whatever that directory is called. A program written as a path is judged
+  by its real file too, so such a pattern admits one whose real file is among
+  those. The elements of a declared bound are taken once, when it is entered,
+  so a program that appears earlier in `PATH` afterwards is not the one the
+  bound names. An exact element that is a link admits what the link names;
+  under a pattern a link is judged by the file it leads to, which must itself
+  be one the pattern admits.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
 - A program written with a trailing `/` is judged as the path it is and then
@@ -460,7 +464,8 @@ The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
 LIBRARY, each atom must have a `bind` clause for its host, and each written
 `bind` clause's host must be named by an atom: the binding a target calls is
-then one its row, and so its manifest, names. On any other
+then one its row, and so its manifest, names. The atoms are those of every
+row the signature's arrows carry. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
@@ -2176,6 +2181,26 @@ refuse. Asking whether a descriptor is a terminal, and of what size
 (`isTerminalFd`, `terminalWidthFd`, `terminalHeightFd`), has no label of its own
 either; only the standard library can name those externs, and `term` charges the
 label of the stream it asks about.
+
+**Linked libraries.** A native program is linked with the C libraries its
+packages declare ([`MANIFEST.md`](MANIFEST.md), `[foreign-libraries]`), those of
+a dependency included, whether or not a module of that package is imported. A
+linked library is foreign code inside the program, and it can run when the
+program is loaded, before `main`. So the manifest `medaka manifest` prints and
+`check-policy` judges holds `FFI "c/<name>"` for each library of that link,
+joined with what the row performs: a program whose row is `<Stdout>` and whose
+dependency declares `z` has the manifest `FFI = "c/z"`, `Stdout = true`, and a
+policy admits it only with an `FFI` grant that holds `"c/z"`. Both verbs name
+the manifest line that asked for the library, and a policy's refusal names the
+libraries whose own element it does not admit. The element names the library
+and not where the linker finds it: a search directory of the root manifest is
+the project's own choice. Both verbs judge one profile, the project's or the
+one `--target` names; under a profile of another backend the program is linked
+with none, and a note names what a native build of the same file would link,
+which the verdict does not cover. `medaka run` links nothing, so `run --policy` judges the row
+alone. The profile a built binary carries is made from the row alone, and the
+kernel takes it after the program is loaded: code a linked library runs at
+load is held by nothing.
 
 **The invocation summary.** The host forces the entry, calls it, and may invoke
 any function value the entry hands back; a function value the host supplies is

@@ -98,7 +98,9 @@ ffiStampModeOwned : GraphCtx -> String -> Bool
 ffiStampModeOwned gctx "__user__" = not gctx.config.value.tcFlatEntryIsStdlib
 ffiStampModeOwned gctx mid = not (omHasKey mid gctx.config.value.tcStdlibOwned)
 
--- The row a user extern's terminal result carries, read as elaboration reads
+-- The row a full call of a user extern performs: the atoms of every row on
+-- its arrow spine, so `Int -> <FFI "c"> Int -> <FFI "js"> Int` declares both.
+-- It is read as elaboration reads
 -- it: each step of the arrow spine expands an alias at its head, so `type Eff r
 -- = <FFI "c"> r; extern f : Int -> Eff Int` declares `<FFI "c">`, and `type CFn
 -- = Int -> <> Int; extern g : CFn` declares an arrow (#3638).  An absent row is
@@ -114,7 +116,7 @@ ffiDeclaredRow mctx t = match expandAliasHeadTy mctx t
 ffiResultRow : ModuleCtx -> Ty -> List EffAtomTy
 ffiResultRow mctx t = match expandAliasHeadTy mctx t
   TyFun _ r => ffiResultRow mctx r
-  TyEffect ls _ _ => ls
+  TyEffect ls _ inner => ls ++ ffiResultRow mctx inner
   _ => []
 
 -- ── the FFI-ABI.md §1 CROSSABLE SET ─────────────────────────────────────────

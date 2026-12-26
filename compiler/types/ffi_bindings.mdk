@@ -1,6 +1,6 @@
 -- The declaration rules for a user `extern`'s host bindings and declared row,
 -- and the messages of every `T-FFI-*` declaration rule.  Pure over the
--- declaration record and the atoms of its terminal result row, which the
+-- declaration record and the atoms of the rows on its arrow spine, which the
 -- typechecker reads with aliases expanded (`ffiDeclaredRow`) and passes in;
 -- the rules return their diagnostics as data and the typechecker reports
 -- them.  Ownership gating (`ffiStampMode`) stays with the typechecker, which
@@ -28,6 +28,7 @@ import types.repr.{ppTy}
 import support.util.{
   generatedExternSpelling,
   anyList,
+  dedupBy,
   joinWith,
   contains,
   filterList,
@@ -99,7 +100,13 @@ isForeignCallAtom a = match a.eatOrigin
 ffiRowHostDiags : ExternDecl -> Option (List EffAtomTy) -> List FfiDiag
 ffiRowHostDiags _ None = []
 ffiRowHostDiags d (Some atoms) =
-  flatMap (ffiAtomHostDiags d) (filterList isForeignCallAtom atoms)
+  -- An atom two arrows of the signature both write is one report.
+  dedupBy
+    diagText
+    (flatMap (ffiAtomHostDiags d) (filterList isForeignCallAtom atoms))
+
+diagText : FfiDiag -> String
+diagText (FfiDiag _ _ text) = text
 
 ffiAtomHostDiags : ExternDecl -> EffAtomTy -> List FfiDiag
 ffiAtomHostDiags d a = match a.eatParam
@@ -135,7 +142,8 @@ ffiUnnamedHostDiags d (Some atoms) =
                 (Some b.ebLoc)
                 (ffiUnnamedHostMsg d.edName b.ebHost named),
             ])
-        d.edBinds
+        -- A host bound twice has its own report, at the second clause.
+        (dedupBy (b => b.ebHost) d.edBinds)
 
 -- The host a declaration row's atom names, none for one that names none.
 atomHost : EffAtomTy -> Option String

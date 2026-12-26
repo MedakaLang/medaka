@@ -86,6 +86,7 @@ overlayHitVisible : Int -> OverlayHit -> Bool
 overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
 overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
 overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+ownMethodSlotRows : List Decl -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot)
 placeOrderRow : Int -> (String, List String) -> List (String, List String) -> List (String, List String)
 preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
 preludeStepOf : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))

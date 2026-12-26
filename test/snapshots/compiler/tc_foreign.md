@@ -1,5 +1,5 @@
 # META
-source_lines=420
+source_lines=422
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -102,7 +102,9 @@ ffiStampModeOwned : GraphCtx -> String -> Bool
 ffiStampModeOwned gctx "__user__" = not gctx.config.value.tcFlatEntryIsStdlib
 ffiStampModeOwned gctx mid = not (omHasKey mid gctx.config.value.tcStdlibOwned)
 
--- The row a user extern's terminal result carries, read as elaboration reads
+-- The row a full call of a user extern performs: the atoms of every row on
+-- its arrow spine, so `Int -> <FFI "c"> Int -> <FFI "js"> Int` declares both.
+-- It is read as elaboration reads
 -- it: each step of the arrow spine expands an alias at its head, so `type Eff r
 -- = <FFI "c"> r; extern f : Int -> Eff Int` declares `<FFI "c">`, and `type CFn
 -- = Int -> <> Int; extern g : CFn` declares an arrow (#3638).  An absent row is
@@ -118,7 +120,7 @@ ffiDeclaredRow mctx t = match expandAliasHeadTy mctx t
 ffiResultRow : ModuleCtx -> Ty -> List EffAtomTy
 ffiResultRow mctx t = match expandAliasHeadTy mctx t
   TyFun _ r => ffiResultRow mctx r
-  TyEffect ls _ _ => ls
+  TyEffect ls _ inner => ls ++ ffiResultRow mctx inner
   _ => []
 
 -- ── the FFI-ABI.md §1 CROSSABLE SET ─────────────────────────────────────────
@@ -442,7 +444,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig false "ffiDeclaredRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
 (DFunDef false "ffiDeclaredRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ffiResultRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
-(DFunDef false "ffiResultRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r"))) (arm (PCon "TyEffect" (PVar "ls") PWild PWild) () (EVar "ls")) (arm PWild () (EListLit))))
+(DFunDef false "ffiResultRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r"))) (arm (PCon "TyEffect" (PVar "ls") PWild (PVar "inner")) () (EBinOp "++" (EVar "ls") (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "inner")))) (arm PWild () (EListLit))))
 (DTypeSig false "ffiCrossableTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "ffiCrossableTy" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PRec "TyCon" ((rf "tyConName" (PVar "n"))) false) () (EApp (EVar "ffiCrossableConName") (EVar "n"))) (arm (PCon "TyNamed" PWild (PVar "inner") PWild) () (EApp (EApp (EVar "ffiCrossableTy") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyQual" (PVar "inner") PWild PWild) () (EApp (EApp (EVar "ffiCrossableTy") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyApp" (PVar "a") (PVar "b")) () (EMatch (ETuple (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "a")) (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PLit (LString "Array")))) false) (PRec "TyCon" ((rf "tyConName" (PLit (LString "Int")))) false)) () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ffiCrossableConName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -522,7 +524,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig false "ffiDeclaredRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
 (DFunDef false "ffiDeclaredRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ffiResultRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
-(DFunDef false "ffiResultRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r"))) (arm (PCon "TyEffect" (PVar "ls") PWild PWild) () (EVar "ls")) (arm PWild () (EListLit))))
+(DFunDef false "ffiResultRow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "r"))) (arm (PCon "TyEffect" (PVar "ls") PWild (PVar "inner")) () (EBinOp "++" (EVar "ls") (EApp (EApp (EVar "ffiResultRow") (EVar "mctx")) (EVar "inner")))) (arm PWild () (EListLit))))
 (DTypeSig false "ffiCrossableTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "ffiCrossableTy" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PRec "TyCon" ((rf "tyConName" (PVar "n"))) false) () (EApp (EVar "ffiCrossableConName") (EVar "n"))) (arm (PCon "TyNamed" PWild (PVar "inner") PWild) () (EApp (EApp (EVar "ffiCrossableTy") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyQual" (PVar "inner") PWild PWild) () (EApp (EApp (EVar "ffiCrossableTy") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyApp" (PVar "a") (PVar "b")) () (EMatch (ETuple (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "a")) (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PLit (LString "Array")))) false) (PRec "TyCon" ((rf "tyConName" (PLit (LString "Int")))) false)) () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ffiCrossableConName" (TyFun (TyCon "String") (TyCon "Bool")))
