@@ -3748,6 +3748,17 @@ parseAttrib : Parser Decl
 parseAttrib = defer
   atPos <- getPos
   expectTok TAt
+  label <- peekP
+  attribNamed atPos label
+
+-- A label here is what a type left in the stream: `T @Label` with no literal
+-- is a binder's domain, and a type outside a binder does not read it.
+attribNamed : Int -> Token -> Parser Decl
+attribNamed atPos (TUpper l) =
+  fatalAtP
+    "a label after `@` is followed by the pattern it reads, as in `String @\{l} \"config/*\"`, or is the domain of a binder, `(p : String @\{l})`"
+    atPos
+attribNamed atPos _ = defer
   name <- identNameP
   t <- peekP
   attr <- attrArg atPos name t
