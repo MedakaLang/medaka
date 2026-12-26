@@ -1,0 +1,213 @@
+-- bench.mdk <mode> <n> <rounds> <keys file> <builds>: string-keyed maps over the first n keys of a file, one a line.
+-- mode: prep (gather keys only) | map (stdlib Map String) | hmap (hash-ordered tree) | hmapmix (the same, hash mixed once more)
+import fs.{readLines}
+import list.{head, drop, take, reverse}
+import map as Map
+import hash_map as H
+
+data HMap a = HTip | HBin Int String a (HMap a) (HMap a)
+
+hgetH : Int -> String -> HMap a -> Option a
+hgetH _ _ HTip = None
+hgetH h k (HBin h2 k2 v l r) =
+  if h < h2 then hgetH h k l
+  else if h > h2 then hgetH h k r
+  else match compare k k2
+    Lt => hgetH h k l
+    Gt => hgetH h k r
+    Eq => Some v
+
+hinsertH : Int -> String -> a -> HMap a -> HMap a
+hinsertH h k v HTip = HBin h k v HTip HTip
+hinsertH h k v (HBin h2 k2 v2 l r) =
+  if h < h2 then HBin h2 k2 v2 (hinsertH h k v l) r
+  else if h > h2 then HBin h2 k2 v2 l (hinsertH h k v r)
+  else match compare k k2
+    Lt => HBin h2 k2 v2 (hinsertH h k v l) r
+    Gt => HBin h2 k2 v2 l (hinsertH h k v r)
+    Eq => HBin h2 k2 v l r
+
+hdepth : HMap a -> Int
+hdepth HTip = 0
+hdepth (HBin _ _ _ l r) = 1 + max (hdepth l) (hdepth r)
+
+-- Hits found over `rounds` passes of every key and every key with a suffix (a miss).
+lookupsMap : Map.Map String Int -> List String -> List String -> Int -> Int -> Int
+lookupsMap m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (Map.get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (Map.get k m) then n + 1 else n) a misses
+    lookupsMap m keys misses (rounds - 1) b
+
+lookupsH : (String -> Int) -> HMap Int -> List String -> List String -> Int -> Int -> Int
+lookupsH hk m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (hgetH (hk k) k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (hgetH (hk k) k m) then n + 1 else n) a misses
+    lookupsH hk m keys misses (rounds - 1) b
+
+-- `builds` maps built from the keys in their order; the last one is returned.
+buildMap : List String -> Int -> Map.Map String Int -> Map.Map String Int
+buildMap keys builds m =
+  if builds == 0 then m else buildMap keys (builds - 1) (fold (acc k => Map.insert k 1 acc) Map.empty keys)
+
+buildH : (String -> Int) -> List String -> Int -> HMap Int -> HMap Int
+buildH hk keys builds m =
+  if builds == 0 then m else buildH hk keys (builds - 1) (fold (acc k => hinsertH (hk k) k 1 acc) HTip keys)
+
+lookupsHash : H.HashMap String Int -> List String -> List String -> Int -> Int -> Int
+lookupsHash m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (H.get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (H.get k m) then n + 1 else n) a misses
+    lookupsHash m keys misses (rounds - 1) b
+
+buildHash : List String -> Int -> H.HashMap String Int -> H.HashMap String Int
+buildHash keys builds m =
+  if builds == 0 then m else
+    let fresh = H.new ()
+    each (k => H.insertInPlace k 1 fresh) keys
+    buildHash keys (builds - 1) fresh
+
+-- A chained table whose cell holds the key's hash: one cell an entry, and a probe compares
+-- hashes before keys.  The capacity is a power of two, so the slot is a mask.
+data Chain v = End | Link Int String v (Chain v)
+
+data HM2 v = HM2 (Ref (Array (Chain v))) (Ref Int)
+
+hm2New : Unit -> HM2 v
+hm2New _ = HM2 (Ref (arrayMake 8 End)) (Ref 0)
+
+chainGet : Int -> String -> Chain v -> Option v
+chainGet _ _ End = None
+chainGet h k (Link h2 k2 v rest) = if h == h2 && k == k2 then Some v else chainGet h k rest
+
+hm2Get : String -> HM2 v -> Option v
+hm2Get k (HM2 buckets _) =
+  let arr = !buckets
+  let h = hashString k
+  chainGet h k (arrayGetUnsafe (bitAnd h (arrayLength arr - 1)) arr)
+
+chainHas : Int -> String -> Chain v -> Bool
+chainHas _ _ End = False
+chainHas h k (Link h2 k2 _ rest) = (h == h2 && k == k2) || chainHas h k rest
+
+chainReplace : Int -> String -> v -> Chain v -> Chain v
+chainReplace _ _ _ End = End
+chainReplace h k v (Link h2 k2 v2 rest) =
+  if h == h2 && k == k2 then Link h k v rest else Link h2 k2 v2 (chainReplace h k v rest)
+
+relink : Chain v -> Array (Chain v) -> Int -> Unit
+relink End _ _ = ()
+relink (Link h k v rest) arr mask =
+  let i = bitAnd h mask
+  arraySetUnsafe i (Link h k v (arrayGetUnsafe i arr)) arr
+  relink rest arr mask
+
+growGo : Array (Chain v) -> Array (Chain v) -> Int -> Int -> Unit
+growGo old fresh i n =
+  if i >= n then () else
+    relink (arrayGetUnsafe i old) fresh (arrayLength fresh - 1)
+    growGo old fresh (i + 1) n
+
+hm2Insert : String -> v -> HM2 v -> Unit
+hm2Insert k v (HM2 buckets count) =
+  let arr = !buckets
+  let h = hashString k
+  let i = bitAnd h (arrayLength arr - 1)
+  let chain = arrayGetUnsafe i arr
+  if chainHas h k chain then arraySetUnsafe i (chainReplace h k v chain) arr
+  else
+    arraySetUnsafe i (Link h k v chain) arr
+    count := !count + 1
+    if !count * 4 > arrayLength arr * 3 then
+      let fresh = arrayMake (arrayLength arr * 2) End
+      growGo arr fresh 0 (arrayLength arr)
+      buckets := fresh
+
+lookupsHM2 : HM2 Int -> List String -> List String -> Int -> Int -> Int
+lookupsHM2 m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (hm2Get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (hm2Get k m) then n + 1 else n) a misses
+    lookupsHM2 m keys misses (rounds - 1) b
+
+-- The loop of the lookup modes with nothing looked up, and the loop with the key hashed.
+lookupsNone : List String -> List String -> Int -> Int -> Int
+lookupsNone keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (Some k) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (Some k) then n + 1 else n) a misses
+    lookupsNone keys misses (rounds - 1) b
+
+lookupsKeyHash : List String -> List String -> Int -> Int -> Int
+lookupsKeyHash keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if hashString k >= 0 then n + 1 else n) acc keys
+    let b = fold (n k => if hashString k >= 0 then n + 1 else n) a misses
+    lookupsKeyHash keys misses (rounds - 1) b
+
+buildHM2 : List String -> Int -> HM2 Int -> HM2 Int
+buildHM2 keys builds m =
+  if builds == 0 then m else
+    let fresh = hm2New ()
+    each (k => hm2Insert k 1 fresh) keys
+    buildHM2 keys (builds - 1) fresh
+
+-- The same lookups and builds with each key replaced by its ordinal: an environment keyed by
+-- a binder's integer identity.  Builds insert in increasing order, as a scope does.
+lookupsInt : Map.Map Int Int -> List Int -> List Int -> Int -> Int -> Int
+lookupsInt m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (Map.get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (Map.get k m) then n + 1 else n) a misses
+    lookupsInt m keys misses (rounds - 1) b
+
+buildInt : List Int -> Int -> Map.Map Int Int -> Map.Map Int Int
+buildInt keys builds m =
+  if builds == 0 then m else buildInt keys (builds - 1) (fold (acc k => Map.insert k 1 acc) Map.empty keys)
+
+lookupsIntNone : List Int -> List Int -> Int -> Int -> Int
+lookupsIntNone keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (Some k) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (Some k) then n + 1 else n) a misses
+    lookupsIntNone keys misses (rounds - 1) b
+
+main =
+  let mode = optionOr "prep" (head (args ()))
+  let n = optionOr 1000 (flatMap stringToInt (head (drop 1 (args ()))))
+  let rounds = optionOr 1 (flatMap stringToInt (head (drop 2 (args ()))))
+  let dir = optionOr "compiler" (head (drop 3 (args ())))
+  let distinct = resultOr [] (readLines dir)
+  let keys = take n distinct
+  let misses = map (k => k ++ "?") keys
+  let builds = optionOr 1 (flatMap stringToInt (head (drop 4 (args ()))))
+  if mode == "imap" then
+    let ks = [0..length keys]
+    let m = buildInt ks builds Map.empty
+    println "imap keys=\{length ks} hits=\{lookupsInt m ks (map (k => k + length ks) ks) rounds 0}"
+  else if mode == "iloop" then
+    let ks = [0..length keys]
+    println "iloop keys=\{length ks} hits=\{lookupsIntNone ks (map (k => k + length ks) ks) rounds 0}"
+  else if mode == "map" then
+    let m = buildMap keys builds Map.empty
+    println "map keys=\{length keys} hits=\{lookupsMap m keys misses rounds 0}"
+  else if mode == "hmap" then
+    let m = buildH hashString keys builds HTip
+    println "hmap keys=\{length keys} depth=\{hdepth m} hits=\{lookupsH hashString m keys misses rounds 0}"
+  else if mode == "hashmap" then
+    let m = buildHash keys builds (H.new ())
+    println "hashmap keys=\{length keys} hits=\{lookupsHash m keys misses rounds 0}"
+  else if mode == "loop" then
+    println "loop keys=\{length keys} hits=\{lookupsNone keys misses rounds 0}"
+  else if mode == "hash" then
+    println "hash keys=\{length keys} hits=\{lookupsKeyHash keys misses rounds 0}"
+  else if mode == "hm2" then
+    let m = buildHM2 keys builds (hm2New ())
+    println "hm2 keys=\{length keys} hits=\{lookupsHM2 m keys misses rounds 0}"
+  else if mode == "hmapmix" then
+    let hk = s => hashInt (hashString s)
+    let m = buildH hk keys builds HTip
+    println "hmapmix keys=\{length keys} depth=\{hdepth m} hits=\{lookupsH hk m keys misses rounds 0}"
+  else println "prep keys=\{length keys} of \{length distinct}"
