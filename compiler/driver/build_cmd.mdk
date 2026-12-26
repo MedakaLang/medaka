@@ -28,7 +28,7 @@ import support.path.{hostTextAt}
 import fs.{findProgram, isDir, makeDirAll}
 import path.{dirname}
 import file.{read, withReader}
-import u8.{toInt}
+import bytes.{toArray}
 import temp.{createDirIn}
 import support.replace_file.{placeFile, placeTexts}
 import support.diag_codes.{DiagCode(..)}
@@ -1227,7 +1227,7 @@ outputFault flag out
 holdsOtherThanBuilt : String -> <IO> Bool
 holdsOtherThanBuilt out = match statFile out
   Ok (size, _, True, _) if size > 0 => match withReader out (r => read r 4)
-    Ok head => not (elem (map toInt (toList head)) builtHeads)
+    Ok head => not (elem (toList (toArray head)) builtHeads)
     Err _ => False
   _ => False
 

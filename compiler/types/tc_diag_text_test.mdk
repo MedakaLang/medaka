@@ -66,6 +66,9 @@ test "a string handed to a container's method is answered for that method" = exp
       "to work over the string's characters, convert it with `string.toChars` first"
       (containerArgHint (Some "map") "String"),
     expectEqual
+      "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first"
+      (containerArgHint (Some "toList") "Bytes"),
+    expectEqual
       "convert the `Int` to a `List` first"
       (containerArgHint (Some "isEmpty") "Int"),
   ]

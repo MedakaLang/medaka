@@ -1419,6 +1419,8 @@ containerArgHint (Some "isEmpty") "String" =
   "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
+containerArgHint _ "Bytes" =
+  "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",

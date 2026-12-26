@@ -1,5 +1,5 @@
 # META
-source_lines=2389
+source_lines=2391
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1423,6 +1423,8 @@ containerArgHint (Some "isEmpty") "String" =
   "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
 containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
+containerArgHint _ "Bytes" =
+  "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",
@@ -2787,6 +2789,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "Bytes"))) (ELit (LString "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
@@ -3489,6 +3492,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
 (DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "isEmpty"))) (PLit (LString "String"))) (ELit (LString "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`")))
 (DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "Bytes"))) (ELit (LString "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first")))
 (DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
