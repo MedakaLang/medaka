@@ -85,6 +85,17 @@ defaulted c name =
   let stem = if c then "cfg/default" else "cfg/" ++ name
   rf (stem ++ ".toml")
 
+-- A text that brings an exact element under a pattern, extended below.
+rejoined : Bool -> String -> <FileRead "a/b/*", Stdout> Unit
+rejoined c n =
+  let r = if c then "a" else "a/b/" ++ n
+  let s = r ++ "/b"
+  rf (s ++ "/c")
+
+-- A `.` component an exact text stops on begins its directory's pattern.
+dotted : String -> <FileRead "a/*", Stdout> Unit
+dotted n = rf ("a/." ++ n)
+
 -- A qualifier that compares text states the value's own text.
 keyed : (k : String @"k/*") -> String -> <Store "k/*"> Unit
 keyed k name = put (k ++ name)

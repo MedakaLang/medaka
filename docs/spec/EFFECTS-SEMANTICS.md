@@ -850,7 +850,8 @@ top-level value, a field, a name a pattern or a `let` binds to one of these),
   element `e` begins `e*`, a pattern `d/*` begins `d*` (the directory's name,
   with no `/`), and a pattern with a stem `d/s*` begins itself, as do `/*` and
   `./*`: a text appended to any path under a root or under the working
-  directory is still under it. `dir ++ "b"` is therefore within `"a*"`, which
+  directory is still under it unless it closes a `..`, which the reading of
+  the text finds (below). `dir ++ "b"` is therefore within `"a*"`, which
   also admits the sibling `ab`, and not within `"a/*"`. A directory whose last
   component is `..` has no name to begin: `".." ++ x` is a name beside it and
   `"../" ++ x` a path under it, and no one pattern holds both, so `..` and
@@ -876,9 +877,18 @@ A literal the checker sees keeps its spelling, and `"a" ++ name` is `"a*"` as
 before. The join of branches loses it where a pattern covers a branch's exact
 element without covering what that element begins, as `"a/*"` covers `"a"`
 in `if c then "a" else "a/" ++ name`: that join is read as a value with no
-spelling, so a text appended to it follows the two rules above. An exact
-element whose extensions the pattern holds, `"cfg/default"` under `"cfg/*"`,
-loses nothing.
+spelling, so a text appended to it follows the two rules above, every element
+of the join with it, and a branch seen to stop on a `..` still closes it. The
+same holds where an appended text brings an exact element under a pattern
+(`"a"` beside `"a/b/*"`, followed by `"/b"`), and where a value typed in text
+order is read at a path label (`String @("a" | "a/*")`). An exact element
+whose extensions the pattern holds, `"cfg/default"` under `"cfg/*"`, loses
+nothing.
+
+An exact path that ends in a `.` component, extended by a part the checker
+does not see, begins the pattern of the directory before the `.` (`"a/." ++
+name` is `"a/*"`: the name `a/.x`, or a path under `a/./`). One that ends in a
+`..` component begins the domain's top: `"a/.." ++ name` may be `a/../x`.
 
 A value read through a qualifier that compares text may still end in `/.`, a
 spelling the pattern does not record, and `k ++ "./x"` for such a `k` is not

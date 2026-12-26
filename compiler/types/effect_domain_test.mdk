@@ -548,6 +548,23 @@ test "a text element at a program label: as written, or the whole label for a pa
 unspelled : Param -> String
 unspelled = unspelledParam >> drender
 
+extended : Param -> String
+extended = extendParam >> drender
+
+test "an exact path that ends in a dot component begins no pattern of its own name" = expectAll
+  [
+    expectEqual " \"a/*\"" (extended (PPath (Some "a/."))),
+    expectEqual " \"./*\"" (extended (PPath (Some "."))),
+    expectEqual " \"/*\"" (extended (PPath (Some "/."))),
+    expectEqual (drender (PPath None)) (extended (PPath (Some "a/.."))),
+    expectEqual (drender (PPath None)) (extended (PPath (Some ".."))),
+    expectEqual (drender (PProgram None)) (extended (PProgram (Some "bin/.."))),
+    expectEqual " \"bin/*\"" (extended (PProgram (Some "./bin/."))),
+    expectEqual " \"a/..x*\"" (extended (PPath (Some "a/..x"))),
+    expectEqual " \"a/.x*\"" (extended (PPath (Some "a/.x"))),
+    expectEqual " \"git*\"" (extended (PProgram (Some "git"))),
+  ]
+
 test "a value read through a bound begins what every spelling of it begins" = expectAll
   [
     expectEqual " \"a*\"" (unspelled (PPath (Some "a/*"))),

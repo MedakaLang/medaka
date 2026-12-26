@@ -1297,6 +1297,10 @@ test "a text element is held to a path or a program bound wherever the two meet"
         "order_append_bound_reject.mdk:61:9: `asName` reaches \"./bin*\" where its declared bound admits only \"bin*\"",
         "order_append_bound_reject.mdk:67:12: `localName` reaches \"./tool*\" where its declared bound admits only \"tool*\"",
         "order_append_bound_reject.mdk:74:5: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:82:5: performs <FileRead \"a/b*\"> where only <FileRead \"a/b/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:89:15: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:93:14: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:96:14: performs <FileRead \"./*\"> where only <FileRead \".*\", Stdout> is allowed",
       ],
     ),
     (

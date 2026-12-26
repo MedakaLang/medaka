@@ -7,7 +7,7 @@ import types.effect_domain.{
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
   authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
-  authUnspelled, authCoversSpelling
+  authUnspelled, authCoversSpelling, authAppendCovers, authRetagCovers
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -356,13 +356,17 @@ shownText top s = Shown (literalAuthority top s) (readText atEdge s).rdStops
 
 -- A value read through its type: none of its text is seen.  A qualifier that
 -- compares text states the value's own text, so a text appended next extends
--- it as written.  A path's or a program's states a bound of normal forms,
+-- it as written, unless reading it in this label's order puts one of its
+-- elements under another's pattern (`authRetagCovers`).  A path's or a program's states a bound of normal forms,
 -- which the value may be any spelling of (`boundStops`).
 notSeen : Authority -> Authority -> Shown
-notSeen written q = Shown q (if orderKey (authDomainTop written) == "" then
-  atEdge
-else
-  boundStops)
+notSeen written q =
+  if orderKey (authDomainTop written) /= "" then
+    Shown q boundStops
+  else
+    Shown q { atEdge |
+      stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
+    }
 
 -- The authority of a whole value.  A `..` it stops on is a component, as one
 -- at the edge of a written suffix is (`climbsBack`).
@@ -425,7 +429,10 @@ appendPart (shown@(Shown q from)) part =
 appendSpelled : Shown -> Part -> Shown
 appendSpelled (Shown q from) (PartText s) =
   let read = readText from s
-  Shown (authAppendSeen s (heldTo read q)) read.rdStops
+  let held = heldTo read q
+  Shown (authAppendSeen s held) { read.rdStops |
+    stBound = authAppendCovers s held,
+  }
 appendSpelled (Shown q from) PartUnseen =
   Shown (authExtend (heldTo (readUnseen from) q)) atEdge
 appendSpelled (Shown q from) (PartForm table) =

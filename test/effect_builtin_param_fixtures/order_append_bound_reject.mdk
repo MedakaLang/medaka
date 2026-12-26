@@ -73,5 +73,27 @@ branched c name =
   let root = if c then "a" else "a/" ++ name
   rf (root ++ "b/secret")
 
+-- A text that brings an exact element under a pattern beside it loses the
+-- element's spelling, as a branch's join does.
+rejoined : Bool -> String -> <FileRead "a/b/*", Stdout> Unit
+rejoined c n =
+  let r = if c then "a" else "a/b/" ++ n
+  let s = r ++ "/b"
+  rf (s ++ "c/secret")
+
+-- A value typed in text order, read at a path label.
+either : String @("a" | "a/*")
+either = "a"
+
+asPath : Unit -> <FileRead "a/*", Stdout> Unit
+asPath () = rf (either ++ "b")
+
+-- A `..` or a `.` component an exact text stops on, before a part not seen.
+parent : String -> <FileRead "a/*", Stdout> Unit
+parent n = rf ("a/.." ++ n)
+
+dotted : Bool -> <FileRead ".*", Stdout> Unit
+dotted c = rf ("." ++ (if c then "/secret" else "x"))
+
 main : <Stdout> Unit
 main = println "order append bound reject"

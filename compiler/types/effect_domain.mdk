@@ -96,14 +96,28 @@ extendParam p = match canonParam p
     if isPrefixPattern s then
       PPath (Some s)
     else
-      canonParam (PPath (Some (s ++ "*")))
+      canonParam (PPath (extendedPath s))
   PProgram (Some s) =>
     if isPrefixPattern s then
       PProgram (Some s)
-    else
+    else if isProgramName s then
       canonParam (PProgram (Some (s ++ "*")))
+    else
+      canonParam (PProgram (extendedPath s))
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
+
+-- The pattern the exact path spelled [s] begins.  A last component `.` is
+-- the directory before it when a `/` comes next and the start of a name there
+-- otherwise, so the path begins that directory's pattern.  A last component
+-- `..` is a parent directory when a `/` comes next, and no pattern holds what
+-- is under it.
+extendedPath : String -> Option String
+extendedPath s = match splitLast (splitOnChar '/' s)
+  Some (_, "..") => None
+  Some ([], ".") => Some "./*"
+  Some (dir, ".") => Some (joinWith "/" dir ++ "/*")
+  _ => Some (s ++ "*")
 
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member
@@ -166,7 +180,8 @@ unspelledPath : String -> PathKey -> String -> Option String
 unspelledPath _ KAll s = Some s
 unspelledPath here (KExact root xs) _ = beginning here root xs
 -- The pattern of a root or of the working directory: a text appended to any
--- spelling of either is still under it.
+-- spelling of either is still under it, unless it closes a `..`, which the
+-- reading of the appended text finds.
 unspelledPath _ (KPattern _ [] "") s = Some s
 unspelledPath here (KPattern root dir "") _ = beginning here root dir
 unspelledPath _ (KPattern _ _ _) s = Some s

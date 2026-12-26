@@ -830,7 +830,7 @@ pathRefusalText ClimbsOut =
 pathRefusalText (FinalDots dots) =
   "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
 pathRefusalText NoSeparator =
-  "a path with no `/` after the directory's name may be a sibling of the directory"
+  "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b

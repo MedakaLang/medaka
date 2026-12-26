@@ -32,7 +32,7 @@ letProgram : String -> <Exec "git*", Stdout> Unit
 letProgram n = ex ("git" ++ (let u = "-" in u) ++ n)
 
 leading : String -> <FileRead "../*", Stdout> Unit
-leading n = rf ("../.." ++ n)
+leading n = rf ("../..x" ++ n)
 
 -- An exact text takes a `..` into itself, where the bound's order reads it.
 exactDots : String -> <FileRead "cfg/sub/../*", Stdout> Unit

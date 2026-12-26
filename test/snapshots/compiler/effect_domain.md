@@ -1,5 +1,5 @@
 # META
-source_lines=1220
+source_lines=1235
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -100,14 +100,28 @@ extendParam p = match canonParam p
     if isPrefixPattern s then
       PPath (Some s)
     else
-      canonParam (PPath (Some (s ++ "*")))
+      canonParam (PPath (extendedPath s))
   PProgram (Some s) =>
     if isPrefixPattern s then
       PProgram (Some s)
-    else
+    else if isProgramName s then
       canonParam (PProgram (Some (s ++ "*")))
+    else
+      canonParam (PProgram (extendedPath s))
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
+
+-- The pattern the exact path spelled [s] begins.  A last component `.` is
+-- the directory before it when a `/` comes next and the start of a name there
+-- otherwise, so the path begins that directory's pattern.  A last component
+-- `..` is a parent directory when a `/` comes next, and no pattern holds what
+-- is under it.
+extendedPath : String -> Option String
+extendedPath s = match splitLast (splitOnChar '/' s)
+  Some (_, "..") => None
+  Some ([], ".") => Some "./*"
+  Some (dir, ".") => Some (joinWith "/" dir ++ "/*")
+  _ => Some (s ++ "*")
 
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member
@@ -170,7 +184,8 @@ unspelledPath : String -> PathKey -> String -> Option String
 unspelledPath _ KAll s = Some s
 unspelledPath here (KExact root xs) _ = beginning here root xs
 -- The pattern of a root or of the working directory: a text appended to any
--- spelling of either is still under it.
+-- spelling of either is still under it, unless it closes a `..`, which the
+-- reading of the appended text finds.
 unspelledPath _ (KPattern _ [] "") s = Some s
 unspelledPath here (KPattern root dir "") _ = beginning here root dir
 unspelledPath _ (KPattern _ _ _) s = Some s
@@ -1248,7 +1263,9 @@ retagParam _ p = p
 (DTypeSig false "axisOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
 (DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
-(DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
+(DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "extendedPath") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "extendedPath") (EVar "s"))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
+(DTypeSig false "extendedPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "extendedPath" ((PVar "s")) (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (arm (PCon "Some" (PTuple PWild (PLit (LString "..")))) () (EVar "None")) (arm (PCon "Some" (PTuple (PList) (PLit (LString ".")))) () (EApp (EVar "Some") (ELit (LString "./*")))) (arm (PCon "Some" (PTuple (PVar "dir") (PLit (LString ".")))) () (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dir")) (ELit (LString "/*"))))) (arm PWild () (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))
 (DTypeSig true "appendParam" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPath") (EVar "None")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EBinOp "||" (EApp (EVar "climbsBack") (EVar "suffix")) (EBinOp "&&" (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "hasSlash") (EVar "suffix")))) (EApp (EVar "PProgram") (EVar "None")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "unspelledParam" (TyFun (TyCon "Param") (TyCon "Param")))
@@ -1647,7 +1664,9 @@ retagParam _ p = p
 (DTypeSig false "axisOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
 (DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
-(DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
+(DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "extendedPath") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "extendedPath") (EVar "s"))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
+(DTypeSig false "extendedPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "extendedPath" ((PVar "s")) (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (arm (PCon "Some" (PTuple PWild (PLit (LString "..")))) () (EVar "None")) (arm (PCon "Some" (PTuple (PList) (PLit (LString ".")))) () (EApp (EVar "Some") (ELit (LString "./*")))) (arm (PCon "Some" (PTuple (PVar "dir") (PLit (LString ".")))) () (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "dir")) (ELit (LString "/*"))))) (arm PWild () (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))
 (DTypeSig true "appendParam" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPath") (EVar "None")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EBinOp "||" (EApp (EVar "climbsBack") (EVar "suffix")) (EBinOp "&&" (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "hasSlash") (EVar "suffix")))) (EApp (EVar "PProgram") (EVar "None")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "unspelledParam" (TyFun (TyCon "Param") (TyCon "Param")))

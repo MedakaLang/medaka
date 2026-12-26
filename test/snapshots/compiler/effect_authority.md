@@ -1,5 +1,5 @@
 # META
-source_lines=839
+source_lines=860
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -244,20 +244,41 @@ authUnspelled : Authority -> Authority
 authUnspelled a =
   mapTerms unspelledParam (cell => authTop (authvarDomain cell)) a
 
--- Whether the join [joined] of branches, one of them [part], covers an exact
+-- Whether the authority [joined], one of whose terms is [part], covers an exact
 -- element of [part] with a pattern that does not hold what that element
 -- begins: the directory `"a"` under `"a/*"`.  The join no longer says which
 -- spelling the value has, so a text appended to it is read as to a value with
 -- none (`authUnspelled`).
 export
 authCoversSpelling : Authority -> Authority -> Bool
-authCoversSpelling part joined =
+authCoversSpelling part joined = coversSpelling (constantsIn part) joined
+
+-- The same of the exact elements of [a] once [text] is appended to each:
+-- `"a"` beside `"a/b/*"` is not under it, and `"a/b"` is.
+export
+authAppendCovers : String -> Authority -> Bool
+authAppendCovers text a =
+  coversSpelling
+    (map
+      (appendParam text)
+      (filterList (p => not (isPatternParam p)) (constantsIn a)))
+    (authAppendSeen text a)
+
+-- The same of the elements of [a] once each is read in the order of [top]:
+-- as text `"a"` is not within `"a/*"`, and as a path it is.
+export
+authRetagCovers : Param -> Authority -> Bool
+authRetagCovers top a =
+  coversSpelling (map (retagParam top) (constantsIn a)) (authRetag top a)
+
+coversSpelling : List Param -> Authority -> Bool
+coversSpelling elements joined =
   let held = filterList isPatternParam (constantsIn joined)
   anyList
     (c =>
       not (isPatternParam c)
         && anyList (j => dsub c j && not (dsub (extendParam c) j)) held)
-    (constantsIn part)
+    elements
 
 -- The constants written in [a], beside whatever else it holds; a normal form's
 -- join holds no join.
@@ -902,7 +923,13 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authUnspelled" ((PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (EVar "unspelledParam")) (ELam ((PVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authCoversSpelling" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
-(DFunDef false "authCoversSpelling" ((PVar "part") (PVar "joined")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (EVar "isPatternParam")) (EApp (EVar "constantsIn") (EVar "joined")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "c"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "dsub") (EApp (EVar "extendParam") (EVar "c"))) (EVar "j")))))) (EVar "held"))))) (EApp (EVar "constantsIn") (EVar "part"))))))
+(DFunDef false "authCoversSpelling" ((PVar "part") (PVar "joined")) (EApp (EApp (EVar "coversSpelling") (EApp (EVar "constantsIn") (EVar "part"))) (EVar "joined")))
+(DTypeSig true "authAppendCovers" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "authAppendCovers" ((PVar "text") (PVar "a")) (EApp (EApp (EVar "coversSpelling") (EApp (EApp (EVar "map") (EApp (EVar "appendParam") (EVar "text"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "p"))))) (EApp (EVar "constantsIn") (EVar "a"))))) (EApp (EApp (EVar "authAppendSeen") (EVar "text")) (EVar "a"))))
+(DTypeSig true "authRetagCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "authRetagCovers" ((PVar "top") (PVar "a")) (EApp (EApp (EVar "coversSpelling") (EApp (EApp (EVar "map") (EApp (EVar "retagParam") (EVar "top"))) (EApp (EVar "constantsIn") (EVar "a")))) (EApp (EApp (EVar "authRetag") (EVar "top")) (EVar "a"))))
+(DTypeSig false "coversSpelling" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "coversSpelling" ((PVar "elements") (PVar "joined")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (EVar "isPatternParam")) (EApp (EVar "constantsIn") (EVar "joined")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "c"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "dsub") (EApp (EVar "extendParam") (EVar "c"))) (EVar "j")))))) (EVar "held"))))) (EVar "elements")))))
 (DTypeSig false "constantsIn" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Param"))))
 (DFunDef false "constantsIn" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EListLit (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "constantsOf") (EVar "ms"))) (arm (PCon "AVar" PWild) () (EListLit)) (arm (PCon "AProduct" PWild) () (EListLit))))
 (DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
@@ -1133,7 +1160,13 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authUnspelled" ((PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (EVar "unspelledParam")) (ELam ((PVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authCoversSpelling" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
-(DFunDef false "authCoversSpelling" ((PVar "part") (PVar "joined")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (EVar "isPatternParam")) (EApp (EVar "constantsIn") (EVar "joined")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "c"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "dsub") (EApp (EVar "extendParam") (EVar "c"))) (EVar "j")))))) (EVar "held"))))) (EApp (EVar "constantsIn") (EVar "part"))))))
+(DFunDef false "authCoversSpelling" ((PVar "part") (PVar "joined")) (EApp (EApp (EVar "coversSpelling") (EApp (EVar "constantsIn") (EVar "part"))) (EVar "joined")))
+(DTypeSig true "authAppendCovers" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "authAppendCovers" ((PVar "text") (PVar "a")) (EApp (EApp (EVar "coversSpelling") (EApp (EApp (EMethodRef "map") (EApp (EVar "appendParam") (EVar "text"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "p"))))) (EApp (EVar "constantsIn") (EVar "a"))))) (EApp (EApp (EVar "authAppendSeen") (EVar "text")) (EVar "a"))))
+(DTypeSig true "authRetagCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "authRetagCovers" ((PVar "top") (PVar "a")) (EApp (EApp (EVar "coversSpelling") (EApp (EApp (EMethodRef "map") (EApp (EVar "retagParam") (EVar "top"))) (EApp (EVar "constantsIn") (EVar "a")))) (EApp (EApp (EVar "authRetag") (EVar "top")) (EVar "a"))))
+(DTypeSig false "coversSpelling" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DFunDef false "coversSpelling" ((PVar "elements") (PVar "joined")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "filterList") (EVar "isPatternParam")) (EApp (EVar "constantsIn") (EVar "joined")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isPatternParam") (EVar "c"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "dsub") (EApp (EVar "extendParam") (EVar "c"))) (EVar "j")))))) (EVar "held"))))) (EVar "elements")))))
 (DTypeSig false "constantsIn" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Param"))))
 (DFunDef false "constantsIn" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EListLit (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "constantsOf") (EVar "ms"))) (arm (PCon "AVar" PWild) () (EListLit)) (arm (PCon "AProduct" PWild) () (EListLit))))
 (DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))

@@ -240,20 +240,41 @@ authUnspelled : Authority -> Authority
 authUnspelled a =
   mapTerms unspelledParam (cell => authTop (authvarDomain cell)) a
 
--- Whether the join [joined] of branches, one of them [part], covers an exact
+-- Whether the authority [joined], one of whose terms is [part], covers an exact
 -- element of [part] with a pattern that does not hold what that element
 -- begins: the directory `"a"` under `"a/*"`.  The join no longer says which
 -- spelling the value has, so a text appended to it is read as to a value with
 -- none (`authUnspelled`).
 export
 authCoversSpelling : Authority -> Authority -> Bool
-authCoversSpelling part joined =
+authCoversSpelling part joined = coversSpelling (constantsIn part) joined
+
+-- The same of the exact elements of [a] once [text] is appended to each:
+-- `"a"` beside `"a/b/*"` is not under it, and `"a/b"` is.
+export
+authAppendCovers : String -> Authority -> Bool
+authAppendCovers text a =
+  coversSpelling
+    (map
+      (appendParam text)
+      (filterList (p => not (isPatternParam p)) (constantsIn a)))
+    (authAppendSeen text a)
+
+-- The same of the elements of [a] once each is read in the order of [top]:
+-- as text `"a"` is not within `"a/*"`, and as a path it is.
+export
+authRetagCovers : Param -> Authority -> Bool
+authRetagCovers top a =
+  coversSpelling (map (retagParam top) (constantsIn a)) (authRetag top a)
+
+coversSpelling : List Param -> Authority -> Bool
+coversSpelling elements joined =
   let held = filterList isPatternParam (constantsIn joined)
   anyList
     (c =>
       not (isPatternParam c)
         && anyList (j => dsub c j && not (dsub (extendParam c) j)) held)
-    (constantsIn part)
+    elements
 
 -- The constants written in [a], beside whatever else it holds; a normal form's
 -- join holds no join.
