@@ -6,7 +6,8 @@ import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
 import support.path.{canonicalOrSelf}
 import test.{
-  expectEach, expectEqual, expectNotEqual, fail, expectTrue, expectFalse
+  expectEach, expectEqual, expectNotEqual, expectTextContainsAll, fail,
+  expectTrue, expectFalse
 }
 import string.{contains}
 import tools.agent_symbols.{Session, newSession}
@@ -432,3 +433,123 @@ test "a name mistyped on three lines is counted once and has a line for each pla
       expectTrue (contains "(the mistake at 2:9 again)" text),
     ),
   ]
+
+-- A program whose dependency `d` lies inside it, and a file that does not read `d`.
+vendoredFiles : List (String, String)
+vendoredFiles = [
+  (
+    "medaka.toml",
+    "[package]\nname = \"app\"\n\n[dependencies]\nd = \"vendor/d\"\n",
+  ),
+  ("vendor/d/medaka.toml", "[package]\nname = \"d\"\n"),
+  (
+    "vendor/d/m.mdk",
+    "export get () = match readFile \"other/a.txt\"\n  Ok text => text\n  Err _ => \"none\"\n",
+  ),
+  (
+    "main.mdk",
+    "import d.m.{get}\n\nmain : <FileRead \"cfg/*\", Stdout> Unit\nmain = println (get ())\n",
+  ),
+  ("apart.mdk", "export one : Int\none = 1\n"),
+]
+
+-- A program that reads `d` through two dependencies that depend on each other.
+cyclicFiles : List (String, String)
+cyclicFiles = [
+  (
+    "medaka.toml",
+    "[package]\nname = \"app\"\n\n[dependencies]\na = \"vendor/a\"\nb = \"vendor/b\"\n",
+  ),
+  (
+    "vendor/a/medaka.toml",
+    "[package]\nname = \"a\"\n\n[dependencies]\nb = \"../b\"\nd = \"../d\"\n",
+  ),
+  (
+    "vendor/b/medaka.toml",
+    "[package]\nname = \"b\"\n\n[dependencies]\na = \"../a\"\n",
+  ),
+  ("vendor/d/medaka.toml", "[package]\nname = \"d\"\n"),
+  (
+    "vendor/d/m.mdk",
+    "export get () = match readFile \"other/a.txt\"\n  Ok text => text\n  Err _ => \"none\"\n",
+  ),
+  ("vendor/a/m.mdk", "import d.m.{get}\n\nexport fromA () = get ()\n"),
+  ("vendor/b/m.mdk", "import a.m.{fromA}\n\nexport load () = fromA ()\n"),
+  (
+    "main.mdk",
+    "import b.m.{load}\n\nmain : <FileRead \"cfg/*\", Stdout> Unit\nmain = println (load ())\n",
+  ),
+]
+
+test "a dependency on a cycle of dependencies reaches what the cycle reaches" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) cyclicFiles) then
+      let answer = checked [
+        ("file", JString "\{dir}/vendor/d/m.mdk"),
+        ("dependents", JBool True),
+      ]
+      let projects =
+        elements "projects" (optionOr JNull (get "structuredContent" answer))
+      [
+        (
+          "both dependencies reach the change",
+          expectEqual
+            [None, Some (jArray [JString "a", JString "b"])]
+            (map (get "reachedPackages") projects),
+        ),
+        (
+          "so the program that imports the second is checked",
+          expectTextContainsAll
+            [
+              "main.mdk",
+              "performs <FileRead \"other/a.txt\"> where only <FileRead \"cfg/*\", Stdout> is allowed",
+            ]
+            (textOf answer),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+test "a change in a dependency is checked in the project that reads it" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) vendoredFiles) then
+      let answer = checked [
+        ("file", JString "\{dir}/vendor/d/m.mdk"),
+        ("dependents", JBool True),
+      ]
+      let projects =
+        elements "projects" (optionOr JNull (get "structuredContent" answer))
+      [
+        (
+          "the importer is checked, and no other file of the program",
+          expectEqual
+            [
+              (None, None),
+              (
+                Some (jArray [JString "d"]),
+                Some (jArray [JString "\{dir}/main.mdk"]),
+              ),
+            ]
+            (map
+              (project =>
+                (get "reachedPackages" project, get "importers" project))
+              projects),
+        ),
+        (
+          "and what the change breaks there is reported",
+          expectTextContainsAll
+            [
+              "Checked the 1 file that imports a package the change reaches (`d`), which no other file of the project depends on",
+              "performs <FileRead \"other/a.txt\"> where only <FileRead \"cfg/*\", Stdout> is allowed",
+            ]
+            (textOf answer),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"

@@ -1162,7 +1162,14 @@ own domain's order. Solved from a written text bound in a path or a program
 domain, it is that bound read in the domain's order. Solved from anything else
 of another order it is its domain's top: a path or a program authority, and a
 variable of any other order, a text one included, since a term that kept the
-variable would change its order once the variable was solved. So a function
+variable would change its order once the variable was solved. The same holds
+between domains: solved from a term of another domain (a Set's element or
+variable at a Prefix label, a Product's tuple at another schema), a variable
+is its own domain's top, and variables of two domains that an equation makes
+equal each take their own top. So two functions that name their argument at
+labels of two domains (`st : (p : String) -> <Store p> Unit` over a Prefix,
+`vr : (n : String) -> <Var n> Unit` over a Set) have a common type only with a
+label left whole: `if b then st else vr` is `String -> <Store, Var> Unit`. So a function
 that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
 (`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
@@ -2319,7 +2326,7 @@ The profile also admits a temporary directory made new for the run, which
 run ends; the run's own calls are still judged against the policy's bounds.
 `--no-confine` leaves the kernel out, and a kernel without Landlock or
 seccomp filters, or with Landlock older than Linux 6.2, refuses the run, as
-does a run that valgrind makes. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+does a run that valgrind makes. [Effects IX](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)
 lists what the profile admits.
 
 A binary `medaka build` makes for a native target carries the manifest of its

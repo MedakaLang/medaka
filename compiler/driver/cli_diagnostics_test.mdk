@@ -1629,9 +1629,10 @@ test "an exported cell written only what nothing determines is undetermined" = e
       ],
     ),
     (
-      "a write of a tuple one of whose axes nothing determines",
-      checks (only
-        """
+      "an axis read from a value of the whole label is the whole axis, which is determined",
+      checks
+        (only
+          """
         effect Http Product (Host : Prefix, Method : Set)
 
         request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
@@ -1655,8 +1656,39 @@ test "an exported cell written only what nothing determines is undetermined" = e
           each (h => cell := [F (_ => request h "GET")]) !hosts
 
         main = println 1
+        """)
+        [],
+    ),
+    (
+      "a write of a tuple one of whose axes nothing determines",
+      checks (only
+        """
+        effect Http Product (Host : Prefix, Method : Set)
+        effect Name Prefix
+
+        request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+        request h m = 0
+
+        data Hosts (p : Authority Name) = Hosts (List (String @p))
+
+        un : Hosts p -> List (String @p)
+        un (Hosts xs) = xs
+
+        data F (p : Authority Http) = F (Unit -> <Http p> Int)
+
+        export cell = Ref []
+
+        hosts = Ref []
+
+        export
+        build : Unit -> Unit
+        build _ =
+          hosts := un (Hosts [])
+          each (h => cell := [F (_ => request h "GET")]) !hosts
+
+        main = println 1
         """) [
-        "error: main.mdk:13:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        "error: main.mdk:14:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
       ],
     ),
     (

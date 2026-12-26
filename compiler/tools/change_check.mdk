@@ -36,7 +36,7 @@ import string.{
 }
 import support.char.{isDigit, isLower}
 import support.ordmap.{OrdMap, omEmpty}
-import support.path.{dirOf}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, lookupAssoc}
 import tools.agent_symbols.{
   Checked(..), Snapshot, Source(..), checkedOnce, importsByModule,
@@ -168,6 +168,44 @@ importedBy table x = optionOr [] (hmGet x table)
 
 firstSegment : String -> String
 firstSegment spelling = optionOr spelling (head (split "." spelling))
+
+-- The files of [snap]'s project that import a module of a package among [packages].
+export
+packageReaders : Snapshot -> List String -> List String
+packageReaders snap packages =
+  let wanted = setOf packages
+  let readsOne path =
+    any
+      (any (m => isSome (hmGet (firstSegment m) wanted)))
+      (writtenImports snap path)
+  filter readsOne (map (s => s.scPath) (projectSources snap))
+
+-- The dependencies of the project at [root], by the names its imports use, through
+-- which it reads a project among [changed] (canonical directories): one of them, or
+-- one that depends on one of them in turn.
+export
+reachingPackages : String -> HashMap String Unit -> <IO> List String
+reachingPackages root changed =
+  let manifests = hmNew ()
+  let depsOf real = match hmGet real manifests
+    Some deps => deps
+    None =>
+      let deps = map (dep => canonicalOrSelf (snd dep)) (readDeps real)
+      hmSet real deps manifests
+      deps
+  -- One search for each dependency, with its own set of directories met: an
+  -- answer found while a cycle is open is not the answer of a directory on
+  -- it, so none is kept from one search to the next.
+  let reaches start =
+    let met = hmNew ()
+    let go real =
+      if isSome (hmGet real met) then
+        False
+      else
+        hmSet real () met
+        isSome (hmGet real changed) || any go (depsOf real)
+    go start
+  map fst (filter (dep => reaches (canonicalOrSelf (snd dep))) (readDeps root))
 
 fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"
