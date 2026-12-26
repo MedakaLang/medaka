@@ -225,6 +225,12 @@ store, at the path the module has in the program being checked.
   measurement is of a check. Timing `check` some other way (`perf`,
   `valgrind`)? Set `MEDAKA_NO_CHECK_STORE=1`. `check <dir>` and `check --changed`
   check each file in a process of its own, which does.
+- `medaka test <file.mdk>` reads it too, when every test of the file runs in
+  a compiled probe (no property, no interpreting engine, no target profile):
+  it runs `medaka check` of the file as a child, and a clean check stands for
+  the check the test run would make itself. Anything else the child reports,
+  the test run checks and reports itself, in its own words. The probe is built
+  from a program its emitter checks without the store.
 - The directory keeps at most 16,384 module versions; past that the oldest
   half is removed. It is safe to delete at any time.
 - A store that cannot be read or written leaves the check as it is with none.
