@@ -632,9 +632,13 @@ is bound where it stands.
 exact element `e`, pointwise on an antichain and, in a `Product`, on the
 primary axis only. `π` is extensive, monotone and idempotent, so its fixed
 points, the **patterns**, form a `⊔`-closed sub-lattice containing `⊤` and
-the empty authority. A value within a pattern stays within it when extended
-on the right: `v ∈ γ(x)` implies `v ++ w ∈ γ(x)` for a pattern `x`, and no
-exact element has that property. In a `Set` domain every element is exact,
+the empty authority. In the text order a value within a pattern stays within
+it when extended on the right: `v ∈ γ(x)` implies `v ++ w ∈ γ(x)` for a
+pattern `x`, and no exact element has that property. In the path order a
+pattern `d/*` admits `d` itself, which a value may spell with no `/` at its
+end, so only an extension that begins with `/` stays within every pattern;
+in the program order a pattern may be a name's or a directory's, and no
+extension stays within both (§4). In a `Set` domain every element is exact,
 so the only pattern is `⊤`. A binder may range over the patterns of a label
 (§4.1, `Authority L*` and `@L*`).
 
@@ -780,7 +784,7 @@ is the safe default):
 | Core form | `α` |
 |---|---|
 | string literal `"s"` | the singleton authority `s` (e.g. `Prefix` pattern from `s`) |
-| `e₁ ++ e₂` (concatenation) | a concatenation of literals is that literal, and an operand that is exactly `""` leaves the other operand's authority. Otherwise, in `Prefix` (and a `Product`'s primary axis) the left operand's authority is **extended** by the suffix: an exact element `s` becomes `s` followed by a literal suffix, or the pattern `s*` for any other suffix, since an exact element admits only itself (§2.3); a pattern stays; an authority variable becomes its domain's top, unless it ranges over patterns, when it stays (below). In `Set`, non-literal concatenation gives `⊤` |
+| `e₁ ++ e₂` (concatenation) | a concatenation of literals is that literal, and an operand that is exactly `""` leaves the other operand's authority. Otherwise, in `Prefix` (and a `Product`'s primary axis) the left operand's authority is **extended** by the suffix: an exact element `s` becomes `s` followed by a literal suffix, or the pattern `s*` for any other suffix, since an exact element admits only itself (§2.3); a pattern stays; an authority variable becomes its domain's top, unless it ranges over patterns, when it stays (below). A left operand read through its type at a path or a program label has no spelling of its own, and extends as "A value read through a path or a program bound" says. In `Set`, non-literal concatenation gives `⊤` |
 | string interpolation `"s\{e}…"` | the `++`-chain rule, with each part `\{e}` read like `e` written directly (the prelude's `display` is the identity at `String`; under a program's own `display` the part is `⊤`): the leading literal `s` is the known prefix, extended to `s*` by the first interpolated expression |
 | `let x = e₁ in …x…` | propagate `α(e₁)` to uses of `x` |
 | `if c then e₁ else e₂` | `α(e₁) ⊔ α(e₂)` (join of branch authorities) |
@@ -808,9 +812,11 @@ declares the binder pattern-ranging (§4.1), or declares the label bare.
 
 **A pattern-ranging variable extends to itself.** A binder written
 `(p : String @L*)` or a parameter of kind `Authority L*` ranges over the
-patterns of `L`'s domain only (§2.3), so whatever it stands for admits every
-right extension of a value within it: `α(p ++ x) = κ` for `p : String @κ`
-with `κ` pattern-ranging. A left extension, `x ++ p`, is still the left operand's extension. The
+patterns of `L`'s domain only (§2.3), so in the text order whatever it stands
+for admits every right extension of a value within it: `α(p ++ x) = κ` for
+`p : String @κ` with `κ` pattern-ranging. In the path order that holds of an
+`x` that begins with `/`, and in the program order of no `x` (next
+paragraph). A left extension, `x ++ p`, is still the left operand's extension. The
 enforcement that makes this sound is that no instantiation of `κ` is ever
 an exact element (§4.1). A suffix written at the append that no pattern
 admits takes a pattern, written or a variable's, to the whole domain: one that
@@ -826,6 +832,35 @@ text order, where it costs a row precision it did not need:
 `put (key ++ "/../x")` is charged `<Store>` whole though a row of `Store`
 compares text, because the appended value has one authority and may be read
 where a path is taken.
+
+**A value read through a path or a program bound has no spelling of its
+own.** A qualifier that compares text states the value's text: `k : String
+@"k/*"` begins with `k/`, so `k ++ x` is within `"k/*"`. A path bound states a
+normal form, which many spellings have: a value within `"a/*"` may be `"a"`,
+`"a/"`, `"./a"` or a path below any of them (§2.3). So for `v : String @q`
+that the checker reads through its type and sees no text of (a parameter, a
+top-level value, a field, an application result), `α(v ++ x)` is
+
+- `q` extended by `x` as the table says, when `x` begins with a literal `/`:
+  every spelling of a path, followed by `/…`, is a path below it. `dir ++
+  "/b"` is within `"a/*"` for `dir : String @FileRead "a/*"`, and `file ++
+  "/y"` is `"a/x/y"` for `file : String @FileRead "a/x"`;
+- otherwise the extension of what every spelling of `q` begins. An exact
+  element `e` begins `e*`, a pattern `d/*` begins `d*` (the directory's name,
+  with no `/`), a pattern with a stem `d/s*` begins itself, and `/*` begins
+  itself. `dir ++ "b"` is therefore within `"a*"`, which also admits the
+  sibling `ab`, and not within `"a/*"`. A variable begins nothing a term
+  names, so a value read through a pattern-ranging `κ` and extended by a text
+  with no `/` first is the domain's top.
+
+At a program label a name is its own spelling, so `git ++ "k"` is `"gitk"`
+for `git : String @Exec "git"`; a path is read as above; and a pattern-ranging
+variable, which may stand for a name's pattern or a directory's, is the
+domain's top under every extension. The `/` is read where the append is
+written: through a name a `let` binds in the same body, and not through a
+branch, so `dir ++ (if c then "/a" else "/b")` is written `dir ++ "/" ++ (if c
+then "a" else "b")`. A literal the checker sees keeps its spelling, and
+`"a" ++ name` is `"a*"` as before.
 
 **An append is judged on the whole text its value shows.** The checker reads
 the literal text of a value from left to right through the forms it reads a
@@ -1301,9 +1336,9 @@ the patterns of the label's domain (§2.3) instead of the whole domain: a data
 parameter or an existential binder of kind `Authority L*`,
 `data DataDir (d : Authority FileWrite*) = DataDir (String @d)`, and a named
 argument whose written domain is `@L*`, `(dir : String @FileWrite*)`. A body
-may then extend a value within the binder on the right and stay within it
-(§4): `writeBlock (DataDir root) cid bytes = writeFileBytes (root ++ "blocks/"
-++ cid) bytes` is charged `FileWrite d`. The label's domain must have
+may then extend a value within the binder and stay within it (§4), at a path
+label by a text that begins with `/`: `writeBlock (DataDir root) cid bytes =
+writeFileBytes (root ++ "/blocks/" ++ cid) bytes` is charged `FileWrite d`. The label's domain must have
 patterns other than `⊤`: `Prefix`, or a `Product` whose primary axis is
 `Prefix`; a `Set` label or a `Product` whose primary axis is `Set` is refused
 at the declaration (`T-AUTHORITY-PATTERN`). A bare signature variable that

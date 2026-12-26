@@ -139,6 +139,40 @@ appendParam suffix p = match canonParam p
     productNorm ((name, appendParam suffix v) :: rest)
   q => subTopOf q
 
+-- What a value read through the bound [p] begins, whichever spelling of the
+-- bound it is.  A path bound holds normal forms, and a spelling decides what
+-- an appended text extends: `"a"` is within `"a/*"`, and `"a/x/"` is the
+-- exact `"a/x"`.  Every admitted spelling begins with the bound's normal form
+-- as text, so an exact path is the pattern it begins and a directory's
+-- pattern `d/*` is `d*`.  A pattern with a stem holds no directory of its
+-- own, and a program name has one spelling: both are kept, as is an element
+-- of an order that compares text.  A popping element is within nothing
+-- narrower than the domain.
+export
+unspelledParam : Param -> Param
+unspelledParam p = match canonParam p
+  PPath (Some s) => canonParam (PPath (unspelledPath (pathKey s) s))
+  PProgram (Some s) =>
+    if isProgramName s then
+      PProgram (Some s)
+    else
+      canonParam (PProgram (unspelledPath (pathKey s) s))
+  PProduct ((name, v) :: rest) => productNorm ((name, unspelledParam v) :: rest)
+  q@(PUnit | PPrefix _ | PPath None | PProgram None | PSet _ | PProduct []) => q
+
+unspelledPath : PathKey -> String -> Option String
+unspelledPath KAll s = Some s
+unspelledPath (KExact root xs) _ = Some (rootedText root xs ++ "*")
+-- The root's own pattern: `/` followed by a text is still under it.
+unspelledPath (KPattern Absolute [] "") s = Some s
+unspelledPath (KPattern root dir "") _ = Some (rootedText root dir ++ "*")
+unspelledPath (KPattern _ _ _) s = Some s
+unspelledPath (KPopped _) _ = None
+
+rootedText : Root -> List String -> String
+rootedText Absolute xs = "/" ++ joinWith "/" xs
+rootedText (Working | Search) xs = joinWith "/" xs
+
 -- Whether a value within a pattern of [top]'s domain is still within it once
 -- [suffix] is appended, whatever the pattern is: the test `appendParam` makes
 -- of a written pattern, for one that is not known.  A program pattern may be
@@ -880,13 +914,15 @@ pathSub (KPattern a d1 s1) (KPattern b d2 s2) =
   a == b && (d1 == d2 && startsWith s2 s1 || underDir d2 s2 d1)
 
 -- Why a path that a reader would take to lie within a bound does not: a `..` after a
--- named directory, which the checker does not resolve, or a last component `.` or `..`,
--- which names a directory where the bound's text has it begin a name.
+-- named directory, which the checker does not resolve, a last component `.` or `..`,
+-- which names a directory where the bound's text has it begin a name, or a text
+-- appended to the bound's directory with no `/` between them (`unspelledParam`).
 -- A reason of its own, read by the diagnostics alone.
 -- lint-disable-next-line rule-clone-type
 public export data PathRefusal =
   | ClimbsOut
   | FinalDots String
+  | NoSeparator
   deriving (Eq, Debug)
 
 -- The reason [lo] is not within [hi], when it is one of those.
@@ -898,6 +934,9 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
   _ if dsub lo hi => None
   (Some (KPopped _, _), Some _) => Some ClimbsOut
   (Some _, Some (KPopped _, _)) => Some ClimbsOut
+  _ if orderKey lo == orderKey hi
+    && dsub lo (unspelledParam hi)
+    && dsub (unspelledParam hi) lo => Some NoSeparator
   (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
     let final = match splitLast (splitOnChar '/' a)
       Some (_, name) => name

@@ -1,5 +1,5 @@
 # META
-source_lines=806
+source_lines=815
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -14,9 +14,9 @@ stages=DESUGAR,MARK
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping,
-  patternKeepsSuffix
+  unspelledParam, dantichain, dresidue, dsubAny, djoinN, setCardCap,
+  productNorm, renderAxisVal, lookupAxis, domainKey, orderKey, orderLabel,
+  retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -234,6 +234,15 @@ authAppend suffix a =
     (appendParam suffix)
     (cell => patternKeepsSuffix (authvarDomain cell) suffix)
     a
+
+-- [a] as what a value read through it begins, whichever spelling of its
+-- elements the value is (`unspelledParam`).  A variable stands for an element
+-- not known here, a pattern-ranging one for a pattern whose directory the
+-- value may be, so each is its domain's top.
+export
+authUnspelled : Authority -> Authority
+authUnspelled a =
+  mapTerms unspelledParam (cell => authTop (authvarDomain cell)) a
 
 -- [a] with each pattern of it that does not keep [suffix] widened to its
 -- domain's top.  An exact element, and a variable that ranges over values,
@@ -810,7 +819,7 @@ paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -866,6 +875,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
+(DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "authUnspelled" ((PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (EVar "unspelledParam")) (ELam ((PVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authHoldSuffix" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (ELam ((PVar "p")) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "p")) (EVar "p")))) (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))) (EApp (EVar "AVar") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authAppendSeen" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
@@ -1035,7 +1046,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1091,6 +1102,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
+(DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "authUnspelled" ((PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (EVar "unspelledParam")) (ELam ((PVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authHoldSuffix" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapTerms") (ELam ((PVar "p")) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "p")) (EVar "p")))) (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))) (EApp (EVar "AVar") (EVar "cell"))))) (EVar "a")))
 (DTypeSig true "authAppendSeen" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))

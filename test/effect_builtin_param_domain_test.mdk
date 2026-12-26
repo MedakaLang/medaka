@@ -1282,6 +1282,24 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckAccept (fixture "order_append_seen_whole_accept.mdk"),
     ),
     (
+      "a text appended to a value read through a path or a program bound",
+      expectCheckReject (fixture "order_append_bound_reject.mdk") [
+        "order_append_bound_reject.mdk:22:10: `sibling` reaches \"a*\" where its declared bound admits only \"a/*\"; stay within the bound, or widen it; what is appended to the directory's name does not begin with a `/`",
+        "order_append_bound_reject.mdk:25:9: `longer` reaches \"a/x*\" where its declared bound admits only \"a/xy\"",
+        "order_append_bound_reject.mdk:28:18: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed; what is appended to the directory's name does not begin with a `/`, so it may name a sibling of the directory",
+        "order_append_bound_reject.mdk:31:20: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:34:14: `ranged` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses; extend the named argument by a text that begins with `/`, `root ++ \"/name\"`",
+        "order_append_bound_reject.mdk:37:25: `held` reaches the whole domain where only d is admitted",
+        "order_append_bound_reject.mdk:40:12: performs <Exec> where only <Exec \"bin/*\", Stdout> is allowed",
+        "order_append_bound_reject.mdk:43:15: `anyTool` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses; pass the named argument as it is",
+        "order_append_bound_reject.mdk:46:17: `belowTool` reaches the whole domain where only d is admitted",
+      ],
+    ),
+    (
+      "a text that begins with a `/` is below every spelling of the value",
+      expectCheckAccept (fixture "order_append_bound_accept.mdk"),
+    ),
+    (
       "a part of a new value outside the slot its declared type gives it",
       expectCheckReject (fixture "built_value_declared_bound_reject.mdk") [
         "built_value_declared_bound_reject.mdk:17:15: `listed` reaches \"etc/x\"",

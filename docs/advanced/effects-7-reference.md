@@ -31,7 +31,7 @@ where the system is known not to express something yet.
 | `<Http Host="a.com/*" Method={"GET"}>` | a product element; an unwritten axis is its whole axis | [IV](effects-4-authority.md) |
 | `(path : String) -> <Store path> B` | a named argument; the caller's path is the authority | [IV](effects-4-authority.md) |
 | `(dir : String @Store) -> String @dir` | a named argument with its domain written; charges nothing | [IV](effects-4-authority.md) |
-| `(dir : String @Store*) -> String @dir` | a pattern-ranging named argument; `dir ++ x` stays within `dir` | [IV](effects-4-authority.md#pattern-ranging-binders) |
+| `(dir : String @Store*) -> String @dir` | a pattern-ranging named argument; `dir ++ x` stays within `dir` (under a path label, when `x` begins with `/`) | [IV](effects-4-authority.md#pattern-ranging-binders) |
 | `String @p` | a string known to lie within `p` | [IV](effects-4-authority.md) |
 | `String @(a \| b)` | a string within either authority | [IV](effects-4-authority.md) |
 | `v : String @"cfg/*"` | a value within a written bound; a use carries the bound | [IV](effects-4-authority.md) |

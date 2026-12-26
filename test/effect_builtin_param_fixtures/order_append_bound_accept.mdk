@@ -1,0 +1,75 @@
+-- What a value read through a path or a program bound extends to: a text that
+-- begins with a `/` is below every spelling of it, and any other text is
+-- within the pattern all its spellings begin.
+effect Store Prefix
+
+put : (p : String) -> <Store p> Unit
+put _ = ()
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+wf : (p : String) -> <FileWrite p, Stdout> Unit
+wf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+data DataDir (d : Authority FileWrite*) = DataDir (String @d)
+
+dir : String @FileRead "a/*"
+dir = "a"
+
+exact : String @FileRead "a/x"
+exact = "a/x/"
+
+below : String @FileRead "a/*"
+below = dir ++ "/b/secret"
+
+child : String @FileRead "a/x/y"
+child = exact ++ "/y"
+
+sibling : String @FileRead "a*"
+sibling = dir ++ "b/secret"
+
+longer : String @FileRead "a/x*"
+longer = exact ++ "y"
+
+named : (d : String @FileRead "a/*") -> String -> <FileRead "a/*", Stdout> Unit
+named d name = rf (d ++ "/" ++ name)
+
+interpolated : (d : String @FileRead "a/*") -> String -> <FileRead "a/*", Stdout> Unit
+interpolated d name = rf "\{d}/\{name}"
+
+stemmed : (d : String @FileRead "a/v*") -> String -> <FileRead "a/v*", Stdout> Unit
+stemmed d name = rf (d ++ name)
+
+ranged : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+ranged d name = rf (d ++ "/" ++ name)
+
+held : DataDir d -> String -> <FileWrite d, Stdout> Unit
+held (DataDir root) name = wf "\{root}/blocks/\{name}"
+
+dataDir : DataDir "data/*"
+dataDir = DataDir ("data" : String @FileWrite "data/*")
+
+tool : (d : String @Exec "bin/*") -> <Exec "bin/*", Stdout> Unit
+tool d = ex (d ++ "/tool")
+
+git : String @Exec "git"
+git = "git"
+
+gitk : String @Exec "gitk"
+gitk = git ++ "k"
+
+-- A qualifier that compares text states the value's own text.
+keyed : (k : String @"k/*") -> String -> <Store "k/*"> Unit
+keyed k name = put (k ++ name)
+
+anyKey : (k : String @Store*) -> String -> <Store k> Unit
+anyKey k name = put (k ++ name)
+
+main : <FileRead "ranged/*", FileWrite "data/*", Stdout> Unit
+main =
+  ranged "ranged/" "x"
+  held dataDir "x"

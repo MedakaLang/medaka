@@ -1,5 +1,5 @@
 # META
-source_lines=934
+source_lines=985
 stages=DESUGAR,MARK
 # SOURCE
 -- Scoped effect collection. A capture observes performed rows without solving
@@ -10,7 +10,8 @@ import types.effect_domain.{
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
-  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen
+  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
+  authUnspelled
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -18,7 +19,9 @@ import frontend.ast.{
   DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
   preludeQualified
 }
-import support.util.{listLen, reverseL, mapOption, filterList, splitOnChar}
+import support.util.{
+  listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
+}
 import list.{take}
 import map.{Map}
 import map as IdMap
@@ -179,7 +182,7 @@ alphaSyntax top env lets (EVarAt x _) = varAuthority top env lets x
 -- lint-disable-next-line rule-list-as-set
 alphaSyntax top env lets (EDictAt x _ _) = varAuthority top env lets x
 alphaSyntax top env lets (EFieldAccess r f _) =
-  mapOption notSeen (typeQualifier top env (fieldType env lets r f))
+  typeShown top env (fieldType env lets r f)
 alphaSyntax top env lets (ELet _ _ (PVar x _ _) e1 e2) =
   forgetNested env lets
   alphaSyntax top (untyped [x] env) ((x, ALet e1) :: lets) e2
@@ -355,9 +358,15 @@ data Shown = Shown Authority Stops
 shownText : Param -> String -> Shown
 shownText top s = Shown (literalAuthority top s) (readText atEdge s).rdStops
 
--- A value read through its type: none of its text is seen.
-notSeen : Authority -> Shown
-notSeen q = Shown q atEdge
+-- A value read through its type: none of its text is seen.  A qualifier that
+-- compares text states the value's own text, so a text appended next extends
+-- it as written.  A path's or a program's states a bound of normal forms,
+-- which the value may be any spelling of (`boundStops`).
+notSeen : Authority -> Authority -> Shown
+notSeen written q = Shown q (if orderKey (authDomainTop written) == "" then
+  atEdge
+else
+  boundStops)
 
 -- The authority of a whole value.  A `..` it stops on is a component, as one
 -- at the edge of a written suffix is (`climbsBack`).
@@ -402,13 +411,28 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- becomes a pattern at a part not seen; one that a form takes further is
 -- held to all the form shows, since where in the form it stopped being exact
 -- is not known.
+--
+-- A value read through a bound of normal forms has no spelling to extend.  A
+-- text that begins with a `/` extends every spelling of it alike; any other
+-- part extends what all of them begin (`authUnspelled`).
 appendPart : Shown -> Part -> Shown
-appendPart (Shown q from) (PartText s) =
+appendPart (shown@(Shown q from)) part =
+  if not from.stBound then
+    appendSpelled shown part
+  else
+    let stops = { from | stBound = False }
+    match part
+      PartText "" => shown
+      PartText s if startsWith "/" s => appendSpelled (Shown q stops) part
+      _ => appendSpelled (Shown (authUnspelled q) stops) part
+
+appendSpelled : Shown -> Part -> Shown
+appendSpelled (Shown q from) (PartText s) =
   let read = readText from s
   Shown (authAppendSeen s (heldTo read q)) read.rdStops
-appendPart (Shown q from) PartUnseen =
+appendSpelled (Shown q from) PartUnseen =
   Shown (authExtend (heldTo (readUnseen from) q)) atEdge
-appendPart (Shown q from) (PartForm table) =
+appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough from table
   Shown (heldTo read (authExtend q)) read.rdStops
 
@@ -471,7 +495,16 @@ mergeParts [] = []
 -- component's edge, as it is for a written suffix (`climbsBack`), so a part
 -- not seen closes a `..` before it and leaves the next text at an edge; a
 -- lone `.` beside one is not half a `..`.
-data Stops = Stops { stEdge : Bool, stDot : Bool, stDots : Bool, stName : Bool }
+--
+-- `stBound` is set for a value no text of which is seen, read through a bound
+-- of normal forms: its spelling is any the bound admits.
+data Stops = Stops {
+  stEdge : Bool,
+  stDot : Bool,
+  stDots : Bool,
+  stName : Bool,
+  stBound : Bool,
+}
 
 stopsIn : Int -> Stops
 stopsIn k = Stops {
@@ -479,6 +512,7 @@ stopsIn k = Stops {
   stDot = k == 1,
   stDots = k == twoDots,
   stName = k == 3,
+  stBound = False,
 }
 
 eitherStops : Stops -> Stops -> Stops
@@ -487,6 +521,7 @@ eitherStops a b = Stops {
   stDot = a.stDot || b.stDot,
   stDots = a.stDots || b.stDots,
   stName = a.stName || b.stName,
+  stBound = a.stBound || b.stBound,
 }
 
 stopStates : Stops -> List Int
@@ -516,8 +551,13 @@ eitherReading a b = Reading {
 
 noReading : Reading
 noReading = Reading {
-  rdStops =
-    Stops { stEdge = False, stDot = False, stDots = False, stName = False },
+  rdStops = Stops {
+    stEdge = False,
+    stDot = False,
+    stDots = False,
+    stName = False,
+    stBound = False,
+  },
   rdClimbed = False,
   rdSlashed = False,
 }
@@ -539,6 +579,18 @@ readThrough from table =
 atEdge : Stops
 atEdge = stopsIn 0
 
+-- Where a value read through a bound of normal forms may stop: at an edge
+-- (`"a/"`), on a `.` (`"a/."`) or in a name.  A value that stops on a `..`
+-- pops, and is within no bound but its own spelling.
+boundStops : Stops
+boundStops = Stops {
+  stEdge = True,
+  stDot = True,
+  stDots = False,
+  stName = True,
+  stBound = True,
+}
+
 -- A component that may hold what [from] says, after the text [c], which has
 -- no `/`, is added to it.
 stepStops : Stops -> String -> Stops
@@ -555,6 +607,7 @@ stepStops from c =
         || from.stDots
         || from.stDot && c /= "."
         || from.stEdge && not (c == "." || c == ".."),
+    stBound = False,
   }
 
 -- A literal text read from the states [from]: each `/` ends a component, and
@@ -892,19 +945,17 @@ scopedAuthority : Param ->
   List (String, AlphaBinder) ->
   String ->
   Option Shown
-scopedAuthority top env lets x =
-  mapOption notSeen (typeQualifier top env (scopeType env lets x))
+scopedAuthority top env lets x = typeShown top env (scopeType env lets x)
 
 typedAuthority : Param -> AlphaEnv -> String -> Option Shown
-typedAuthority top env x =
-  mapOption notSeen (typeQualifier top env (env.aeVarType x))
+typedAuthority top env x = typeShown top env (env.aeVarType x)
 
 -- The authority a checked type states, where it states one.
-typeQualifier : Param -> AlphaEnv -> Option Mono -> Option Authority
-typeQualifier top env known = do
+typeShown : Param -> AlphaEnv -> Option Mono -> Option Shown
+typeShown top env known = do
   ty <- known
   match normalize ty
-    TQual _ q if qualifierKept env ty => Some (qualifierIn top q)
+    TQual _ q if qualifierKept env ty => Some (notSeen q (qualifierIn top q))
     _ => None
 
 qualifierKept : AlphaEnv -> Mono -> Bool
@@ -940,10 +991,10 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -978,7 +1029,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EVarAt" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EDictAt" (PVar "x") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
-(DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EFieldAccess" (PVar "r") (PVar "f") PWild)) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "fieldType") (EVar "env")) (EVar "lets")) (EVar "r")) (EVar "f")))))
+(DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EFieldAccess" (PVar "r") (PVar "f") PWild)) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "fieldType") (EVar "env")) (EVar "lets")) (EVar "r")) (EVar "f"))))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELet" PWild PWild (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EBlock (DoExpr (EApp (EApp (EVar "forgetNested") (EVar "env")) (EVar "lets"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EListLit (EVar "x"))) (EVar "env"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "ALet") (EVar "e1"))) (EVar "lets"))) (EVar "e2")))))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELet" PWild PWild (PVar "pat") PWild (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "alphaUnder") (EVar "top")) (EVar "env")) (EVar "lets")) (EApp (EVar "patBoundNames") (EVar "pat"))) (EVar "e2")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoExpr (EApp (EApp (EVar "forgetNested") (EVar "env")) (EVar "lets"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EApp (EVar "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "env"))) (EApp (EApp (EVar "collectBinds") (EVar "binds")) (EApp (EApp (EVar "shadowed") (EApp (EApp (EVar "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "lets")))) (EVar "body")))))
@@ -1034,17 +1085,19 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DData Private "Shown" () ((variant "Shown" (ConPos (TyCon "Authority") (TyCon "Stops")))) ())
 (DTypeSig false "shownText" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Shown"))))
 (DFunDef false "shownText" ((PVar "top") (PVar "s")) (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "literalAuthority") (EVar "top")) (EVar "s"))) (EFieldAccess (EApp (EApp (EVar "readText") (EVar "atEdge")) (EVar "s")) "rdStops")))
-(DTypeSig false "notSeen" (TyFun (TyCon "Authority") (TyCon "Shown")))
-(DFunDef false "notSeen" ((PVar "q")) (EApp (EApp (EVar "Shown") (EVar "q")) (EVar "atEdge")))
+(DTypeSig false "notSeen" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Shown"))))
+(DFunDef false "notSeen" ((PVar "written") (PVar "q")) (EApp (EApp (EVar "Shown") (EVar "q")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EApp (EVar "authDomainTop") (EVar "written"))) (ELit (LString ""))) (EVar "atEdge") (EVar "boundStops"))))
 (DTypeSig false "wholeAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "Shown") (TyCon "Authority"))))
 (DFunDef false "wholeAuthority" ((PVar "top") (PCon "Shown" (PVar "q") (PVar "stops"))) (EIf (EBinOp "&&" (EApp (EVar "prefixShaped") (EVar "top")) (EFieldAccess (EVar "stops") "stDots")) (EApp (EApp (EVar "authHoldSuffix") (ELit (LString ".."))) (EVar "q")) (EVar "q")))
 (DTypeSig false "concatAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Shown"))))))))
 (DFunDef false "concatAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EIf (EApp (EVar "prefixShaped") (EVar "top")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "mapOption") (ELam ((PVar "shown")) (EApp (EApp (EVar "appendPart") (EVar "shown")) (EApp (EVar "PartText") (EVar "run"))))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "mapOption") (ELam ((PVar "shown")) (EApp (EApp (EApp (EVar "fold") (EVar "appendPart")) (EVar "shown")) (EApp (EApp (EApp (EVar "seenParts") (EVar "env")) (EVar "lets")) (EVar "b"))))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "Part" () ((variant "PartText" (ConPos (TyCon "String"))) (variant "PartUnseen" (ConPos)) (variant "PartForm" (ConPos (TyApp (TyCon "List") (TyCon "Reading"))))) ())
 (DTypeSig false "appendPart" (TyFun (TyCon "Shown") (TyFun (TyCon "Part") (TyCon "Shown"))))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartText" (PVar "s"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readText") (EVar "from")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "authAppendSeen") (EVar "s")) (EApp (EApp (EVar "heldTo") (EVar "read")) (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartUnseen")) (EApp (EApp (EVar "Shown") (EApp (EVar "authExtend") (EApp (EApp (EVar "heldTo") (EApp (EVar "readUnseen") (EVar "from"))) (EVar "q")))) (EVar "atEdge")))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartForm" (PVar "table"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readThrough") (EVar "from")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "heldTo") (EVar "read")) (EApp (EVar "authExtend") (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
+(DFunDef false "appendPart" ((PAs "shown" (PCon "Shown" (PVar "q") (PVar "from"))) (PVar "part")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "from") "stBound")) (EApp (EApp (EVar "appendSpelled") (EVar "shown")) (EVar "part")) (EBlock (DoLet false false (PVar "stops") (ERecordUpdate (EVar "from") ((fa "stBound" (EVar "False"))))) (DoExpr (EMatch (EVar "part") (arm (PCon "PartText" (PLit (LString ""))) () (EVar "shown")) (arm (PCon "PartText" (PVar "s")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "s")))) (EApp (EApp (EVar "appendSpelled") (EApp (EApp (EVar "Shown") (EVar "q")) (EVar "stops"))) (EVar "part"))) (arm PWild () (EApp (EApp (EVar "appendSpelled") (EApp (EApp (EVar "Shown") (EApp (EVar "authUnspelled") (EVar "q"))) (EVar "stops"))) (EVar "part"))))))))
+(DTypeSig false "appendSpelled" (TyFun (TyCon "Shown") (TyFun (TyCon "Part") (TyCon "Shown"))))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartText" (PVar "s"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readText") (EVar "from")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "authAppendSeen") (EVar "s")) (EApp (EApp (EVar "heldTo") (EVar "read")) (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartUnseen")) (EApp (EApp (EVar "Shown") (EApp (EVar "authExtend") (EApp (EApp (EVar "heldTo") (EApp (EVar "readUnseen") (EVar "from"))) (EVar "q")))) (EVar "atEdge")))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartForm" (PVar "table"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readThrough") (EVar "from")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "heldTo") (EVar "read")) (EApp (EVar "authExtend") (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
 (DTypeSig false "heldTo" (TyFun (TyCon "Reading") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "heldTo" ((PVar "read") (PVar "q")) (EBlock (DoLet false false (PVar "dotted") (EIf (EFieldAccess (EVar "read") "rdClimbed") (EApp (EApp (EVar "authHoldSuffix") (ELit (LString ".."))) (EVar "q")) (EVar "q"))) (DoExpr (EIf (EFieldAccess (EVar "read") "rdSlashed") (EApp (EApp (EVar "authHoldSuffix") (ELit (LString "/"))) (EVar "dotted")) (EVar "dotted")))))
 (DTypeSig false "seenParts" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Part"))))))
@@ -1056,11 +1109,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "mergeParts" ((PCons (PCon "PartUnseen") (PCons (PCon "PartText" (PLit (LString ""))) (PVar "rest")))) (EApp (EVar "mergeParts") (EBinOp "::" (EVar "PartUnseen") (EVar "rest"))))
 (DFunDef false "mergeParts" ((PCons (PVar "part") (PVar "rest"))) (EBinOp "::" (EVar "part") (EApp (EVar "mergeParts") (EVar "rest"))))
 (DFunDef false "mergeParts" ((PList)) (EListLit))
-(DData Private "Stops" () ((variant "Stops" (ConNamed (field "stEdge" (TyCon "Bool")) (field "stDot" (TyCon "Bool")) (field "stDots" (TyCon "Bool")) (field "stName" (TyCon "Bool"))))) ())
+(DData Private "Stops" () ((variant "Stops" (ConNamed (field "stEdge" (TyCon "Bool")) (field "stDot" (TyCon "Bool")) (field "stDots" (TyCon "Bool")) (field "stName" (TyCon "Bool")) (field "stBound" (TyCon "Bool"))))) ())
 (DTypeSig false "stopsIn" (TyFun (TyCon "Int") (TyCon "Stops")))
-(DFunDef false "stopsIn" ((PVar "k")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "==" (EVar "k") (ELit (LInt 0)))) (fa "stDot" (EBinOp "==" (EVar "k") (ELit (LInt 1)))) (fa "stDots" (EBinOp "==" (EVar "k") (EVar "twoDots"))) (fa "stName" (EBinOp "==" (EVar "k") (ELit (LInt 3)))))))
+(DFunDef false "stopsIn" ((PVar "k")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "==" (EVar "k") (ELit (LInt 0)))) (fa "stDot" (EBinOp "==" (EVar "k") (ELit (LInt 1)))) (fa "stDots" (EBinOp "==" (EVar "k") (EVar "twoDots"))) (fa "stName" (EBinOp "==" (EVar "k") (ELit (LInt 3)))) (fa "stBound" (EVar "False")))))
 (DTypeSig false "eitherStops" (TyFun (TyCon "Stops") (TyFun (TyCon "Stops") (TyCon "Stops"))))
-(DFunDef false "eitherStops" ((PVar "a") (PVar "b")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "||" (EFieldAccess (EVar "a") "stEdge") (EFieldAccess (EVar "b") "stEdge"))) (fa "stDot" (EBinOp "||" (EFieldAccess (EVar "a") "stDot") (EFieldAccess (EVar "b") "stDot"))) (fa "stDots" (EBinOp "||" (EFieldAccess (EVar "a") "stDots") (EFieldAccess (EVar "b") "stDots"))) (fa "stName" (EBinOp "||" (EFieldAccess (EVar "a") "stName") (EFieldAccess (EVar "b") "stName"))))))
+(DFunDef false "eitherStops" ((PVar "a") (PVar "b")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "||" (EFieldAccess (EVar "a") "stEdge") (EFieldAccess (EVar "b") "stEdge"))) (fa "stDot" (EBinOp "||" (EFieldAccess (EVar "a") "stDot") (EFieldAccess (EVar "b") "stDot"))) (fa "stDots" (EBinOp "||" (EFieldAccess (EVar "a") "stDots") (EFieldAccess (EVar "b") "stDots"))) (fa "stName" (EBinOp "||" (EFieldAccess (EVar "a") "stName") (EFieldAccess (EVar "b") "stName"))) (fa "stBound" (EBinOp "||" (EFieldAccess (EVar "a") "stBound") (EFieldAccess (EVar "b") "stBound"))))))
 (DTypeSig false "stopStates" (TyFun (TyCon "Stops") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "stopStates" ((PVar "stops")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EVar "snd")) (EListLit (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "stops") "stEdge")) (ETuple (ELit (LInt 1)) (EFieldAccess (EVar "stops") "stDot")) (ETuple (EVar "twoDots") (EFieldAccess (EVar "stops") "stDots")) (ETuple (ELit (LInt 3)) (EFieldAccess (EVar "stops") "stName"))))))
 (DTypeSig false "twoDots" (TyCon "Int"))
@@ -1069,7 +1122,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "eitherReading" (TyFun (TyCon "Reading") (TyFun (TyCon "Reading") (TyCon "Reading"))))
 (DFunDef false "eitherReading" ((PVar "a") (PVar "b")) (ERecordCreate "Reading" ((fa "rdStops" (EApp (EApp (EVar "eitherStops") (EFieldAccess (EVar "a") "rdStops")) (EFieldAccess (EVar "b") "rdStops"))) (fa "rdClimbed" (EBinOp "||" (EFieldAccess (EVar "a") "rdClimbed") (EFieldAccess (EVar "b") "rdClimbed"))) (fa "rdSlashed" (EBinOp "||" (EFieldAccess (EVar "a") "rdSlashed") (EFieldAccess (EVar "b") "rdSlashed"))))))
 (DTypeSig false "noReading" (TyCon "Reading"))
-(DFunDef false "noReading" () (ERecordCreate "Reading" ((fa "rdStops" (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "False")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "False"))))) (fa "rdClimbed" (EVar "False")) (fa "rdSlashed" (EVar "False")))))
+(DFunDef false "noReading" () (ERecordCreate "Reading" ((fa "rdStops" (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "False")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "False")) (fa "stBound" (EVar "False"))))) (fa "rdClimbed" (EVar "False")) (fa "rdSlashed" (EVar "False")))))
 (DTypeSig false "tableOf" (TyFun (TyFun (TyCon "Int") (TyCon "Reading")) (TyApp (TyCon "List") (TyCon "Reading"))))
 (DFunDef false "tableOf" ((PVar "f")) (EApp (EApp (EVar "map") (EVar "f")) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (EVar "twoDots") (ELit (LInt 3)))))
 (DTypeSig false "entryAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Reading")) (TyCon "Reading"))))
@@ -1080,9 +1133,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "readThrough" ((PVar "from") (PVar "table")) (EApp (EApp (EApp (EVar "fold") (EVar "eitherReading")) (EVar "noReading")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "entryAt") (EVar "k")) (EVar "table")))) (EApp (EVar "stopStates") (EVar "from")))))
 (DTypeSig false "atEdge" (TyCon "Stops"))
 (DFunDef false "atEdge" () (EApp (EVar "stopsIn") (ELit (LInt 0))))
+(DTypeSig false "boundStops" (TyCon "Stops"))
+(DFunDef false "boundStops" () (ERecordCreate "Stops" ((fa "stEdge" (EVar "True")) (fa "stDot" (EVar "True")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "True")) (fa "stBound" (EVar "True")))))
 (DTypeSig false "stepStops" (TyFun (TyCon "Stops") (TyFun (TyCon "String") (TyCon "Stops"))))
 (DFunDef false "stepStops" ((PVar "from") (PLit (LString ""))) (EVar "from"))
-(DFunDef false "stepStops" ((PVar "from") (PVar "c")) (EBlock (DoLet false false (PVar "dot") (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "."))))) (DoLet false false (PVar "dots") (EBinOp "||" (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "..")))) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "==" (EVar "c") (ELit (LString ".")))))) (DoExpr (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "dot")) (fa "stDots" (EVar "dots")) (fa "stName" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "from") "stName") (EFieldAccess (EVar "from") "stDots")) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "/=" (EVar "c") (ELit (LString "."))))) (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "."))) (EBinOp "==" (EVar "c") (ELit (LString "..")))))))))))))
+(DFunDef false "stepStops" ((PVar "from") (PVar "c")) (EBlock (DoLet false false (PVar "dot") (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "."))))) (DoLet false false (PVar "dots") (EBinOp "||" (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "..")))) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "==" (EVar "c") (ELit (LString ".")))))) (DoExpr (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "dot")) (fa "stDots" (EVar "dots")) (fa "stName" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "from") "stName") (EFieldAccess (EVar "from") "stDots")) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "/=" (EVar "c") (ELit (LString "."))))) (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "."))) (EBinOp "==" (EVar "c") (ELit (LString "..")))))))) (fa "stBound" (EVar "False")))))))
 (DTypeSig false "readText" (TyFun (TyCon "Stops") (TyFun (TyCon "String") (TyCon "Reading"))))
 (DFunDef false "readText" ((PVar "from") (PVar "s")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s")) (arm (PCons (PVar "first") (PCons (PVar "next") (PVar "rest"))) () (EBlock (DoLet false false (PTuple (PVar "stop") (PVar "climbed")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "c")) (EMatch (EVar "acc") (arm (PTuple (PVar "prev") (PVar "sofar")) () (ETuple (EApp (EApp (EVar "stepStops") (EVar "atEdge")) (EVar "c")) (EBinOp "||" (EVar "sofar") (EFieldAccess (EVar "prev") "stDots"))))))) (ETuple (EApp (EApp (EVar "stepStops") (EVar "atEdge")) (EVar "next")) (EFieldAccess (EApp (EApp (EVar "stepStops") (EVar "from")) (EVar "first")) "stDots"))) (EVar "rest"))) (DoExpr (ERecordCreate "Reading" ((fa "rdStops" (EVar "stop")) (fa "rdClimbed" (EVar "climbed")) (fa "rdSlashed" (EVar "True"))))))) (arm (PList (PVar "only")) () (ERecordUpdate (EVar "noReading") ((fa "rdStops" (EApp (EApp (EVar "stepStops") (EVar "from")) (EVar "only")))))) (arm (PList) () (ERecordUpdate (EVar "noReading") ((fa "rdStops" (EVar "from")))))))
 (DTypeSig false "textTable" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reading"))))
@@ -1131,11 +1186,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "boundSince" (PWild (PList)) (EListLit))
 (DFunDef false "boundSince" ((PVar "x") (PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "x")) (EListLit (EVar "entry")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "scopedAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Shown")))))))
-(DFunDef false "scopedAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EVar "scopeType") (EVar "env")) (EVar "lets")) (EVar "x")))))
+(DFunDef false "scopedAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EVar "scopeType") (EVar "env")) (EVar "lets")) (EVar "x"))))
 (DTypeSig false "typedAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Shown"))))))
-(DFunDef false "typedAuthority" ((PVar "top") (PVar "env") (PVar "x")) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x")))))
-(DTypeSig false "typeQualifier" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Authority"))))))
-(DFunDef false "typeQualifier" ((PVar "top") (PVar "env") (PVar "known")) (EApp (EApp (EVar "$core.andThen") (EVar "known")) (ELam ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) ((GBool (EApp (EApp (EVar "qualifierKept") (EVar "env")) (EVar "ty")))) (EApp (EVar "Some") (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q")))) (arm PWild () (EVar "None"))))))
+(DFunDef false "typedAuthority" ((PVar "top") (PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x"))))
+(DTypeSig false "typeShown" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Shown"))))))
+(DFunDef false "typeShown" ((PVar "top") (PVar "env") (PVar "known")) (EApp (EApp (EVar "$core.andThen") (EVar "known")) (ELam ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) ((GBool (EApp (EApp (EVar "qualifierKept") (EVar "env")) (EVar "ty")))) (EApp (EVar "Some") (EApp (EApp (EVar "notSeen") (EVar "q")) (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q"))))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "qualifierKept" (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "qualifierKept" ((PVar "env") (PVar "ty")) (EBinOp "||" (EApp (EVar "not") (EFieldAccess (EVar "env") "aeStringsOnly")) (EApp (EVar "qualifiedString") (EVar "ty"))))
 (DTypeSig false "letInScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "Option") (TyTuple (TyCon "AlphaBinder") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))))))))
@@ -1152,10 +1207,10 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1190,7 +1245,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EVarAt" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EDictAt" (PVar "x") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "varAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")))
-(DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EFieldAccess" (PVar "r") (PVar "f") PWild)) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "fieldType") (EVar "env")) (EVar "lets")) (EVar "r")) (EVar "f")))))
+(DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "EFieldAccess" (PVar "r") (PVar "f") PWild)) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EApp (EVar "fieldType") (EVar "env")) (EVar "lets")) (EVar "r")) (EVar "f"))))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELet" PWild PWild (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EBlock (DoExpr (EApp (EApp (EVar "forgetNested") (EVar "env")) (EVar "lets"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EListLit (EVar "x"))) (EVar "env"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "ALet") (EVar "e1"))) (EVar "lets"))) (EVar "e2")))))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELet" PWild PWild (PVar "pat") PWild (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "alphaUnder") (EVar "top")) (EVar "env")) (EVar "lets")) (EApp (EVar "patBoundNames") (EVar "pat"))) (EVar "e2")))
 (DFunDef false "alphaSyntax" ((PVar "top") (PVar "env") (PVar "lets") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoExpr (EApp (EApp (EVar "forgetNested") (EVar "env")) (EVar "lets"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EApp (EDictApp "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "env"))) (EApp (EApp (EVar "collectBinds") (EVar "binds")) (EApp (EApp (EVar "shadowed") (EApp (EApp (EDictApp "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "lets")))) (EVar "body")))))
@@ -1246,17 +1301,19 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DData Private "Shown" () ((variant "Shown" (ConPos (TyCon "Authority") (TyCon "Stops")))) ())
 (DTypeSig false "shownText" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Shown"))))
 (DFunDef false "shownText" ((PVar "top") (PVar "s")) (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "literalAuthority") (EVar "top")) (EVar "s"))) (EFieldAccess (EApp (EApp (EVar "readText") (EVar "atEdge")) (EVar "s")) "rdStops")))
-(DTypeSig false "notSeen" (TyFun (TyCon "Authority") (TyCon "Shown")))
-(DFunDef false "notSeen" ((PVar "q")) (EApp (EApp (EVar "Shown") (EVar "q")) (EVar "atEdge")))
+(DTypeSig false "notSeen" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Shown"))))
+(DFunDef false "notSeen" ((PVar "written") (PVar "q")) (EApp (EApp (EVar "Shown") (EVar "q")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EApp (EVar "authDomainTop") (EVar "written"))) (ELit (LString ""))) (EVar "atEdge") (EVar "boundStops"))))
 (DTypeSig false "wholeAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "Shown") (TyCon "Authority"))))
 (DFunDef false "wholeAuthority" ((PVar "top") (PCon "Shown" (PVar "q") (PVar "stops"))) (EIf (EBinOp "&&" (EApp (EVar "prefixShaped") (EVar "top")) (EFieldAccess (EVar "stops") "stDots")) (EApp (EApp (EVar "authHoldSuffix") (ELit (LString ".."))) (EVar "q")) (EVar "q")))
 (DTypeSig false "concatAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Shown"))))))))
 (DFunDef false "concatAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EIf (EApp (EVar "prefixShaped") (EVar "top")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "mapOption") (ELam ((PVar "shown")) (EApp (EApp (EVar "appendPart") (EVar "shown")) (EApp (EVar "PartText") (EVar "run"))))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "mapOption") (ELam ((PVar "shown")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "appendPart")) (EVar "shown")) (EApp (EApp (EApp (EVar "seenParts") (EVar "env")) (EVar "lets")) (EVar "b"))))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Private "Part" () ((variant "PartText" (ConPos (TyCon "String"))) (variant "PartUnseen" (ConPos)) (variant "PartForm" (ConPos (TyApp (TyCon "List") (TyCon "Reading"))))) ())
 (DTypeSig false "appendPart" (TyFun (TyCon "Shown") (TyFun (TyCon "Part") (TyCon "Shown"))))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartText" (PVar "s"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readText") (EVar "from")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "authAppendSeen") (EVar "s")) (EApp (EApp (EVar "heldTo") (EVar "read")) (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartUnseen")) (EApp (EApp (EVar "Shown") (EApp (EVar "authExtend") (EApp (EApp (EVar "heldTo") (EApp (EVar "readUnseen") (EVar "from"))) (EVar "q")))) (EVar "atEdge")))
-(DFunDef false "appendPart" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartForm" (PVar "table"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readThrough") (EVar "from")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "heldTo") (EVar "read")) (EApp (EVar "authExtend") (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
+(DFunDef false "appendPart" ((PAs "shown" (PCon "Shown" (PVar "q") (PVar "from"))) (PVar "part")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "from") "stBound")) (EApp (EApp (EVar "appendSpelled") (EVar "shown")) (EVar "part")) (EBlock (DoLet false false (PVar "stops") (ERecordUpdate (EVar "from") ((fa "stBound" (EVar "False"))))) (DoExpr (EMatch (EVar "part") (arm (PCon "PartText" (PLit (LString ""))) () (EVar "shown")) (arm (PCon "PartText" (PVar "s")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "s")))) (EApp (EApp (EVar "appendSpelled") (EApp (EApp (EVar "Shown") (EVar "q")) (EVar "stops"))) (EVar "part"))) (arm PWild () (EApp (EApp (EVar "appendSpelled") (EApp (EApp (EVar "Shown") (EApp (EVar "authUnspelled") (EVar "q"))) (EVar "stops"))) (EVar "part"))))))))
+(DTypeSig false "appendSpelled" (TyFun (TyCon "Shown") (TyFun (TyCon "Part") (TyCon "Shown"))))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartText" (PVar "s"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readText") (EVar "from")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "authAppendSeen") (EVar "s")) (EApp (EApp (EVar "heldTo") (EVar "read")) (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartUnseen")) (EApp (EApp (EVar "Shown") (EApp (EVar "authExtend") (EApp (EApp (EVar "heldTo") (EApp (EVar "readUnseen") (EVar "from"))) (EVar "q")))) (EVar "atEdge")))
+(DFunDef false "appendSpelled" ((PCon "Shown" (PVar "q") (PVar "from")) (PCon "PartForm" (PVar "table"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readThrough") (EVar "from")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "Shown") (EApp (EApp (EVar "heldTo") (EVar "read")) (EApp (EVar "authExtend") (EVar "q")))) (EFieldAccess (EVar "read") "rdStops")))))
 (DTypeSig false "heldTo" (TyFun (TyCon "Reading") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "heldTo" ((PVar "read") (PVar "q")) (EBlock (DoLet false false (PVar "dotted") (EIf (EFieldAccess (EVar "read") "rdClimbed") (EApp (EApp (EVar "authHoldSuffix") (ELit (LString ".."))) (EVar "q")) (EVar "q"))) (DoExpr (EIf (EFieldAccess (EVar "read") "rdSlashed") (EApp (EApp (EVar "authHoldSuffix") (ELit (LString "/"))) (EVar "dotted")) (EVar "dotted")))))
 (DTypeSig false "seenParts" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Part"))))))
@@ -1268,11 +1325,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "mergeParts" ((PCons (PCon "PartUnseen") (PCons (PCon "PartText" (PLit (LString ""))) (PVar "rest")))) (EApp (EVar "mergeParts") (EBinOp "::" (EVar "PartUnseen") (EVar "rest"))))
 (DFunDef false "mergeParts" ((PCons (PVar "part") (PVar "rest"))) (EBinOp "::" (EVar "part") (EApp (EVar "mergeParts") (EVar "rest"))))
 (DFunDef false "mergeParts" ((PList)) (EListLit))
-(DData Private "Stops" () ((variant "Stops" (ConNamed (field "stEdge" (TyCon "Bool")) (field "stDot" (TyCon "Bool")) (field "stDots" (TyCon "Bool")) (field "stName" (TyCon "Bool"))))) ())
+(DData Private "Stops" () ((variant "Stops" (ConNamed (field "stEdge" (TyCon "Bool")) (field "stDot" (TyCon "Bool")) (field "stDots" (TyCon "Bool")) (field "stName" (TyCon "Bool")) (field "stBound" (TyCon "Bool"))))) ())
 (DTypeSig false "stopsIn" (TyFun (TyCon "Int") (TyCon "Stops")))
-(DFunDef false "stopsIn" ((PVar "k")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "==" (EVar "k") (ELit (LInt 0)))) (fa "stDot" (EBinOp "==" (EVar "k") (ELit (LInt 1)))) (fa "stDots" (EBinOp "==" (EVar "k") (EVar "twoDots"))) (fa "stName" (EBinOp "==" (EVar "k") (ELit (LInt 3)))))))
+(DFunDef false "stopsIn" ((PVar "k")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "==" (EVar "k") (ELit (LInt 0)))) (fa "stDot" (EBinOp "==" (EVar "k") (ELit (LInt 1)))) (fa "stDots" (EBinOp "==" (EVar "k") (EVar "twoDots"))) (fa "stName" (EBinOp "==" (EVar "k") (ELit (LInt 3)))) (fa "stBound" (EVar "False")))))
 (DTypeSig false "eitherStops" (TyFun (TyCon "Stops") (TyFun (TyCon "Stops") (TyCon "Stops"))))
-(DFunDef false "eitherStops" ((PVar "a") (PVar "b")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "||" (EFieldAccess (EVar "a") "stEdge") (EFieldAccess (EVar "b") "stEdge"))) (fa "stDot" (EBinOp "||" (EFieldAccess (EVar "a") "stDot") (EFieldAccess (EVar "b") "stDot"))) (fa "stDots" (EBinOp "||" (EFieldAccess (EVar "a") "stDots") (EFieldAccess (EVar "b") "stDots"))) (fa "stName" (EBinOp "||" (EFieldAccess (EVar "a") "stName") (EFieldAccess (EVar "b") "stName"))))))
+(DFunDef false "eitherStops" ((PVar "a") (PVar "b")) (ERecordCreate "Stops" ((fa "stEdge" (EBinOp "||" (EFieldAccess (EVar "a") "stEdge") (EFieldAccess (EVar "b") "stEdge"))) (fa "stDot" (EBinOp "||" (EFieldAccess (EVar "a") "stDot") (EFieldAccess (EVar "b") "stDot"))) (fa "stDots" (EBinOp "||" (EFieldAccess (EVar "a") "stDots") (EFieldAccess (EVar "b") "stDots"))) (fa "stName" (EBinOp "||" (EFieldAccess (EVar "a") "stName") (EFieldAccess (EVar "b") "stName"))) (fa "stBound" (EBinOp "||" (EFieldAccess (EVar "a") "stBound") (EFieldAccess (EVar "b") "stBound"))))))
 (DTypeSig false "stopStates" (TyFun (TyCon "Stops") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "stopStates" ((PVar "stops")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EVar "snd")) (EListLit (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "stops") "stEdge")) (ETuple (ELit (LInt 1)) (EFieldAccess (EVar "stops") "stDot")) (ETuple (EVar "twoDots") (EFieldAccess (EVar "stops") "stDots")) (ETuple (ELit (LInt 3)) (EFieldAccess (EVar "stops") "stName"))))))
 (DTypeSig false "twoDots" (TyCon "Int"))
@@ -1281,7 +1338,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "eitherReading" (TyFun (TyCon "Reading") (TyFun (TyCon "Reading") (TyCon "Reading"))))
 (DFunDef false "eitherReading" ((PVar "a") (PVar "b")) (ERecordCreate "Reading" ((fa "rdStops" (EApp (EApp (EVar "eitherStops") (EFieldAccess (EVar "a") "rdStops")) (EFieldAccess (EVar "b") "rdStops"))) (fa "rdClimbed" (EBinOp "||" (EFieldAccess (EVar "a") "rdClimbed") (EFieldAccess (EVar "b") "rdClimbed"))) (fa "rdSlashed" (EBinOp "||" (EFieldAccess (EVar "a") "rdSlashed") (EFieldAccess (EVar "b") "rdSlashed"))))))
 (DTypeSig false "noReading" (TyCon "Reading"))
-(DFunDef false "noReading" () (ERecordCreate "Reading" ((fa "rdStops" (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "False")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "False"))))) (fa "rdClimbed" (EVar "False")) (fa "rdSlashed" (EVar "False")))))
+(DFunDef false "noReading" () (ERecordCreate "Reading" ((fa "rdStops" (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "False")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "False")) (fa "stBound" (EVar "False"))))) (fa "rdClimbed" (EVar "False")) (fa "rdSlashed" (EVar "False")))))
 (DTypeSig false "tableOf" (TyFun (TyFun (TyCon "Int") (TyCon "Reading")) (TyApp (TyCon "List") (TyCon "Reading"))))
 (DFunDef false "tableOf" ((PVar "f")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (EVar "twoDots") (ELit (LInt 3)))))
 (DTypeSig false "entryAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Reading")) (TyCon "Reading"))))
@@ -1292,9 +1349,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "readThrough" ((PVar "from") (PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "eitherReading")) (EVar "noReading")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "entryAt") (EVar "k")) (EVar "table")))) (EApp (EVar "stopStates") (EVar "from")))))
 (DTypeSig false "atEdge" (TyCon "Stops"))
 (DFunDef false "atEdge" () (EApp (EVar "stopsIn") (ELit (LInt 0))))
+(DTypeSig false "boundStops" (TyCon "Stops"))
+(DFunDef false "boundStops" () (ERecordCreate "Stops" ((fa "stEdge" (EVar "True")) (fa "stDot" (EVar "True")) (fa "stDots" (EVar "False")) (fa "stName" (EVar "True")) (fa "stBound" (EVar "True")))))
 (DTypeSig false "stepStops" (TyFun (TyCon "Stops") (TyFun (TyCon "String") (TyCon "Stops"))))
 (DFunDef false "stepStops" ((PVar "from") (PLit (LString ""))) (EVar "from"))
-(DFunDef false "stepStops" ((PVar "from") (PVar "c")) (EBlock (DoLet false false (PVar "dot") (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "."))))) (DoLet false false (PVar "dots") (EBinOp "||" (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "..")))) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "==" (EVar "c") (ELit (LString ".")))))) (DoExpr (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "dot")) (fa "stDots" (EVar "dots")) (fa "stName" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "from") "stName") (EFieldAccess (EVar "from") "stDots")) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "/=" (EVar "c") (ELit (LString "."))))) (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "."))) (EBinOp "==" (EVar "c") (ELit (LString "..")))))))))))))
+(DFunDef false "stepStops" ((PVar "from") (PVar "c")) (EBlock (DoLet false false (PVar "dot") (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "."))))) (DoLet false false (PVar "dots") (EBinOp "||" (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EBinOp "==" (EVar "c") (ELit (LString "..")))) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "==" (EVar "c") (ELit (LString ".")))))) (DoExpr (ERecordCreate "Stops" ((fa "stEdge" (EVar "False")) (fa "stDot" (EVar "dot")) (fa "stDots" (EVar "dots")) (fa "stName" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "from") "stName") (EFieldAccess (EVar "from") "stDots")) (EBinOp "&&" (EFieldAccess (EVar "from") "stDot") (EBinOp "/=" (EVar "c") (ELit (LString "."))))) (EBinOp "&&" (EFieldAccess (EVar "from") "stEdge") (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "."))) (EBinOp "==" (EVar "c") (ELit (LString "..")))))))) (fa "stBound" (EVar "False")))))))
 (DTypeSig false "readText" (TyFun (TyCon "Stops") (TyFun (TyCon "String") (TyCon "Reading"))))
 (DFunDef false "readText" ((PVar "from") (PVar "s")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s")) (arm (PCons (PVar "first") (PCons (PVar "next") (PVar "rest"))) () (EBlock (DoLet false false (PTuple (PVar "stop") (PVar "climbed")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "c")) (EMatch (EVar "acc") (arm (PTuple (PVar "prev") (PVar "sofar")) () (ETuple (EApp (EApp (EVar "stepStops") (EVar "atEdge")) (EVar "c")) (EBinOp "||" (EVar "sofar") (EFieldAccess (EVar "prev") "stDots"))))))) (ETuple (EApp (EApp (EVar "stepStops") (EVar "atEdge")) (EVar "next")) (EFieldAccess (EApp (EApp (EVar "stepStops") (EVar "from")) (EVar "first")) "stDots"))) (EVar "rest"))) (DoExpr (ERecordCreate "Reading" ((fa "rdStops" (EVar "stop")) (fa "rdClimbed" (EVar "climbed")) (fa "rdSlashed" (EVar "True"))))))) (arm (PList (PVar "only")) () (ERecordUpdate (EVar "noReading") ((fa "rdStops" (EApp (EApp (EVar "stepStops") (EVar "from")) (EVar "only")))))) (arm (PList) () (ERecordUpdate (EVar "noReading") ((fa "rdStops" (EVar "from")))))))
 (DTypeSig false "textTable" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reading"))))
@@ -1343,11 +1402,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "boundSince" (PWild (PList)) (EListLit))
 (DFunDef false "boundSince" ((PVar "x") (PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "x")) (EListLit (EVar "entry")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "scopedAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Shown")))))))
-(DFunDef false "scopedAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EVar "scopeType") (EVar "env")) (EVar "lets")) (EVar "x")))))
+(DFunDef false "scopedAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EApp (EApp (EVar "scopeType") (EVar "env")) (EVar "lets")) (EVar "x"))))
 (DTypeSig false "typedAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Shown"))))))
-(DFunDef false "typedAuthority" ((PVar "top") (PVar "env") (PVar "x")) (EApp (EApp (EVar "mapOption") (EVar "notSeen")) (EApp (EApp (EApp (EVar "typeQualifier") (EVar "top")) (EVar "env")) (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x")))))
-(DTypeSig false "typeQualifier" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Authority"))))))
-(DFunDef false "typeQualifier" ((PVar "top") (PVar "env") (PVar "known")) (EApp (EApp (EVar "$core.andThen") (EVar "known")) (ELam ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) ((GBool (EApp (EApp (EVar "qualifierKept") (EVar "env")) (EVar "ty")))) (EApp (EVar "Some") (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q")))) (arm PWild () (EVar "None"))))))
+(DFunDef false "typedAuthority" ((PVar "top") (PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "typeShown") (EVar "top")) (EVar "env")) (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x"))))
+(DTypeSig false "typeShown" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Shown"))))))
+(DFunDef false "typeShown" ((PVar "top") (PVar "env") (PVar "known")) (EApp (EApp (EVar "$core.andThen") (EVar "known")) (ELam ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) ((GBool (EApp (EApp (EVar "qualifierKept") (EVar "env")) (EVar "ty")))) (EApp (EVar "Some") (EApp (EApp (EVar "notSeen") (EVar "q")) (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q"))))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "qualifierKept" (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "qualifierKept" ((PVar "env") (PVar "ty")) (EBinOp "||" (EApp (EVar "not") (EFieldAccess (EVar "env") "aeStringsOnly")) (EApp (EVar "qualifiedString") (EVar "ty"))))
 (DTypeSig false "letInScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "Option") (TyTuple (TyCon "AlphaBinder") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))))))))

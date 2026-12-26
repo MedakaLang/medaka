@@ -10,9 +10,9 @@
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping,
-  patternKeepsSuffix
+  unspelledParam, dantichain, dresidue, dsubAny, djoinN, setCardCap,
+  productNorm, renderAxisVal, lookupAxis, domainKey, orderKey, orderLabel,
+  retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -230,6 +230,15 @@ authAppend suffix a =
     (appendParam suffix)
     (cell => patternKeepsSuffix (authvarDomain cell) suffix)
     a
+
+-- [a] as what a value read through it begins, whichever spelling of its
+-- elements the value is (`unspelledParam`).  A variable stands for an element
+-- not known here, a pattern-ranging one for a pattern whose directory the
+-- value may be, so each is its domain's top.
+export
+authUnspelled : Authority -> Authority
+authUnspelled a =
+  mapTerms unspelledParam (cell => authTop (authvarDomain cell)) a
 
 -- [a] with each pattern of it that does not keep [suffix] widened to its
 -- domain's top.  An exact element, and a variable that ranges over values,
