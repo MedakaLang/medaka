@@ -1,0 +1,9 @@
+-- The same where the alias supplies the arrow: the argument is its result,
+-- and a type argument carries no row.
+type Calls a = Int -> a
+
+extern cIncr : Calls (<FFI "c"> Int)
+  bind c "incr"
+
+main : <Stdout> Unit
+main = println (cIncr 1)

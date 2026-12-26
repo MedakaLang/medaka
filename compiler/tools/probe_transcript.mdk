@@ -147,6 +147,17 @@ export
 emptyInputRef : Ref Bool
 emptyInputRef = Ref False
 
+-- The line a VM probe build prints on standard output for its runner: the
+-- token that names the object it wrote (`tools/vm_test_probe.mdk`).
+export
+builtLine : String -> String
+builtLine token = "vm-probe-built \{token}"
+
+-- The token of such a line, or None for any other line.
+export
+builtToken : String -> Option String
+builtToken line = sentTagOf "vm-probe-built " line
+
 -- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
 -- without the record this run was asked for.
 export

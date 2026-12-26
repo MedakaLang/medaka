@@ -1,0 +1,11 @@
+-- The same through an alias: `Foreign Int` leads with a row, and here stands
+-- under the row the result already leads with.  The second host's binding
+-- would otherwise run under a row that names only the first.
+type Foreign a = <FFI "c/libc"> a
+
+extern dual : Int -> <FFI "js/fetch"> Foreign Int
+  bind c "llabs"
+  bind js "fetchText"
+
+main : <Stdout, FFI "js*"> Unit
+main = println (dual (0 - 7))

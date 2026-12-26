@@ -1,0 +1,28 @@
+-- A local bound to a method declared with a forcing row is evaluated where it
+-- stands, once, and its row is charged there.  It keeps one type, so it takes
+-- no dictionary and is not evaluated again inside the function it is used in:
+-- that function performs nothing.
+interface Made a where
+  made : <Stdout> a
+
+impl Made (List x) where
+  made =
+    println "performed"
+    []
+
+maker : Unit -> <Stdout> (Unit -> Int)
+maker _ =
+  let held = made
+  _ => length (held : List Int)
+
+settled : Unit -> <Stdout> (Unit -> Int)
+settled _ = _ => length (kept : List Int)
+  where
+    kept = made
+
+main : <Stdout> Unit
+main =
+  let first = maker ()
+  let second = settled ()
+  println "made"
+  println (first () + second ())

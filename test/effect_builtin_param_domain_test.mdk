@@ -1718,3 +1718,91 @@ test "a stored callback a pure function runs is reported at the call that runs i
     "15:8: performs <Stdout> where only <> is allowed",
     "24:22: performs <Stdout> where only <Stderr> is allowed",
   ]
+
+-- A row under the row that leads a result reached no scheme, so an extern
+-- written that way met the `FFI` rules and ran under a pure type.
+test "a row written under an extern's result row is refused" = expectCheckReject
+  (fixture "ffi_row_under_row_reject.mdk")
+  [
+    "ffi_row_under_row_reject.mdk:4:26: the row <FFI \"c\"> is written under the row <>, and a result carries one row; write the atoms in one row, <FFI \"c\">",
+  ]
+
+test "a row an alias leads with is refused under an extern's result row" = expectCheckReject
+  (fixture "ffi_row_under_alias_row_reject.mdk")
+  [
+    "the row <FFI \"c/libc\"> is written under the row <FFI \"js/fetch\">, and a result carries one row; write the atoms in one row, <FFI \"js/fetch\", FFI \"c/libc\">",
+  ]
+
+test "a row written under a definition's result row is refused" = expectCheckReject
+  (fixture "row_under_row_reject.mdk")
+  [
+    "the row <Stdout> is written under the row <Clock>, and a result carries one row; write the atoms in one row, <Clock, Stdout>",
+  ]
+
+-- A row in an alias's argument is on no arrow: the alias reads as the row's
+-- type, and the two readers of an extern's row must not differ about it.
+test "a row in an alias argument of an extern's result is refused" = expectCheckReject
+  (fixture "ffi_row_in_alias_argument_reject.mdk")
+  [
+    "ffi_row_in_alias_argument_reject.mdk:6:27: the row <FFI \"c\"> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FFI \"c\"> B`",
+  ]
+
+test "a row in the argument of an alias that supplies the arrow is refused" = expectCheckReject
+  (fixture "ffi_row_through_arrow_alias_reject.mdk")
+  [
+    "ffi_row_through_arrow_alias_reject.mdk:5:23: the row <FFI \"c\"> is on no arrow here",
+  ]
+
+test "a row in a type argument, a parameter, a component or a field is refused" = expectCheckReject
+  (fixture "row_on_no_arrow_reject.mdk")
+  [
+    "row_on_no_arrow_reject.mdk:4:19: the row <Stdout> is on no arrow here",
+    "row_on_no_arrow_reject.mdk:6:15: the row <Stdout> is on no arrow here",
+    "row_on_no_arrow_reject.mdk:9:14: the row <Stdout> is on no arrow here",
+    "row_on_no_arrow_reject.mdk:12:16: the row <Stdout> is on no arrow here",
+  ]
+
+test "a row an alias leads a result or a binding with is read, and an empty row adds nothing" =
+  expectCheckAccept (fixture "row_alias_accept.mdk")
+
+test "a row in the unread type of a row argument is refused" = expectCheckReject
+  (fixture "ffi_row_in_row_argument_reject.mdk")
+  [
+    "ffi_row_in_row_argument_reject.mdk:6:33: the row <FFI \"js\"> is on no arrow here",
+    "ffi_row_in_row_argument_reject.mdk:9:38: the row <Net \"example.com\", FileWrite \"a\"> is on no arrow here",
+    "ffi_row_in_row_argument_reject.mdk:17:34: the row <FFI \"js\"> is on no arrow here",
+  ]
+
+test "a row leading a property parameter's type is refused" = expectCheckReject
+  (fixture "prop_parameter_row_reject.mdk")
+  ["prop_parameter_row_reject.mdk:3:18: the row <Env> is on no arrow here"]
+
+test "a row argument in either spelling is the argument" = expectAll [
+  expectCheckAccept (fixture "row_argument_accept.mdk"),
+  expectVerbExitStartsWith
+    "run"
+    [fixture "row_argument_accept.mdk"]
+    0
+    "shout\nshout\n2",
+]
+
+-- A local that abstracts a dictionary is evaluated at each use, and a row is
+-- charged once, where the local stands.  A reference to a method declared
+-- with a forcing row performs when it is evaluated, so such a local is not
+-- generalized: it performs where it stands and never inside a function typed
+-- as performing nothing.
+test "a local whose right-hand side performs is evaluated once, where it stands" = expectAll
+  [
+    expectCheckAccept (fixture "let_performing_reference_accept.mdk"),
+    expectVerbExitStartsWith
+      "run"
+      [fixture "let_performing_reference_accept.mdk"]
+      0
+      "performed\nperformed\nmade\n0",
+  ]
+
+test "a local whose right-hand side performs keeps one type" = expectCheckReject
+  (fixture "let_performing_reference_two_types_reject.mdk")
+  [
+    "let_performing_reference_two_types_reject.mdk:16:41: type mismatch: Int vs String",
+  ]
