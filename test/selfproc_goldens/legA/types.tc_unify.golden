@@ -21,7 +21,9 @@ bindVar : DynCtx -> Ref Tyvar -> Mono -> Unit
 binderIn : Ref (Map Int Unit) -> Authority -> Bool
 binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
 binderLabelIn : ModuleCtx -> String -> Ty -> Option String
+binderLabelName : String -> String
 blamedDyn : DynCtx -> Mono -> Mono -> DynCtx
+boundAsWritten : Authority -> Option Authority -> Authority
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
 builtinPolarities : TabKey -> Option (List Polarity)
 calleeArrow : DynCtx -> Mono -> (Mono, EffRow, Mono)
@@ -115,7 +117,8 @@ joinValueInto : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
 keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
-keepReadAt : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Option (Ref Authvar) -> Unit
+keepReadAt : ModuleCtx -> WholeLabelRead -> Unit
+keepUnheldRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> String -> Unit
 keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
 keepWholeLabelRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> Unit
 labelKeyName : String -> String
@@ -157,6 +160,7 @@ paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
 pathReading : (Authority, Authority) -> List (Authority, Authority)
 patternExtendAdvice : Authority -> String
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
+plainWord : String -> Bool
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonVars : ModuleCtx -> List Int -> Unit
 polarityAt : List Polarity -> Int -> Polarity
@@ -176,6 +180,7 @@ quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
 readConfirmed : WholeLabelRead -> Option Bool
+readingOf : String -> Option Loc -> Ref Authvar -> WholeLabelRead
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit

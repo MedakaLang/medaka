@@ -1,0 +1,16 @@
+-- A text no pattern holds where a path is compared, passed where a pattern is
+-- taken, is the whole label, and `check` says so at the text.  A signature
+-- that writes the label whole, an exact element and a text a pattern holds
+-- are not noted.
+effect Store Prefix
+put : (k : String) -> <Store k, Stdout> Unit
+put k = println k
+under : (d : String @Store*) -> <Store d, Stdout> Unit
+under d = put d
+climbs _ = under "k/../x"
+dotEnd _ = under "k/."
+signedWhole : Unit -> <Store, Stdout> Unit
+signedWhole _ = under "k/../x"
+exact _ = put "k/../x"
+held _ = under "k/a..b"
+main = println "x"

@@ -634,6 +634,19 @@ authPathBeyond lo hi =
   let bound = authNorm hi
   filterList (m => isSome (pathReadingUnmet m bound)) (operandsOf (authNorm lo))
 
+-- The exact texts of [a] that no pattern holds in both orders, each with the
+-- pattern it begins as a path reads it: as text it lies within that pattern
+-- and as a path it does not (`pathReadingUnmet`).  A pattern-ranging variable
+-- solved from one takes its domain's top (`patternAbove`).
+export
+authUnheldTexts : Authority -> List (Authority, Authority)
+authUnheldTexts a =
+  flatMap
+    (m => match pathReadingUnmet m (authNorm (authPatternClose m))
+      Some asPath => [(m, asPath)]
+      None => [])
+    (operandsOf (authNorm a))
+
 -- Equal as far as can be proven now: each within the other, as text and as
 -- paths.  Two text sets can cover each other and differ in what they hold as
 -- paths (`pathReadingUnmet`).

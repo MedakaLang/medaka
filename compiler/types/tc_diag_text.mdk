@@ -350,6 +350,36 @@ authorityWholeLabelHelp order =
   let example = if order == "program" then "git" else "dir/*"
   "a bound is kept by annotating the value (`(v : String @\"\{example}\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"
 
+-- The note for a text no pattern holds where a path is compared ([why]),
+-- passed where a pattern is taken, in the binding [fn].
+export
+authorityUnheldMsg : String -> PathRefusal -> String
+authorityUnheldMsg fn why =
+  let within = if fn == "" then "" else "in `\{fn}`, "
+  "Warning: \{within}no pattern holds this text where a path is compared, since \{pathRefusalText why}: the authority it gives is the whole label"
+
+-- The help of a refusal of a whole label, for a text of that kind at [at] in
+-- the binding [fn].  The refusal may have another cause, and the help says so.
+export
+authorityUnheldCause : String -> PathRefusal -> Option Loc -> String
+authorityUnheldCause fn why at =
+  let place = match at
+    Some (Loc _ line _ _ _) => " at line \{line}"
+    None => ""
+  let passes = if fn == "" then "a text is passed" else "`\{fn}` passes a text"
+  "\{passes}\{place} that no pattern holds where a path is compared, since \{pathRefusalText why}; if this row comes from there, \{authorityUnheldHelp why}"
+
+export
+authorityUnheldHelp : PathRefusal -> String
+authorityUnheldHelp ClimbsOut = "write the text without the `..`"
+authorityUnheldHelp (FinalDots dots) =
+  if dots == ".." then
+    "write the text without the `..`"
+  else
+    "end the text with a `/`"
+authorityUnheldHelp NoSeparator =
+  "begin what is appended to the directory with a `/`"
+
 export
 effectUndeterminedMsg : String -> String -> List String -> String
 effectUndeterminedMsg iface mname vars =
