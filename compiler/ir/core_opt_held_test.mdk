@@ -29,14 +29,23 @@ import ir.core_opt_held.{
   newStore,
   readCount,
   readsName,
+  renameInto,
   rewriteInto,
+  setAside,
   sizeOf,
   walkHeld,
   withHeld,
 }
 import ir.core_walk.{nodeCount, rewriteExpr}
 import list.{replicate}
-import support.ordmap.{omEmpty, omFromNames, omKeys}
+import support.ordmap.{
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omKeys,
+  omLookup,
+}
 -- Sibling test module for `compiler/ir/core_opt_held.mdk` ([P-TEST-SIBLING]).
 --
 -- `nest n` is `n` matches, each in the `Some` arm of the one before, large
@@ -91,7 +100,7 @@ sexpOf = cexprSexp defaultSexpMode
 -- answers an expression, so the answer comes back as a literal.
 whileHeld : Debug a => (Store -> CExpr -> a) -> String
 whileHeld ask =
-  let st = newStore facts
+  let st = newStore facts (_ => False)
   let e = nest 20
   match withHeld st e (_ => CLit (LString (debug (ask st (holdAll st e)))))
     CLit (LString answer) => answer
@@ -104,11 +113,103 @@ test "the parts of a large term are held, those of a small one are not" = expect
       (whileHeld (st e => match e
         CDecision _ [_, CArm _ _ body] _ => isSome (heldAt st body)
         _ => False)),
-    expectEqual (sexpOf (nest 2)) (sexpOf (holdAll (newStore facts) (nest 2))),
+    expectEqual
+      (sexpOf (nest 2))
+      (sexpOf (holdAll (newStore facts (_ => False)) (nest 2))),
+  ]
+
+-- [e] with the late rename [pairs] taken by the term set aside for it, printed
+-- once expanded.
+renamedAside : List (String, CExpr) -> CExpr -> String
+renamedAside pairs e =
+  let st = newStore facts (_ => False)
+  let atoms = omFromPairs pairs omEmpty
+  let taken scope h =
+    omFromPairs
+      (filterMap
+        (x =>
+          if omHasKey x scope then
+            None
+          else
+            map (a => (x, a)) (omLookup x atoms))
+        (omKeys h.heFree))
+      omEmpty
+  let rename scope node = match node
+    CVar x _ if not (omHasKey x scope) => optionOr node (omLookup x atoms)
+    _ => node
+  sexpOf
+    (withHeld st e (_ => renameInto st taken rename omEmpty (setAside st e)))
+
+test "a term set aside is neither the term nor a variable, and expands to it" =
+  let st = newStore facts (_ => False)
+  let shape = Ref ""
+  let out = withHeld st (nest 20) (_ =>
+    let aside = setAside st (nest 20)
+    shape := match aside
+      CUnOp _ (CVar _ _) _ _ => "\{readCount st "pad" aside} reads"
+      _ => "not an operator"
+    aside)
+  expectAll [
+    expectEqual "800 reads" !shape,
+    expectEqual (sexpOf (nest 20)) (sexpOf out),
+  ]
+
+test "a term that assigns is not set aside" =
+  let e = CBlock [CSAssign "x" (name "y"), CSExpr (name "x")]
+  let st = newStore facts (_ => False)
+  expectEqual (sexpOf e) (sexpOf (setAside st e))
+
+-- `y => f x y`, with an atom for `x`: a name the lambda does not bind is put in
+-- the body, and a binder's own reads stay.
+test "a term set aside takes a rename where its names are free" =
+  let lam body = CLam [pvar "y"] (mkApp (name "f") body)
+  let e = lam [name "x", name "y"]
+  expectAll [
+    expectEqual
+      (sexpOf (lam [name "z", name "y"]))
+      (renamedAside [("x", name "z")] e),
+    expectEqual
+      (sexpOf (lam [CLit (LInt 7), name "y"]))
+      (renamedAside [("x", CLit (LInt 7))] e),
+    expectEqual (sexpOf e) (renamedAside [("y", name "z")] e),
+    expectEqual
+      (sexpOf (CTuple [name "x", name "z"]))
+      (renamedAside
+        [("x", name "z"), ("z", name "x")]
+        (CTuple [name "z", name "x"])),
+  ]
+
+-- The block's statements join the ones around it only when no later statement
+-- reads a name they bind.
+test "the statements of a term set aside rejoin the block it stands in" =
+  let letOf x rhs = CSLet False (pvar x) rhs
+  let inner x = CBlock [letOf x (name "f"), CSExpr (mkApp (name x) [name "a"])]
+  let joinedWith x last =
+    let st = newStore facts (_ => False)
+    sexpOf
+      (withHeld st (inner x) (_ => CBlock [
+        letOf "r" (setAside st (inner x)),
+        CSExpr last,
+      ]))
+  expectAll [
+    expectEqual
+      (sexpOf
+        (CBlock [
+          letOf "k$inl1" (name "f"),
+          letOf "r" (mkApp (name "k$inl1") [name "a"]),
+          CSExpr (name "r"),
+        ]))
+      (joinedWith "k$inl1" (name "r")),
+    expectEqual
+      (sexpOf (CBlock [letOf "r" (inner "k$inl1"), CSExpr (name "k$inl1")]))
+      (joinedWith "k$inl1" (name "k$inl1")),
+    expectEqual
+      (sexpOf (CBlock [letOf "r" (inner "k"), CSExpr (name "r")]))
+      (joinedWith "k" (name "r")),
   ]
 
 test "a pass that holds and changes nothing returns the term" =
-  let st = newStore facts
+  let st = newStore facts (_ => False)
   expectEqual
     (sexpOf (nest 20))
     (sexpOf (withHeld st (nest 20) (_ => holdAll st (nest 20))))
@@ -137,7 +238,7 @@ test "a rewrite enters a held term that reads the name" =
   let rename e = match e
     CVar "out" a => CVar "in" a
     _ => e
-  let st = newStore facts
+  let st = newStore facts (_ => False)
   expectEqual
     (sexpOf (rewriteExpr rename (nest 20)))
     (sexpOf
@@ -151,7 +252,7 @@ test "a rewrite enters a held term that reads the name" =
 
 -- The walk of the term renames `out`, which is read twice.
 test "a held term is walked once for each version of it" =
-  let st = newStore facts
+  let st = newStore facts (_ => False)
   let seen = Ref 0
   let rename changes e = match e
     CVar "out" a =>
@@ -168,6 +269,6 @@ test "a held term is walked once for each version of it" =
   let out = withHeld st (nest 20) twice
   expectAll [
     expectEqual 2 !seen,
-    expectEqual 0 (readCount (newStore facts) "out" out),
-    expectEqual 2 (readCount (newStore facts) "in" out),
+    expectEqual 0 (readCount (newStore facts (_ => False)) "out" out),
+    expectEqual 2 (readCount (newStore facts (_ => False)) "in" out),
   ]

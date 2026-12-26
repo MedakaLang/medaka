@@ -793,9 +793,9 @@ feature_exact_capture() {
   [ "$begins" -eq 1 ] && [ "$ends" -eq 1 ] || return 1
   feature_capture "$begin" "$end" "$file"
 }
-# Prints each W7 scratch local ($s.divr.0, $__rub1, ...) that a function declares
+# Prints each scratch local ($s.divr.0, $s.guard.0, ...) that a function declares
 # without referencing, or references without declaring. A function declares exactly
-# the W7 locals its body names (#3882), so the output is empty.
+# the scratch locals its body names (#3882), so the output is empty.
 w7_decl_mismatches() {
   awk '
     function flush(   n) {
@@ -807,7 +807,7 @@ w7_decl_mismatches() {
     {
       line = $0
       isDecl = (line ~ /^ *\(local \$s[.]/)
-      while (match(line, /\$s[.](rlacc|rli|rllo|raarr|rai|ralo|racnt|ixarr|ixi|slsrc|sldst|sllo|sllen|aexi|aexn|aexarr|aexlst|aexf|aexv|aexbits|rub|divr)[.][0-9]+/)) {
+      while (match(line, /\$s[.](rlacc|rli|rllo|raarr|rai|ralo|racnt|ixarr|ixi|slsrc|sldst|sllo|sllen|aexi|aexn|aexarr|aexlst|aexf|aexv|aexbits|rub|divr|scratch|guard)[.][0-9]+/)) {
         name = substr(line, RSTART, RLENGTH)
         if (isDecl) decl[name] = 1; else used[name] = 1
         line = substr(line, RSTART + RLENGTH)
