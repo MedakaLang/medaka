@@ -249,31 +249,44 @@ test "the manifest above the working directory counts where it governs it" =
     Err _ => fail "cannot make the directory"
 
 test "a manifest that is gone leaves its files programs of their own, and they are checked so" =
-  let result = withTempDir "medaka-changed-" (dir =>
-    let files = [
-      ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
-      ("kept/medaka.toml", "[package]\nname = \"kept\"\nversion = \"0.1.0\"\n"),
-      ("kept/other.mdk", "main = println 2\n"),
-      ("main.mdk", "main = println 1\n"),
-    ]
-    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
-      let manifest = "\{dir}/medaka.toml"
-      let removed = removeFile manifest
-      let found =
-        checkWithDependents (newSession ()) (toolchain ()) 50 None [] [manifest]
-      [
-        ("setup", expectTrue (isOk removed)),
+  let result = withTempDir
+    "medaka-changed-"
+    (dir =>
+      let files = [
+        ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
         (
-          "the manifest that is gone is what changed",
-          expectEqual (Ok ([], [manifest])) (changedSince dir "HEAD"),
+          "kept/medaka.toml",
+          "[package]\nname = \"kept\"\nversion = \"0.1.0\"\n",
         ),
-        (
-          "its file is checked alone, and the project below it is left",
-          expectEqual ["\{dir}/main.mdk"] found.cdAlone,
-        ),
+        ("kept/other.mdk", "main = println 2\n"),
+        ("main.mdk", "main = println 1\n"),
       ]
-    else
-      [("setup", fail "cannot make the repository")])
+      if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+        let manifest = "\{dir}/medaka.toml"
+        -- A rename git knows of: a diff that pairs the two names lists the new
+        -- one alone.
+        let renamed = ran ["-C", dir, "mv", "medaka.toml", "was.toml"]
+        let found =
+          checkWithDependents
+            (newSession ())
+            (toolchain ())
+            50
+            None
+            ["\{dir}/./main.mdk"]
+            [manifest]
+        [
+          ("setup", expectTrue renamed),
+          (
+            "the manifest that is gone is what changed",
+            expectEqual (Ok ([], [manifest])) (changedSince dir "HEAD"),
+          ),
+          (
+            "its file is checked alone and named once, and the project below it is left",
+            expectEqual ["\{dir}/./main.mdk"] found.cdAlone,
+          ),
+        ]
+      else
+        [("setup", fail "cannot make the repository")])
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"

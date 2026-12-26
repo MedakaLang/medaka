@@ -53,8 +53,10 @@ changedSince dir since =
   if startsWith "-" since || trim since == "" then
     Err "`since` names a commit, such as `HEAD` or `origin/main`"
   else do
+    -- Without `--no-renames` a manifest that was renamed is listed under its
+    -- new name alone, and the name it left is not seen to be gone.
     tracked <- gitNames dir [
-      "diff", "--name-only", "--relative", "-z", since, "--"
+      "diff", "--name-only", "--no-renames", "--relative", "-z", since, "--"
     ]
     others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
     let under = if dir == "." then identity else path => "\{dir}/\{path}"
@@ -150,6 +152,13 @@ checkWithDependents session toolchain limit within files manifests =
   let roots = hmNew ()
   let order = Ref []
   let alone = Ref []
+  let standing = hmNew ()
+  let standAlone =
+    file =>
+      let real = canonicalOrSelf file
+      if isNone (hmGet real standing) then
+        hmSet real () standing
+        alone := file :: !alone
   each
     (file =>
       let root = rootOf stdlibDir file
@@ -157,7 +166,7 @@ checkWithDependents session toolchain limit within files manifests =
         if isNone (hmGet root roots) then order := root :: !order
         hmSet root (file :: optionOr [] (hmGet root roots)) roots
       else
-        alone := file :: !alone)
+        standAlone file)
     files
   let governed = hmNew ()
   each
@@ -170,13 +179,16 @@ checkWithDependents session toolchain limit within files manifests =
           hmSet root [] roots
       else
         -- A file under a manifest of its own further down is that project's
-        -- still, and that project did not change.
-        each
-          (file =>
-            if not (any (== file) !alone)
-              && not (isProject stdlibDir (rootOf stdlibDir file)) then
-              alone := file :: !alone)
-          (collectMdkFiles (dirAt manifest)))
+        -- still, and that project did not change.  The directory can be gone
+        -- with its manifest.
+        match listDir (dirAt manifest)
+          Ok _ =>
+            each
+              (file =>
+                if not (isProject stdlibDir (rootOf stdlibDir file)) then
+                  standAlone file)
+              (collectMdkFiles (dirAt manifest))
+          Err _ => ())
     manifests
   let changedRoots = reverse !order
   let changed = hmNew ()
