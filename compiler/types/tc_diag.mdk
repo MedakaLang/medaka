@@ -18,7 +18,7 @@ import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
-import types.tc_state.{wPush}
+import types.tc_state.{wMark, wPush, wWindow}
 import types.tc_env.{
   ceRowIface,
   ceRowMethods,
@@ -46,6 +46,7 @@ import frontend.ast.{
   orElseLoc,
   TabKey(..),
   Ty,
+  TyConOrigin(..),
 }
 import types.repr.{
   IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
@@ -55,7 +56,7 @@ import types.tc_types.{
   GraphCtx(..),
   ModuleCtx(..),
 }
-import list.{findMap, lookup}
+import list.{findMap, lookup, reverse}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
@@ -163,6 +164,54 @@ indexTypeError mctx (TcDiag _ _ at msg help _) =
       (reportSite mctx at
         :: optionOr [] (omLookup key mctx.mcCells.typeErrorSitesRef.value))
       mctx.mcCells.typeErrorSitesRef.value
+
+-- Runs [k], which elaborates declarations of earlier modules in the record of
+-- [mctx], and takes back out of this module's errors each one an earlier
+-- module of the drive said: a module that was checked said it in its own
+-- check, and one served from a store was replayed with the errors of the
+-- check that stored it.  The same error recorded here would be said twice,
+-- the second time under this module's file at a line of the other's.  An
+-- error no earlier module said stays.  Every cell `recordTypeError` and
+-- `recordOncePerBinding` write is put back before the errors that stay are
+-- recorded again, which is the pairing a rollback of the channel owes.
+export
+leavingEarlierErrors : ModuleCtx -> (Unit -> a) -> a
+leavingEarlierErrors mctx k =
+  let cells = mctx.mcCells
+  let w = cells.typeErrors
+  let items = w.items.value
+  let mark = wMark w
+  let sticky = mctx.mcGraph.typeErrorsSticky.value
+  let stickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value
+  let detected = cells.errorsDetected.value
+  let msgs = cells.typeErrorMsgSetRef.value
+  let sites = cells.typeErrorSitesRef.value
+  let keys = cells.typeErrorKeySetRef.value
+  let result = k ()
+  match wWindow w mark
+    [] => result
+    added =>
+      w.items := items
+      w.n := mark
+      mctx.mcGraph.typeErrorsSticky := sticky
+      mctx.mcGraph.typeErrorsStickyDiags := stickyDiags
+      cells.errorsDetected := detected
+      cells.typeErrorMsgSetRef := msgs
+      cells.typeErrorSitesRef := sites
+      cells.typeErrorKeySetRef := keys
+      let here = cells.currentModuleRef.value
+      let saidEarlier d =
+        any
+          ((mid, e) =>
+            mid /= here
+              && tcCode e == tcCode d
+              && tcMsg e == tcMsg d
+              && locKey (tcLoc e) == locKey (tcLoc d))
+          stickyDiags
+      each
+        (recordTypeError mctx)
+        (filter (d => not (saidEarlier d)) (reverse added))
+      result
 
 -- The counter's ONLY incrementing statement, so "an error was
 -- detected" is written in one place whether or not the diagnostic is stored.
@@ -774,12 +823,28 @@ ppTypeHere mctx t = match typesHere mctx [normalize t]
   [shown] => ppMono shown
   _ => ppMono t
 
--- [iface] in prose: its spelling, with its module where the program has another.
+-- [iface] in prose: its spelling, with its module where a module the one being
+-- checked reaches declares another of that spelling.  An interface of a module
+-- it does not reach is in none of its types, and what a module's errors say may
+-- not change with a module it does not import: a check store prints them again
+-- as they were written.  A module with no reach row is a drive's only one, and
+-- every interface counts.
 export
 ifaceLabelHere : ModuleCtx -> IfaceRef -> String
 ifaceLabelHere mctx iface =
-  let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
-  ifaceLabelAmong (map ceRowIface rows) iface
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let ifaces = map ceRowIface envs.deIfaces.ceRows
+  let reached = match omLookup mctx.mcCells.currentModuleRef.value envs.deReach
+    Some reach =>
+      -- An interface no module declares is in every module's reach.
+      filter
+        (other => match other.irOrigin
+          OriginModule m => omHasKey m reach
+          OriginBuiltin => True
+          OriginUnresolved => True)
+        ifaces
+    None => ifaces
+  ifaceLabelAmong reached iface
 
 -- An impl whose head misapplies an alias or a constructor, or gives its interface the
 -- wrong number of types, is rejected where it is written, and so is such a constraint.

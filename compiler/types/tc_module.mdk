@@ -204,7 +204,8 @@ import frontend.resolve.{stampDeclWith, stampTopScope}
 import list.{findMap, last, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
-  pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, typeScopeIn
+  leavingEarlierErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
+  typeScopeIn
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
@@ -601,7 +602,8 @@ containsRowKey k (r :: rest)
 -- found by its interface's identity, never by a name.  A method signature is judged
 -- against the kinds its own module's heads declare, and a private head's are in no
 -- later module's table, so the rows of [prior] are built with the kinds of the heads
--- [prior] holds beside its interfaces.
+-- [prior] holds beside its interfaces.  What that build finds wrong in an earlier
+-- module's signature, that module said (`leavingEarlierErrors`).
 growMethodRows : ModuleCtx ->
   List Decl ->
   List MethodSchemeRow ->
@@ -614,8 +616,8 @@ growMethodRows mctx prior own prog =
     if isEmptyL unread then
       read
     else
-      withDeclaredKinds mctx prior (_ =>
-        addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read)
+      withDeclaredKinds mctx prior (_ => leavingEarlierErrors mctx (_ =>
+        addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read))
   let grown = addMethodRows mctx prog own withPrior
   mctx.mcGraph.crossRun.universeMethodRowsRef := grown
   grown
