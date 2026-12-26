@@ -1770,6 +1770,7 @@ test "a row in the unread type of a row argument is refused" = expectCheckReject
   [
     "ffi_row_in_row_argument_reject.mdk:6:33: the row <FFI \"js\"> is on no arrow here",
     "ffi_row_in_row_argument_reject.mdk:9:38: the row <Net \"example.com\", FileWrite \"a\"> is on no arrow here",
+    "ffi_row_in_row_argument_reject.mdk:17:34: the row <FFI \"js\"> is on no arrow here",
   ]
 
 test "a row leading a property parameter's type is refused" = expectCheckReject

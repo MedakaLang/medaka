@@ -2553,12 +2553,14 @@ rowArgOf _mctx etbl (TyVar n) = match lookupAssoc n etbl.svRows
   Some cell => EffRow [] (Some cell)
   None => pureRow
 -- The parenthesised spelling writes a type after the row, `(<Stdout> Unit)`,
--- that nothing reads.  A row in it would be dropped with it, so it is refused.
+-- that nothing reads.  A row in it would be dropped with it, so it is
+-- refused, as written there or as an alias named there writes it.
 rowArgOf mctx etbl (TyEffect labels tail carrier) =
+  let written = writtenAtomsOf carrier
   refuseStrayRow
     mctx
-    (findMap (atom => atom.eatLoc) (writtenAtomsOf carrier))
-    (writtenAtomsOf carrier)
+    (orElseLoc (findMap (atom => atom.eatLoc) written) (firstTyLoc carrier))
+    (written ++ flatMap (aliasedAtomsOf mctx) (typeHeadsOf carrier))
     (effTailNames carrier)
   writtenRowE mctx etbl labels tail
 -- The primary shape #997 exists for: `Async <Stdout> Unit`'s `<Stdout>` IS a

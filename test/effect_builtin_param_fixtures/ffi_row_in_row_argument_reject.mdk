@@ -11,3 +11,8 @@ extern more : Calls (<FFI "c"> List (<Net "example.com", FileWrite "a"> Unit))
 
 main : <FFI "c", Stdout> Unit
 main = println (both 1 + more 1)
+
+type Js = <FFI "js"> Unit
+
+extern aliased : Calls (<FFI "c"> Js)
+  bind c "aliased"
