@@ -1661,28 +1661,6 @@ A string with every ASCII letter in lowercase.
 
 ## Child processes
 
-### `processSubmitRaw`
-
-```
-processSubmitRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)
-```
-
-The primitive behind `process.submit`. The four integers choose what
-standard input, output and error are connected to, and the process group.
-An error is a code for the kind of failure, the host's error number, and
-the name of the step that failed, which `process` decodes into a
-`process.ProcessError`.
-
-### `processStartRaw`
-
-```
-processStartRaw : (program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)
-```
-
-The primitive behind `process.start`, with the arguments of
-`processSubmitRaw`. An error also carries a ticket when a child may still
-exist.
-
 ### `processRetryStartRaw`
 
 ```

@@ -6,7 +6,8 @@ import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
-  LaunchProgress(..), StartError(..), ProcessSignal(..), signal
+  LaunchProgress(..), StartError(..), ProcessSignal(..), signal, rootDir,
+  workDirAt, workDirPath
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -18,6 +19,7 @@ import process_async.{
 import bytes.{encodeUtf8, decodeUtf8}
 import bytes as B
 import string.{repeat, trim}
+import fs.{withTempDir}
 import time.instant.{Instant}
 import time.duration.{millis, toMillis}
 import test.{expectEqual, expectTrue, fail, labelFail}
@@ -25,7 +27,7 @@ import test.{expectEqual, expectTrue, fail, labelFail}
 options : SpawnOptions
 options = SpawnOptions {
   arguments = [],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
@@ -239,7 +241,7 @@ yieldSteps n =
 test "continuous writable progress yields to cancellation" =
   let opts = SpawnOptions {
     arguments = ["-c", "cat >/dev/null"],
-    workDir = "/tmp",
+    workDir = rootDir,
     environment = [],
     stdin = Piped,
     stdout = Null,
@@ -543,14 +545,19 @@ drainShell script limit ms prepare =
       mapErr debug drained
     _ => Err "the child did not start"
 
+-- The directory is removed after `workDirAt` accepts it, so the launch is what
+-- finds it missing.
 test "a launch into a missing directory names it" =
   let deadline = run (Deadline.after (millis 5000))
-  let opts = { options | workDir = "/medaka-no-such-dir" }
-  expectEqual
-    "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"
-    (match run (startUntil "/bin/true" opts deadline CancelToken.never)
-      Err e => display e
-      Ok _ => "the launch did not fail")
+  match withTempDir "medaka-process-async-gone" (dir => workDirAt dir)
+    Ok (Ok gone) =>
+      let opts = { options | workDir = gone }
+      expectEqual
+        "could not start the program: entering its working directory failed: \{workDirPath gone}: no such file or directory"
+        (match run (startUntil "/bin/true" opts deadline CancelToken.never)
+          Err e => display e
+          Ok _ => "the launch did not fail")
+    other => fail "no removed directory: \{debug other}"
 
 test "a launch carries many arguments, many variables and a long argument" =
   let deadline = run (Deadline.after (millis 5000))

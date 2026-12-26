@@ -17,8 +17,8 @@ import json.{
 }
 import process.{
   ExitStatus(..), OutputStream(..), PipeChoice(..), GroupChoice(..),
-  LaunchProgress(..), StartError(..), abortStart, closeStdin, dispose, pid,
-  pollExit, spawnOptions
+  LaunchProgress(..), StartError(..), SpawnOptions, abortStart, closeStdin,
+  dispose, pid, pollExit, spawnOptions, workDirAt
 }
 import process_async.{
   LaunchStop(..), ReadResult(..), StartResult(..), WaitResult(..),
@@ -198,19 +198,34 @@ startCompiler : Launch ->
   PipeChoice ->
   Deadline ->
   CancelToken ->
-  Async <Clock, Exec | e> (Result String (Process *))
+  Async <Clock, Exec, FileRead | e> (Result String (Process *))
 startCompiler how arguments stdin deadline token = defer
-  let options = { spawnOptions |
-    arguments = arguments,
-    workDir = how.workDir,
-    environment = how.environment,
-    stdin = stdin,
-    stdout = Piped,
-    stderr = Piped,
-    group = OwnGroup,
-  }
-  started <- startUntil how.program options deadline token
-  let late = Err "\{how.program} did not start in time"
+  held <- liftIO (_ => workDirAt how.workDir)
+  match held
+    Err e => deferPure (Err (display e))
+    Ok dir =>
+      startIn
+        how.program
+        { spawnOptions |
+          arguments = arguments,
+          workDir = dir,
+          environment = how.environment,
+          stdin = stdin,
+          stdout = Piped,
+          stderr = Piped,
+          group = OwnGroup,
+        }
+        deadline
+        token
+
+startIn : String ->
+  SpawnOptions ->
+  Deadline ->
+  CancelToken ->
+  Async <Clock, Exec | e> (Result String (Process *))
+startIn program options deadline token = defer
+  started <- startUntil program options deadline token
+  let late = Err "\{program} did not start in time"
   match started
     Ok (Started process) => deferPure (Ok process)
     Ok (StartTimedOut left) => defer

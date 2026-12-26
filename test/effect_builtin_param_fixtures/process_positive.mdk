@@ -1,11 +1,14 @@
-import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), start, StartError}
+import process.{
+  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), start, StartError
+}
 options = SpawnOptions {
   arguments = [],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
-  stderr = Null, group = SameGroup,
+  stderr = Null,
+  group = SameGroup,
 }
 launch : Unit ->
   <Exec "/bin/sh"> Result (StartError (LaunchTicket "/bin/sh")) (Process "/bin/sh")
