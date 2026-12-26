@@ -1,5 +1,5 @@
 # META
-source_lines=4330
+source_lines=4338
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -3039,6 +3039,14 @@ diagOfCarried (TcDiag code severity loc msg help fix) =
     help
     (map fixOfLocRepl fix)
 
+-- The errors a report holds of a module whose raw-tree rows are [carried] and
+-- whose typecheck gave the error rows [errs], in the report's order
+-- (`foldModuleTc`).
+export
+errorsOfRows : List TcDiag -> List TcDiag -> List Diag
+errorsOfRows carried errs =
+  filter diagIsError (map diagOfCarried carried) ++ map diagOfTypeError errs
+
 -- One module's derive, guard-exhaustiveness and prelude-shadow diagnostics, and its
 -- exports for the modules after it.
 rawTreeDiags : RawPasses ->
@@ -4824,6 +4832,8 @@ withModulesHelp _ _ d = d
 (DFunDef false "carriedFix" (PWild) (EVar "None"))
 (DTypeSig false "diagOfCarried" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfCarried" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EApp (EVar "severityOfCarried") (EVar "severity"))) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EVar "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
+(DTypeSig true "errorsOfRows" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "Diag")))))
+(DFunDef false "errorsOfRows" ((PVar "carried") (PVar "errs")) (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EVar "map") (EVar "diagOfCarried")) (EVar "carried"))) (EApp (EApp (EVar "map") (EVar "diagOfTypeError")) (EVar "errs"))))
 (DTypeSig false "rawTreeDiags" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "ModuleExports"))))))
 (DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PVar "surface") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpExports"))) (DoLet false false (PVar "subject") (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EVar "surface")) (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EVar "subject")) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkedGuardWarnings") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpResErrors")))) (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EVar "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EVar "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())
@@ -5577,6 +5587,8 @@ withModulesHelp _ _ d = d
 (DFunDef false "carriedFix" (PWild) (EVar "None"))
 (DTypeSig false "diagOfCarried" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfCarried" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EApp (EVar "severityOfCarried") (EVar "severity"))) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EMethodRef "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
+(DTypeSig true "errorsOfRows" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "Diag")))))
+(DFunDef false "errorsOfRows" ((PVar "carried") (PVar "errs")) (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EMethodRef "map") (EVar "diagOfCarried")) (EVar "carried"))) (EApp (EApp (EMethodRef "map") (EVar "diagOfTypeError")) (EVar "errs"))))
 (DTypeSig false "rawTreeDiags" (TyFun (TyCon "RawPasses") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "ModuleExports"))))))
 (DFunDef false "rawTreeDiags" ((PVar "passes") (PVar "known") (PTuple (PVar "mid") PWild (PVar "prog"))) (EBlock (DoLet false false (PVar "desugared") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpDesugared")))) (DoLet false false (PVar "surface") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpExports"))) (DoLet false false (PVar "subject") (EApp (EFieldAccess (EVar "passes") "rpSubjectOf") (EVar "mid"))) (DoLet false false (PTuple (PVar "imported") (PVar "exp")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EVar "surface")) (EFieldAccess (EVar "passes") "rpCoreExports")) (EFieldAccess (EVar "passes") "rpPool")) (EVar "subject")) (EVar "known")) (ETuple (EVar "mid") (EVar "desugared")))) (DoLet false false (PVar "guardWarns") (EApp (EApp (EApp (EVar "checkedGuardWarnings") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "passes") "rpResErrors")))) (EBinOp "++" (EVar "imported") (EFieldAccess (EVar "passes") "rpPrelude"))) (EVar "prog"))) (DoLet false false (PVar "shadowDiags") (EApp (EApp (EMethodRef "map") (EApp (EVar "preludeShadowWarnToDiag") (EVar "mid"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EFieldAccess (EVar "passes") "rpShadowPool")) (EVar "desugared")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "deriveErrToDiag")) (EApp (EVar "checkDerives") (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EVar "guardWarnToDiag")) (EVar "guardWarns"))) (EVar "shadowDiags")) (EVar "exp")))))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())

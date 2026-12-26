@@ -211,8 +211,13 @@ answer its project gives on internal primitives (`allow-internal`). Warnings a
 module's first check printed are printed again by the checks served from the
 store, at the path the module has in the program being checked.
 
-- A module with an error is never stored, nor is a module that imports one,
-  however far: those are checked again each time.
+- A module with type errors of its own is stored with them when no module it
+  imports, however far, has an error: the checks served from the store print
+  its errors again, and it is checked again when its text changes. A module
+  that imports one with an error is never stored, and is checked again each
+  time. Nor is a module with a syntax error or an unresolved name, which stop
+  the check before any type is checked, or a module whose check leaves a type
+  undetermined.
 - `MEDAKA_NO_CHECK_STORE=1` turns it off, and so does `MEDAKA_NO_INTERFACE=1`.
   `make` and `test/run_gates.sh` set the first, so a test or gate that grades
   `check` always checks.

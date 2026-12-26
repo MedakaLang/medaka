@@ -1,5 +1,5 @@
 # META
-source_lines=691
+source_lines=692
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -513,9 +513,10 @@ unrecordedState st mid = { st |
 -- so a module that read the same of this one before the errors is served, not
 -- checked under them.  What a module checked after an error does otherwise is
 -- report less of what follows from one (`tc_diag.typeErrorsArmed`), and a module
--- the store holds was checked to no error, so its files say what a check of it
--- here would.  A drive that knows a module by such an identity ends in that
--- module's errors, and a store keeps no module at or above one.
+-- the store holds was checked over imports with no error, so what its files say
+-- follows from none of theirs and a check of it here would say the same.  A
+-- drive that knows a module by such an identity ends in that module's errors,
+-- and a store keeps no module above one.
 knownIdentity : ServeState -> ModuleKey -> ModuleInterface -> String
 knownIdentity st key mi =
   let mid = key.mkModule

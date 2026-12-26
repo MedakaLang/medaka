@@ -52,7 +52,7 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   ModuleSection(..), encodeModuleFileCarrying, encodeModuleFileWith,
-  factsFileCodec
+  observedIdentity, observedInterfaceText, factsFileCodec
 }
 import types.module_tree_sexp.{treeFileCodec}
 import types.interface_sexp.{
@@ -634,23 +634,35 @@ seedCheckStore store inputs owned libraries saved trusted loaded desugared =
     cpGraph = found.fsGraph,
   }
 
+-- What a check's report says of a module, as a store reads it: whether it
+-- holds no error of the module, and the module's raw-tree rows
+-- (`diagnostics.rawPassRows`), which its file carries.
+public export data Found = Found { fdClean : Bool, fdRows : List TcDiag }
+
 -- Write the facts file of each module the drive just run checked and recorded,
--- when neither it nor a module it imports, however far, has an error.  [rows]
--- gives a module's raw-tree diagnostics (`diagnostics.rawPassRows`), which its
--- file carries, or None for a module with an error.  A module checked after an
--- import with an error was checked under that error, and a file of it would
--- stand where the file of its check without the error does: the import's
--- return to that state would find its importers recorded against another.  A
--- module the drive served or left unrecorded has no file written either.
+-- when no module it imports, however far, has an error.  [rows] gives what the
+-- report says of a module, given the error rows of the interface the drive
+-- recorded for it, or None when the report holds an error of the module that
+-- neither those rows nor its raw-tree rows give: a file of the module would not
+-- print that one again.  A module with errors of its own is kept with them, and
+-- a check that serves it prints them and ends as the check that found them
+-- did.  A module checked after an import with an error was checked under that
+-- error, and a file of it would stand where the file of its check without the
+-- error does: the import's return to that state would find its importers
+-- recorded against another.  A module the drive served or left unrecorded has
+-- no file written either.
 export
-persistChecked : CheckPending -> (String -> Option (List TcDiag)) -> <IO> Unit
+persistChecked : CheckPending ->
+  (String -> List TcDiag -> Option Found) ->
+  <IO> Unit
 persistChecked pending rows =
   let store = pending.cpStore
   let recorded =
     omFromPairs
       (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
       omEmpty
-  let sound = soundModules (mid => isSome (rows mid)) pending.cpGraph
+  let found = foundIn recorded rows
+  let kept = keptModules found pending.cpGraph
   let versions = joinPath store.stDir "checked"
   let said = envOr checkStoreEnv "" /= ""
   ensureDirs [dirOf store.stDir, store.stDir, versions]
@@ -658,8 +670,8 @@ persistChecked pending rows =
   let _ =
     fold
       (ok (m, key, base) =>
-        if omHasKey m.lmId sound then
-          persistFacts said join recorded pending.cpSeeded rows ok (
+        if omHasKey m.lmId kept then
+          persistFacts said join recorded pending found ok (
             m,
             key,
             base,
@@ -708,7 +720,7 @@ keepHeads store parsed =
 export
 persistBodies : CheckPending ->
   PreludeInputs ->
-  (String -> Option (List TcDiag)) ->
+  (String -> List TcDiag -> Option Found) ->
   List ObservedAsk ->
   <IO> Unit
 persistBodies pending inputs rows asks =
@@ -717,12 +729,12 @@ persistBodies pending inputs rows asks =
     omFromPairs
       (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
       omEmpty
-  let sound = soundModules (mid => isSome (rows mid)) pending.cpGraph
+  let kept = keptModules (foundIn recorded rows) pending.cpGraph
   let held mid =
-    omHasKey mid sound
+    omHasKey mid kept
       && (omHasKey mid pending.cpSeeded
         || (match omLookup mid recorded
-          Some mi => mi.miContent /= "" && interfaceClean mi
+          Some mi => mi.miContent /= ""
           None => False))
   let said = envOr checkStoreEnv "" /= ""
   let bases =
@@ -824,22 +836,73 @@ soundModules clean graph =
     omEmpty
     graph
 
+-- The modules of [graph] a store keeps, [found] being what the check's report
+-- says of each: those with no error at or below them, and those with errors of
+-- their own over imports that have none.
+export
+keptModules : (String -> Option Found) ->
+  List (String, List String) ->
+  OrdMap Unit
+keptModules found graph =
+  let clean mid = match found mid
+    Some said => said.fdClean
+    None => False
+  let sound = soundModules clean graph
+  let among = omFromPairs (map ((mid, _) => (mid, ())) graph) omEmpty
+  fold
+    (kept (mid, imports) =>
+      if isSome (found mid)
+        && all (i => not (omHasKey i among) || omHasKey i sound) imports then
+        omInsert mid () kept
+      else
+        kept)
+    sound
+    graph
+
+-- [rows] asked of each module with the error rows of its interface in
+-- [recorded], a module the drive did not record having none.
+foundIn : OrdMap ModuleInterface ->
+  (String -> List TcDiag -> Option Found) ->
+  String ->
+  Option Found
+foundIn recorded rows mid = rows mid (match omLookup mid recorded
+  Some mi => interfaceErrors mi
+  None => [])
+
+-- The identity a file of the module of [mi] gives it, [content] holding its
+-- digest of what importers read.  A module with errors is known by its
+-- interface without them, as a drive that checked it knows it
+-- (`serve_policy.knownIdentity`): an importer recorded against that interface
+-- read of this module what it reads of it now, and is served.
+keptIdentity : OrdMap String -> ModuleInterface -> String
+keptIdentity content mi = match (
+  mi.miSticky,
+  omLookup mi.miKey.mkModule content,
+)
+  (_ :: _, Some decls) =>
+    observedIdentity
+      decls
+      (observedInterfaceText { mi | miSticky = [] })
+      mi.miKey.mkImports
+  _ => mi.miContent
+
 persistFacts : Bool ->
   List Atom ->
   OrdMap ModuleInterface ->
-  OrdMap String ->
-  (String -> Option (List TcDiag)) ->
+  CheckPending ->
+  (String -> Option Found) ->
   Bool ->
   (LoadedModule, FileKey, String) ->
   <IO> Bool
-persistFacts said join recorded seeded rows writable (m, key, base) = match (
+persistFacts said join recorded pending found writable (m, key, base) = match (
   omLookup m.lmId recorded,
-  rows m.lmId,
+  found m.lmId,
 )
-  (Some mi, Some carried) if omLookup m.lmId seeded
+  (Some mi, Some (Found { fdRows = carried })) if omLookup
+        m.lmId
+        pending.cpSeeded
       /= Some (moduleInterfaceIdentity mi)
-    && mi.miContent /= ""
-    && interfaceClean mi =>
+    && mi.miContent /= "" =>
     ensureDirs [dirOf base]
     storeWriteSaying
       said
@@ -859,18 +922,18 @@ persistFacts said join recorded seeded rows writable (m, key, base) = match (
           (
             observedPath base,
             encodeObserved
-              mi.miContent
+              (keptIdentity pending.cpContent mi)
               (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
               facts,
           ),
         ])
   _ => writable
 
--- Whether the check that recorded [mi] gave its module no error.
-interfaceClean : ModuleInterface -> Bool
-interfaceClean mi =
+-- The error rows of the check that recorded [mi].
+interfaceErrors : ModuleInterface -> List TcDiag
+interfaceErrors mi =
   let (_, (_, errs, _)) = mi.miRow
-  isEmpty errs
+  errs
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

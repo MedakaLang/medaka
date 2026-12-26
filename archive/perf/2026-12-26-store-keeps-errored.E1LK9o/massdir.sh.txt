@@ -1,0 +1,29 @@
+#!/bin/sh
+# massdir.sh BIN DIR: DIR is copied; each module file of it is imported by an entry of its own and
+# checked with no store, then, when that check gives errors, twice over a new store.  One line a file:
+# "clean", "skip", or "same"/"DIFF" with the modules typechecked by the two store checks.
+BIN=$1; D=$2
+W=$(mktemp -d /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/mass/w.XXXXXX)
+if [ "$(du -sm "$D" | cut -f1)" -lt 20 ]; then cp -r "$D" $W/p; else mkdir $W/p; cp "$D"/*.mdk $W/p/ 2>/dev/null; fi
+cd $W/p || exit 0
+cnt() { awk -F'\t' '$2=="typecheck.module"{print $3}' "$1"; }
+for F in *.mdk; do
+  B=$(basename "$F" .mdk)
+  case $B in *[!a-z0-9_]*|[0-9]*|zz_probe_*) echo "skip $D/$F"; continue;; esac
+  E=zz_probe_$B.mdk
+  printf 'import %s\n\nmain : Int\nmain = 1\n' $B > $E
+  MEDAKA_NO_CHECK_STORE=1 timeout 60 $BIN check $E > $W/n.out 2> $W/n.err; nrc=$?
+  :
+  for k in 1 2; do
+    MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$W/st.$B MEDAKA_STAGE_COUNTS=1 timeout 60 $BIN check $E > $W/s$k.out 2> $W/s$k.raw; echo $? > $W/s$k.rc
+    grep -v '^\[stage\]' $W/s$k.raw > $W/s$k.err
+  done
+  v=same
+  for k in 1 2; do
+    cmp -s $W/n.out $W/s$k.out && cmp -s $W/n.err $W/s$k.err && [ "$(cat $W/s$k.rc)" = "$nrc" ] || v=DIFF
+  done
+  echo "$v rc=$nrc checked=$(cnt $W/s1.raw)->$(cnt $W/s2.raw) $D/$F"
+  if [ $v = DIFF ]; then mkdir -p $W/keep.$B; cp $W/n.out $W/n.err $W/s1.out $W/s1.err $W/s2.out $W/s2.err $W/keep.$B/; echo "  kept $W/keep.$B"; fi
+  rm -rf $W/st.$B; rm -f $E
+done
+if ls -d $W/keep.* > /dev/null 2>&1; then :; else rm -rf $W; fi
