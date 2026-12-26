@@ -1,44 +1,45 @@
 -- Tarjan's strongly-connected-components algorithm, extracted from
 -- types/typecheck.mdk (PR1 of #158).  Self-contained: it references only
--- String/Int/Bool/List and the OrdMap wrappers, plus the `reverseL`/`minI`
+-- String/Int/Bool/List, OrdMap and HashMap, plus the `reverseL`/`minI`
 -- helpers from support.util. Typechecking uses it to order top-level letrec
 -- groups and to identify equality classes in the effect inclusion graph.
 --
 -- The six `tj*` module-level Refs are private scratch state; `tarjanSCCs`
 -- resets all of them at entry, so it is re-entrant across calls (processing
 -- is sequential per module, matching the surrounding compiler idiom).  Every
--- initial value is a nullary constant (`Ref 0`, `Ref []`, `Ref omEmpty`), so
--- the move carries no polymorphic-empty generalization hazard.
+-- cell's type is written out, so no initial value is generalized.  The tables
+-- are never enumerated: component order follows `names` and `adj` alone.
 
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import hash_map as HM
+import support.ordmap.{OrdMap, omLookup}
 import support.util.{reverseL, minI}
 
 tjCounter : Ref Int
 tjCounter = Ref 0
 tjStack : Ref (List String)
 tjStack = Ref []
-tjIndex : Ref (OrdMap Int)
-tjIndex = Ref omEmpty
-tjLow : Ref (OrdMap Int)
-tjLow = Ref omEmpty
-tjOn : Ref (OrdMap Bool)
-tjOn = Ref omEmpty
+tjIndex : Ref (HM.HashMap String Int)
+tjIndex = Ref (HM.new ())
+tjLow : Ref (HM.HashMap String Int)
+tjLow = Ref (HM.new ())
+tjOn : Ref (HM.HashMap String Bool)
+tjOn = Ref (HM.new ())
 tjOut : Ref (List (List String))
 tjOut = Ref []
 
 tjLowOf : String -> Int
-tjLowOf x = optionOr 0 (omLookup x !tjLow)
+tjLowOf x = optionOr 0 (HM.get x !tjLow)
 tjOnStack : String -> Bool
-tjOnStack x = optionOr False (omLookup x !tjOn)
+tjOnStack x = optionOr False (HM.get x !tjOn)
 
 export
 tarjanSCCs : List String -> OrdMap (List String) -> List (List String)
 tarjanSCCs names adj =
   tjCounter := 0
   tjStack := []
-  tjIndex := omEmpty
-  tjLow := omEmpty
-  tjOn := omEmpty
+  tjIndex := HM.new ()
+  tjLow := HM.new ()
+  tjOn := HM.new ()
   tjOut := []
   tarjanAll names adj
   reverseL !tjOut
@@ -50,18 +51,18 @@ tarjanAll (v :: rest) adj =
   tarjanAll rest adj
 
 tjVisit : String -> OrdMap (List String) -> Unit
-tjVisit v adj = match omLookup v !tjIndex
+tjVisit v adj = match HM.get v !tjIndex
   Some _ => ()
   None => strongconnect v adj
 
 strongconnect : String -> OrdMap (List String) -> Unit
 strongconnect v adj =
   let idx = !tjCounter
-  tjIndex := omInsert v idx !tjIndex
-  tjLow := omInsert v idx !tjLow
+  HM.insertInPlace v idx !tjIndex
+  HM.insertInPlace v idx !tjLow
   tjCounter := idx + 1
   tjStack := v :: !tjStack
-  tjOn := omInsert v True !tjOn
+  HM.insertInPlace v True !tjOn
   scEdges v (optionOr [] (omLookup v adj)) adj
   if tjLowOf v == idx then tjPop v []
 
@@ -74,17 +75,16 @@ scEdges v xs0 adj = go xs0
       go ws
 
 scEdge : String -> String -> OrdMap (List String) -> Unit
-scEdge v w adj = match omLookup w !tjIndex
+scEdge v w adj = match HM.get w !tjIndex
   None =>
     strongconnect w adj
-    tjLow := omInsert v (minI (tjLowOf v) (tjLowOf w)) !tjLow
-  Some iw =>
-    if tjOnStack w then tjLow := omInsert v (minI (tjLowOf v) iw) !tjLow
+    HM.insertInPlace v (minI (tjLowOf v) (tjLowOf w)) !tjLow
+  Some iw => if tjOnStack w then HM.insertInPlace v (minI (tjLowOf v) iw) !tjLow
 
 tjPop : String -> List String -> Unit
 tjPop v acc = match !tjStack
   [] => tjOut := acc :: !tjOut
   w :: rest =>
     tjStack := rest
-    tjOn := omInsert w False !tjOn
+    HM.insertInPlace w False !tjOn
     if w == v then tjOut := (w :: acc) :: !tjOut else tjPop v (w :: acc)

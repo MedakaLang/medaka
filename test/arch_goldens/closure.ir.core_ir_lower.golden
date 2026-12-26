@@ -34,6 +34,7 @@ ir.occurrence_work
 ir.sexp
 support.content_digest
 support.diag_codes
+support.name_index
 support.opcount
 support.ordmap
 support.path

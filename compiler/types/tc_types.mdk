@@ -49,6 +49,8 @@ import support.ordmap.{
   omLookup,
   omMapValues,
 }
+import hash_map as HM
+import support.name_index.{NameIndex}
 import support.util.{lookupAssoc, reverseL}
 import map.{
   Map,
@@ -2377,10 +2379,10 @@ public export data ModuleCells = ModuleCells {
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
   bodyImplEnvRef : Ref ImplEnv,
   malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)
-  methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
+  methodAliasEntriesRef : Ref (NameIndex MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
-  methodScopeMemoRef : Ref (Option (String, MethodScope), OrdMap MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
-  aliasMethodOriginsRef : Ref (OrdMap String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
+  methodScopeMemoRef : Ref (Option (String, MethodScope), HM.HashMap String MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
+  aliasMethodOriginsRef : Ref (NameIndex String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme

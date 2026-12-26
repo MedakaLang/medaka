@@ -1,5 +1,6 @@
 frontend.ast
 frontend.visibility
+support.name_index
 support.opcount
 support.ordmap
 support.path

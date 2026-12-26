@@ -1,0 +1,63 @@
+import support.name_index.{
+  NameIndex,
+  niEmpty,
+  niFromPairs,
+  niLookup,
+  niHasKey,
+  niSize,
+  niPairs,
+  nsEmpty,
+  nsFromNames,
+  nsHas,
+  nsSize,
+  nsNames,
+}
+import support.ordmap.{omEmpty, omFromPairs, omFromNames, omLookup, omKeys}
+import map.{entries}
+import test.{expectAll, expectEqual, expectFalse, expectNone, expectTrue}
+
+-- A small key space, so a generated list repeats names.
+named : List (Int, Int) -> List (String, Int)
+named rows = map ((k, v) => ("n\{k % 7}", v)) rows
+
+prop "an index answers as the ordered map of the same pairs" (rows : List (Int, Int)) =
+  let pairs = named rows
+  let index = niFromPairs pairs
+  let tree = omFromPairs pairs omEmpty
+  niPairs index == entries tree
+    && niSize index == length (entries tree)
+    && all
+      ((k, _) => niLookup k index == omLookup k tree && niHasKey k index)
+      pairs
+
+prop "a set holds the names of its list and no other" (rows : List (Int, Int)) =
+  let names = map fst (named rows)
+  let set = nsFromNames names
+  nsNames set == omKeys (omFromNames names omEmpty)
+    && nsSize set == length (nsNames set)
+    && all (n => nsHas n set) names
+    && not (nsHas "absent" set)
+
+test "the last pair of a repeated name wins" =
+  expectEqual
+    (Some 3)
+    (niLookup "a" (niFromPairs [("a", 1), ("b", 2), ("a", 3)]))
+
+test "an empty index and an empty set hold nothing" =
+  let empty : NameIndex Int = niEmpty
+  expectAll [
+    expectNone (niLookup "a" empty),
+    expectFalse (niHasKey "a" empty),
+    expectEqual 0 (niSize empty),
+    expectEqual [] (niPairs (niFromPairs ([] : List (String, Int)))),
+    expectFalse (nsHas "a" nsEmpty),
+    expectEqual 0 (nsSize (nsFromNames [])),
+  ]
+
+test "entries and members come back in name order" = expectAll [
+  expectEqual
+    [("a", 1), ("b", 2), ("c", 3)]
+    (niPairs (niFromPairs [("c", 3), ("a", 1), ("b", 2)])),
+  expectEqual ["a", "b", "c"] (nsNames (nsFromNames ["c", "a", "b", "a"])),
+  expectTrue (nsHas "b" (nsFromNames ["c", "a", "b", "a"])),
+]

@@ -1,4 +1,5 @@
 frontend.ast
+support.name_index
 support.opcount
 support.ordmap
 support.path

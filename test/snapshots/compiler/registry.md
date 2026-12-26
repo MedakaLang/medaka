@@ -1,5 +1,5 @@
 # META
-source_lines=1556
+source_lines=1630
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -162,7 +162,8 @@ import support.ordmap.{
 }
 import support.util.{lenKey, lenKey4, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
-import map.{Map, entries, get, insert, has, delete, size, mapWithKey}
+import list.{sortBy}
+import map.{Map, entries, get, insert, delete, mapWithKey, values}
 
 -- ── identKey ─────────────────────────────────────────────────────────────
 
@@ -370,13 +371,88 @@ regKeyRender : RegKey -> String
 regKeyRender (RegKey keys ords) =
   lenKey "\{listLen keys}" ++ tabKeys keys ++ joinWith "" (map ordKey ords)
 
--- ── Registry: LAST-WRITE-WINS map from a RegKey to ONE value ──────────────
--- Keyed by the `RegKey` ITSELF, under its derived structural `Ord`: a lookup
--- compares keys in place and allocates nothing. The earlier design rendered
--- every key to a `String` first, and that render was the dominant allocation of
--- each registry read (`check` is GC-bound). The map still stores the ORIGINAL
--- `RegKey` beside each value so `regEntries` hands identities back out.
-public export data Registry v = Registry (Map RegKey (RegKey, v))
+-- ── The backing table of the three registries ─────────────────────────────
+-- Entries sit under the hash of their key, each with its key, so a lookup
+-- compares integers on the way down the tree and compares `RegKey`s only
+-- inside one bucket.  Registries are read about a hundred times for each
+-- write, and a structural comparison at every node was most of a read.  Two
+-- keys may share a hash; `regKeyEq` decides inside the bucket.
+type Buckets a = Map Int (List (RegKey, a))
+
+-- Never above 2^46, so the product cannot leave an `Int`.
+hashStep : Int -> Int -> Int
+hashStep acc x = bitAnd (acc * 31 + x) 0x3FFFFFFFFFFF
+
+nsOrdinal : Ns -> Int
+nsOrdinal NsType = 1
+nsOrdinal NsIface = 2
+nsOrdinal NsMethod = 3
+nsOrdinal NsCtor = 4
+nsOrdinal NsField = 5
+nsOrdinal NsValue = 6
+nsOrdinal NsEffect = 7
+
+tabKeyHash : TabKey -> Int
+tabKeyHash (TkIdent (Ident ns origin name)) =
+  hashStep
+    (hashStep (hashString name) (nsOrdinal ns))
+    (identOriginFold 0 (mid => hashString mid) origin)
+tabKeyHash (TkBare ns name) = hashStep (hashString name) (nsOrdinal ns + 8)
+
+regKeyHash : RegKey -> Int
+regKeyHash (RegKey keys ords) = ordinalsHash ords (tabKeysHash keys 0)
+
+tabKeysHash : List TabKey -> Int -> Int
+tabKeysHash [] acc = acc
+tabKeysHash (k :: rest) acc = tabKeysHash rest (hashStep acc (tabKeyHash k))
+
+ordinalsHash : List Int -> Int -> Int
+ordinalsHash [] acc = acc
+ordinalsHash (n :: rest) acc = ordinalsHash rest (hashStep acc (n + 1))
+
+bucketsGet : RegKey -> Buckets a -> Option a
+bucketsGet k table = do
+  bucket <- get (regKeyHash k) table
+  lookupReg k bucket
+
+-- The value at [k] becomes [f] of what was there.
+bucketsUpdate : RegKey -> (Option a -> a) -> Buckets a -> Buckets a
+bucketsUpdate k f table =
+  let h = regKeyHash k
+  match get h table
+    Some bucket => insert h (go bucket) table
+    None => insert h [(k, f None)] table
+  where
+    go [] = [(k, f None)]
+    go ((k2, v) :: rest)
+      | regKeyEq k k2 = (k, f (Some v)) :: rest
+      | otherwise = (k2, v) :: go rest
+
+bucketsDelete : RegKey -> Buckets a -> Buckets a
+bucketsDelete k table =
+  let h = regKeyHash k
+  match get h table
+    None => table
+    Some bucket => match filterList ((k2, _) => not (regKeyEq k k2)) bucket
+      [] => delete h table
+      kept => insert h kept table
+
+-- Every entry, in no order a caller may rely on.
+bucketsUnordered : Buckets a -> List (RegKey, a)
+bucketsUnordered table = flatMap identity (values table)
+
+-- Every entry in ascending order of `RegKey`'s derived `Ord`.
+bucketsEntries : Buckets a -> List (RegKey, a)
+bucketsEntries table =
+  sortBy (a b => compare (fst a) (fst b)) (bucketsUnordered table)
+
+bucketsSize : Buckets a -> Int
+bucketsSize table = fold (n bucket => n + listLen bucket) 0 (values table)
+
+-- ── Registry: a last-write-wins map from a `RegKey` to one value ──────────
+-- A lookup allocates nothing.  Each value is stored beside its key, so
+-- `regEntries` hands identities back out.
+public export data Registry v = Registry (Buckets v)
 
 export
 regEmpty : Registry v
@@ -384,7 +460,7 @@ regEmpty = Registry Map.empty
 
 export
 regLookupK : RegKey -> Registry v -> Option v
-regLookupK k (Registry m) = map ((_, v) => v) (get k m)
+regLookupK k (Registry m) = bucketsGet k m
 
 export
 regLookup : Ident -> Registry v -> Option v
@@ -392,34 +468,35 @@ regLookup ident r = regLookupK (regKeyOf ident) r
 
 export
 regInsertCheckedK : RegKey -> v -> Registry v -> (Registry v, Bool)
-regInsertCheckedK k v (Registry m) = (Registry (insert k (k, v) m), has k m)
+regInsertCheckedK k v (Registry m) =
+  (Registry (bucketsUpdate k (_ => v) m), isSome (bucketsGet k m))
 
 -- NOT `fst (regInsertCheckedK …)`: that form did the `has` tree walk
 -- and threw the answer away. The overwrite signal costs a lookup, so the
 -- caller who does not want it does not pay for it.
 export
 regInsertK : RegKey -> v -> Registry v -> Registry v
-regInsertK k v (Registry m) = Registry (insert k (k, v) m)
+regInsertK k v (Registry m) = Registry (bucketsUpdate k (_ => v) m)
 
 regInsert : Ident -> v -> Registry v -> Registry v
 regInsert ident v r = regInsertK (regKeyOf ident) v r
 
 export
 regDeleteK : RegKey -> Registry v -> Registry v
-regDeleteK k (Registry m) = Registry (delete k m)
+regDeleteK k (Registry m) = Registry (bucketsDelete k m)
 
 regDelete : Ident -> Registry v -> Registry v
 regDelete ident r = regDeleteK (regKeyOf ident) r
 
--- Enumeration order is `RegKey`'s derived `Ord` order (a sorted `Map`), which is
+-- Enumeration order is `RegKey`'s derived `Ord` order, which is
 -- NEITHER declaration order NOR alphabetical by name — see "What a conversion
 -- still has to review" in the module doc-comment. It IS deterministic.
 regEntries : Registry v -> List (RegKey, v)
-regEntries (Registry m) = map snd (entries m)
+regEntries (Registry m) = bucketsEntries m
 
 export
 regSize : Registry v -> Int
-regSize (Registry m) = size m
+regSize (Registry m) = bucketsSize m
 
 -- The bulk-delete `rejectCyclicAliases` (`types/typecheck.mdk`) needs: it
 -- enumerates the alias table, computes a cyclic set, then rebuilds the table
@@ -427,7 +504,7 @@ regSize (Registry m) = size m
 -- so it drops straight into `filterList`'s shape, matching the existing site.
 export
 regFilter : ((RegKey, v) -> Bool) -> Registry v -> Registry v
-regFilter p r = regFromEntries (filterList p (regEntries r))
+regFilter p (Registry m) = regFromEntries (filterList p (bucketsUnordered m))
 
 -- Last entry wins on a duplicate key, matching `regInsert`.
 export
@@ -445,7 +522,8 @@ regFromEntriesGo ((k, v) :: rest) acc =
 -- last-write-wins table's copy has always meant.
 export
 regMerge : Registry v -> Registry v -> Registry v
-regMerge older newer = regFromEntriesGo (regEntries newer) older
+regMerge older (Registry newer) =
+  regFromEntriesGo (bucketsUnordered newer) older
 
 -- ── MultiRegistry: explicitly commutative — no entry can be lost to order ──
 -- Unlike `Registry`, `mregAdd` never overwrites: every value ever added under
@@ -455,7 +533,7 @@ regMerge older newer = regFromEntriesGo (regEntries newer) older
 -- differ by call order — the "order-free" guarantee is about completeness
 -- (nothing is dropped), not about the enumeration order of `mregLookup`'s
 -- result.
-public export data MultiRegistry v = MultiRegistry (Map RegKey (RegKey, List v))
+public export data MultiRegistry v = MultiRegistry (Buckets (List v))
 
 export
 mregEmpty : MultiRegistry v
@@ -463,9 +541,8 @@ mregEmpty = MultiRegistry Map.empty
 
 export
 mregAddK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
-mregAddK k v (MultiRegistry m) = match get k m
-  Some (_, vs) => MultiRegistry (insert k (k, v :: vs) m)
-  None => MultiRegistry (insert k (k, [v]) m)
+mregAddK k v (MultiRegistry m) =
+  MultiRegistry (bucketsUpdate k (held => v :: optionOr [] held) m)
 
 mregAdd : Ident -> v -> MultiRegistry v -> MultiRegistry v
 mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
@@ -509,15 +586,12 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 -- bucket order is semantic. Say which in the call site's comment.
 export
 mregAppendK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
-mregAppendK k v (MultiRegistry m) = match get k m
-  Some (_, vs) => MultiRegistry (insert k (k, vs ++ [v]) m)
-  None => MultiRegistry (insert k (k, [v]) m)
+mregAppendK k v (MultiRegistry m) =
+  MultiRegistry (bucketsUpdate k (held => optionOr [] held ++ [v]) m)
 
 export
 mregLookupK : RegKey -> MultiRegistry v -> List v
-mregLookupK k (MultiRegistry m) = match get k m
-  Some (_, vs) => vs
-  None => []
+mregLookupK k (MultiRegistry m) = optionOr [] (bucketsGet k m)
 
 mregLookup : Ident -> MultiRegistry v -> List v
 mregLookup ident mr = mregLookupK (regKeyOf ident) mr
@@ -526,11 +600,11 @@ mregLookup ident mr = mregLookupK (regKeyOf ident) mr
 -- conversion can write a table it can never walk. Same order caveat as
 -- `regEntries`.
 mregEntries : MultiRegistry v -> List (RegKey, List v)
-mregEntries (MultiRegistry m) = map snd (entries m)
+mregEntries (MultiRegistry m) = bucketsEntries m
 
 -- Number of DISTINCT keys, not the total number of values added.
 mregSize : MultiRegistry v -> Int
-mregSize (MultiRegistry m) = size m
+mregSize (MultiRegistry m) = bucketsSize m
 
 -- Bucket-CONCATENATING union: no value from either side is dropped, which is
 -- the invariant that makes this type worth having. `newer`'s values for a
@@ -549,23 +623,23 @@ mregAddAll k (v :: vs) acc = mregAddAll k vs (mregAddK k v acc)
 -- ── SetRegistry: membership only ──────────────────────────────────────────
 -- Stores the `RegKey` as its value so the set can be ENUMERATED, which a
 -- size query (`sregSize`) and any "did you mean" candidate list need.
-export data SetRegistry = SetRegistry (Map RegKey RegKey)
+export data SetRegistry = SetRegistry (Buckets Unit)
 
 sregEmpty : SetRegistry
 sregEmpty = SetRegistry Map.empty
 
 sregAddK : RegKey -> SetRegistry -> SetRegistry
-sregAddK k (SetRegistry m) = SetRegistry (insert k k m)
+sregAddK k (SetRegistry m) = SetRegistry (bucketsUpdate k (_ => ()) m)
 
 sregAdd : Ident -> SetRegistry -> SetRegistry
 sregAdd ident s = sregAddK (regKeyOf ident) s
 
 -- The number of members; a count cannot be written against this type without it.
 sregSize : SetRegistry -> Int
-sregSize (SetRegistry m) = size m
+sregSize (SetRegistry m) = bucketsSize m
 
 sregKeys : SetRegistry -> List RegKey
-sregKeys (SetRegistry m) = map snd (entries m)
+sregKeys (SetRegistry m) = map fst (bucketsEntries m)
 
 export
 sregMerge : SetRegistry -> SetRegistry -> SetRegistry
@@ -1564,7 +1638,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "delete" false) (mem "mapWithKey" false) (mem "values" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "type")))
@@ -1611,53 +1686,87 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regKeyOrdinals" ((PCon "RegKey" PWild (PVar "ords"))) (EVar "ords"))
 (DTypeSig true "regKeyRender" (TyFun (TyCon "RegKey") (TyCon "String")))
 (DFunDef false "regKeyRender" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "keys")))) (ELit (LString "")))) (EApp (EVar "tabKeys") (EVar "keys"))) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "ordKey")) (EVar "ords")))))
-(DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyVar "v")))))) ())
+(DTypeAlias false "Buckets" ("a") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DTypeSig false "hashStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "hashStep" ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "bitAnd") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 31))) (EVar "x"))) (ELit (LInt 70368744177663))))
+(DTypeSig false "nsOrdinal" (TyFun (TyCon "Ns") (TyCon "Int")))
+(DFunDef false "nsOrdinal" ((PCon "NsType")) (ELit (LInt 1)))
+(DFunDef false "nsOrdinal" ((PCon "NsIface")) (ELit (LInt 2)))
+(DFunDef false "nsOrdinal" ((PCon "NsMethod")) (ELit (LInt 3)))
+(DFunDef false "nsOrdinal" ((PCon "NsCtor")) (ELit (LInt 4)))
+(DFunDef false "nsOrdinal" ((PCon "NsField")) (ELit (LInt 5)))
+(DFunDef false "nsOrdinal" ((PCon "NsValue")) (ELit (LInt 6)))
+(DFunDef false "nsOrdinal" ((PCon "NsEffect")) (ELit (LInt 7)))
+(DTypeSig false "tabKeyHash" (TyFun (TyCon "TabKey") (TyCon "Int")))
+(DFunDef false "tabKeyHash" ((PCon "TkIdent" (PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name")))) (EApp (EApp (EVar "hashStep") (EApp (EApp (EVar "hashStep") (EApp (EVar "hashString") (EVar "name"))) (EApp (EVar "nsOrdinal") (EVar "ns")))) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LInt 0))) (ELam ((PVar "mid")) (EApp (EVar "hashString") (EVar "mid")))) (EVar "origin"))))
+(DFunDef false "tabKeyHash" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EApp (EApp (EVar "hashStep") (EApp (EVar "hashString") (EVar "name"))) (EBinOp "+" (EApp (EVar "nsOrdinal") (EVar "ns")) (ELit (LInt 8)))))
+(DTypeSig false "regKeyHash" (TyFun (TyCon "RegKey") (TyCon "Int")))
+(DFunDef false "regKeyHash" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EApp (EApp (EVar "ordinalsHash") (EVar "ords")) (EApp (EApp (EVar "tabKeysHash") (EVar "keys")) (ELit (LInt 0)))))
+(DTypeSig false "tabKeysHash" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "tabKeysHash" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "tabKeysHash" ((PCons (PVar "k") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tabKeysHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EApp (EVar "tabKeyHash") (EVar "k")))))
+(DTypeSig false "ordinalsHash" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "ordinalsHash" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "ordinalsHash" ((PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "ordinalsHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
+(DTypeSig false "bucketsGet" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "bucketsGet" ((PVar "k") (PVar "table")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EApp (EVar "regKeyHash") (EVar "k"))) (EVar "table"))) (ELam ((PVar "bucket")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "bucket")))))
+(DTypeSig false "bucketsUpdate" (TyFun (TyCon "RegKey") (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a"))))))
+(DFunDef false "bucketsUpdate" ((PVar "k") (PVar "f") (PVar "table")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (clause ((PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "f") (EApp (EVar "Some") (EVar "v")))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EApp (EVar "go") (EVar "bucket"))) (EVar "table"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (EVar "table"))))))))
+(DTypeSig false "bucketsDelete" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a")))))
+(DFunDef false "bucketsDelete" ((PVar "k") (PVar "table")) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "None") () (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "k2") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2"))))) (EVar "bucket")) (arm (PList) () (EApp (EApp (EVar "delete") (EVar "h")) (EVar "table"))) (arm (PVar "kept") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EVar "kept")) (EVar "table")))))))))
+(DTypeSig false "bucketsUnordered" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DFunDef false "bucketsUnordered" ((PVar "table")) (EApp (EApp (EVar "flatMap") (EVar "identity")) (EApp (EVar "values") (EVar "table"))))
+(DTypeSig false "bucketsEntries" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DFunDef false "bucketsEntries" ((PVar "table")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EApp (EVar "bucketsUnordered") (EVar "table"))))
+(DTypeSig false "bucketsSize" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyCon "Int")))
+(DFunDef false "bucketsSize" ((PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "bucket")) (EBinOp "+" (EVar "n") (EApp (EVar "listLen") (EVar "bucket"))))) (ELit (LInt 0))) (EApp (EVar "values") (EVar "table"))))
+(DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyCon "Buckets") (TyVar "v"))))) ())
 (DTypeSig true "regEmpty" (TyApp (TyCon "Registry") (TyVar "v")))
 (DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Map.empty")))
 (DTypeSig true "regLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "v"))) (EVar "v"))) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m"))))
+(DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m")))
 (DTypeSig true "regLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "regLookup" ((PVar "ident") (PVar "r")) (EApp (EApp (EVar "regLookupK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "r")))
 (DTypeSig true "regInsertCheckedK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyTuple (TyApp (TyCon "Registry") (TyVar "v")) (TyCon "Bool"))))))
-(DFunDef false "regInsertCheckedK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (ETuple (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EVar "v"))) (EVar "m"))) (EApp (EApp (EVar "has") (EVar "k")) (EVar "m"))))
+(DFunDef false "regInsertCheckedK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (ETuple (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (EVar "v"))) (EVar "m"))) (EApp (EVar "isSome") (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m")))))
 (DTypeSig true "regInsertK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v"))))))
-(DFunDef false "regInsertK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EVar "v"))) (EVar "m"))))
+(DFunDef false "regInsertK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (EVar "v"))) (EVar "m"))))
 (DTypeSig false "regInsert" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v"))))))
 (DFunDef false "regInsert" ((PVar "ident") (PVar "v") (PVar "r")) (EApp (EApp (EApp (EVar "regInsertK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "r")))
 (DTypeSig true "regDeleteK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regDeleteK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EVar "delete") (EVar "k")) (EVar "m"))))
+(DFunDef false "regDeleteK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EVar "bucketsDelete") (EVar "k")) (EVar "m"))))
 (DTypeSig false "regDelete" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
 (DFunDef false "regDelete" ((PVar "ident") (PVar "r")) (EApp (EApp (EVar "regDeleteK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "r")))
 (DTypeSig false "regEntries" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v")))))
-(DFunDef false "regEntries" ((PCon "Registry" (PVar "m"))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "regEntries" ((PCon "Registry" (PVar "m"))) (EApp (EVar "bucketsEntries") (EVar "m")))
 (DTypeSig true "regSize" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyCon "Int")))
-(DFunDef false "regSize" ((PCon "Registry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "regSize" ((PCon "Registry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig true "regFilter" (TyFun (TyFun (TyTuple (TyCon "RegKey") (TyVar "v")) (TyCon "Bool")) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regFilter" ((PVar "p") (PVar "r")) (EApp (EVar "regFromEntries") (EApp (EApp (EVar "filterList") (EVar "p")) (EApp (EVar "regEntries") (EVar "r")))))
+(DFunDef false "regFilter" ((PVar "p") (PCon "Registry" (PVar "m"))) (EApp (EVar "regFromEntries") (EApp (EApp (EVar "filterList") (EVar "p")) (EApp (EVar "bucketsUnordered") (EVar "m")))))
 (DTypeSig true "regFromEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyApp (TyCon "Registry") (TyVar "v"))))
 (DFunDef false "regFromEntries" ((PVar "entries")) (EApp (EApp (EVar "regFromEntriesGo") (EVar "entries")) (EVar "regEmpty")))
 (DTypeSig false "regFromEntriesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
 (DFunDef false "regFromEntriesGo" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "regFromEntriesGo" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "regFromEntriesGo") (EVar "rest")) (EApp (EApp (EApp (EVar "regInsertK") (EVar "k")) (EVar "v")) (EVar "acc"))))
 (DTypeSig true "regMerge" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "regEntries") (EVar "newer"))) (EVar "older")))
-(DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))) ())
+(DFunDef false "regMerge" ((PVar "older") (PCon "Registry" (PVar "newer"))) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "bucketsUnordered") (EVar "newer"))) (EVar "older")))
+(DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyCon "Buckets") (TyApp (TyCon "List") (TyVar "v")))))) ())
 (DTypeSig true "mregEmpty" (TyApp (TyCon "MultiRegistry") (TyVar "v")))
 (DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Map.empty")))
 (DTypeSig true "mregAddK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "::" (EVar "v") (EVar "vs")))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
+(DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "::" (EVar "v") (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held"))))) (EVar "m"))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAdd" ((PVar "ident") (PVar "v") (PVar "mr")) (EApp (EApp (EApp (EVar "mregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "mr")))
 (DTypeSig true "mregAppendK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "++" (EVar "vs") (EListLit (EVar "v"))))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
+(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EListLit (EVar "v"))))) (EVar "m"))))
 (DTypeSig true "mregLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
-(DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EVar "vs")) (arm (PCon "None") () (EListLit))))
+(DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m"))))
 (DTypeSig false "mregLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
 (DFunDef false "mregLookup" ((PVar "ident") (PVar "mr")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "mr")))
 (DTypeSig false "mregEntries" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))
-(DFunDef false "mregEntries" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "mregEntries" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "bucketsEntries") (EVar "m")))
 (DTypeSig false "mregSize" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyCon "Int")))
-(DFunDef false "mregSize" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "mregSize" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig false "mregMerge" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
 (DFunDef false "mregMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "mregMergeGo") (EApp (EVar "mregEntries") (EVar "newer"))) (EVar "older")))
 (DTypeSig false "mregMergeGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v")))) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
@@ -1666,17 +1775,17 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "mregAddAll" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "List") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAddAll" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "mregAddAll" ((PVar "k") (PCons (PVar "v") (PVar "vs")) (PVar "acc")) (EApp (EApp (EApp (EVar "mregAddAll") (EVar "k")) (EVar "vs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "k")) (EVar "v")) (EVar "acc"))))
-(DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyCon "RegKey"))))) ())
+(DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyCon "Buckets") (TyCon "Unit"))))) ())
 (DTypeSig false "sregEmpty" (TyCon "SetRegistry"))
 (DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Map.empty")))
 (DTypeSig false "sregAddK" (TyFun (TyCon "RegKey") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
-(DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "k")) (EVar "m"))))
+(DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (ELit LUnit))) (EVar "m"))))
 (DTypeSig false "sregAdd" (TyFun (TyCon "Ident") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregAdd" ((PVar "ident") (PVar "s")) (EApp (EApp (EVar "sregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "s")))
 (DTypeSig false "sregSize" (TyFun (TyCon "SetRegistry") (TyCon "Int")))
-(DFunDef false "sregSize" ((PCon "SetRegistry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "sregSize" ((PCon "SetRegistry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig false "sregKeys" (TyFun (TyCon "SetRegistry") (TyApp (TyCon "List") (TyCon "RegKey"))))
-(DFunDef false "sregKeys" ((PCon "SetRegistry" (PVar "m"))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "sregKeys" ((PCon "SetRegistry" (PVar "m"))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "bucketsEntries") (EVar "m"))))
 (DTypeSig true "sregMerge" (TyFun (TyCon "SetRegistry") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "sregMergeGo") (EApp (EVar "sregKeys") (EVar "newer"))) (EVar "older")))
 (DTypeSig false "sregMergeGo" (TyFun (TyApp (TyCon "List") (TyCon "RegKey")) (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
@@ -1841,7 +1950,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "delete" false) (mem "mapWithKey" false) (mem "values" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig false "nsTag" (TyFun (TyCon "Ns") (TyCon "String")))
 (DFunDef false "nsTag" ((PCon "NsType")) (ELit (LString "type")))
@@ -1888,53 +1998,87 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "regKeyOrdinals" ((PCon "RegKey" PWild (PVar "ords"))) (EVar "ords"))
 (DTypeSig true "regKeyRender" (TyFun (TyCon "RegKey") (TyCon "String")))
 (DFunDef false "regKeyRender" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "listLen") (EVar "keys")))) (ELit (LString "")))) (EApp (EVar "tabKeys") (EVar "keys"))) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "ordKey")) (EVar "ords")))))
-(DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyVar "v")))))) ())
+(DTypeAlias false "Buckets" ("a") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DTypeSig false "hashStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "hashStep" ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "bitAnd") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 31))) (EVar "x"))) (ELit (LInt 70368744177663))))
+(DTypeSig false "nsOrdinal" (TyFun (TyCon "Ns") (TyCon "Int")))
+(DFunDef false "nsOrdinal" ((PCon "NsType")) (ELit (LInt 1)))
+(DFunDef false "nsOrdinal" ((PCon "NsIface")) (ELit (LInt 2)))
+(DFunDef false "nsOrdinal" ((PCon "NsMethod")) (ELit (LInt 3)))
+(DFunDef false "nsOrdinal" ((PCon "NsCtor")) (ELit (LInt 4)))
+(DFunDef false "nsOrdinal" ((PCon "NsField")) (ELit (LInt 5)))
+(DFunDef false "nsOrdinal" ((PCon "NsValue")) (ELit (LInt 6)))
+(DFunDef false "nsOrdinal" ((PCon "NsEffect")) (ELit (LInt 7)))
+(DTypeSig false "tabKeyHash" (TyFun (TyCon "TabKey") (TyCon "Int")))
+(DFunDef false "tabKeyHash" ((PCon "TkIdent" (PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name")))) (EApp (EApp (EVar "hashStep") (EApp (EApp (EVar "hashStep") (EApp (EVar "hashString") (EVar "name"))) (EApp (EVar "nsOrdinal") (EVar "ns")))) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LInt 0))) (ELam ((PVar "mid")) (EApp (EVar "hashString") (EVar "mid")))) (EVar "origin"))))
+(DFunDef false "tabKeyHash" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EApp (EApp (EVar "hashStep") (EApp (EVar "hashString") (EVar "name"))) (EBinOp "+" (EApp (EVar "nsOrdinal") (EVar "ns")) (ELit (LInt 8)))))
+(DTypeSig false "regKeyHash" (TyFun (TyCon "RegKey") (TyCon "Int")))
+(DFunDef false "regKeyHash" ((PCon "RegKey" (PVar "keys") (PVar "ords"))) (EApp (EApp (EVar "ordinalsHash") (EVar "ords")) (EApp (EApp (EVar "tabKeysHash") (EVar "keys")) (ELit (LInt 0)))))
+(DTypeSig false "tabKeysHash" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "tabKeysHash" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "tabKeysHash" ((PCons (PVar "k") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tabKeysHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EApp (EVar "tabKeyHash") (EVar "k")))))
+(DTypeSig false "ordinalsHash" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "ordinalsHash" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "ordinalsHash" ((PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "ordinalsHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
+(DTypeSig false "bucketsGet" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "bucketsGet" ((PVar "k") (PVar "table")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EApp (EVar "regKeyHash") (EVar "k"))) (EVar "table"))) (ELam ((PVar "bucket")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "bucket")))))
+(DTypeSig false "bucketsUpdate" (TyFun (TyCon "RegKey") (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a"))))))
+(DFunDef false "bucketsUpdate" ((PVar "k") (PVar "f") (PVar "table")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (clause ((PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "f") (EApp (EVar "Some") (EVar "v")))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EApp (EVar "go") (EVar "bucket"))) (EVar "table"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (EVar "table"))))))))
+(DTypeSig false "bucketsDelete" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a")))))
+(DFunDef false "bucketsDelete" ((PVar "k") (PVar "table")) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "None") () (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "k2") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2"))))) (EVar "bucket")) (arm (PList) () (EApp (EApp (EVar "delete") (EVar "h")) (EVar "table"))) (arm (PVar "kept") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EVar "kept")) (EVar "table")))))))))
+(DTypeSig false "bucketsUnordered" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DFunDef false "bucketsUnordered" ((PVar "table")) (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EApp (EVar "values") (EVar "table"))))
+(DTypeSig false "bucketsEntries" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
+(DFunDef false "bucketsEntries" ((PVar "table")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EApp (EVar "bucketsUnordered") (EVar "table"))))
+(DTypeSig false "bucketsSize" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyCon "Int")))
+(DFunDef false "bucketsSize" ((PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "bucket")) (EBinOp "+" (EVar "n") (EApp (EVar "listLen") (EVar "bucket"))))) (ELit (LInt 0))) (EApp (EVar "values") (EVar "table"))))
+(DData Public "Registry" ("v") ((variant "Registry" (ConPos (TyApp (TyCon "Buckets") (TyVar "v"))))) ())
 (DTypeSig true "regEmpty" (TyApp (TyCon "Registry") (TyVar "v")))
 (DFunDef false "regEmpty" () (EApp (EVar "Registry") (EVar "Map.empty")))
 (DTypeSig true "regLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "v"))) (EVar "v"))) (EApp (EApp (EVar "get") (EVar "k")) (EVar "m"))))
+(DFunDef false "regLookupK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m")))
 (DTypeSig true "regLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "regLookup" ((PVar "ident") (PVar "r")) (EApp (EApp (EVar "regLookupK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "r")))
 (DTypeSig true "regInsertCheckedK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyTuple (TyApp (TyCon "Registry") (TyVar "v")) (TyCon "Bool"))))))
-(DFunDef false "regInsertCheckedK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (ETuple (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EVar "v"))) (EVar "m"))) (EApp (EApp (EVar "has") (EVar "k")) (EVar "m"))))
+(DFunDef false "regInsertCheckedK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (ETuple (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (EVar "v"))) (EVar "m"))) (EApp (EVar "isSome") (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m")))))
 (DTypeSig true "regInsertK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v"))))))
-(DFunDef false "regInsertK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EVar "v"))) (EVar "m"))))
+(DFunDef false "regInsertK" ((PVar "k") (PVar "v") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (EVar "v"))) (EVar "m"))))
 (DTypeSig false "regInsert" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v"))))))
 (DFunDef false "regInsert" ((PVar "ident") (PVar "v") (PVar "r")) (EApp (EApp (EApp (EVar "regInsertK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "r")))
 (DTypeSig true "regDeleteK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regDeleteK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EVar "delete") (EVar "k")) (EVar "m"))))
+(DFunDef false "regDeleteK" ((PVar "k") (PCon "Registry" (PVar "m"))) (EApp (EVar "Registry") (EApp (EApp (EVar "bucketsDelete") (EVar "k")) (EVar "m"))))
 (DTypeSig false "regDelete" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
 (DFunDef false "regDelete" ((PVar "ident") (PVar "r")) (EApp (EApp (EVar "regDeleteK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "r")))
 (DTypeSig false "regEntries" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v")))))
-(DFunDef false "regEntries" ((PCon "Registry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "regEntries" ((PCon "Registry" (PVar "m"))) (EApp (EVar "bucketsEntries") (EVar "m")))
 (DTypeSig true "regSize" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyCon "Int")))
-(DFunDef false "regSize" ((PCon "Registry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "regSize" ((PCon "Registry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig true "regFilter" (TyFun (TyFun (TyTuple (TyCon "RegKey") (TyVar "v")) (TyCon "Bool")) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regFilter" ((PVar "p") (PVar "r")) (EApp (EVar "regFromEntries") (EApp (EApp (EVar "filterList") (EVar "p")) (EApp (EVar "regEntries") (EVar "r")))))
+(DFunDef false "regFilter" ((PVar "p") (PCon "Registry" (PVar "m"))) (EApp (EVar "regFromEntries") (EApp (EApp (EVar "filterList") (EVar "p")) (EApp (EVar "bucketsUnordered") (EVar "m")))))
 (DTypeSig true "regFromEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyApp (TyCon "Registry") (TyVar "v"))))
 (DFunDef false "regFromEntries" ((PVar "entries")) (EApp (EApp (EVar "regFromEntriesGo") (EVar "entries")) (EVar "regEmpty")))
 (DTypeSig false "regFromEntriesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
 (DFunDef false "regFromEntriesGo" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "regFromEntriesGo" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "regFromEntriesGo") (EVar "rest")) (EApp (EApp (EApp (EVar "regInsertK") (EVar "k")) (EVar "v")) (EVar "acc"))))
 (DTypeSig true "regMerge" (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyFun (TyApp (TyCon "Registry") (TyVar "v")) (TyApp (TyCon "Registry") (TyVar "v")))))
-(DFunDef false "regMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "regEntries") (EVar "newer"))) (EVar "older")))
-(DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))) ())
+(DFunDef false "regMerge" ((PVar "older") (PCon "Registry" (PVar "newer"))) (EApp (EApp (EVar "regFromEntriesGo") (EApp (EVar "bucketsUnordered") (EVar "newer"))) (EVar "older")))
+(DData Public "MultiRegistry" ("v") ((variant "MultiRegistry" (ConPos (TyApp (TyCon "Buckets") (TyApp (TyCon "List") (TyVar "v")))))) ())
 (DTypeSig true "mregEmpty" (TyApp (TyCon "MultiRegistry") (TyVar "v")))
 (DFunDef false "mregEmpty" () (EApp (EVar "MultiRegistry") (EVar "Map.empty")))
 (DTypeSig true "mregAddK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "::" (EVar "v") (EVar "vs")))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
+(DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "::" (EVar "v") (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held"))))) (EVar "m"))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAdd" ((PVar "ident") (PVar "v") (PVar "mr")) (EApp (EApp (EApp (EVar "mregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "mr")))
 (DTypeSig true "mregAppendK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EBinOp "++" (EVar "vs") (EListLit (EVar "v"))))) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (ETuple (EVar "k") (EListLit (EVar "v")))) (EVar "m"))))))
+(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EListLit (EVar "v"))))) (EVar "m"))))
 (DTypeSig true "mregLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
-(DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "vs"))) () (EVar "vs")) (arm (PCon "None") () (EListLit))))
+(DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m"))))
 (DTypeSig false "mregLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
 (DFunDef false "mregLookup" ((PVar "ident") (PVar "mr")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "mr")))
 (DTypeSig false "mregEntries" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v"))))))
-(DFunDef false "mregEntries" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "mregEntries" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "bucketsEntries") (EVar "m")))
 (DTypeSig false "mregSize" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyCon "Int")))
-(DFunDef false "mregSize" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "mregSize" ((PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig false "mregMerge" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
 (DFunDef false "mregMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "mregMergeGo") (EApp (EVar "mregEntries") (EVar "newer"))) (EVar "older")))
 (DTypeSig false "mregMergeGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyApp (TyCon "List") (TyVar "v")))) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
@@ -1943,17 +2087,17 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "mregAddAll" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "List") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAddAll" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "mregAddAll" ((PVar "k") (PCons (PVar "v") (PVar "vs")) (PVar "acc")) (EApp (EApp (EApp (EVar "mregAddAll") (EVar "k")) (EVar "vs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "k")) (EVar "v")) (EVar "acc"))))
-(DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "RegKey")) (TyCon "RegKey"))))) ())
+(DData Abstract "SetRegistry" () ((variant "SetRegistry" (ConPos (TyApp (TyCon "Buckets") (TyCon "Unit"))))) ())
 (DTypeSig false "sregEmpty" (TyCon "SetRegistry"))
 (DFunDef false "sregEmpty" () (EApp (EVar "SetRegistry") (EVar "Map.empty")))
 (DTypeSig false "sregAddK" (TyFun (TyCon "RegKey") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
-(DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EVar "k")) (EVar "m"))))
+(DFunDef false "sregAddK" ((PVar "k") (PCon "SetRegistry" (PVar "m"))) (EApp (EVar "SetRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam (PWild) (ELit LUnit))) (EVar "m"))))
 (DTypeSig false "sregAdd" (TyFun (TyCon "Ident") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregAdd" ((PVar "ident") (PVar "s")) (EApp (EApp (EVar "sregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "s")))
 (DTypeSig false "sregSize" (TyFun (TyCon "SetRegistry") (TyCon "Int")))
-(DFunDef false "sregSize" ((PCon "SetRegistry" (PVar "m"))) (EApp (EVar "size") (EVar "m")))
+(DFunDef false "sregSize" ((PCon "SetRegistry" (PVar "m"))) (EApp (EVar "bucketsSize") (EVar "m")))
 (DTypeSig false "sregKeys" (TyFun (TyCon "SetRegistry") (TyApp (TyCon "List") (TyCon "RegKey"))))
-(DFunDef false "sregKeys" ((PCon "SetRegistry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EVar "m"))))
+(DFunDef false "sregKeys" ((PCon "SetRegistry" (PVar "m"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "bucketsEntries") (EVar "m"))))
 (DTypeSig true "sregMerge" (TyFun (TyCon "SetRegistry") (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))
 (DFunDef false "sregMerge" ((PVar "older") (PVar "newer")) (EApp (EApp (EVar "sregMergeGo") (EApp (EVar "sregKeys") (EVar "newer"))) (EVar "older")))
 (DTypeSig false "sregMergeGo" (TyFun (TyApp (TyCon "List") (TyCon "RegKey")) (TyFun (TyCon "SetRegistry") (TyCon "SetRegistry"))))

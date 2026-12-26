@@ -1,0 +1,106 @@
+# Brief: move one family of the compiler's string-keyed maps to hash tables
+
+You are working on the Medaka compiler (written in Medaka, `compiler/**/*.mdk`). `medaka check`
+over the compiler spends about 15% of its instructions in lookups on `OrdMap` (an ordered tree
+keyed by `String`, `compiler/support/ordmap.mdk`), about 280 instructions a lookup. A hash table
+lookup costs about 115. Your job: convert the maps named in your task, one at a time, measure
+each, keep what measurably helps, revert what does not.
+
+## Your tree
+You have your own git worktree and branch (given in your task). Work ONLY there. Always use
+absolute paths. Do not touch any other directory under the scratchpad, do not push, do not open a
+PR, do not run `gh`. Do not use `/tmp`; scratch files go under your tree's parent scratch dir
+`/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/hm/<your tag>/` (create it).
+
+## The three classes: decide the class of each map BEFORE editing
+Read every use of the map (grep the field or cell name over `compiler/`, tests included).
+- **A. Built once, then only read.** One place builds the whole map from a list
+  (`omFromPairs xs omEmpty`, `omFromNames xs omEmpty`, a fold of inserts in one function) and
+  everything else calls `omLookup` / `omHasKey`. Convert to `NameIndex a` / `NameSet` from
+  `compiler/support/name_index.mdk` (`niFromPairs`, `niLookup`, `niHasKey`, `niEmpty`, `niSize`,
+  `niPairs`; `nsFromNames`, `nsHas`, `nsEmpty`, `nsSize`, `nsNames`). Read that file first; the
+  worked example is commit `4b25e5e09` (`git show 4b25e5e09 -- compiler/frontend/visibility.mdk`).
+  `niFromPairs` is last-pair-wins, exactly as `omFromPairs pairs omEmpty`.
+- **B. Mutable state used linearly.** The map lives in a `Ref` cell and is only ever updated as
+  `cell := omInsert k v !cell` (or delete), and nobody keeps an old `!cell` value to use or
+  restore later (search for `let saved = !cell`, a cell value stored in a record, passed to a
+  function that outlives the next update, or restored after a speculative step). Convert to a
+  stdlib hash table mutated in place: `import hash_map as HM` (`HM.new ()`, `HM.get`, `HM.has`,
+  `HM.insertInPlace k v table`, `HM.deleteInPlace`, `HM.size`, `HM.entries`) or `hash_set as HS`.
+  A reset `cell := omEmpty` becomes `cell := HM.new ()`.
+- **C. Persistent.** Old versions stay in use (a scoped environment extended for a sub-term, a
+  value captured in a closure or record and read after a later insert, anything snapshotted and
+  restored). LEAVE IT ALONE and say so in your report. When in doubt it is C.
+
+Rules that are not negotiable:
+- Never enumerate a hash table in table order. If a map's keys or entries are listed anywhere
+  (`omKeys`, `Map.entries`, `Map.keys`, a fold over it), the result must not depend on the hash:
+  use `niPairs` / `nsNames` (sorted by name, same order `omKeys` gave), or for class B sort
+  `HM.entries` by key. If the enumeration is on a hot path, leave the map as it is (class C).
+- Duplicate keys: keep which entry wins exactly as it is today (read the comments at the build
+  site; many reverse the list on purpose).
+- No behaviour change of any kind. This is a representation change only.
+- Comments state a constraint the code cannot show: no history ("was an OrdMap"), no emoji, no
+  ALL CAPS runs. Update a comment that now says something false (for example "an OrdMap set").
+- Medaka syntax reminders: lambdas are `x y => body`; `a /= b`; `not x`; a leading `!` reads a Ref.
+
+## Loop for each map
+1. Edit. Then typecheck the whole compiler with the already built binary (about 20 s):
+   `<tree>/medaka check <tree>/compiler/driver/medaka_cli.mdk` must exit 0. A stale-binary warning
+   on stderr is expected at this step. Also check any `*_test.mdk` you touched.
+2. Format and lint what you touched, absolute paths:
+   `<tree>/medaka fmt --write <abs files>` then `<tree>/medaka lint <abs files>`; fix new findings.
+3. Build (never edit files in the tree while this runs; one build at a time in your tree):
+   `MEDAKA_CODEGEN_JOBS=4 nice /var/tmp/medaka-build-slots/run.sh make -C <tree> medaka`
+   It takes 20 s to a few minutes. Run it in the foreground with a long timeout (600000 ms).
+4. Test: `<tree>/medaka test <abs path of each sibling *_test.mdk of the modules you changed>`.
+5. Measure (about 1 minute, already memory-capped; run it alone, not beside a build of yours):
+   `sh /var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/hm/ab.sh <tree> <tag> 4`
+   with a new `<tag>` each time, for example `a2-step3`. It prints four lines with `ins=… G`.
+   - Every line must say `exit=0 … out=9618c8f2 err=d41d8cd9`. Anything else means you changed
+     behaviour: stop and fix or revert.
+   - Compare the mean of the four `ins` values with the mean before this map. The starting
+     point for your tree (commit `4b25e5e09`) is 48.820 G (four runs: 48.818, 48.826, 48.824,
+     48.812). Run-to-run noise is about 0.015 G. Once in a while one run is an outlier by 1 G or
+     more (the collector); drop it and rerun.
+   - Keep the change if the mean fell by 0.03 G or more. Otherwise revert it
+     (`git checkout -- <files>` back to your last commit) and record the numbers.
+6. Commit each kept map on its own: `git -C <tree> add -A` then
+   `git -C <tree> commit --no-verify -m "<module>: <map> is a hash table"`.
+   (`--no-verify` because snapshot goldens are regenerated later by the orchestrator.)
+
+## Budget and scope
+Only the maps in your task. Do not refactor around them, do not rename things, do not touch
+`stdlib/`, `runtime/`, `compiler/support/name_index.mdk` (if you need something it lacks, say so
+in the report instead) or any file outside `compiler/`. If a map turns out to be class C, or a
+conversion needs more than about 150 changed lines, skip it and report why. Stop when your list
+is done. If the box is busy (a build waits in the slot queue) just wait; do not work around it.
+
+## Report (your final message, plain text, short)
+For each map: name, class you decided and the evidence in one line, kept or reverted or skipped,
+mean `ins` before and after, files touched. Then: last commit SHA on your branch, anything you
+saw that looked wrong or surprising, and anything that would need `name_index.mdk` extended.
+Report numbers exactly as printed; do not round away a result that is within noise.
+
+## Addendum for the typechecker's per-module cells (agents a4 and later)
+Your tree starts at commit `957d1ebfb`; its starting point is 47.854 G (four runs: 47.845,
+47.860, 47.857, 47.855), not the figure above. The output hashes to match are the same.
+
+Most of your maps are fields of `ModuleCells` (`compiler/types/tc_types.mdk`), read as
+`mctx.mcCells.<name>Ref.value` or `!…<name>Ref`. `compiler/types/CELL-LIFETIMES.md` has one row a
+cell: what it holds, its lifetime and its writers. Read the row first, then grep every use of
+the cell over `compiler/` (tests included): the document can be behind the code.
+- A cell whose every write is a whole-table assignment (`cell := omFromPairs … omEmpty`, or a
+  value built by one function) is class A: its type becomes `Ref (NameIndex …)` / `Ref NameSet`.
+- A cell written as `cell := omInsert k v !cell` is class B only if no reader holds an old value
+  across a write and nothing saves and restores it (grep for the cell name next to `let saved`,
+  `withSaved`, `restore`, `snapshot`, and for any function that copies cells between a
+  `ModuleCtx` and the graph context). A cell copied or merged between contexts, or reset by
+  assigning another cell's value, shares one mutable table between two owners if you make it a
+  hash table: that is class C unless you can show the copy is the only owner afterwards.
+- If you change a cell's type, update its row in `CELL-LIFETIMES.md` only where the row states
+  the representation. Another agent is changing other cells of the same record at the same
+  time: touch only your cells' lines in `tc_types.mdk` and `tc_state.mdk`, and list those lines
+  in your report so the two changes can be merged.
+After a change in `compiler/types/`, also run the sibling tests of every module you touched and
+`compiler/types/tc_infer_test.mdk`.
