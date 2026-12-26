@@ -790,6 +790,10 @@ dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
 dsubN (PSet None) (PSet (Some _)) = False
 dsubN _ (PProduct []) = True
+-- A Product with every axis at its top is the label whole, as the other tops
+-- are: it holds a text element that has not been lifted into an axis yet.
+dsubN _ (q@(PProduct (_ :: _)))
+  | isSubTop q = True
 dsubN (p@(PProduct ax)) (q@(PProduct bx)) =
   domainKey p == domainKey q && allList (axisSub ax) bx
 dsubN _ _ = False

@@ -622,6 +622,36 @@ test "a directory's pattern beside a bound of its dot names has a reason" = expe
       (pathRefusal (PPath (Some "cfg/.*")) (PPath (Some "cfg/*"))),
   ]
 
+test "a Product with every axis at its top holds an element of any shape" = expectAll
+  [
+    expectTrue
+      (dsub
+        (PPrefix (Some "cfg/*"))
+        (PProduct [("Host", PPrefix None), ("Method", PSet None)])),
+    expectFalse
+      (dsub
+        (PPrefix (Some "cfg/*"))
+        (PProduct [("Host", PPrefix (Some "a/*")), ("Method", PSet None)])),
+    expectFalse
+      (dsub
+        (PPrefix (Some "cfg/*"))
+        (PProduct [("Host", PPrefix None), ("Method", PSet (Some ["GET"]))])),
+    expectEqual
+      1
+      (listLen
+        (dantichain [
+          PProduct [("Host", PPrefix None), ("Method", PSet None)],
+          PPrefix (Some "cfg/*"),
+        ])),
+    expectEqual
+      1
+      (listLen
+        (dantichain [
+          PPrefix (Some "cfg/*"),
+          PProduct [("Host", PPrefix None), ("Method", PSet None)],
+        ])),
+  ]
+
 test "a text appended to a bound's directory with no separator has a reason" = expectAll
   [
     expectEqual
