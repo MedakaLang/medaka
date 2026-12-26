@@ -1,0 +1,29 @@
+-- Two functions over labels of two domains, joined, leave each label whole,
+-- so a row that bounds either one is overstepped, whichever branch comes
+-- first.
+effect Store Prefix
+effect Var Set
+
+st : (p : String) -> <Store p> Unit
+st _ = ()
+
+vr : (n : String) -> <Var n> Unit
+vr _ = ()
+
+prefixFirst b = if b then st else vr
+
+setFirst b = if b then vr else st
+
+narrowStore : Unit -> <Store "x", Var> Unit
+narrowStore _ = prefixFirst False "x"
+
+narrowStoreToo : Unit -> <Store "x", Var> Unit
+narrowStoreToo _ = setFirst False "x"
+
+narrowVar : Unit -> <Store, Var {"x"}> Unit
+narrowVar _ = prefixFirst False "x"
+
+narrowVarToo : Unit -> <Store, Var {"x"}> Unit
+narrowVarToo _ = setFirst False "x"
+
+main = println 1
