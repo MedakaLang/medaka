@@ -260,11 +260,9 @@ import types.tc_grants.{
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{
-  exprLoc, determineGoals, nestedRequireGoals, sccProtectedSignatureIds
+  determineGoals, nestedRequireGoals, sccProtectedSignatureIds
 }
-import types.tc_infer.{
-  appArgLoc, declareRigidVars, inferBindingChecked, valueSpanLoc
-}
+import types.tc_infer.{declareRigidVars, inferBindingChecked, valueSpanLoc}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
@@ -1507,18 +1505,6 @@ pushIncompleteImpl : ModuleCtx -> (Option Loc, String) -> Unit
 pushIncompleteImpl mctx (loc, msg) =
   pushTypeErrorOnceAt mctx TIncompleteImpl loc msg
 
--- The span a missing-method error is attributed to: the first impl method's
--- body, read from its parsed AST whether or not the body was ever inferred.
--- `exprLoc` sees only an outermost `ELoc`/`EDoOrigin` wrapper, and a body shaped
--- `f x` (an application) has none, so `appArgLoc` gives its argument's span, a
--- location inside the impl block.  `None` for an impl with no method body or a
--- body neither form locates; the caller then reports at the impl's interface
--- name (`implIfaceLoc`).
-firstImplMethodLoc : List ImplMethod -> Option Loc
-firstImplMethodLoc [] = None
-firstImplMethodLoc ((ImplMethod _ _ body) :: _) =
-  orElseLoc (exprLoc body) (appArgLoc body)
-
 -- Required-ness is prePass-INVARIANT: `requiredMethodNames` reads only the presence
 -- of `IfaceMethod`'s third position, and the prePass rewrite touches only a
 -- `Some (…, e)` arm's body, so building `CE` from raw `demDecls` cannot change the
@@ -1541,11 +1527,8 @@ implCompletenessMsgsOfMap ce cur x0 = go x0
         None => []  -- unknown interface (reported elsewhere) → skip
         Some required =>
           let defined = omFromNames (map implMethodName methods) omEmpty
-          -- An impl with no method body of its own is located at its interface name.
-          let loc =
-            orElseLoc (firstImplMethodLoc methods) (implIfaceLoc implSource)
           map
-            (m => (loc, missingImplMethodMsg iface tys m))
+            (m => (implIfaceLoc implSource, missingImplMethodMsg iface tys m))
             (filter (m => not (omHasKey m defined)) required)
     go _ = []
 

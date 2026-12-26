@@ -1,5 +1,5 @@
 # META
-source_lines=553
+source_lines=551
 stages=DESUGAR,MARK
 # SOURCE
 -- S-expression values with one canonical rendering and a fail-closed reader.
@@ -10,8 +10,6 @@ stages=DESUGAR,MARK
 
 import list.{reverse}
 
--- The two constructors coincide with `Result` by shape only; this is a value tree.
--- lint-disable-next-line rule-clone-type
 public export data SExp = SAtom String | SList (List SExp) deriving (Eq, Debug)
 
 public export data SexpError = SexpError {
@@ -526,35 +524,35 @@ cursorSkipText cur =
     cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-skipNodeAt b n p depth inQ
-  | p >= n = n
-  | inQ =
-    let c = byteBlockGetUnsafe p b
-    if isBackslashByte c then
-      skipNodeAt b n (p + 2) depth True
-    else if isQuoteByte c then
-      if depth == 0 then p + 1 else skipNodeAt b n (p + 1) depth False
-    else
-      skipNodeAt b n (p + 1) depth True
-  | otherwise =
-    let c = byteBlockGetUnsafe p b
-    if isOpenByte c then
-      skipNodeAt b n (p + 1) (depth + 1) False
-    else if isCloseByte c then
-      if depth == 0 then
-        p
-      else if depth == 1 then
-        p + 1
-      else
-        skipNodeAt b n (p + 1) (depth - 1) False
-    else if isQuoteByte c then
-      skipNodeAt b n (p + 1) depth True
-    else if depth == 0 && isWsByte c then
-      p
-    else
-      skipNodeAt b n (p + 1) depth False
+skipNodeAt b n p0 depth0 inQ0 = go p0 depth0 inQ0
+  where
+    go p depth inQ
+      | p >= n = n
+      | inQ =
+        let c = byteBlockGetUnsafe p b
+        if isBackslashByte c then
+          go (p + 2) depth True
+        else if isQuoteByte c then
+          if depth == 0 then p + 1 else go (p + 1) depth False
+        else
+          go (p + 1) depth True
+      | otherwise =
+        let c = byteBlockGetUnsafe p b
+        if isOpenByte c then
+          go (p + 1) (depth + 1) False
+        else if isCloseByte c then
+          if depth == 0 then
+            p
+          else if depth == 1 then
+            p + 1
+          else
+            go (p + 1) (depth - 1) False
+        else if isQuoteByte c then
+          go (p + 1) depth True
+        else if depth == 0 && isWsByte c then
+          p
+        else
+          go (p + 1) depth False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -676,7 +674,7 @@ skipNodeAt b n p depth inQ
 (DTypeSig true "cursorSkipText" (TyFun (TyCon "SexpCursor") (TyCon "String")))
 (DFunDef false "cursorSkipText" ((PVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EFieldAccess (EVar "cur") "scBytes")) (EFieldAccess (EVar "cur") "scLen")) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EFieldAccess (EVar "cur") "scBytes")) (EFieldAccess (EVar "cur") "scLen")) (EVar "p")) (ELit (LInt 0))) (EVar "False"))) (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "e"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EBinOp "<=" (EVar "e") (EVar "p"))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "cursorSlice") (EVar "cur")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes"))) (EVar "p")) (EVar "e"))))))
 (DTypeSig false "skipNodeAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int")))))))
-(DFunDef false "skipNodeAt" ((PVar "b") (PVar "n") (PVar "p") (PVar "depth") (PVar "inQ")) (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EVar "n") (EIf (EVar "inQ") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "depth")) (EVar "True")) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False"))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EVar "p") (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "isWsByte") (EVar "c"))) (EVar "p") (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "skipNodeAt" ((PVar "b") (PVar "n") (PVar "p0") (PVar "depth0") (PVar "inQ0")) (ELetGroup ((lgb "go" (clause ((PVar "p") (PVar "depth") (PVar "inQ")) (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EVar "n") (EIf (EVar "inQ") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "depth")) (EVar "True")) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EVar "p") (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "isWsByte") (EVar "c"))) (EVar "p") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "depth0")) (EVar "inQ0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -798,4 +796,4 @@ skipNodeAt b n p depth inQ
 (DTypeSig true "cursorSkipText" (TyFun (TyCon "SexpCursor") (TyCon "String")))
 (DFunDef false "cursorSkipText" ((PVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EFieldAccess (EVar "cur") "scBytes")) (EFieldAccess (EVar "cur") "scLen")) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "e") (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EFieldAccess (EVar "cur") "scBytes")) (EFieldAccess (EVar "cur") "scLen")) (EVar "p")) (ELit (LInt 0))) (EVar "False"))) (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "e"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EBinOp "<=" (EVar "e") (EVar "p"))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "cursorSlice") (EVar "cur")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes"))) (EVar "p")) (EVar "e"))))))
 (DTypeSig false "skipNodeAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int")))))))
-(DFunDef false "skipNodeAt" ((PVar "b") (PVar "n") (PVar "p") (PVar "depth") (PVar "inQ")) (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EVar "n") (EIf (EVar "inQ") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "depth")) (EVar "True")) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False"))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EVar "p") (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "isWsByte") (EVar "c"))) (EVar "p") (EApp (EApp (EApp (EApp (EApp (EVar "skipNodeAt") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "skipNodeAt" ((PVar "b") (PVar "n") (PVar "p0") (PVar "depth0") (PVar "inQ0")) (ELetGroup ((lgb "go" (clause ((PVar "p") (PVar "depth") (PVar "inQ")) (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EVar "n") (EIf (EVar "inQ") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 2)))) (EVar "depth")) (EVar "True")) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EVar "p") (EIf (EBinOp "==" (EVar "depth") (ELit (LInt 1))) (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "True")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "isWsByte") (EVar "c"))) (EVar "p") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "depth0")) (EVar "inQ0"))))

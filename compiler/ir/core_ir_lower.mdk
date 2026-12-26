@@ -679,10 +679,13 @@ compileTreeG : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
 compileTreeG _ _ [] = CTFail (NoArm noDeclLoc)
 compileTreeG spare guards (row :: rest) =
   if !spare < 0 then
-    CTFail (NoArm noDeclLoc)
+    givenUp
   else
     spare := !spare - 1
     compileRows spare guards row rest (row :: rest)
+
+givenUp : CTree
+givenUp = CTFail (NoArm noDeclLoc)
 
 compileRows : Ref Int ->
   OrdMap Unit ->
@@ -720,19 +723,25 @@ buildConSwitch spare guards rows =
     (map (conBranch spare guards buckets wilds) (distinctConHeads rows))
     (compileTreeG spare guards (defaultMatrix rows))
 
+-- Every wildcard row is in every branch, so a tree that is given up makes no more
+-- branches: their rows alone would be quadratic in the arms.
 conBranch : Ref Int ->
   OrdMap Unit ->
   OrdMap (List (Int, (List Pat, Int))) ->
   List (Int, (List Pat, Int)) ->
   (String, Int) ->
   CTBranch
-conBranch spare guards buckets wilds (c, a) =
-  CTBranch
-    (decodeHead c a)
-    (compileTreeG
-      spare
-      guards
-      (mergeByOrd (reverseL (bucketRows c buckets)) (map (padWildRow a) wilds)))
+conBranch spare guards buckets wilds (c, a)
+  | !spare < 0 = CTBranch (decodeHead c a) givenUp
+  | otherwise =
+    CTBranch
+      (decodeHead c a)
+      (compileTreeG
+        spare
+        guards
+        (mergeByOrd
+          (reverseL (bucketRows c buckets))
+          (map (padWildRow a) wilds)))
 
 buildLitSwitch : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
 buildLitSwitch spare guards rows =
@@ -750,13 +759,15 @@ litBranch : Ref Int ->
   List (Int, (List Pat, Int)) ->
   Lit ->
   CTBranch
-litBranch spare guards buckets wilds l =
-  CTBranch
-    (HLit l)
-    (compileTreeG
-      spare
-      guards
-      (mergeByOrd (reverseL (bucketRows (litKey l) buckets)) wilds))
+litBranch spare guards buckets wilds l
+  | !spare < 0 = CTBranch (HLit l) givenUp
+  | otherwise =
+    CTBranch
+      (HLit l)
+      (compileTreeG
+        spare
+        guards
+        (mergeByOrd (reverseL (bucketRows (litKey l) buckets)) wilds))
 
 -- map a canonical constructor name + arity to the runtime head the evaluator
 -- tests with (the synthetic list/tuple/unit names canonPat introduced map back

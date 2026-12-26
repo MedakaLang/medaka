@@ -24,6 +24,7 @@ import types.tc_env.{
   ceRowMethods,
   ceRowOrd,
   goalIsIllKinded,
+  ieRowIface,
   ieRowOfIface,
   ieRowsAll,
   ieRowTys,
@@ -74,6 +75,7 @@ import types.tc_diag_text.{
   startKey,
   noImplImportAdvice,
   otherIfaceNote,
+  deferredTwinAdvice,
   tupleImplArity,
   tupleImplIface,
   tupleImplLimitHint,
@@ -657,7 +659,33 @@ sameMethodElsewhere mctx iface args =
 -- The help of a `T-NO-IMPL`: the impl to add, and the impl the program has of an
 -- interface the call may have meant.
 noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
-noImplHelp mctx iface args =
+noImplHelp mctx iface args = match deferredTwin mctx iface args
+  Some twin => Some (deferredTwinAdvice iface.irName twin)
+  None => implOrOtherIfaceHelp mctx iface args
+
+-- The type of a goal of one of the prelude's sequencing interfaces that implements
+-- the interface's deferred counterpart instead: a type whose values are recorded
+-- to run later, applied to the row they perform.
+deferredTwin : ModuleCtx -> IfaceRef -> List Mono -> Option String
+deferredTwin mctx iface [arg]
+  | elem iface.irName ["Mappable", "Applicative", "Thenable"]
+    && ifaceIsStdlibOwned mctx.mcGraph iface = match normalize arg
+    TApp unapplied (TEff _) =>
+      let twin = "Deferred\{iface.irName}"
+      let isTwin =
+        row =>
+          (ieRowIface row).irName == twin
+            && ifaceIsStdlibOwned mctx.mcGraph (ieRowIface row)
+            && isSome (matchTyMonos (ieRowTys row) [unapplied])
+      if anyList isTwin (ieRowsAll mctx.mcCells.bodyImplEnvRef.value) then
+        Some (ppTypeHere mctx unapplied)
+      else
+        None
+    _ => None
+deferredTwin _ _ _ = None
+
+implOrOtherIfaceHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
+implOrOtherIfaceHelp mctx iface args =
   let note =
     map
       ((other, method) =>

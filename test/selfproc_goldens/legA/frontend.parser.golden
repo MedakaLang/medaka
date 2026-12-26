@@ -36,6 +36,7 @@ arrayAfterComma : Expr -> Token -> ParserE <> Expr
 arrayFor : Token -> ParserE <> Expr
 arrayRangeAfter : Expr -> Bool -> ParserE <> Expr
 arrayRest : Expr -> Token -> ParserE <> Expr
+arrowLineMsg : String
 arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
 asAtOrElse : ParserE <> a -> ParserE <> a -> ParseContext -> Int -> PR a
 assignFromLhs : Int -> Expr -> Expr -> ParserE <> DoStmt
@@ -148,9 +149,11 @@ elseBranch : ParserE <> Expr
 elsePresent : ParserE <> Expr
 endsDecl : Token -> Bool
 endsInBindClause : Ty -> Bool
+endsLine : Token -> Bool
 eqGuardIfMsg : ParseDiagnosticKind
 eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
 eqGuardShapeP : ParserE <> Bool
+equalsLineMsg : String
 expandPaths : Expr -> List PathAssign -> Result PathAssign (List FieldAssign)
 expectLetIn : ParserE <> Unit
 expectMinus : ParserE <> Unit
@@ -182,6 +185,9 @@ guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
 guardBind : Pat -> ParserE <> Guard
+guardLineMsg : String
+guardQual : ParserE <> Guard
+guardQualLineMsg : ParseDiagnosticKind
 headIsNumeric : Expr -> Bool
 headSpan : Pat -> Loc -> Loc
 identNameFor : Token -> ParserE <> String
@@ -192,6 +198,7 @@ ifLet : ParserE <> Expr
 ifPlain : ParserE <> Expr
 ifaceBody : Int -> ParserE <> (List IfaceMethod)
 ifaceBodyFor : Int -> Token -> ParserE <> (List IfaceMethod)
+ifaceConstraintsFirstMsg : ParseDiagnosticKind
 ifaceMember : ParserE <> IfaceMethod
 ifaceMemberRest : String -> Option Loc -> List Pat -> Token -> ParserE <> IfaceMethod
 ifaceMembers : ParserE <> (List IfaceMethod)
@@ -204,6 +211,7 @@ ifaceSuperFor : Token -> ParserE <> (List Super)
 ifaceWhereBody : Token -> ParserE <> (List IfaceMethod)
 implBody : Int -> ParserE <> (List ImplMethod)
 implBodyFor : Int -> Token -> ParserE <> (List ImplMethod)
+implConstraintsFirstMsg : ParseDiagnosticKind
 implHead : Bool -> Int -> Token -> ParserE <> Decl
 implMethod : ParserE <> ImplMethod
 implMethodRest : String -> List Pat -> Token -> ParserE <> ImplMethod
@@ -273,6 +281,7 @@ leftSectionOrExpr : Expr -> Expr
 leftSectionRhs : Expr -> String -> Expr -> Loc -> Expr -> Expr
 letExprKind : Token -> ParserE <> Expr
 letFunTailFor : String -> Loc -> List Pat -> Expr -> Token -> ParserE <> DoStmt
+letGuardMsg : String
 letIdent : String -> ParserE <> DoStmt
 letIdentBody : String -> Loc -> List Pat -> Token -> ParserE <> DoStmt
 letIdentExpr : String -> ParserE <> Expr
@@ -292,6 +301,8 @@ listAfterComma : Expr -> Token -> ParserE <> Expr
 listFor : Token -> ParserE <> Expr
 listRest : Expr -> Token -> ParserE <> Expr
 litPatRest : ParserE <> Lit -> Lit -> ParserE <> Pat
+localSignatureMsg : String
+localTypeEquals : ParserE <> Unit
 located : ParserE <> Expr -> ParserE <> Expr
 locatedUpperNameP : ParserE <> (String, Loc)
 lowerNameFor : Token -> ParserE <> String
@@ -332,6 +343,7 @@ newtypeDerives : Token -> ParserE <> (List DeriveRef)
 noExportedAlias : Bool -> UsePath -> ParserE <> Unit
 noMemberAlias : String -> ParserE <> Unit
 noMemberAliasFor : String -> Token -> ParserE <> Unit
+noPatternHere : String -> Token -> ParserE <> a
 noTrailingAlias : String -> ParserE <> Unit
 noTrailingAliasFor : String -> Token -> ParserE <> Unit
 operatorPlace : ParserE <> OpPlace
@@ -344,7 +356,6 @@ optTrailingCommaTuple : List a -> ParserE <> Unit
 orAltExpr : ParserE <> Expr
 orAlts : Pat -> List Pat
 orExprOf : Expr -> List Expr -> Expr
-orLevel : Int
 orPatOf : List Pat -> Pat
 ownLineWhereFor : Expr -> Token -> ParserE <> Expr
 paramsForCtor : String -> Expr -> Option (List Pat)
@@ -417,7 +428,6 @@ parseMatch : ParserE <> Expr
 parseNamedFields : ParserE <> (List Field)
 parseNamedPayload : ParserE <> ConPayload
 parseNewtype : Bool -> ParserE <> Decl
-parseOr : ParserE <> Expr
 parseOrAltsExpr : ParserE <> Expr
 parseParamAsPat : ParserE <> Pat
 parseParamPat : ParserE <> Pat
@@ -523,6 +533,8 @@ rangeHiFor : Token -> ParserE <> Expr
 recPatFieldOf : String -> Expr -> Option RecPatField
 recordFieldExpr : ParserE <> PathAssign
 recordFieldValue : Loc -> String -> List String -> Token -> ParserE <> Expr
+recordNeedsCtorMsg : String
+recordParamMsg : String
 recordPat : String -> ParserE <> Pat
 recordPatField : ParserE <> RecPatField
 recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField
@@ -559,6 +571,7 @@ spineList : Expr -> List Expr
 spineOnto : Expr -> List Expr -> List Expr
 startsClauseBody : Token -> Bool
 startsSuperArg : Token -> Bool
+steppedRangeMsg : ParseDiagnosticKind
 stmtFor : Token -> ParserE <> (List DoStmt)
 stmtsCons : ParserE <> (List DoStmt)
 stmtsLoop : ParserE <> (List DoStmt)
@@ -595,6 +608,7 @@ tyTupleOrSingle : List Ty -> Ty
 tyVarFor : String -> Token -> Token -> ParserE <> Ty
 unaryFor : Token -> ParserE <> Expr
 unexpectedLeftoverMsg : String -> Array Token -> Array Int -> Int -> Int -> String
+unnamedDefinitionMsg : String
 unplaced : Loc
 unrecordSoleStmt : List DoStmt -> ParserE <> Unit
 updateAssigns : Expr -> List PathAssign -> ParserE <> (List FieldAssign)

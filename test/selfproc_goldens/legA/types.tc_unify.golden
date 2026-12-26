@@ -145,7 +145,6 @@ ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> S
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
 pathReading : (Authority, Authority) -> List (Authority, Authority)
-patternExtendAdvice : Authority -> String
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonVars : ModuleCtx -> List Int -> Unit

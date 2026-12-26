@@ -1728,18 +1728,26 @@ instantiateVarTrackedWithSubst : TcEnv ->
   Int ->
   Scheme ->
   MethodTrackedInstantiation
-instantiateVarTrackedWithSubst env x id s = match bindingDeclared env x
-  Some _ =>
-    let inst = instantiateValueTracked env.teDyn.dcModule x s
-    match bindingDeclaredAt env x inst
-      Some dc =>
-        recordDeclaredBindingCall
-          env.teDyn.dcModule
-          dc
-          inst.mtiSubstitution.misTypeSubst
-      None => ()
-    inst
-  None => instantiateLegacyVarTracked env.teDyn.dcModule x id s
+instantiateVarTrackedWithSubst env x id s =
+  instantiateVarTrackedDeclared env x id s (bindingDeclared env x)
+
+-- [declared] is the declared row of the binding the environment holds for [x].
+export
+instantiateVarTrackedDeclared : TcEnv ->
+  String ->
+  Int ->
+  Scheme ->
+  Option CDeclared ->
+  MethodTrackedInstantiation
+instantiateVarTrackedDeclared env x id s None =
+  instantiateLegacyVarTracked env.teDyn.dcModule x id s
+instantiateVarTrackedDeclared env x _ s (Some declared) =
+  let inst = instantiateValueTracked env.teDyn.dcModule x s
+  recordDeclaredBindingCall
+    env.teDyn.dcModule
+    (declaredRowsAt env.teDyn.dcModule.mcGraph inst declared)
+    inst.mtiSubstitution.misTypeSubst
+  inst
 
 -- Error-path B4: if [x] is a registered interface method, record this occurrence's
 -- (post-instantiation) mono so checkImplObligations can verify a matching impl

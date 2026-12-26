@@ -260,16 +260,16 @@ skipBlockComment : Array Char -> Int -> Int -> Int -> Int
 -- Returns the position just past the matching `-}`, or the sentinel `-1` when
 -- the comment is never closed (so the caller can emit a located lexer error
 -- rather than silently swallowing the rest of the file).
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-skipBlockComment src len p d
-  | d <= 0 = p
-  | p >= len = 0 - 1
-  | at src p == '{' && p + 1 < len && at src (p + 1) == '-' =
-    skipBlockComment src len (p + 2) (d + 1)
-  | at src p == '-' && p + 1 < len && at src (p + 1) == '}' =
-    skipBlockComment src len (p + 2) (d - 1)
-  | otherwise = skipBlockComment src len (p + 1) d
+skipBlockComment src len p0 d0 = go p0 d0
+  where
+    go p d
+      | d <= 0 = p
+      | p >= len = 0 - 1
+      | at src p == '{' && p + 1 < len && at src (p + 1) == '-' =
+        go (p + 2) (d + 1)
+      | at src p == '-' && p + 1 < len && at src (p + 1) == '}' =
+        go (p + 2) (d - 1)
+      | otherwise = go (p + 1) d
 
 -- identifiers / keywords / underscore
 identEnd : Array Char -> Int -> Int -> Int
@@ -1082,17 +1082,16 @@ handleNewline ctx src len pos depth id =
   afterNl ctx src len np depth id indent pos
 
 consumeNl : Array Char -> Int -> Int -> Int -> (Int, Int)
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-consumeNl src len p indent
-  | p >= len = (indent, p)
-  | isCR (at src p) && p + 1 < len && isNL (at src (p + 1)) =
-    consumeNl src len (p + 2) 0
-  | isNL (at src p) = consumeNl src len (p + 1) 0
-  | isCR (at src p) = consumeNl src len (p + 1) 0
-  | isSp (at src p) = consumeNl src len (p + 1) (indent + 1)
-  | isTab (at src p) = consumeNl src len (p + 1) ((indent / 8 + 1) * 8)
-  | otherwise = (indent, p)
+consumeNl src len p0 indent0 = go p0 indent0
+  where
+    go p indent
+      | p >= len = (indent, p)
+      | isCR (at src p) && p + 1 < len && isNL (at src (p + 1)) = go (p + 2) 0
+      | isNL (at src p) = go (p + 1) 0
+      | isCR (at src p) = go (p + 1) 0
+      | isSp (at src p) = go (p + 1) (indent + 1)
+      | isTab (at src p) = go (p + 1) ((indent / 8 + 1) * 8)
+      | otherwise = (indent, p)
 
 afterNl : ScanCursor ->
   Array Char ->

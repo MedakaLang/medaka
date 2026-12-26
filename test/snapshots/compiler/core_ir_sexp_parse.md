@@ -1,5 +1,5 @@
 # META
-source_lines=901
+source_lines=898
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -155,9 +155,6 @@ escPair c = "\\" ++ charToStr c
 
 -- ── generic S-expression tree ─────────────────────────────────────────────────
 
--- Atom-vs-list, not failure-vs-success: the arity matches `Result`'s by
--- coincidence, but the variants mean something else entirely.
--- lint-disable-next-line rule-clone-type
 public export data SExp = SAtom String | SList (List SExp)
 
 parseSexp : List SToken -> (SExp, List SToken)

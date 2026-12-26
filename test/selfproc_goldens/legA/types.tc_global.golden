@@ -65,7 +65,6 @@ declareImplHead : ModuleCtx -> List (String, Mono) -> Unit
 defaultSurvivorMap : List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
 derivedImplDeclLoc : Map String Loc -> List Ty -> Option Loc
 derivingTypeLoc : Decl -> Option Loc
-firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
 globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
 graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
