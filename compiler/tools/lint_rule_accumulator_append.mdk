@@ -52,7 +52,7 @@ rule =
       summary =
         "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder",
       doc =
-        "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end",
+        "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`, unless the fold starts from `empty` and nothing shows the accumulator to be a list or a string. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
@@ -175,19 +175,34 @@ refFinding fallback (loc, op) = report (orElseLoc loc fallback) (refMessage op)
 
 -- ── fold lambdas ─────────────────────────────────────────────────────────────
 
--- A fold call is reported where its lambda is the last argument given: a call
--- supplies the lambda once, so the later partial prefixes of the same call are
--- not reported again.
+-- A fold call is reported where its start is given, the argument after the lambda.
+-- A start of `empty` says only that the accumulator is some `Monoid`, and `++` of
+-- a sum or a maximum copies nothing, so there the appended piece has to show that it
+-- is a list or a string.
 foldFindings : Ctx -> Expr -> List Finding
 foldFindings ctx e
   | ctx.ctxInTest = []
   | otherwise = match e
-    EApp _ a => match unwrapLoc a
-      ELam _ _ => match foldVerdict e
-        FoldAppends => [report (orElseLoc (firstLoc e) ctx.ctxSpan) foldMessage]
+    EApp call start => match unwrapLoc call
+      folded@(EApp _ a) => match unwrapLoc a
+        ELam _ body if not (isEmptyMethod start)
+          || showsCopy body => match foldVerdict folded
+          FoldAppends =>
+            [report (orElseLoc (firstLoc folded) ctx.ctxSpan) foldMessage]
+          _ => []
         _ => []
       _ => []
     _ => []
+
+isEmptyMethod : Expr -> Bool
+isEmptyMethod e = match unwrapLoc e
+  EVar "empty" => True
+  _ => False
+
+showsCopy : Expr -> Bool
+showsCopy body = match kindOf body
+  OpUnknown => False
+  OpList | OpString => True
 
 -- ── findings ─────────────────────────────────────────────────────────────────
 

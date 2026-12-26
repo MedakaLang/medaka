@@ -22,10 +22,44 @@ OPERATIONS = ('read', 'hash', 'read-bytes', 'write', 'append', 'telemetry',
 ALIASES = ('/proc/self/fd/{fd}', '/dev/fd/{fd}', '/dev/std{direction}', 'symlink')
 SOURCE_FILES = ('runtime/medaka_rt.c', 'runtime/medaka_process.c')
 PREFIX = 'scripts/mcp_bench/prototypes/'
+# The calls of runtime/medaka_rt.c that open a file, by the function that makes them.
+# Each is rewritten to the guarded call of the same name in stdio_lease_fixture.c, and
+# a call this table does not hold stops the probe, so that a new one is read before it
+# is covered. A primitive that opens a file through one of these functions needs no row.
+OPEN_SITES = {
+    'mdk_performed_on': ['open'],
+    'mdk_confine_rule': ['open'],
+    'mdk_confine_temp_empty': ['openat'],
+    'mdk_confine_temp_make': ['open', 'openat'],
+    'mdk_temp_file': ['open'],
+    'mdk_open_held': ['open', 'open'],
+    'mdk_entry_hold': ['open'],
+    'mdk_object_hold': ['open'],
+    'mdk_create_private_entry': ['openat'],
+    'mdk_set_file_mode': ['openat'],
+    'mdk_read_temp': ['fopen'],
+    'mdk_unit_try': ['open', 'open'],
+    'mdk_file_open_stream': ['open'],
+}
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def guard_opens(source):
+    """Rewrite each opening call outside a comment; answer the text and the calls by function."""
+    sites, function, last, parts = {}, None, 0, []
+    code = re.sub(r'/\*.*?\*/|//[^\n]*', lambda m: re.sub(r'[^\n]', ' ', m.group()), source, flags=re.S)
+    token = re.compile(r'^(?!MDK_)[A-Za-z_][^;(\n]*?\b(?P<definition>\w+)\(|\b(?P<call>open|openat|fopen|tmpfile)\(', re.M)
+    for match in token.finditer(code):
+        if match['definition']:
+            function = match['definition']
+            continue
+        sites.setdefault(function, []).append(match['call'])
+        parts += [source[last:match.start()], 'content_']
+        last = match.start()
+    return ''.join(parts) + source[last:], sites
 
 
 COMPILED_CASES = {'compiled_legacy_guard', 'compiled_partial_read_control',
@@ -119,16 +153,15 @@ def main():
                            ('runtime/medaka_process.c', 'stdio_lease_process.c')]:
         original = (root / relative).read_text()
         if relative.endswith('medaka_rt.c'):
-            transformed, opens = re.subn(r'\bopen\(', 'content_open(', original)
-            transformed, fopens = re.subn(r'\bfopen\(', 'content_fopen(', transformed)
-            transformed, tmpfiles = re.subn(r'\btmpfile\(', 'content_tmpfile(', transformed)
-            if (opens, fopens, tmpfiles) != (10, 8, 1):
-                raise RuntimeError('unmapped content-open sites')
+            transformed, sites = guard_opens(original)
+            if sites != OPEN_SITES:
+                drift = sorted(f for f in set(sites) | set(OPEN_SITES) if sites.get(f) != OPEN_SITES.get(f))
+                raise RuntimeError('unmapped content-open sites: ' + ', '.join(map(str, drift)))
+            transformed = replace_once(transformed, 'fdopen(scratch, "w+b")', 'content_spool(scratch, "w+b")')
             transformed = replace_once(transformed,
                 'long long mdk_read_exactly(long long n_tagged) {',
                 'static long long original_read_exactly(long long n_tagged) {')
-            details = dict(open_replacements=opens, fopen_replacements=fopens,
-                           tmpfile_replacements=tmpfiles,
+            details = dict(open_sites=sites, spool_replacements=1,
                            legacy_reader_definition_replacements=1)
         else:
             transformed = replace_once(original,
@@ -137,8 +170,8 @@ def main():
                 'GC_do_blocking(wait_submission, NULL);\n    if (atomic_load(&shutdown_owner)) break;')
             transformed = replace_once(transformed, 'PTHREAD_CREATE_DETACHED', 'PTHREAD_CREATE_JOINABLE')
             transformed = replace_once(transformed,
-                'GC_pthread_create(&worker, &attr, submission_worker, NULL)',
-                'GC_pthread_create(&owner_thread, &attr, submission_worker, NULL)')
+                'GC_pthread_create(&worker, &attr, submission_worker, (void *)number)',
+                'GC_pthread_create(&owner_thread, &attr, submission_worker, (void *)number)')
             transformed = replace_once(transformed,
                 'if (child[i] >= 0) close(child[i]);',
                 'if (child[i] >= 0 && !disabled("cleanup")) close(child[i]);')
@@ -371,7 +404,7 @@ def main():
     if args.scope == 'lease':
         target = root / (PREFIX + 'stdio_lease_cases/legacy_read.mdk')
         reference = out / 'legacy-read-reference'
-        command = [str(root / 'medaka'), 'build', '--keep-ir', str(target), '-o', str(reference)]
+        command = [str(root / 'medaka'), 'build', '--no-confine', '--keep-ir', str(target), '-o', str(reference)]
         built = subprocess.run(command, cwd=root, capture_output=True, timeout=120,
                                env=dict(os.environ, MEDAKA_STRICT='1'))
         require('compiled_target_build', built.returncode == 0, argv=command, rc=built.returncode,

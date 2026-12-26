@@ -115,7 +115,7 @@ import support.util.{
   lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
   startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
 }
-import frontend.ast.{SiblingPair}
+import frontend.ast.{SiblingPair, stripLocE}
 import frontend.visibility.{
   ModuleExports(..),
   ExpNs(..),
@@ -263,6 +263,9 @@ public export data ResError =
   -- `Option String` = suggested constructor name (`suggestCtor`): a curated
   -- alias (`Just`→`Some`, …; see `haskellCtorAliases`), else the nearest
   -- constructor in scope.  The `CtorPlace` says what the location is.
+  -- `T.name` where [T] is a type and no module's qualifier, and [name] is in
+  -- scope as it is; the flag marks a constructor in a pattern
+  | TypeAsQualifier String String Bool (Option Loc)
   | UnknownConstructor String (Option Loc) (Option String) CtorPlace
   -- trailing `Option String` = nearest in-scope TYPE name suggestion (same
   -- did-you-mean policy as UnboundVariable, candidates drawn from env.types)
@@ -271,6 +274,10 @@ public export data ResError =
   -- exporting module ids (never empty).  The remedy is to select it from the
   -- import, as `UnboundVariableExported` is for a value.
   | UnknownTypeExported String (List String) (Option Loc)
+  -- an error for a name under a qualifier that no import binds (`List.reverse`,
+  -- `Map.Map`), with the qualifier and the modules whose import would bind it
+  -- (never empty).
+  | UnboundQualifier String (List String) ResError
   -- a type position holding the name of an interface: the name as written and the
   -- interface, which differ where the name is another language's
   | InterfaceAsType String String (Option Loc)
@@ -279,6 +286,8 @@ public export data ResError =
   | FieldNotInRecord String String (Option Loc)
   -- `C { e | f = v }` where the constructor `C` declares no named field
   | UpdateOfPositionalCtor String (Option Loc)
+  -- a record pattern `C { a, b }` of a constructor whose arguments are positional
+  | PatternOfPositionalCtor String (List String) (Option Loc)
   | DuplicateDefinition String String (Option Loc)
   | UnknownInterface String (Option Loc)
   -- a constraint whose head names a type in scope and no interface
@@ -538,6 +547,11 @@ resImportHelp (UnboundVariableExported n ms _) =
   map (choices => "add \{choices}\{preludeNameNote n}") (importChoices n ms)
 resImportHelp (UnknownTypeExported n ms _) =
   map ("add " ++ _) (importChoices n ms)
+resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
+  [] => None
+  importable =>
+    let choices = orChoices (map (m => backticked "import \{m}") importable)
+    Some "add \{choices}, which binds the qualifier `\{q}`"
 resImportHelp (InterfaceAsType n iface _) =
   Some
     "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
@@ -595,14 +609,17 @@ resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
+resErrorLoc (TypeAsQualifier _ _ _ l) = l
 resErrorLoc (UnknownConstructor _ l _ _) = l
 resErrorLoc (UnknownType _ l _) = l
 resErrorLoc (UnknownTypeExported _ _ l) = l
+resErrorLoc (UnboundQualifier _ _ e) = resErrorLoc e
 resErrorLoc (InterfaceAsType _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
 resErrorLoc (UnknownField _ l) = l
 resErrorLoc (FieldNotInRecord _ _ l) = l
 resErrorLoc (UpdateOfPositionalCtor _ l) = l
+resErrorLoc (PatternOfPositionalCtor _ _ l) = l
 resErrorLoc (DuplicateDefinition _ _ l) = l
 resErrorLoc (UnknownInterface _ l) = l
 resErrorLoc (TypeAsInterface _ l) = l
@@ -1144,6 +1161,11 @@ refusedCtorOccurrence env n =
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownCtorErrors env n cur = match ctorHomes env n
   [] if importsNewtypeCtor env n => [NewtypeCtorUnbound n cur]
+  [] if (Some (q, member)) <- qualifiedParts n, readsTypeAsModule
+    env
+    emptyScope
+    q
+    member => [TypeAsQualifier q member True cur]
   [] => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
 
@@ -1261,9 +1283,18 @@ checkRecPat : CtorPlace ->
   List ResError
 checkRecPat place cur env name fields =
   match map (withCtorPlace place) (ctorOccurrenceErrs env name cur)
-    [] => flatMap (checkRecField cur env name (headOwner env name)) fields
+    [] =>
+      let owner = headOwner env name
+      if isEmptyL fields || ownsAField owner env.fieldOwnersIdx then
+        flatMap (checkRecField cur env name owner) fields
+      else
+        PatternOfPositionalCtor name (map recPatFieldName fields) cur
+          :: flatMap (recFieldSub cur env) fields
     -- The fields of a head that names no constructor are not judged against it.
     errs => errs ++ flatMap (recFieldSub cur env) fields
+
+recPatFieldName : RecPatField -> String
+recPatFieldName (RecPatField name _ _ _) = name
 
 checkRecField : Option Loc ->
   Env ->
@@ -1395,7 +1426,10 @@ checkExpr cur env scope (EInfix op a b) =
   checkVar cur env scope op
     ++ checkExpr cur env scope a
     ++ checkExpr cur env scope b
-checkExpr cur env scope (EFieldAccess e0 _ _) = checkExpr cur env scope e0
+checkExpr cur env scope (EFieldAccess e0 member _) = match stripLocE e0
+  EVar q if readsTypeAsModule env scope q member =>
+    [TypeAsQualifier q member False (orElseLoc (firstExprLoc e0) cur)]
+  _ => checkExpr cur env scope e0
 -- EMapLit/ESetLit are lowered to `fromEntries …` by desugar's
 -- lowerContainerLiterals BEFORE resolve runs, so these arms are unreachable.
 checkExpr _ _ _ (EMapLit _ _) =
@@ -1521,6 +1555,8 @@ tailGuesses (cs@(c :: rest))
 -- would both be false, so that case falls through to the generic path.
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundVarErrors cur env scope n = match splitOnChar '.' n
+  [q, bare] if readsTypeAsModule env scope q bare =>
+    [TypeAsQualifier q bare False cur]
   [alias, bare] if lookupValue env scope bare
     && not (localBinding env scope bare) =>
     [UnboundQualifiedElsewhere n alias bare cur]
@@ -1529,6 +1565,15 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
       Some exp => [missingMember env scope exp n alias bare cur]
       None => unboundBareErrors cur env scope n
   _ => unboundBareErrors cur env scope n
+
+-- Whether `q.member` takes the type [q] for a module that holds [member], a name
+-- in scope as it is: `Result.mapErr`, `Color.Red`.
+readsTypeAsModule : Env -> Scope -> String -> String -> Bool
+readsTypeAsModule env scope q member =
+  hasType env q
+    && not (lookupValue env scope q)
+    && isNone (lookupAssoc q env.aliasModules)
+    && lookupValue env scope member
 
 -- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
 -- not export: that the module declares it, when it does, and otherwise what to
@@ -1620,7 +1665,10 @@ withStdlibExports exports errs = map (hintFromExports exports) errs
 
 hintFromExports : List (String, List String) -> ResError -> ResError
 hintFromExports exports (UnboundVariable n l s)
-  | spellingNs n == NsCtor = UnboundVariable n l s
+  | spellingNs n
+    == NsCtor = match filter (m => moduleQualifier m == n) (map fst exports)
+    [] => UnboundVariable n l s
+    mods => UnboundQualifier n (sortUniqS mods) (UnboundVariable n l None)
   | any (row => fst row == n) exports =
     UnboundVariableIsUnimportedModule
       n
@@ -1638,7 +1686,17 @@ hintFromExports exports (UnboundVariableExported n imported l) =
 hintFromExports exports (UnknownType n l s) =
   match sortUniqS (flatMap (matchesExport n) exports)
     mods@(_ :: _) if spellingNs n == NsCtor => UnknownTypeExported n mods l
-    _ => UnknownType n l s
+    _ => match qualifiedParts n
+      Some (q, member) =>
+        let homes =
+          filter
+            (m => moduleQualifier m == q)
+            (flatMap (matchesExport member) exports)
+        if isEmpty homes then
+          UnknownType n l s
+        else
+          UnboundQualifier q (sortUniqS homes) (UnknownType n l None)
+      None => UnknownType n l s
 hintFromExports exports (UnknownTypeExported n imported l) =
   let others = sortUniqS (flatMap (matchesExport n) exports)
   UnknownTypeExported
@@ -1654,6 +1712,12 @@ hintFromExports exports (InternalExternAccess n cls l) =
     Some (mid, member) => InternalExternWrapped n mid member l
     None => InternalExternAccess n cls l
 hintFromExports _ e = e
+
+-- `Q.name` as its qualifier and its name.
+qualifiedParts : String -> Option (String, String)
+qualifiedParts n = match splitOnChar '.' n
+  [q, member] => Some (q, member)
+  _ => None
 
 -- The hint for a name no module exports as written: the library's own spelling
 -- of it, when a module of `exports` exports that.
@@ -1680,8 +1744,9 @@ renamedIn env n = do
     mods => Some (sug, mods)
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
--- driver has nothing to look up and reads no module.  An alias-qualified name
--- (`A.x`) is never a module's export, so it is left out.
+-- driver has nothing to look up and reads no module.  An alias-qualified value
+-- (`A.x`) is never a module's export, so it is left out; a qualified type is
+-- looked up as its two parts.
 export
 hintableUnboundNames : List ResError -> List String
 hintableUnboundNames errs = dedup (flatMap hintableName errs)
@@ -1693,7 +1758,9 @@ hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
     None => [n]
   _ => []
 hintableName (UnboundVariableExported n _ _) = [n]
-hintableName (UnknownType n _ _) = [n]
+hintableName (UnknownType n _ _) = match qualifiedParts n
+  Some (q, member) => [q, member]
+  None => [n]
 hintableName (UnknownTypeExported n _ _) = [n]
 hintableName (InternalExternAccess n _ _) = memberGuesses n
 hintableName (PrivateNameAccess n _ _ None) = [n]
@@ -3786,6 +3853,8 @@ resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
 resErrorSexp (UnboundQualifiedMember n m b _ _) =
   "(UnboundQualifiedMember \{escStr n} \{escStr m} \{escStr b})"
+resErrorSexp (TypeAsQualifier q member _ _) =
+  "(TypeAsQualifier \{escStr q} \{escStr member})"
 resErrorSexp (UnknownConstructor n _ _ _) =
   "(UnknownConstructor " ++ escStr n ++ ")"
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
@@ -3793,6 +3862,7 @@ resErrorSexp (UnknownConstructor n _ _ _) =
 resErrorSexp (UnknownType n _ _) = "(UnknownType " ++ escStr n ++ ")"
 resErrorSexp (UnknownTypeExported n ms _) =
   "(UnknownTypeExported \{escStr n} \{joinWith " " (map escStr ms)})"
+resErrorSexp (UnboundQualifier _ _ e) = resErrorSexp e
 resErrorSexp (InterfaceAsType n _ _) = "(UnknownType " ++ escStr n ++ ")"
 resErrorSexp (UnknownEffect n _) = "(UnknownEffect " ++ escStr n ++ ")"
 resErrorSexp (UnknownField n _) = "(UnknownField " ++ escStr n ++ ")"
@@ -3800,6 +3870,8 @@ resErrorSexp (FieldNotInRecord f r _) =
   "(FieldNotInRecord \{escStr f} \{escStr r})"
 resErrorSexp (UpdateOfPositionalCtor c _) =
   "(UpdateOfPositionalCtor \{escStr c})"
+resErrorSexp (PatternOfPositionalCtor c fields _) =
+  "(PatternOfPositionalCtor \{escStr c} \{joinWith " " (map escStr fields)})"
 resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
 resErrorSexp (InternalExternAccess n _ _) =
@@ -4012,6 +4084,8 @@ spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
   UnboundVariableRenamed n sug (map spellingOf ms) l
 spellImports spellingOf (UnknownTypeExported n ms l) =
   UnknownTypeExported n (map spellingOf ms) l
+spellImports spellingOf (UnboundQualifier q ms e) =
+  UnboundQualifier q (map spellingOf ms) e
 spellImports spellingOf (PrivateNameElsewhere n m ms l) =
   PrivateNameElsewhere n m (map spellingOf ms) l
 spellImports spellingOf (CtorTypeNotImported n homes l) =
@@ -4090,11 +4164,15 @@ ppResError (UnboundVariableIsUnimportedModule n ms _) =
         (map ("; for a value named `\{n}`, add " ++ _) (importChoices n ms))
   "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{moduleQualifier n}.name`, or `import \{n}.{name}` to bind a name of it\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
-  "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
+  "unbound variable `\{n}`: the module that `\{a}` names does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
+ppResError (TypeAsQualifier q member inPattern _) =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  "\{what} `\{q}.\{member}`: `\{q}` is a type, not a module; write `\{member}` alone"
 ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
+ppResError (UnboundQualifier _ _ e) = ppResError e
 ppResError (UnknownType n _ _) = "unknown type `\{n}`"
 ppResError (InterfaceAsType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
@@ -4106,6 +4184,10 @@ ppResError (UnknownField n _) = "unknown field `\{n}`"
 ppResError (FieldNotInRecord f r _) = "no field `\{f}` in `\{r}`"
 ppResError (UpdateOfPositionalCtor c _) =
   "`\{c}` has no named fields, so `\{c} { … | … }` has nothing to update; to apply `\{c}` to an updated record, put the update in parentheses: `\{c} ({ … | … })`"
+ppResError (PatternOfPositionalCtor c fields _) =
+  let noun = if listLen fields == 1 then "field" else "fields"
+  let names = joinWith ", " (map backticked fields)
+  "unknown \{noun} \{names}: `\{c}` has no named fields; for a record inside `\{c}`, write that record's own pattern in parentheses, as in `\{c} (Point { x, y })`"
 ppResError (DuplicateDefinition "built-in type" n _) =
   "`\{n}` is a built-in type; rename the declaration"
 ppResError (DuplicateDefinition "built-in constructor" n _) =
@@ -4284,14 +4366,18 @@ resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
+resErrorCode (TypeAsQualifier _ _ inPattern _) =
+  if inPattern then RUnknownCtor else RUnbound
 resErrorCode (UnknownConstructor _ _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
 resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
+resErrorCode (UnboundQualifier _ _ e) = resErrorCode e
 resErrorCode (InterfaceAsType _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
 resErrorCode (UnknownField _ _) = RUnknownField
 resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord
 resErrorCode (UpdateOfPositionalCtor _ _) = RFieldNotInRecord
+resErrorCode (PatternOfPositionalCtor _ _ _) = RUnknownField
 resErrorCode (DuplicateDefinition _ _ _) = RDuplicateDef
 resErrorCode (UnknownInterface _ _) = RUnknownInterface
 resErrorCode (TypeAsInterface _ _) = RUnknownInterface

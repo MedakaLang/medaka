@@ -1,5 +1,5 @@
 # META
-source_lines=2197
+source_lines=2227
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -132,6 +132,22 @@ effectInclusionMsg name escaping [required, allowed] =
     "`\{name}` runs the caller-chosen row \{rowText required} where only \{rowText allowed} is allowed; declare it on the arrow that runs it, `-> \{rowText required} ...`"
 effectInclusionMsg name _ rows =
   "cannot prove effect row inclusion in `\{name}`: \{joinWith ", " rows}"
+
+-- The help when [name], a method of the prelude's sequencing interfaces by its
+-- spelling, stores its argument in a type whose arrows are pure: an `impl` cannot
+-- change the signature `effectInclusionMsg` asks to change.  Empty for any other.
+export
+storedFunctionHelp : String -> String
+storedFunctionHelp name = match sequencingIfaceOf name
+  None => ""
+  Some iface =>
+    "a type that stores a function to run later takes the function's row as a parameter, as in `data Later (e : Effect) a = Later (Unit -> <e> a)`, and implements `Deferred\{iface}` instead of `\{iface}`"
+
+sequencingIfaceOf : String -> Option String
+sequencingIfaceOf "map" = Some "Mappable"
+sequencingIfaceOf "ap" = Some "Applicative"
+sequencingIfaceOf "andThen" = Some "Thenable"
+sequencingIfaceOf _ = None
 
 -- A bare tail renders without brackets; the prose reads better with them.
 rowText : String -> String
@@ -2021,6 +2037,20 @@ otherIfaceNote : String -> List Mono -> String -> String
 otherIfaceNote other args method =
   "`\{ppPredArgsShared args}` implements `\{other}`, a different interface that also declares `\{method}`"
 
+-- The type [n] has no impl of [iface], one of the prelude's sequencing interfaces,
+-- but one of its deferred counterpart, whose operations have names of their own.
+export
+deferredTwinAdvice : String -> String -> String
+deferredTwinAdvice iface n =
+  "`\{n}` implements `Deferred\{iface}`, not `\{iface}`: \{deferredSpelling iface}"
+
+deferredSpelling : String -> String
+deferredSpelling "Thenable" =
+  "write a `defer` block for `do`, and `deferThen` for `andThen`"
+deferredSpelling "Applicative" =
+  "write `deferPure` for `pure`, and `deferAp` for `ap`"
+deferredSpelling _ = "write `deferMap` for `map`"
+
 -- The help for a goal whose impl is in the stdlib module [home], which the module
 -- being checked does not import.
 export
@@ -2219,6 +2249,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
+(DTypeSig true "storedFunctionHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "storedFunctionHelp" ((PVar "name")) (EMatch (EApp (EVar "sequencingIfaceOf") (EVar "name")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "iface")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a type that stores a function to run later takes the function's row as a parameter, as in `data Later (e : Effect) a = Later (Unit -> <e> a)`, and implements `Deferred")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` instead of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))))
+(DTypeSig false "sequencingIfaceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "map"))) (EApp (EVar "Some") (ELit (LString "Mappable"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "ap"))) (EApp (EVar "Some") (ELit (LString "Applicative"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "andThen"))) (EApp (EVar "Some") (ELit (LString "Thenable"))))
+(DFunDef false "sequencingIfaceOf" (PWild) (EVar "None"))
 (DTypeSig false "rowText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rowText" ((PVar "s")) (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "<"))) (EVar "s") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ">")))))
 (DTypeSig false "declareRemedy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2795,6 +2832,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "needed") (PVar "n") (PVar "applied") (PVar "homes")) (ELetGroup ((lgb "place" (clause () (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " or "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "homes"))))) (ELit (LString "")))))) (lgb "written" (clause () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving (")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EVar "needed") (arm (PCon "Some" (PVar "line")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` and "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "written"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "otherIfaceNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "otherIfaceNote" ((PVar "other") (PVar "args") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString "` implements `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`, a different interface that also declares `"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "`"))))
+(DTypeSig true "deferredTwinAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "deferredTwinAdvice" ((PVar "iface") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` implements `Deferred"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`, not `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "deferredSpelling") (EVar "iface")))) (ELit (LString ""))))
+(DTypeSig false "deferredSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "deferredSpelling" ((PLit (LString "Thenable"))) (ELit (LString "write a `defer` block for `do`, and `deferThen` for `andThen`")))
+(DFunDef false "deferredSpelling" ((PLit (LString "Applicative"))) (ELit (LString "write `deferPure` for `pure`, and `deferAp` for `ap`")))
+(DFunDef false "deferredSpelling" (PWild) (ELit (LString "write `deferMap` for `map`")))
 (DTypeSig true "noImplImportAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "noImplImportAdvice" ((PVar "iface") (PVar "n") (PVar "home")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "`, which declares `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DTypeSig true "appliedArgs" (TyFun (TyCon "Mono") (TyCon "Int")))
@@ -2876,6 +2919,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
+(DTypeSig true "storedFunctionHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "storedFunctionHelp" ((PVar "name")) (EMatch (EApp (EVar "sequencingIfaceOf") (EVar "name")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "iface")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a type that stores a function to run later takes the function's row as a parameter, as in `data Later (e : Effect) a = Later (Unit -> <e> a)`, and implements `Deferred")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` instead of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))))
+(DTypeSig false "sequencingIfaceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "map"))) (EApp (EVar "Some") (ELit (LString "Mappable"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "ap"))) (EApp (EVar "Some") (ELit (LString "Applicative"))))
+(DFunDef false "sequencingIfaceOf" ((PLit (LString "andThen"))) (EApp (EVar "Some") (ELit (LString "Thenable"))))
+(DFunDef false "sequencingIfaceOf" (PWild) (EVar "None"))
 (DTypeSig false "rowText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rowText" ((PVar "s")) (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "<"))) (EVar "s") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ">")))))
 (DTypeSig false "declareRemedy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3452,6 +3502,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "needed") (PVar "n") (PVar "applied") (PVar "homes")) (ELetGroup ((lgb "place" (clause () (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " or "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "homes"))))) (ELit (LString "")))))) (lgb "written" (clause () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving (")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EVar "needed") (arm (PCon "Some" (PVar "line")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` and "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "written"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "otherIfaceNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "otherIfaceNote" ((PVar "other") (PVar "args") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString "` implements `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`, a different interface that also declares `"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "`"))))
+(DTypeSig true "deferredTwinAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "deferredTwinAdvice" ((PVar "iface") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` implements `Deferred"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`, not `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "deferredSpelling") (EVar "iface")))) (ELit (LString ""))))
+(DTypeSig false "deferredSpelling" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "deferredSpelling" ((PLit (LString "Thenable"))) (ELit (LString "write a `defer` block for `do`, and `deferThen` for `andThen`")))
+(DFunDef false "deferredSpelling" ((PLit (LString "Applicative"))) (ELit (LString "write `deferPure` for `pure`, and `deferAp` for `ap`")))
+(DFunDef false "deferredSpelling" (PWild) (ELit (LString "write `deferMap` for `map`")))
 (DTypeSig true "noImplImportAdvice" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "noImplImportAdvice" ((PVar "iface") (PVar "n") (PVar "home")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import `")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "`, which declares `impl "))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DTypeSig true "appliedArgs" (TyFun (TyCon "Mono") (TyCon "Int")))

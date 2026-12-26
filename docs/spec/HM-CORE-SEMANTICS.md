@@ -78,7 +78,9 @@ Five clauses make the rule total, each the site of a measured defect:
    the monomorphic type. It must not accept the signature and then narrow the binding
    to its first use (#830's shape), nor export the declared scheme over a monomorphic
    body — the latter is what made `sumOf : (Foldable t, Num a) => t a -> a; sumOf = fold
-   (+) 0` pass `check` and crash `build` on an unbound dictionary witness. This retires
+   (+) 0` pass `check` and crash `build` on an unbound dictionary witness. A program with
+   a binding so rejected has no output, and its uses are read at the declared type, so that
+   the one mistake is reported once. This retires
    the "point-free constrained CAF" (Phase 89): under dictionary elaboration such a
    binding would become a function of its evidence, re-evaluated per use and never
    memoized, which is exactly the evaluation move `DICT-SEMANTICS.md` §4.1 G3 says is

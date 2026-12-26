@@ -177,13 +177,8 @@
 # The lesson for the next reader: one red row can hide more than one defect, and
 # a stage that drops from 3.6 to 2.65 has not necessarily been made linear.
 #
-# ⚠️ SCOPE OF THE FIX: this confirms `lower` is linear on the shipped `gen_match`
-# shape (an N-arm match with NO wildcard arms — every arm tests a distinct
-# constructor). It does not close the quadratic class in general: both fixes
-# above are keyed off column-0's CONSTRUCTOR-row count, so a match whose
-# column-0 WILDCARD-row count itself scales as Theta(N) is still Theta(N^2).
-# That residual is untested by this gate and is tracked separately as #2125 —
-# do not read this row's green as covering it.
+# `match` has no wildcard arm, so its row says nothing of a match whose column-0
+# wildcard rows also grow with N; `guardwild` is that shape (#2125).
 #
 # ── THE LEDGER ───────────────────────────────────────────────────────────────
 #
@@ -313,17 +308,11 @@ XREF_N="${STAGE_IR_XREF_N:-125}"
 VCHAIN_N="${STAGE_IR_VCHAIN_N:-125}"
 CONSTR_N="${STAGE_IR_CONSTR_N:-300}"
 WIDEIFACE_N="${STAGE_IR_WIDEIFACE_N:-125}"
-# `guardwild` (#2125) is banded LOWER than its siblings, and the reason is a property
-# no other shape here has: its lowered decision tree is Θ(N²) NODES for a Θ(N) source
-# file, so `emit` renders a quadratic program and the wall cost of a single profile
-# grows as N² even before Callgrind's multiplier. See GUARDWILD_N in
-# diff_compiler_perf_scaling.sh for the measured native cost curve (0.33 s at N=50,
-# 2.86 s at N=400). The band below is derived, not inherited — see the OBSERVED
-# margins and the band-choice note beside KNOWN_CEIL_guardwild_lower. ⚠️ It is also
-# NOT the band perf_scaling.sh's twin uses (PERF_GUARDWILD_N=100): each gate's band is
-# sized against its own instrument's cost, and the ceilings on both sides are
-# band-specific, so the two knobs move independently and neither number transfers.
-GUARDWILD_N="${STAGE_IR_GUARDWILD_N:-25}"
+# `guardwild` (#2125) samples at 100/200/400, over the size at which its match is cut into
+# parts (`boundedDecision`, compiler/ir/match_decision.mdk). A match under it keeps one
+# tree, whose nodes are quadratic in the arms and bounded, so a band that spans the cut
+# reads neither the tree nor the parts: at 25/50/100 `lower` reads r2 4.2.
+GUARDWILD_N="${STAGE_IR_GUARDWILD_N:-100}"
 # S-5-scoperefs-attribution (#2172): per-stage attribution, NOT a re-grade of
 # ir_scaling.sh's module-level scoperefs row (at IR_SCOPEREFS_N=3000 — a different
 # gate, different cost budget). Callgrind here
@@ -559,12 +548,11 @@ implrows=$(stage_symbol types.tc_env ieInsertRow)"
 # ratio: the gate stays green, but FAILS if the ratio worsens past its ceiling and
 # FAILS demanding promotion the instant a fix drops it back to linear.
 #
-# The ledger holds the two `guardwild` rows (#2125). `match:lower` was an
+# The ledger is empty. `match:lower` was an
 # earlier entry (issue #408, ledgered at ceiling 4.00 / fixed 2.60 against a
 # measured r1 3.328 r2 3.640); it PROMOTED and was removed when the two
 # `core_ir_lower.mdk` quadratics behind it were fixed for the shipped `gen_match`
-# shape — see the block above (and its scope caveat: the wildcard-row-scaling case
-# is #2125, not fixed here). Re-adding a row means
+# shape — see the block above. Re-adding a row means
 # re-adding its `KNOWN_CEIL_<shape>_<stage>` / `KNOWN_FIXED_<shape>_<stage>` pair
 # alongside it, and saying in a comment here what issue it pins and at what band
 # it was measured.
@@ -582,10 +570,7 @@ implrows=$(stage_symbol types.tc_env ieInsertRow)"
 # scope, owned impl rows and constructor view became lookups in the graph's envelope:
 #     typecheck net 337859607 -> 718334231 -> 1498680565    r1=2.126 r2=2.086
 # against 2.041-2.061 for its siblings in the same run.
-KNOWN_SLOW="
-guardwild:lower
-guardwild:emit
-"
+KNOWN_SLOW=""
 #
 # THE STAGE TOTAL IS TOO COARSE TO CATCH ONE TABLE BUILD GOING QUADRATIC (#2331): the
 # three `++ [x]` appends of #2146/#2147 put back moved it by 0.055. The two table
@@ -614,57 +599,16 @@ linear_line() {
   printf '%s' "$THRESH"
 }
 
-# ── guardwild:lower / guardwild:emit — #2125, the residual of #408's fix ──────
+# ── guardwild:lower / guardwild:emit — graded like every other row ────────────
 #
-# WHAT THESE ROWS PIN. #408 was `buildConSwitch` calling `specializeCon c a rows` once
-# per distinct head, each call scanning the whole matrix. Its fix buckets the rows in
-# ONE pass (`conBuckets`) — but the wildcard rows cannot be bucketed, because a
-# column-0 wildcard belongs to EVERY branch. `wildTailRows` collects them once and
-# `conBranch` then merges `map (padWildRow a) wilds` into each branch, which is Θ(W)
-# per head. #2125 is the observation that this leaves the fix Θ(N) per branch whenever
-# W itself scales, and `gen_guardwild` is the first shape in the tree where it does:
-# interleaving `Ci => i` with `_ if k == i => i` makes both the head count and the
-# wildcard-row count Θ(N).
-#
-# ⚠️ READ THESE AS QUADRATIC-AWARE CEILINGS, NOT AS "NEARLY FIXED" NUMBERS. Branch
-# `Ci` genuinely must test the `i` guards ordered ahead of it, so the LOWERED TREE has
-# sum(i) = Θ(N²) nodes and `emit` renders every one. A ~2.0 reading on either row would
-# mean the tree stopped being built, not that the cost was optimised away — which is
-# exactly why both rows carry a KNOWN_FIXED that a real linearisation must cross rather
-# than a threshold-adjacent ceiling. Draining #2125 means a lowering that stops
-# materialising one full copy of the guard chain per head (sharing it, or compiling the
-# guard column separately), i.e. a codegen change; it is NOT a data-structure swap of
-# the kind that drained #408, #906, #970 and the other rows in this file's history.
-#
-# MEASURED, this box, at the shipped band (N=25/50/100, Callgrind Ir is deterministic
-# so these are exact, not min-of-K):
-#     lower  net 4348134 -> 14817404 ->  54546012   r1 3.408  r2 3.681
-#     emit   net 34342774 -> 129609545 -> 512033423 r1 3.774  r2 3.951
-# OBSERVED RED before ledgering, verbatim:
-#     $ STAGE_IR_ONLY=guardwild STAGE_IR_GUARDWILD_N=25 sh test/diff_compiler_stage_ir_scaling.sh
-#       lower     ** SUPERLINEAR (stage Ir) ** r1=3.408 r2=3.681 (threshold 3.0, r2 alone)
-#       emit      ** SUPERLINEAR (stage Ir) ** r1=3.774 r2=3.951 (threshold 3.0, r2 alone)
-#     FAIL: 10 stage-ratio(s) graded, 2 over the line.
-#
-# CEILINGS are S-2's convention — 10% over the freshly measured r2 (3.681 -> 4.05,
-# 3.951 -> 4.35) — and both stay well under the ~8 a CUBIC would read, so the regression
-# these rows actually bound (wilds being re-derived per branch, i.e. #408 coming back on
-# top of #2125) still reds them. FIXED 2.60 sits above the ~2.0-2.2 every linear row in
-# this file reads and far below the observed 3.68/3.95, so neither a band wobble nor an
-# unrelated compiler change can false-PROMOTE them.
-#
-# ⚠️ BAND CHOICE, STATED PLAINLY BECAUSE IT LOOKS LIKE BAND-SHOPPING AND IS NOT. At
-# 25/50/100 this shape costs 57 s of Callgrind (measured, `time` on the narrowed run) —
-# the ~1 min/shape budget SCOPEREFS_N was also sized to. At 50/100/200 it costs ~4 min,
-# and a THIRD row crosses the line there: `typecheck` reads r1=2.725 r2=3.262 (against
-# 2.401/2.726 at the shipped band). That row is the SAME intrinsic Θ(N²) one stage
-# earlier — exhaust's `useful` over a matrix carrying Θ(N) wildcard rows AND Θ(N)
-# constructor rows — not a separate defect, and it is deliberately left UNLEDGERED and
-# UNGRADED-as-red here rather than quietly floored: the band was chosen for cost, the
-# consequence is recorded on this line, and raising STAGE_IR_GUARDWILD_N to 50 is
-# expected to red `typecheck` and to need a third row at ceiling ~3.59.
-KNOWN_CEIL_guardwild_lower="${KNOWN_CEIL_guardwild_lower:-4.05}";  KNOWN_FIXED_guardwild_lower="${KNOWN_FIXED_guardwild_lower:-2.60}"
-KNOWN_CEIL_guardwild_emit="${KNOWN_CEIL_guardwild_emit:-4.35}";   KNOWN_FIXED_guardwild_emit="${KNOWN_FIXED_guardwild_emit:-2.60}"
+# A wildcard row belongs to every branch of a constructor switch, so `gen_guardwild`,
+# which makes both the heads and the guarded wildcard rows N, asks for a tree of N^2
+# nodes. `boundedDecision` cuts such a match into parts of a bounded tree each. At
+# 100/200/400:
+#     lower  net  71790294 ->  177916369 ->  380753853   r1 2.478  r2 2.140
+#     emit   net 511728150 -> 1179175529 -> 2385462961   r1 2.304  r2 2.023
+# One tree for the whole match reads r2 near 4 on both; so does a search for the parts
+# that reads the arms after each one, on `lower`.
 
 # ── OBSERVED RED (#2160 rule 1) ──────────────────────────────────────────────
 #
@@ -787,8 +731,8 @@ fi
 # Grading all eight units costs ~11 min of Callgrind. `match` is the cheapest
 # single-module shape and `modules` is the only multi-module driver, so the default
 # pair still exercises BOTH profilers and both grading paths (grade_shape and
-# grade_modules). The six shape-specific ledgered ceilings (#2125's in the
-# `guardwild` band, #2172's attribution in `gen_scoperefs`) are asserted by the
+# grade_modules). The other shapes, #2172's attribution in `gen_scoperefs` and the
+# `guardwild` rows of #2125 among them, are asserted by the
 # `full` tier only. Derive the unit set, do not trust this comment:
 #
 #   grep -n '^grade_shape \|^grade_modules$' test/diff_compiler_stage_ir_scaling.sh
@@ -926,9 +870,9 @@ gen_match() {
 # `check`-only diagnostic, and `compileRows`/lowering still compile the row exactly
 # as generated (no shape change from this comment fix).
 #
-# The perf_scaling.sh twin grades the same curve on NET ALLOCATION (ledger row
-# KNOWN_CEIL_guardwild); this gate is the one that grades `lower` ITSELF, which is
-# where #408 was found and where its residual lives — #408 was invisible to both the
+# The perf_scaling.sh twin grades the same curve on NET ALLOCATION;
+# this gate is the one that grades `lower` ITSELF, which is
+# where #408 was found: it was invisible to both the
 # op and the alloc arm because a bucket miss is an alloc-free `c2 == c`.
 gen_guardwild() {
   gn=$1; gf=$2; : > "$gf"

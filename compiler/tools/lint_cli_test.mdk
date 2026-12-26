@@ -625,7 +625,7 @@ test "lint --json files each faulty project's fault under its own manifest" = wi
     ])
 
 -- A link into the stdlib is the stdlib's file (`doors/e6/app/hm.mdk` links to
--- `stdlib/hash_map.mdk`), so the rules that exempt the stdlib exempt it too;
+-- `stdlib/non_empty.mdk`), so the rules that exempt the stdlib exempt it too;
 -- `own/shape.mdk` is the control that the rule fires on a file of a project.
 derivableSrc : String
 derivableSrc =
@@ -762,7 +762,7 @@ lintEnvIn dir env args =
 -- Whether a link's findings are the stdlib's depends on the stdlib directory
 -- the binary reads (`MEDAKA_ROOT`) and on where the link points, and neither
 -- is in the file's bytes or its typed path.  `proj/lnk.mdk` links to the
--- stdlib's `hash_map.mdk`; `other/stdlib` is a second, empty stdlib directory,
+-- stdlib's `non_empty.mdk`; `other/stdlib` is a second, empty stdlib directory,
 -- so under `MEDAKA_ROOT=other` the same link is a project file.  A cached run
 -- must answer as an uncached one does, whichever run warmed the shard.
 stageCacheLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
@@ -773,7 +773,7 @@ stageCacheLink dir = do
 name = "cproj"
 """
   makeSymlink
-    "\{canonicalOrSelf (medakaRoot ())}/stdlib/hash_map.mdk"
+    "\{canonicalOrSelf (medakaRoot ())}/stdlib/non_empty.mdk"
     "\{dir}/proj/lnk.mdk"
 
 derivableArgs : List String -> List String
@@ -843,7 +843,7 @@ test "a cached lint of a link retargeted to a byte-identical copy is not served 
       let cacheEnv = "MEDAKA_LINT_CACHE_DIR=\{dir}/cache"
       let warm = lintEnvIn proj [cacheEnv] (derivableArgs ["--cache"])
       let copied = boundedVerb "cp" [
-        "\{canonicalOrSelf (medakaRoot ())}/stdlib/hash_map.mdk",
+        "\{canonicalOrSelf (medakaRoot ())}/stdlib/non_empty.mdk",
         "\{proj}/copy.mdk",
       ]
       let removed = boundedVerb "rm" ["-f", "\{proj}/lnk.mdk"]

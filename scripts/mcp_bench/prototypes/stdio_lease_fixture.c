@@ -51,12 +51,8 @@ static int claim(void) {
   claimed = 1;
   return 0;
 }
-static int content_open(const char *path, int flags, ...) {
-  mode_t mode = 0;
-  if (flags & O_CREAT) {
-    va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap);
-  }
-  int fd = open(path, (flags & ~O_TRUNC) | O_NONBLOCK | O_CLOEXEC, mode);
+static int content_open_in(int dir, const char *path, int flags, mode_t mode) {
+  int fd = openat(dir, path, (flags & ~O_TRUNC) | O_NONBLOCK | O_CLOEXEC, mode);
   if (fd < 0) return -1;
   int error = 0;
   struct stat target;
@@ -74,6 +70,20 @@ static int content_open(const char *path, int flags, ...) {
   if (error) { close(fd); errno = error; return -1; }
   return fd;
 }
+static int content_openat(int dir, const char *path, int flags, ...) {
+  mode_t mode = 0;
+  if (flags & O_CREAT) {
+    va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap);
+  }
+  return content_open_in(dir, path, flags, mode);
+}
+static int content_open(const char *path, int flags, ...) {
+  mode_t mode = 0;
+  if (flags & O_CREAT) {
+    va_list ap; va_start(ap, flags); mode = va_arg(ap, int); va_end(ap);
+  }
+  return content_open_in(AT_FDCWD, path, flags, mode);
+}
 static FILE *content_fopen(const char *path, const char *mode) {
   int flags = mode[0] == 'r' ? O_RDONLY : O_WRONLY | O_CREAT;
   if (mode[0] == 'w') flags |= O_TRUNC;
@@ -85,19 +95,18 @@ static FILE *content_fopen(const char *path, const char *mode) {
   return f;
 }
 
-/* A tmpfile is private observer scratch, checked before the caller uses it. */
-static FILE *content_tmpfile(void) {
-  FILE *f = tmpfile();
-  if (!f) return NULL;
+/* A copy's spool is private observer scratch with no name left, checked before
+   the caller uses it. The caller closes `fd` when this answers NULL. */
+static FILE *content_spool(int fd, const char *mode) {
   struct stat target;
   int error = 0;
-  if (fstat(fileno(f), &target)) error = errno;
+  if (fstat(fd, &target)) error = errno;
   else if (!S_ISREG(target.st_mode) || target.st_nlink != 0) error = EINVAL;
   else if (claimed && !disabled("identity") &&
            (same(&target, &endpoints[0]) || same(&target, &endpoints[1]))) error = EPERM;
-  if (error) { fclose(f); errno = error; return NULL; }
+  if (error) { errno = error; return NULL; }
   event("temporary_spool", 1, 0);
-  return f;
+  return fdopen(fd, mode);
 }
 
 /* The scratch transform substitutes only construct_native's literal open.
