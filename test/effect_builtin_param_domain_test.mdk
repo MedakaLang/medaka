@@ -1321,6 +1321,8 @@ test "a text element is held to a path or a program bound wherever the two meet"
         "order_append_dot_reject.mdk:81:5: performs <FileRead> where only <FileRead \"cfg/*\", Stdout> is allowed",
         "order_append_dot_reject.mdk:84:15: `result` reaches the whole domain where its declared bound admits only \"cfg/*\"",
         "order_append_dot_reject.mdk:88:16: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:93:13: performs <FileRead> where only <FileRead \"a*\", FileRead \"cfg*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:97:14: performs <FileRead> where only <FileRead \"a*\", FileRead \"cfg*\", Stdout> is allowed",
       ],
     ),
     (

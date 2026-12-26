@@ -77,5 +77,10 @@ under d = rf (d ++ "/x")
 twoDots : (d : String @"cfg/v") -> String -> <FileRead "cfg/v*", Stdout> Unit
 twoDots d n = rf (d ++ ".." ++ n)
 
+-- Two spellings of one directory are one element, kept as either.
+spelled : (d : String @(".." | "./.." | "src/*")) ->
+  <FileRead "..", FileRead "src/*", Stdout> Unit
+spelled d = rf d
+
 main : <Stdout> Unit
 main = println "x"

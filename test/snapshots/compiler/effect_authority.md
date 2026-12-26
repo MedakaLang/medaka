@@ -1,5 +1,5 @@
 # META
-source_lines=884
+source_lines=913
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -631,11 +631,40 @@ operandsOf m = [m]
 -- its primary axis's.
 export
 authExactTexts : Authority -> List String
-authExactTexts a = match authNorm a
-  AConst p => exactText p
-  AJoin ms => flatMap authExactTexts ms
-  AProduct ((_, v) :: _) => authExactTexts v
+authExactTexts a = flatMap exactText (exactElements a)
+
+exactElements : Authority -> List Param
+exactElements a = match authNorm a
+  AConst p => match exactText p
+    [] => []
+    _ => [p]
+  AJoin ms => flatMap exactElements ms
+  AProduct ((_, v) :: _) => exactElements v
   AVar _ | AProduct [] => []
+
+-- The text of each exact element of [before], each operand of it read through
+-- [each], that [after] no longer holds: no exact element of [after] is the same
+-- element with a text that ends as its does ([alike]).  Two spellings of one
+-- element may be kept as either.
+export
+authLostTexts : (String -> String -> Bool) ->
+  (Authority -> Authority) ->
+  Authority ->
+  Authority ->
+  List String
+authLostTexts alike each before after =
+  let kept = exactElements after
+  flatMap
+    (p => if anyList (heldAs alike p) kept then [] else exactText p)
+    (flatMap (m => exactElements (each m)) (operandsOf (authNorm before)))
+
+heldAs : (String -> String -> Bool) -> Param -> Param -> Bool
+heldAs alike p k =
+  dsub p k
+    && dsub k p
+    && (match (exactText p, exactText k)
+      ([s], [t]) => alike s t
+      _ => False)
 
 exactText : Param -> List String
 exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]
@@ -1048,7 +1077,13 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "operandsOf" ((PCon "AJoin" (PVar "ms"))) (EVar "ms"))
 (DFunDef false "operandsOf" ((PVar "m")) (EListLit (EVar "m")))
 (DTypeSig true "authExactTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "authExactTexts" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "exactText") (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "flatMap") (EVar "authExactTexts")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "authExactTexts") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DFunDef false "authExactTexts" ((PVar "a")) (EApp (EApp (EVar "flatMap") (EVar "exactText")) (EApp (EVar "exactElements") (EVar "a"))))
+(DTypeSig false "exactElements" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Param"))))
+(DFunDef false "exactElements" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EMatch (EApp (EVar "exactText") (EVar "p")) (arm (PList) () (EListLit)) (arm PWild () (EListLit (EVar "p"))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "flatMap") (EVar "exactElements")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "exactElements") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DTypeSig true "authLostTexts" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyFun (TyCon "Authority") (TyCon "Authority")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "authLostTexts" ((PVar "alike") (PVar "each") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "exactElements") (EVar "after"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "heldAs") (EVar "alike")) (EVar "p"))) (EVar "kept")) (EListLit) (EApp (EVar "exactText") (EVar "p"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EVar "exactElements") (EApp (EVar "each") (EVar "m"))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "before"))))))))
+(DTypeSig false "heldAs" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool")))))
+(DFunDef false "heldAs" ((PVar "alike") (PVar "p") (PVar "k")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "p")) (EVar "k")) (EApp (EApp (EVar "dsub") (EVar "k")) (EVar "p"))) (EMatch (ETuple (EApp (EVar "exactText") (EVar "p")) (EApp (EVar "exactText") (EVar "k"))) (arm (PTuple (PList (PVar "s")) (PList (PVar "t"))) () (EApp (EApp (EVar "alike") (EVar "s")) (EVar "t"))) (arm PWild () (EVar "False")))))
 (DTypeSig false "exactText" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "exactText" ((PAs "p" (PCon "PPrefix" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
 (DFunDef false "exactText" ((PAs "p" (PCon "PPath" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
@@ -1295,7 +1330,13 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "operandsOf" ((PCon "AJoin" (PVar "ms"))) (EVar "ms"))
 (DFunDef false "operandsOf" ((PVar "m")) (EListLit (EVar "m")))
 (DTypeSig true "authExactTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "authExactTexts" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "exactText") (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EDictApp "flatMap") (EVar "authExactTexts")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "authExactTexts") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DFunDef false "authExactTexts" ((PVar "a")) (EApp (EApp (EDictApp "flatMap") (EVar "exactText")) (EApp (EVar "exactElements") (EVar "a"))))
+(DTypeSig false "exactElements" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Param"))))
+(DFunDef false "exactElements" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EMatch (EApp (EVar "exactText") (EVar "p")) (arm (PList) () (EListLit)) (arm PWild () (EListLit (EVar "p"))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EDictApp "flatMap") (EVar "exactElements")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "exactElements") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DTypeSig true "authLostTexts" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyFun (TyCon "Authority") (TyCon "Authority")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "authLostTexts" ((PVar "alike") (PVar "each") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "exactElements") (EVar "after"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "heldAs") (EVar "alike")) (EVar "p"))) (EVar "kept")) (EListLit) (EApp (EVar "exactText") (EVar "p"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EVar "exactElements") (EApp (EDictApp "each") (EVar "m"))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "before"))))))))
+(DTypeSig false "heldAs" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool")))))
+(DFunDef false "heldAs" ((PVar "alike") (PVar "p") (PVar "k")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "dsub") (EVar "p")) (EVar "k")) (EApp (EApp (EVar "dsub") (EVar "k")) (EVar "p"))) (EMatch (ETuple (EApp (EVar "exactText") (EVar "p")) (EApp (EVar "exactText") (EVar "k"))) (arm (PTuple (PList (PVar "s")) (PList (PVar "t"))) () (EApp (EApp (EVar "alike") (EVar "s")) (EVar "t"))) (arm PWild () (EVar "False")))))
 (DTypeSig false "exactText" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "exactText" ((PAs "p" (PCon "PPrefix" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
 (DFunDef false "exactText" ((PAs "p" (PCon "PPath" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))

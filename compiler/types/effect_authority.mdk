@@ -627,11 +627,40 @@ operandsOf m = [m]
 -- its primary axis's.
 export
 authExactTexts : Authority -> List String
-authExactTexts a = match authNorm a
-  AConst p => exactText p
-  AJoin ms => flatMap authExactTexts ms
-  AProduct ((_, v) :: _) => authExactTexts v
+authExactTexts a = flatMap exactText (exactElements a)
+
+exactElements : Authority -> List Param
+exactElements a = match authNorm a
+  AConst p => match exactText p
+    [] => []
+    _ => [p]
+  AJoin ms => flatMap exactElements ms
+  AProduct ((_, v) :: _) => exactElements v
   AVar _ | AProduct [] => []
+
+-- The text of each exact element of [before], each operand of it read through
+-- [each], that [after] no longer holds: no exact element of [after] is the same
+-- element with a text that ends as its does ([alike]).  Two spellings of one
+-- element may be kept as either.
+export
+authLostTexts : (String -> String -> Bool) ->
+  (Authority -> Authority) ->
+  Authority ->
+  Authority ->
+  List String
+authLostTexts alike each before after =
+  let kept = exactElements after
+  flatMap
+    (p => if anyList (heldAs alike p) kept then [] else exactText p)
+    (flatMap (m => exactElements (each m)) (operandsOf (authNorm before)))
+
+heldAs : (String -> String -> Bool) -> Param -> Param -> Bool
+heldAs alike p k =
+  dsub p k
+    && dsub k p
+    && (match (exactText p, exactText k)
+      ([s], [t]) => alike s t
+      _ => False)
 
 exactText : Param -> List String
 exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]

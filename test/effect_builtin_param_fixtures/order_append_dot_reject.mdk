@@ -87,5 +87,14 @@ result d c n = (if c then d else "cfg/" ++ n) ++ "./secret"
 retagged : (d : String @("./a/." | "a/*")) -> <FileRead "a/*", Stdout> Unit
 retagged d = rf (d ++ "./secret")
 
+-- And one beside an element whose spelling a pattern leaves open.
+begun : (d : String @("cfg/." | "a" | "a/*")) ->
+  <FileRead "cfg*", FileRead "a*", Stdout> Unit
+begun d = rf (d ++ "./secret")
+
+closed : (d : String @("cfg/." | "a" | "a/*")) ->
+  <FileRead "cfg*", FileRead "a*", Stdout> Unit
+closed d = rf (d ++ ".")
+
 main : <Stdout> Unit
 main = println "x"

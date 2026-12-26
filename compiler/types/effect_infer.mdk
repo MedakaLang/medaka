@@ -8,7 +8,7 @@ import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authExtendClosed,
   authWidenValue, authDomainTop, authInOrder, authIsTop, authRetag,
   authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
-  authAppendCovers, authRetagCovers, authExactTexts
+  authAppendCovers, authRetagCovers, authExactTexts, authLostTexts
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -17,7 +17,7 @@ import frontend.ast.{
   preludeQualified
 }
 import support.util.{
-  listLen, reverseL, mapOption, filterList, anyList, splitOnChar, startsWith
+  listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
 }
 import list.{take}
 import map.{Map}
@@ -365,8 +365,8 @@ notSeen written q =
   if orderKey (authDomainTop written) /= "" then
     Shown q boundStops
   else
-    let stops =
-      fold eitherStops atEdge (absorbedStops (authExactTexts written) q)
+    let reads = authRetag (authDomainTop q)
+    let stops = fold eitherStops atEdge (absorbedStops reads written q)
     Shown q { stops |
       stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
     }
@@ -420,8 +420,9 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- it as written, a part not seen closes the `..` it stops on
 -- (`authExtendClosed`), and a form is read from where it stops (`exactStops`).
 -- One that a pattern takes in (a branch's, the label's reading of a text
--- qualifier, an append's) is that pattern's value from then on, and where it
--- stopped joins the stops (`absorbedStops`).
+-- qualifier, an append's, the pattern a value of no one spelling begins) is
+-- that pattern's value from then on, and where it stopped joins the stops
+-- (`absorbedStops`).
 --
 -- A value read through a bound of normal forms has no spelling to extend.  A
 -- text that begins with a `/` extends every spelling of it alike; any other
@@ -435,14 +436,17 @@ appendPart (shown@(Shown q from)) part =
     match part
       PartText "" => shown
       PartText s if startsWith "/" s => appendSpelled (Shown q stops) part
-      _ => appendSpelled (Shown (authUnspelled q) stops) part
+      _ =>
+        let begun = authUnspelled q
+        let lost = absorbedStops (m => m) q begun
+        appendSpelled (Shown begun (fold eitherStops stops lost)) part
 
 appendSpelled : Shown -> Part -> Shown
 appendSpelled (Shown q from) (PartText s) =
   let read = readText from s
   let held = heldTo read q
   let appended = authAppendSeen s held
-  let lost = absorbedStops (map (++ s) (authExactTexts held)) appended
+  let lost = absorbedStops (authAppendSeen s) held appended
   Shown appended { fold eitherStops read.rdStops lost |
     stBound = authAppendCovers s held,
   }
@@ -467,13 +471,16 @@ exactStops q = map textStops (authExactTexts q)
 textStops : String -> Stops
 textStops s = (readText atEdge s).rdStops
 
--- Where each of the exact [texts] that [after] no longer holds stops.  A
--- pattern that takes an exact element in holds its value from then on, so
--- where that value stops is the pattern's to say.
-absorbedStops : List String -> Authority -> List Stops
-absorbedStops texts after =
-  let kept = authExactTexts after
-  map textStops (filterList (s => not (anyList (== s) kept)) texts)
+-- Where each exact element of [before], each operand read through [each],
+-- stops when [after] no longer holds it (`authLostTexts`).  A pattern that
+-- takes an exact element in holds its value from then on, so where that
+-- value stops is the pattern's to say.
+absorbedStops : (Authority -> Authority) -> Authority -> Authority -> List Stops
+absorbedStops each before after =
+  map textStops (authLostTexts endAlike each before after)
+
+endAlike : String -> String -> Bool
+endAlike s t = stopStates (textStops s) == stopStates (textStops t)
 
 heldTo : Reading -> Authority -> Authority
 heldTo read q =
@@ -1063,7 +1070,8 @@ joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
   (Some (Shown a stopsA), Some (Shown b stopsB)) =>
     let joined = authWidenValue (authJoin a b)
-    let lost = absorbedStops (authExactTexts a ++ authExactTexts b) joined
+    let lost =
+      absorbedStops (m => m) a joined ++ absorbedStops (m => m) b joined
     let stops = fold eitherStops (eitherStops stopsA stopsB) lost
     let covered = authCoversSpelling a joined || authCoversSpelling b joined
     Some (Shown joined { stops | stBound = stops.stBound || covered })
