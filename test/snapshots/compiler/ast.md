@@ -1,5 +1,5 @@
 # META
-source_lines=3361
+source_lines=3368
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -60,6 +60,13 @@ locLine (Loc _ line _ _ _) = line
 export
 noDeclLoc : Loc
 noDeclLoc = Loc "" 1 0 1 0
+
+-- The site of a body that stands in a module's heads for one they replaced or
+-- left out (`frontend.decl_heads`): line 0, which no parser gives, so no source
+-- body sits under it.
+export
+declHeadSite : Loc
+declHeadSite = Loc "<declaration head>" 0 0 0 0
 
 -- The constructor name and its payload position count (positional or named fields).
 export
@@ -3374,6 +3381,8 @@ unopMethod _ = None
 (DFunDef false "locLine" ((PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (EVar "line"))
 (DTypeSig true "noDeclLoc" (TyCon "Loc"))
 (DFunDef false "noDeclLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
+(DTypeSig true "declHeadSite" (TyCon "Loc"))
+(DFunDef false "declHeadSite" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<declaration head>"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "variantArity" (TyFun (TyCon "Variant") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConPos" (PVar "tys")))) (ETuple (EVar "n") (EApp (EVar "length") (EVar "tys"))))
 (DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (ETuple (EVar "n") (EApp (EVar "length") (EVar "fs"))))
@@ -4128,6 +4137,8 @@ unopMethod _ = None
 (DFunDef false "locLine" ((PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (EVar "line"))
 (DTypeSig true "noDeclLoc" (TyCon "Loc"))
 (DFunDef false "noDeclLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
+(DTypeSig true "declHeadSite" (TyCon "Loc"))
+(DFunDef false "declHeadSite" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<declaration head>"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "variantArity" (TyFun (TyCon "Variant") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConPos" (PVar "tys")))) (ETuple (EVar "n") (EApp (EMethodRef "length") (EVar "tys"))))
 (DFunDef false "variantArity" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (ETuple (EVar "n") (EApp (EMethodRef "length") (EVar "fs"))))

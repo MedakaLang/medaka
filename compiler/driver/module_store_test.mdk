@@ -1071,6 +1071,52 @@ test "a module the store serves is read as the heads the store keeps, and one ch
           labelFail "grown" (expectChecked 4 3 grown grownPlain),
         ])
 
+-- A served module is read as heads, which leave out its private functions. An
+-- import of one still says the function is there without `export`, and says so
+-- of the second private function as of the first, which the heads keep.
+test "an import of a private function of a served module is told what a check with no store tells it" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let libSrc =
+      "first : Int -> Int\nfirst x = x\n\nlength : Int -> Int\nlength x = x\n\nvisibl : Int -> Int\nvisibl x = x\n\nexport\nvisible : Int -> Int\nvisible x = first (length (visibl x))\n"
+    let mainWith imported used =
+      writeFile
+        "\{root}/main.mdk"
+        "import lib\{imported}\n\nmain = println (display (\{used} 2))\n"
+    let pair _ = do
+      viaStore <- checkOver store root
+      plain <- checkOver "" root
+      Ok (viaStore, plain)
+    let run = do
+      _ <- makeDir root
+      _ <- writeFile "\{root}/lib.mdk" libSrc
+      _ <- mainWith ".{visible}" "visible"
+      _ <- checkOver store root
+      _ <- mainWith ".{length}" "length"
+      named <- pair ()
+      _ <- mainWith ".{visibl}" "visibl"
+      near <- pair ()
+      _ <- mainWith " as L" "L.visibl"
+      qualified <- pair ()
+      Ok [named, near, qualified]
+    match run
+      Err e => fail e
+      Ok pairs =>
+        expectAll
+          (flatMap
+            ((viaStore, plain) =>
+              let (Checked _ _ said _) = plain
+              [
+                labelFail "the same text" (expectChecked 0 0 viaStore plain),
+                labelFail "lib as heads" (expectEqual 1 (keptHeads viaStore)),
+                labelFail
+                  "names the declaration"
+                  (expectTrue
+                    (S.contains "declared there without `export`" said)),
+              ])
+            pairs))
+
 test "kept heads that are damaged, or gone, leave a check saying what it says with no store" = withScratchDir
   (dir =>
     let store = "\{dir}/store"

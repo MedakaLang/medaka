@@ -15,7 +15,6 @@ import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
-import driver.main_autoprint.{isDriverPin}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
@@ -25,9 +24,9 @@ import driver.interface_files.{
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
   seedSessionFacts, seedCheckedLibraries, libraryIdentitiesOf, stdlibPartParser,
   servedFromHeads, servedHeads, PartLoad(..), newPartLoad, wholeAfter,
-  loadAfter, partialPaths, savedSyntaxFile
+  loadAfter, partialPaths, savedSyntaxFile, headsOfModule
 }
-import frontend.decl_heads.{declHeads, hasHeadBody}
+import frontend.decl_heads.{hasHeadBody}
 import types.typecheck.{driveInputsFor}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
@@ -140,7 +139,7 @@ test "a part parser gives the part of every stdlib module but the entry, and say
       expectAll
         [
           expectEqual
-            (Some (treeText (declHeads isDriverPin (parseLocated libSrc))))
+            (Some (treeText (headsOfModule (parseLocated libSrc))))
             (map treeText libDecls),
           expectEqual
             (Some (treeText (parseLocated entrySrc)))
@@ -215,7 +214,7 @@ test "a part parser asked for imports gives a module's import declarations alone
     ])
 
 -- Of the saved syntax beside the stdlib module at [path], what is wrong with
--- its parts, or nothing: the heads are `declHeads` of the whole under the pins
+-- its parts, or nothing: the heads are `headsOfModule` of the whole under the pins
 -- the check door keeps, and the imports are the whole's import declarations.
 -- A module with no saved syntax (the prelude's two) says nothing.
 partsFault : String -> <FileRead> List String
@@ -227,7 +226,7 @@ partsFault path = match readFile (path ++ "d")
     readModulePart WholePart noGate text,
   )
     (Ok (_, imports), Ok (_, heads), Ok (_, whole)) =>
-      let headsOk = treeText heads == treeText (declHeads isDriverPin whole)
+      let headsOk = treeText heads == treeText (headsOfModule whole)
       let importsOk =
         treeText imports
           == treeText
@@ -271,7 +270,7 @@ test "heads a load read are the heads a whole load is handed on as, or the load 
   let serving = ServedLibraries { slIds = ["lib"], slDiags = omEmpty }
   let nothing = ServedLibraries { slIds = [], slDiags = omEmpty }
   let whole = loadedWith "lib.mdk" (parseLocated libSrc)
-  let heads = loadedWith "lib.mdk" (declHeads isDriverPin (parseLocated libSrc))
+  let heads = loadedWith "lib.mdk" (headsOfModule (parseLocated libSrc))
   let texts loaded = map ((_, _, decls) => treeText decls) loaded
   expectAll
     [
