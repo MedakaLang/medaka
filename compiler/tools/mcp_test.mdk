@@ -215,6 +215,69 @@ test "a change to a manifest alone is a change to every file of its project" =
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"
 
+test "the manifest above the working directory counts where it governs it" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let package = name => "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n"
+    let files = [
+      ("medaka.toml", package "job"),
+      ("kept/medaka.toml", package "kept"),
+      ("kept/other.mdk", "main = println 2\n"),
+      ("sub/inner.mdk", "main = println 1\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let before = changedSince "\{dir}/sub" "HEAD"
+      let rewritten =
+        writeIn dir ("medaka.toml", "\{package "job"}\n[dependencies]\n")
+      [
+        ("nothing differs at first", expectEqual (Ok ([], [])) before),
+        ("setup", expectTrue (isOk rewritten)),
+        (
+          "from a directory it governs",
+          expectEqual
+            (Ok ([], ["\{dir}/medaka.toml"]))
+            (changedSince "\{dir}/sub" "HEAD"),
+        ),
+        (
+          "and not from a project of its own below it",
+          expectEqual (Ok ([], [])) (changedSince "\{dir}/kept" "HEAD"),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a manifest that is gone leaves its files programs of their own, and they are checked so" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
+      ("kept/medaka.toml", "[package]\nname = \"kept\"\nversion = \"0.1.0\"\n"),
+      ("kept/other.mdk", "main = println 2\n"),
+      ("main.mdk", "main = println 1\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let manifest = "\{dir}/medaka.toml"
+      let removed = removeFile manifest
+      let found =
+        checkWithDependents (newSession ()) (toolchain ()) 50 None [] [manifest]
+      [
+        ("setup", expectTrue (isOk removed)),
+        (
+          "the manifest that is gone is what changed",
+          expectEqual (Ok ([], [manifest])) (changedSince dir "HEAD"),
+        ),
+        (
+          "its file is checked alone, and the project below it is left",
+          expectEqual ["\{dir}/main.mdk"] found.cdAlone,
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
 test "the files that changed are those that differ from the commit, and the untracked" =
   let result = withTempDir "medaka-changed-" (dir =>
     let files = [

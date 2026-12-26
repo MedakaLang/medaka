@@ -21,6 +21,7 @@ import list.{head, reverse, sort, take, unique}
 import string.{
   contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
 }
+import support.cli_targets.{collectMdkFiles}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
@@ -41,9 +42,11 @@ export
 changedFiles : String -> String -> <IO> Result String (List String)
 changedFiles dir since = map fst (changedSince dir since)
 
--- The same, and beside them the manifests (`medaka.toml`) that differ or are
--- new.  A manifest decides the target and the dependencies of every file of its
--- project, so a change to one is a change to them all.
+-- The same, and beside them the manifests (`medaka.toml`) that differ, are new,
+-- or are gone: those under [dir], and the one above it that governs it.  A
+-- manifest decides the target and the dependencies of every file of its project,
+-- so a change to one is a change to them all, and with it gone the files it held
+-- are another project's or programs of their own.
 export
 changedSince : String -> String -> <IO> Result String (List String, List String)
 changedSince dir since =
@@ -55,9 +58,43 @@ changedSince dir since =
     ]
     others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
     let under = if dir == "." then identity else path => "\{dir}/\{path}"
-    let present =
-      filter fileExists (map under (unique (sort (tracked ++ others))))
-    Ok (filter (endsWith ".mdk") present, filter isManifest present)
+    let paths = map under (unique (sort (tracked ++ others)))
+    Ok (
+      filter (path => endsWith ".mdk" path && fileExists path) paths,
+      filter isManifest paths ++ manifestAbove dir since,
+    )
+
+-- The manifest above [dir] that governs it, when it differs from [since], is new
+-- or is gone.  The nearest decides: one further up is another project's, and with
+-- a manifest in [dir] itself none above governs it.
+manifestAbove : String -> String -> <IO> List String
+manifestAbove dir since =
+  if fileExists "\{dir}/medaka.toml" then
+    []
+  else match (runCommand
+    "git"
+    (gitAsksOnly ++ ["-C", dir, "rev-parse", "--show-cdup"]))
+    Ok (0, up, _) =>
+      nearestAbove since (dirAbove dir) (count (== "..") (split "/" (trim up)))
+    _ => []
+
+nearestAbove : String -> String -> Int -> <IO> List String
+nearestAbove since up levels =
+  if levels <= 0 then
+    []
+  else
+    let manifest = "\{up}/medaka.toml"
+    let differs = gitNames up [
+      "diff", "--name-only", "--relative", "-z", since, "--", "medaka.toml"
+    ]
+    let untracked = gitNames up [
+      "ls-files", "--others", "--exclude-standard", "-z", "--", "medaka.toml"
+    ]
+    match (differs, untracked)
+      (Ok [], Ok []) if fileExists manifest => []
+      (Ok [], Ok []) => nearestAbove since (dirAbove up) (levels - 1)
+      (Ok _, Ok _) => [manifest]
+      _ => []
 
 isManifest : String -> Bool
 isManifest path = path == "medaka.toml" || endsWith "/medaka.toml" path
@@ -92,9 +129,10 @@ mostNamed : Int
 mostNamed = 20
 
 -- The check of [files], each with the files of its project that depend on it, and
--- of every file of a project whose manifest is one of [manifests].  The checks load
--- about [limit] files in all, and with [within] none that the files do not need is
--- started after that many seconds.
+-- of every file of a project whose manifest is one of [manifests]; where a manifest
+-- is gone and no project is above it, of each file under its directory as a program
+-- of its own.  The checks of dependents load about [limit] files in all, and with
+-- [within] none that the files do not need is started after that many seconds.
 export
 checkWithDependents : Session ->
   Toolchain ->
@@ -125,10 +163,20 @@ checkWithDependents session toolchain limit within files manifests =
   each
     (manifest =>
       let root = rootOf stdlibDir (dirAt manifest)
-      hmSet (canonicalOrSelf root) () governed
-      if isNone (hmGet root roots) then
-        order := root :: !order
-        hmSet root [] roots)
+      if isProject stdlibDir root then
+        hmSet (canonicalOrSelf root) () governed
+        if isNone (hmGet root roots) then
+          order := root :: !order
+          hmSet root [] roots
+      else
+        -- A file under a manifest of its own further down is that project's
+        -- still, and that project did not change.
+        each
+          (file =>
+            if not (any (== file) !alone)
+              && not (isProject stdlibDir (rootOf stdlibDir file)) then
+              alone := file :: !alone)
+          (collectMdkFiles (dirAt manifest)))
     manifests
   let changedRoots = reverse !order
   let changed = hmNew ()

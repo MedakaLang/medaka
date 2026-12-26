@@ -811,7 +811,7 @@ runCheckTool session toolchain args = match (
       Ok ([], []) =>
         succeeded
           (PlainText
-            "Nothing to check: no .mdk file and no medaka.toml under the working directory differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
+            "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
       Ok (files, manifests) =>
         let changed = files ++ manifests
         withStyle True toolchain args files (() =>
@@ -939,7 +939,7 @@ withStyle : Bool ->
 withStyle says toolchain args files check =
   let fix = fieldBoolOr "fix" False args
   let formatting =
-    if fix || says then
+    if (fix || says) && not (isEmpty files) then
       let reply = fmtFiles (not fix) files
       if fix || reply.isError || wouldChange reply then
         [("format", reply)]
