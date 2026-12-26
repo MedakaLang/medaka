@@ -1,0 +1,24 @@
+#!/bin/sh
+# e2.sh STEP: the stub-bodies experiment. The eh tree's compiler emits the em tree's sources over private stores.
+#   A        full emission into fresh stores (many jobs)
+#   B TAG    emission over a hard-linked copy of the stores, bodies kept (one job), counted
+#   C TAG T  the same with MEDAKA_E2_TREES=T (the modules that keep their bodies)
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+R=$S/em; E=${E2_COMPILER:-$S/eh/medaka}; W=${E2_W:-$S/small/e2}; mkdir -p $W
+emit() { # STORES UNITDIR JOBS TREES
+  PERF="perf stat -x, -e instructions:u,task-clock -o $2/stat"; [ "$3" = 1 ] || PERF=""; rm -f $2/stat
+  mkdir -p $2
+  env MEDAKA_MODULE_STORE=$1/ms MEDAKA_STORE_CUTOFF=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$2 MEDAKA_UNIT_STORE=$1/us \
+    MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=$3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_STAGE_COUNTS=1 MEDAKA_UNIT_HEADS="$4" \
+    MEDAKA_EMITTER_MODE=1 systemd-run --user --scope -q -p MemoryMax=14G \
+    $PERF \
+    $E $R/stdlib/runtime.mdk $R/stdlib/core.mdk $R/compiler/driver/medaka_cli.mdk $R/compiler $R/stdlib > $2/out.ll 2> $2/err
+  echo "rc=$?"
+  [ -f $2/stat ] && awk -F, '/instructions/ {i=$1} /task-clock/ {t=$1} END {printf "%.1f G, %.1f CPU-s\n", i/1e9, t/1000}' $2/stat
+  grep "^units:" $2/err | cut -c1-200 | tail -4
+}
+case $1 in
+  A) rm -rf $W/base; mkdir -p $W/base/ms $W/base/us; emit $W/base $W/unitsA 8 "" ;;
+  B|C|D) rm -rf $W/st.$2 $W/units.$2; mkdir -p $W/st.$2; cp -al $W/base/ms $W/st.$2/ms; cp -al $W/base/us $W/st.$2/us
+     emit $W/st.$2 $W/units.$2 1 "$3" ;;
+esac

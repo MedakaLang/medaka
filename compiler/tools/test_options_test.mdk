@@ -57,6 +57,17 @@ test "--native is still the native engine alone, and refuses --engines" = expect
         "--native and --engines are mutually exclusive; --native is shorthand for --engines native"),
   ]
 
+test "--engines given twice is refused, in either order" = expectAll [
+  expectEqual
+    (enginesOf ["--engines", "vm", "--engines", "native", "f.mdk"])
+    (Err
+      "`--engines` is given more than once; give one list, as in `--engines eval,vm`"),
+  expectEqual
+    (enginesOf ["--engines", "native", "f.mdk", "--engines", "vm"])
+    (Err
+      "`--engines` is given more than once; give one list, as in `--engines eval,vm`"),
+]
+
 quietOf : List String -> Result String Report
 quietOf argv = do
   a <- Args.parse testArgSpec argv

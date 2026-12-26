@@ -1,6 +1,7 @@
 -- compiler/tools/target_gate.mdk — the selected profile's refusal of a program
 -- a check drive accepted, for every verb and tool that checks one: `check`
--- (text and `--json`), `medaka test`, the language server and `medaka mcp`.
+-- (text and `--json`), `medaka test`, the language server and `medaka mcp`,
+-- and of the entry `manifest` and `check-policy` read a row from.
 --
 -- The rules are `tools/target_check.mdk`'s.  This module reads their inputs off
 -- the drive that typechecked the program and folds a refusal into each shape a
@@ -13,9 +14,11 @@ import driver.diagnostics.{
 import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}
-import support.util.{lookupAssoc}
+import support.util.{joinNl, lookupAssoc}
 import tools.check_policy.{TargetInputs(..), effectModules, namedOutputs}
-import tools.target_check.{foldTargetDiags, targetDiagFile, targetRefusal}
+import tools.target_check.{
+  foldTargetDiags, ppTargetDiag, targetDiagFile, targetRefusal
+}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveOutputs(..)}
 import list.{last}
@@ -32,6 +35,23 @@ checkTargetRefusal rsrc csrc target paths drive = match !selectedProfile
   None => []
   Some profile =>
     targetRefusal profile target paths (targetInputs rsrc csrc drive)
+
+-- The verdict on the entry [fn] of [target] whose row `manifest` prints and
+-- `check-policy` judges, as `check` prints it, or `None`.  The profile judges
+-- the program a run starts, so only `main` is judged: a target `check`
+-- refuses has no row to grant.
+export
+entryRowRefusal : String ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  <IO> Option String
+entryRowRefusal fn target paths inputs = match !selectedProfile
+  Some profile if fn
+    == "main" => match targetRefusal profile target paths inputs
+    [] => None
+    ds => Some (joinNl (map (ppTargetDiag target (readFileSafe target)) ds))
+  _ => None
 
 -- The verdict of a tool that is handed any file of a project.  A library or a
 -- test file declares no `main`, so it is no program the profile could refuse.

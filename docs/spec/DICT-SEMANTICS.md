@@ -1286,6 +1286,15 @@ tracked as #1082, gated on this clause).
   `g : a; g = empty` is not a question for (b): its constraint is missing, and that is
   the error.
 
+  Neither admits a right-hand side that performs. A method or a name declared with a
+  forcing row (`made : <Stdout> a`) performs when it is evaluated. A local under (a) is
+  evaluated at each use, and its row is charged once, where the local stands: generalized,
+  it would perform inside whatever function uses it, at a type that says the function
+  performs nothing. So a local whose right-hand side recorded a row for the body around
+  it is not a value, whatever its form (`localIsValue`): it keeps one type, takes no
+  dictionary and performs where it stands. A lambda's body records nothing where the
+  lambda stands, so a function stays a value.
+
   A definition read under (b) is read as it is declared, not inferred again, so three
   questions are answered without its types. A method in it is not a value. A numeric
   literal in it is a value iff no `Num` instance in the import closure is of a type with

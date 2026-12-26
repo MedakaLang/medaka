@@ -193,7 +193,7 @@ import types.repr.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.effect_infer.{AlphaBinder(..)}
-import types.effect_rows.{EffRow(..), pureRow}
+import types.effect_rows.{EffRow(..), effrowNorm, pureRow}
 import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, omMapValues,
@@ -364,12 +364,34 @@ takesEvidence _ = True
 -- Whether a local binding is a value.  It declares no context: it abstracts the
 -- predicates its goals leave over its own variables, if the mark pass made it a binder
 -- that can carry them.
+--
+-- [evaluated] holds the rows evaluating the right-hand side recorded for the body
+-- around it.  A binding that abstracts a dictionary is evaluated again at each
+-- use, and a row is charged once, where the binding stands: so a right-hand
+-- side that performs is no value, whatever its form (DICT-SEMANTICS 4.1 G3).  A
+-- reference to a method or a name declared with a forcing row is the case
+-- (`mk : <Stdout> a`); a lambda's body records nothing where the lambda stands.
 export
-localIsValue : TcEnv -> GoalMarks -> String -> Mono -> List Expr -> Bool
-localIsValue env marks name t bodies =
+localIsValue : TcEnv ->
+  GoalMarks ->
+  String ->
+  Mono ->
+  List EffRow ->
+  List Expr ->
+  Bool
+localIsValue env marks name t evaluated bodies =
   let abstracts =
     _ => isLocalAbsName name && abstractsOverOwn env.teDyn.dcModule marks t
-  isNone (valueObstacle env marks abstracts t bodies)
+  not (anyList rowMayPerform evaluated)
+    && isNone (valueObstacle env marks abstracts t bodies)
+
+-- Whether what recorded [row] may perform: the row holds an atom, or a tail
+-- nothing has solved to the empty row.  Asked once the binding's effect scope
+-- has closed.
+rowMayPerform : EffRow -> Bool
+rowMayPerform row = match effrowNorm row
+  EffRow [] None => False
+  _ => True
 
 abstractsOverOwn : ModuleCtx -> GoalMarks -> Mono -> Bool
 abstractsOverOwn mctx marks t =
@@ -1164,10 +1186,11 @@ export
 generalizeGroup : TcEnv ->
   GoalMarks ->
   Map Int (List AuthResidual) ->
+  List EffRow ->
   List (LetBind, (String, Scheme)) ->
   TcEnv
-generalizeGroup env marks residuals members =
-  let judged = map (judgeLetBind env marks) members
+generalizeGroup env marks residuals evaluated members =
+  let judged = map (judgeLetBind env marks) (zip evaluated members)
   each
     ((_, mono, isVal) => if not isVal then keepOneType env.teDyn pureRow mono)
     judged
@@ -1200,14 +1223,14 @@ generalizeGroup env marks residuals members =
 -- A where/let group member with its type and whether it is a value.
 judgeLetBind : TcEnv ->
   GoalMarks ->
-  (LetBind, (String, Scheme)) ->
+  (EffRow, (LetBind, (String, Scheme))) ->
   (LetBind, Mono, Bool)
-judgeLetBind env marks (bind@(LetBind name clauses _ _), (_, sch)) =
+judgeLetBind env marks (evaluated, (bind@(LetBind name clauses _ _), (_, sch))) =
   let mono = schemeMono sch
   (
     bind,
     mono,
-    localIsValue env marks name mono (zeroParamBodies clauses),
+    localIsValue env marks name mono [evaluated] (zeroParamBodies clauses),
   )
 
 -- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's

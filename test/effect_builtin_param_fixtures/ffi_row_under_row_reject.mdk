@@ -1,0 +1,11 @@
+-- A row written under the row that leads an extern's result is on no arrow.
+-- The declaration rules would read its `FFI` while the scheme, and so the
+-- manifest, carried none: the C call ran under a pure type.
+extern cAbs : Int -> <> (<FFI "c"> Int)
+  bind c "llabs"
+
+pureAbs : Int -> <> Int
+pureAbs n = cAbs n
+
+main : <IO> Unit
+main = println (pureAbs (0 - 7))

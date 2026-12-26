@@ -1,0 +1,17 @@
+-- A row in a row-kinded argument, in both spellings, is what the argument is.
+
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+force : Later <e> a -> <e> a
+force (Later f) = f ()
+
+forceOld : Later (<e> Unit) a -> <e> a
+forceOld (Later f) = f ()
+
+shout : Later <Stdout> Int
+shout = Later (_ =>
+  println "shout"
+  1)
+
+main : <Stdout> Unit
+main = println (force shout + forceOld shout)

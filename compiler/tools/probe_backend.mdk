@@ -25,12 +25,13 @@ import driver.build_cmd.{
   wasmToolsRemedy,
 }
 import tools.probe_transcript.{
-  Splice, probeBuildWords, regionLine, runUnderSeed, spliceLine
+  Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
 }
 import tools.doctest.{Engine(..), engineName}
 import types.target_profile.{lookupProfile}
 import support.path.{joinPath}
-import support.util.{envOr, joinNl, joinWith, splitNl}
+import support.util.{envOr, joinNl, joinWith, lookupAssoc, splitNl}
+import list.{findMap}
 import string.{
   drop,
   fromChars,
@@ -94,8 +95,19 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
         ++ options.boExtraRoots
     match runUnderSeed argv
       Err reason => buildErr reason
-      Ok (0, _, _) => buildOk paths.bpOut
+      Ok (0, out, _) => match findMap builtToken (splitNl out)
+        Some token =>
+          builtTokens := (paths.bpOut, token) :: !builtTokens
+          buildOk paths.bpOut
+        None => buildErr "the VM test probe build named no object"
       Ok (_, out, err) => buildErr (err ++ out)
+
+-- The object each VM probe build of this process wrote, by the path it was
+-- written to, newest first: the token its build printed (`saveVmProbe`).  It
+-- is kept here and nowhere on disk, since a held test may write the
+-- directory the object lies in.
+builtTokens : Ref (List (String, String))
+builtTokens = Ref []
 
 -- The options of a probe that runs on the host of the profile [name], whatever
 -- profile the package selects: the emitter child refuses what `medaka build
@@ -125,7 +137,17 @@ runProbeWith : ProbeBackend ->
   <IO> Result String (Int, String, String)
 runProbeWith backend paths extra arguments =
   let env = probeEnv paths
-  runUnderSeed (probeRunArgv backend paths (env ++ extra) arguments)
+  andThen (probeRunToken backend paths) (token =>
+    runUnderSeed (probeRunArgv backend paths token (env ++ extra) arguments))
+
+-- What a run is told of the object it is to load: for the VM, the token of
+-- the build this process made at that path, and nothing for a backend whose
+-- probe a held run cannot be.
+probeRunToken : ProbeBackend -> BuildPaths -> Result String String
+probeRunToken VmProbe paths = match lookupAssoc paths.bpOut !builtTokens
+  Some token => Ok token
+  None => Err "no VM test probe was built at \{paths.bpOut} in this run"
+probeRunToken _ _ = Ok ""
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
 -- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
@@ -144,18 +166,19 @@ probeEnv paths = [
 -- here holds.
 probeRunArgv : ProbeBackend ->
   BuildPaths ->
+  String ->
   List String ->
   List String ->
   List String
-probeRunArgv NativeProbe paths assignments arguments =
+probeRunArgv NativeProbe paths _ assignments arguments =
   assignments ++ [paths.bpOut] ++ arguments
-probeRunArgv WasmProbe paths assignments arguments =
+probeRunArgv WasmProbe paths _ assignments arguments =
   assignments
     ++ ["MDK_ARGS=\{joinWith " " arguments}"]
     ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
-probeRunArgv VmProbe paths assignments arguments =
+probeRunArgv VmProbe paths token assignments arguments =
   assignments
-    ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
+    ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut, token]
     ++ arguments
 
 -- How a build failure names the backend: "could not build <file> <this>".

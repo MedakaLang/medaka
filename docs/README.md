@@ -117,7 +117,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
 | [`HOST-AUTHORITY-DESIGN.md`](design/HOST-AUTHORITY-DESIGN.md) | Host authority: where the effect system meets the operating system | direction chosen by Val on 2026-12-23: name the limits and remark |
-| [`IMPORT-COST-DESIGN.md`](design/IMPORT-COST-DESIGN.md) | An import costs what the importer uses | proposed 2026-12-25, in answer to Val's question whether an import still brings |
+| [`IMPORT-COST-DESIGN.md`](design/IMPORT-COST-DESIGN.md) | An import costs what the importer uses | proposed 2026-12-25 |
 | [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |

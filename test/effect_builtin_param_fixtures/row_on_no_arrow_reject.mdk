@@ -1,0 +1,16 @@
+-- A row in a place no arrow reads one from: a type argument, a parameter's
+-- own type, a tuple's component, a constructor's field.  None of them would
+-- carry its atoms.
+data Held = Held (<Stdout> Int)
+
+count : List (<Stdout> Int) -> Int
+count _ = 1
+
+named : (x : <Stdout> Int) -> Int
+named x = x
+
+paired : (Int, <Stdout> Int) -> Int
+paired _ = 1
+
+main : <Stdout> Unit
+main = println (count [] + named 1 + paired (1, 1))

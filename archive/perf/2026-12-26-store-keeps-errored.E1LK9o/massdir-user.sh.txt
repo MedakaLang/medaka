@@ -1,0 +1,42 @@
+#!/bin/sh
+# massdir3.sh BIN DIR: DIR is copied; each module file of it has `export` put before each of its
+# top-level value names and `public export` before its data types, a module `zz_user` binds a new
+# name to each of those values, and an entry imports `zz_user`.  The entry is checked with no
+# store, then, when that check gives errors, twice over a new store: the second check is served
+# the file's module with its errors and checks `zz_user` over it.  One line a file.
+BIN=$1; D=$2
+W=$(mktemp -d /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/mass/x.XXXXXX)
+if [ "$(du -sm "$D" | cut -f1)" -lt 20 ]; then cp -r "$D" $W/p; else mkdir $W/p; cp "$D"/*.mdk $W/p/ 2>/dev/null; fi
+cd $W/p || exit 0
+cnt() { awk -F'\t' '$2=="typecheck.module"{print $3}' "$1"; }
+KW='import|export|data|interface|impl|extern|public|test|prop|effect|type|infix|infixl|infixr|where|let|main|if|then|else|match|do|deriving|newtype|module'
+for F in *.mdk; do
+  B=$(basename "$F" .mdk)
+  case $B in *[!a-z0-9_]*|[0-9]*|*_test|zz_user|zz_main) echo "skip $D/$F"; continue;; esac
+  names=$(grep -oE '^[a-z][A-Za-z0-9_]*' "$F" | sort -u | grep -vxE "$KW" | head -40)
+  [ -z "$names" ] && { echo "skip-no-names $D/$F"; continue; }
+  cp "$F" $W/orig.mdk
+  awk -v kw="^($KW)\$" '
+    /^data / { if (prev != "export" && prev != "public export") sub(/^data /, "public export data "); print; prev=$0; next }
+    /^[a-z][A-Za-z0-9_]*( |$)/ { n=$1; if (!(n in seen) && n !~ kw) { seen[n]=1; if (prev != "export") print "export" } print; prev=$0; next }
+    { print; prev=$0 }' $W/orig.mdk > "$F"
+  { printf 'import %s.{%s}\n\n' $B "$(echo $names | sed 's/ /, /g')"; i=0; for n in $names; do i=$((i+1)); printf 'export\nzzUse%s = %s\n' $i $n; done; } > zz_user.mdk
+  printf 'import zz_user\n\nmain : Int\nmain = 1\n' > zz_main.mdk
+  MEDAKA_NO_CHECK_STORE=1 timeout 60 $BIN check zz_main.mdk > $W/n.out 2> $W/n.err; nrc=$?
+  if false; then :; else
+    for k in 1 2 3; do
+      [ $k = 3 ] && printf "\n-- a comment\n" >> zz_user.mdk
+      MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$W/st.$B MEDAKA_STAGE_COUNTS=1 timeout 60 $BIN check zz_main.mdk > $W/s$k.out 2> $W/s$k.raw; echo $? > $W/s$k.rc
+      grep -v '^\[stage\]' $W/s$k.raw > $W/s$k.err
+    done
+    v=same
+    for k in 1 2 3; do
+      cmp -s $W/n.out $W/s$k.out && cmp -s $W/n.err $W/s$k.err && [ "$(cat $W/s$k.rc)" = "$nrc" ] || v=DIFF
+    done
+    echo "$v rc=$nrc checked=$(cnt $W/s1.raw)->$(cnt $W/s2.raw)->$(cnt $W/s3.raw) $D/$F"
+    if [ $v = DIFF ]; then mkdir -p $W/keep.$B; cp $F zz_user.mdk zz_main.mdk $W/n.out $W/n.err $W/s1.out $W/s1.err $W/s2.out $W/s2.err $W/keep.$B/; echo "  kept $W/keep.$B"; fi
+    rm -rf $W/st.$B
+  fi
+  cp $W/orig.mdk "$F"; rm -f zz_user.mdk zz_main.mdk
+done
+if ls -d $W/keep.* > /dev/null 2>&1; then :; else rm -rf $W; fi

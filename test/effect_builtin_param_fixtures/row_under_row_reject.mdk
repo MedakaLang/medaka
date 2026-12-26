@@ -1,0 +1,10 @@
+-- One arrow carries one row.  A second row under it is refused for a
+-- definition as for an extern, so a signature's written atoms are the atoms
+-- its scheme carries.
+type Logs a = <Stdout> a
+
+twice : Int -> <Clock> Logs Int
+twice n = n + n
+
+main : <IO> Unit
+main = println (twice 2)

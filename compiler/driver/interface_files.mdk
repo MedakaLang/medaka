@@ -44,7 +44,7 @@ import frontend.parser.{ParseError, parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
-import frontend.decl_heads.{moduleHeads}
+import frontend.decl_heads.{declHeads, moduleHeads}
 import frontend.observed_decls.{observedDecls, observedRead, observedText}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
@@ -1131,11 +1131,13 @@ export data FactReceipt =
 
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
--- [TreeFiles floor declarations base content]: a module's tree files are read
+-- [TreeFiles floor declarations base content headed]: a module's tree files are read
 -- beside the path [base] gives it under its key, its source path for the files
 -- `interface write` leaves.  [content] names each module the drive will name by
 -- what importers observe of it: such a module is seeded under the identities
 -- its files record (`observedPath`), whether or not its imports are seeded.
+-- A module [headed] names is seeded with its tree's bodies replaced
+-- (`withoutBodies`).
 -- [FactFiles memo named]: a module's facts file is the one beside its source;
 -- with [named] the module is given the identity [named] holds for it
 -- (`libraryIdentities`).
@@ -1143,7 +1145,7 @@ data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 -- gives its key, and [content] is as for `TreeFiles`.
 data SeedFiles =
   | FactFiles (Option FactMemo) (Option (OrdMap String))
-  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String)
+  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String) (OrdMap Unit)
   | StoreFacts (FileKey -> String) (OrdMap String)
 
 export
@@ -1197,6 +1199,7 @@ seedStdlibTreeFiles stop inputs owned loaded desugared =
             floor
             (omFromPairs desugared omEmpty)
             (m _ => m.lmPath)
+            omEmpty
             omEmpty)
           inputs
           owned
@@ -1318,15 +1321,17 @@ public export data FactSeed = FactSeed {
 -- decided by identity: the file beside them (`observedPath`) holds the identity
 -- the module was recorded under and those of the imports it was checked against,
 -- and the drive serves it when each import has that identity now
--- (`StepKeys.RecordingForFiles`, whose digests are returned second).
+-- (`StepKeys.RecordingForFiles`, whose digests are returned second).  A module
+-- [headed] names is seeded without the bodies of its tree (`withoutBodies`).
 export
 seedStoredTreeFiles : Bool ->
+  OrdMap Unit ->
   (FileKey -> String) ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
   <IO> (OrdMap String, OrdMap String, List (LoadedModule, FileKey))
-seedStoredTreeFiles cutoff base inputs loaded desugared =
+seedStoredTreeFiles cutoff headed base inputs loaded desugared =
   let mods = filterMap loadedModuleOf (initList loaded)
   let declarations = omFromPairs desugared omEmpty
   let (content, keys) =
@@ -1338,7 +1343,8 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
   match heldPreludeEvCounter ()
     None => (omEmpty, omEmpty, keyed)
     Some floor =>
-      let source = TreeFiles floor declarations (_ key => base key) content
+      let source =
+        TreeFiles floor declarations (_ key => base key) content headed
       ((seedModules source keyed).sdSeeded, content, keyed)
 
 -- `moduleFileKeys` with each import named by the declarations its importers
@@ -1479,14 +1485,14 @@ seedOne : SeedFiles ->
 seedOne source join ids st (m, key) =
   let beside = match source
     FactFiles _ _ => m.lmPath
-    TreeFiles _ _ base _ => base m key
+    TreeFiles _ _ base _ _ => base m key
     StoreFacts base _ => base key
   let path = match source
-    TreeFiles _ _ _ _ => beside ++ "e"
+    TreeFiles _ _ _ _ _ => beside ++ "e"
     _ => moduleInterfacePath beside
   let content = match source
     FactFiles _ _ => omEmpty
-    TreeFiles _ _ _ named => named
+    TreeFiles _ _ _ named _ => named
     StoreFacts _ named => named
   if not
     (all
@@ -1494,7 +1500,7 @@ seedOne source join ids st (m, key) =
         omHasKey i st.sdSeeded || not (omHasKey i ids) || omHasKey i content)
       m.lmImports) then
     let header = match source
-      TreeFiles _ _ _ _ => treeFileCodec ""
+      TreeFiles _ _ _ _ _ => treeFileCodec ""
       _ => factsFileCodec
     withVerdict st m (headerVerdict header key path)
   else match readFile path
@@ -1715,7 +1721,7 @@ readSeedSection source path key join receiver text =
             omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
-    TreeFiles _ _ _ _ => do
+    TreeFiles _ _ _ _ _ => do
       facts <- mapErr
         (_ => StaleKey "interface (.mdki) missing")
         (readFile (moduleInterfacePath path))
@@ -1727,7 +1733,7 @@ seedValue : SeedFiles ->
   Option ModuleInterface
 seedValue (FactFiles _ _) _ mi = Some mi
 seedValue (StoreFacts _ _) _ mi = Some mi
-seedValue (TreeFiles floor declarations _ _) m mi = do
+seedValue (TreeFiles floor declarations _ _ headed) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations
   source <- binderSpan trees.mtMarked
@@ -1736,7 +1742,22 @@ seedValue (TreeFiles floor declarations _ _) m mi = do
     None
   else
     let first = reserveModuleEvidence floor trees.mtEvCount
-    Some (relocateTreeInterface owner source target first mi trees)
+    let placed = relocateTreeInterface owner source target first mi trees
+    Some (if omHasKey m.lmId headed then withoutBodies placed else placed)
+
+-- [mi] with the bodies of its tree replaced (`frontend.decl_heads.declHeads`):
+-- every declaration keeps its name, its patterns and its place, a type, an
+-- interface and an extern stay whole, and no function holds what it computes.
+-- An emission seeds a module so when the unit store holds the module's unit:
+-- the unit is not lowered again, and a unit that sees the module reads its
+-- types and its interfaces, and of its functions what the stored unit hands on.
+withoutBodies : ModuleInterface -> ModuleInterface
+withoutBodies mi = { mi |
+  miTrees =
+    map
+      (trees => { trees | mtMarked = declHeads (_ => False) trees.mtMarked })
+      mi.miTrees,
+}
 
 withVerdict : SeedState -> LoadedModule -> FileVerdict -> SeedState
 withVerdict st m verdict =

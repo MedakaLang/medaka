@@ -3035,6 +3035,14 @@ diagOfCarried (TcDiag code severity loc msg help fix) =
     help
     (map fixOfLocRepl fix)
 
+-- The errors a report holds of a module whose raw-tree rows are [carried] and
+-- whose typecheck gave the error rows [errs], in the report's order
+-- (`foldModuleTc`).
+export
+errorsOfRows : List TcDiag -> List TcDiag -> List Diag
+errorsOfRows carried errs =
+  filter diagIsError (map diagOfCarried carried) ++ map diagOfTypeError errs
+
 -- One module's derive, guard-exhaustiveness and prelude-shadow diagnostics, and its
 -- exports for the modules after it.
 rawTreeDiags : RawPasses ->
@@ -3690,6 +3698,14 @@ isCompositionWarn _ = False
 export
 emitDiagExitCode : Int
 emitDiagExitCode = 3
+
+-- `MEDAKA_EMIT_WARNED=1` tells an emitter that the process that started it has
+-- written the warnings of this program's front end: an emission that is run
+-- again with every body (`tools.emit_units.againWithBodies`) says them once.
+-- Errors are written all the same.
+export
+emitWarnedEnv : String
+emitWarnedEnv = "MEDAKA_EMIT_WARNED"
 
 -- The Wasm emitter's physical-symbol defects (backend/wasm_symbols.mdk) as
 -- diagnostics, each at the binding whose emission found it.  The code leads the

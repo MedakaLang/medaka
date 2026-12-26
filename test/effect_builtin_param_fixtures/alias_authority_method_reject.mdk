@@ -1,0 +1,69 @@
+-- The bound an alias gives a method is held like a written one: its row, the
+-- authority a named argument chooses, and the label a literal is read in.
+type Rd (p : Authority FileRead) a = <FileRead p> a
+type Reads (p : Authority FileRead) = String @p
+
+interface Conf a where
+  loads : a -> Rd "cfg/*" String
+  under : a -> (d : String) -> Rd d String
+  named : a -> Reads "cfg/*"
+  joined : a -> Reads ("cfg/*" | "etc/*")
+
+data C = C
+
+rd : (x : String) -> <FileRead x> String
+rd x = match readFile x
+  Ok s => s
+  Err _ => ""
+
+impl Conf C where
+  loads _ = rd "other/a"
+  under _ d = rd "elsewhere/x"
+  named _ = "etc/passwd"
+  joined _ = "etc/a"
+
+wide : C -> <FileRead "cfg/*"> String
+wide c = rd (joined c)
+
+-- What a method's type cannot say in the alias's place is refused, as it is
+-- in a function where the function refuses it: a name of another label, and
+-- an exact argument of a pattern parameter.
+type Under (p : Authority FileRead*) a = <FileRead p> a
+
+interface Odd a where
+  other : a -> (e : String @Exec) -> Reads e
+  exact : a -> Under "cfg/a" String
+
+main = println 1
+
+-- A parameter left in the expansion is never taken for a binder of the
+-- method's own, whatever the method names its arguments, and not for an
+-- authority the caller chooses where it fills an index.
+data Box (q : Authority FileRead) = Box String
+
+type Held (p : Authority FileRead*) = Box p
+
+interface Named a where
+  same : a -> (p : String @FileRead) -> Reads *
+  index : a -> Held "cfg/a"
+
+-- An impl's head and a `requires` are read with the alias expanded too, and
+-- refuse the same.
+interface W a where
+  w : a -> Int
+
+interface K a where
+  k : a -> Int
+
+impl W (Unit -> Under "cfg/*" String) where
+  w _ = 1
+
+impl K (List a) requires W (List (Reads *)) where
+  k _ = 1
+
+impl K (Reads *) where
+  k _ = 1
+
+-- So is the context a method leads with.
+interface Z a where
+  z : W (Unit -> Under "cfg/a" String) => a -> Int

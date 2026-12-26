@@ -1,0 +1,36 @@
+#!/bin/sh
+# pair.sh NAME BASE_DIR AFTER_DIR [JOBS]
+# Emits the program in BASE_DIR (entry main.mdk) into two private stores, then replaces the tree with AFTER_DIR
+# and emits it twice: once with the forecast (modules handed on without bodies) and once with MEDAKA_UNIT_HEADS=0.
+# Prints the "units:" lines of both and whether entry IR, manifest and every store file are the same.
+# Everything lands under attack-heads/runs/NAME.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+E=$S/eh
+name=$1; base=$2; after=$3; jobs=${4:-1}
+W=$S/attack-heads/runs/$name
+case "$name" in ""|*/*|.*) echo "bad name"; exit 2;; esac
+mkdir -p "$S/attack-heads/runs"
+[ -d "$W" ] && mv "$W" "$W.old.$$"
+mkdir -p "$W/tree"
+emit() { # STORE TAG [VAR=VALUE…]
+  sname=$1; store=$W/$1; tag=$2; shift 2
+  mkdir -p "$store" "$store.ms" "$store.$tag"
+  env -u MEDAKA_UNIT_PART -u MEDAKA_UNIT_BASE -u MEDAKA_UNIT_COMPILER MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_UNITS=1 \
+    MEDAKA_UNIT_JOBS=$jobs MEDAKA_UNIT_DIR="$store.$tag" MEDAKA_UNIT_STORE="$store" MEDAKA_MODULE_STORE="$store.ms" "$@" \
+    systemd-run --user --scope -q -p MemoryMax=3G timeout 120 \
+    "$E/medaka" "$E/stdlib/runtime.mdk" "$E/stdlib/core.mdk" "$W/tree/main.mdk" "$W/tree" "$E/stdlib" > "$store.$tag/out.ll" 2> "$store.$tag/err"
+  echo "[$sname $tag] rc=$? $(wc -c < "$store.$tag/out.ll") bytes of entry IR"
+  grep "^units:" "$store.$tag/err" | cut -c1-240
+  grep -v "^units:" "$store.$tag/err" | head -6 | cut -c1-240
+}
+cp -r "$base/." "$W/tree/"
+emit few base; emit all base
+find "$W/tree" -mindepth 1 -delete; cp -r "$after/." "$W/tree/"
+emit few added; emit all added MEDAKA_UNIT_HEADS=0
+cmp -s "$W/few.added/out.ll" "$W/all.added/out.ll" && echo "entry IR identical" || echo "ENTRY IR DIFFERS"
+sed 's|.*/||' "$W/few.added/manifest" > "$W/few.names" 2>/dev/null; sed 's|.*/||' "$W/all.added/manifest" > "$W/all.names" 2>/dev/null
+cmp -s "$W/few.names" "$W/all.names" && echo "manifest identical" || echo "MANIFEST DIFFERS"
+n=0; d=0
+for f in "$W"/all/*; do b=$(basename "$f"); case $b in *.cand*) continue;; esac; n=$((n+1)); cmp -s "$f" "$W/few/$b" || { d=$((d+1)); echo "differs or missing in few: $b"; }; done
+for f in "$W"/few/*; do b=$(basename "$f"); case $b in *.cand*) continue;; esac; [ -e "$W/all/$b" ] || { d=$((d+1)); echo "only in few: $b"; }; done
+echo "store files $n, differing $d"

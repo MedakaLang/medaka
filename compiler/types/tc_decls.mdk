@@ -86,6 +86,7 @@ import types.tc_env.{
   aliasTableWith,
   appliedKinds,
   tabNameLookup,
+  tabNameIndex,
   tabNameIndexOnto,
   padAnns,
   addCtor,
@@ -177,7 +178,7 @@ import types.tc_decls_types.{
   rowArgNamesIn,
   sigVarsWithAuths,
   typeHeadsOf,
-  substAliasArgs,
+  aliasExpansion,
   writtenBindingForce,
   kindScopeOf,
   recoveredScope,
@@ -1991,7 +1992,7 @@ constraintVarNames (Constraint { constraintArgs = args }) =
 -- leaves it, so its `T-ALIAS-ARITY` is still reported where the head elaborates.
 -- [seen] holds the aliases expanded on the current path, so a cyclic alias
 -- stops; `rejectCyclicAliases` reports it.
-tyAliasNormalForm : AliasTable -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : GraphAliases -> List TabKey -> Ty -> Ty
 tyAliasNormalForm aliases seen ty = match aliasExpansionStep aliases ty
   Some (key, rhs) if not (anyList (k => tabKeyEq k key) seen) =>
     tyAliasNormalForm aliases (key :: seen) (locateTyAt (firstTyLoc ty) rhs)
@@ -2000,7 +2001,7 @@ tyAliasNormalForm aliases seen ty = match aliasExpansionStep aliases ty
 -- The children of a type that is not itself an alias occurrence.  An applied
 -- constructor's arguments are visited but its partial applications are not,
 -- since `fromAstTypeApp` reads an alias's arity off the whole spine.
-tyAliasNormalFormKids : AliasTable -> List TabKey -> Ty -> Ty
+tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
 tyAliasNormalFormKids aliases seen (TyApp a b) = match tyAppSpine (TyApp a b)
   (h@(TyCon { tyConName = _ }), args) =>
     fold (acc arg => TyApp acc (tyAliasNormalForm aliases seen arg)) h args
@@ -2022,7 +2023,7 @@ tyAliasNormalFormKids aliases seen (TyConstrained cs t) =
     (tyAliasNormalForm aliases seen t)
 tyAliasNormalFormKids _ _ t = t
 
-constraintAliasNormalForm : AliasTable ->
+constraintAliasNormalForm : GraphAliases ->
   List TabKey ->
   Constraint ->
   Constraint
@@ -2031,13 +2032,19 @@ constraintAliasNormalForm aliases seen (c@(Constraint { constraintArgs = args })
 
 -- One saturated alias application at the root of [ty], expanded once: the
 -- alias's key and its right-hand side with the arguments substituted.
-aliasExpansionStep : AliasTable -> Ty -> Option (TabKey, Ty)
+aliasExpansionStep : GraphAliases -> Ty -> Option (TabKey, Ty)
 aliasExpansionStep aliases ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
     let key = tyTabKey o n
-    match aliasRow aliases key
-      Some (params, rhs) if listLen params == listLen args =>
-        Some (key, substAliasArgs (zipL params args) (unlocatedTy rhs))
+    match aliasRow aliases.gaTable key
+      Some (params, rhs) if listLen params == listLen args => Some (
+        key,
+        aliasExpansion
+          n
+          (optionOr [] (tabNameLookup aliases.gaLabels key))
+          (zipL params args)
+          (unlocatedTy rhs),
+      )
       _ => None
   _ => None
 
@@ -2507,10 +2514,38 @@ graphAliasRow (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rh
   [(tyTabKey o n, (ps, rhs))]
 graphAliasRow _ = []
 
+-- The graph's aliases as an occurrence is expanded from them: each one's
+-- parameters and right-hand side, and for each `Authority` parameter its
+-- label, which says how a literal argument is read where the right-hand side
+-- names the parameter in a qualifier, and whether it is a pattern parameter
+-- (`aliasExpansion`).
+data GraphAliases = GraphAliases {
+  gaTable : AliasTable,
+  gaLabels : OrdMap (List (TabKey, List (String, (EffLabel, Bool)))),
+}
+
+graphAliases : List Decl -> GraphAliases
+graphAliases decls = GraphAliases {
+  gaTable = aliasTable (flatMap graphAliasRow decls),
+  gaLabels = tabNameIndex (flatMap graphAliasLabels decls),
+}
+
+graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
+graphAliasLabels (DAttrib _ d) = graphAliasLabels d
+graphAliasLabels (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = kinds, tyAliasOrigin = o }) =
+  [(tyTabKey o n, flatMap authorityParamLabel (zipL ps kinds))]
+graphAliasLabels _ = []
+
+authorityParamLabel : (String, Option KindAnn) ->
+  List (String, (EffLabel, Bool))
+authorityParamLabel (p, Some (KindAuthority l o pat _)) =
+  [(p, (EffLabel l o, pat))]
+authorityParamLabel _ = []
+
 -- An instance's head and context, and an interface's method types with the contexts
 -- they write, each as the type it denotes.  A superinterface's arguments are the
 -- interface's own parameters, so they name no alias.
-aliasNormalDecl : AliasTable -> Decl -> Decl
+aliasNormalDecl : GraphAliases -> Decl -> Decl
 aliasNormalDecl aliases (DAttrib a d) = DAttrib a (aliasNormalDecl aliases d)
 aliasNormalDecl aliases (d@(DImpl { tys = tys, reqs = reqs })) = DImpl { d |
   tys = map (tyAliasNormalForm aliases []) tys,
@@ -2521,11 +2556,11 @@ aliasNormalDecl aliases (d@(DInterface { methods = methods })) =
 aliasNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
-aliasNormalRequire : AliasTable -> Require -> Require
+aliasNormalRequire : GraphAliases -> Require -> Require
 aliasNormalRequire aliases (r@(Require { requireArgs = args })) =
   Require { r | requireArgs = map (tyAliasNormalForm aliases []) args }
 
-aliasNormalMethod : AliasTable -> IfaceMethod -> IfaceMethod
+aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
 aliasNormalMethod aliases (IfaceMethod name ty body loc) =
   IfaceMethod name (tyAliasNormalForm aliases [] ty) body loc
 
@@ -2556,9 +2591,8 @@ stampGraphDecls inputs coreDecls0 modules0 =
   let answers = driveScopeAnswers inputs.diScopeAnswers
   let (coreDecls, modules) =
     stampGraphTyOrigins answers.saNamespace coreDecls0 modules0
-  let rows = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
-  let aliases = aliasTable rows
-  if isEmptyL rows then
+  let aliases = graphAliases (coreDecls ++ flatMap snd modules)
+  if isEmptyL aliases.gaTable.atRows then
     (coreDecls, modules)
   else
     (

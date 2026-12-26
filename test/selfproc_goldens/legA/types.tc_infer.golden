@@ -98,6 +98,7 @@ inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
 inferClauseValues : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> (List (Option Loc, Mono), List EffRow)
 inferDictAt : TcEnv -> String -> EvId -> Mono
 inferEach : TcEnv -> List Expr -> List Mono
+inferEvaluated : TcEnv -> Expr -> (Mono, List EffRow)
 inferExpected : TcEnv -> Expr -> Mono -> Mono
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
 inferFieldAssign : TcEnv -> FieldAssign -> (FieldAssign, Mono)
@@ -112,8 +113,8 @@ inferLamChecked : TcEnv -> Option Mono -> List Pat -> Expr -> Mono
 inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
 inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
-inferLetBinds : TcEnv -> List (LetBind, (String, BindingSummary)) -> List (Option ScopeId)
-inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> Map Int (List AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
+inferLetBinds : TcEnv -> List (LetBind, (String, BindingSummary)) -> List (Option ScopeId, EffRow)
+inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> List EffRow -> Map Int (List AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
 inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
 inferLetSimple : TcEnv -> Option Mono -> Pat -> Expr -> Expr -> Mono
 inferListLit : TcEnv -> List Expr -> Mono
@@ -121,6 +122,7 @@ inferListLitAt : TcEnv -> List Expr -> Mono -> Mono
 inferLocalDictAt : TcEnv -> String -> EvId -> Mono
 inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
 inferMemberClauses : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> List Atom
+inferMemberRow : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> EffRow
 inferPart : TcEnv -> Expr -> Mono -> Mono
 inferProduced : TcEnv -> List Expr -> List (Option Loc, Mono)
 inferRecLet : TcEnv -> Option Mono -> String -> Option Loc -> BinderId -> Expr -> Expr -> Mono
@@ -184,6 +186,7 @@ pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
 plainParameters : List Pat -> Option (List String)
+prependRows : List EffRow -> List EffRow -> List EffRow
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 publishProducedResults : DynCtx -> BindingSummary -> List (Option Loc, Mono) -> Unit

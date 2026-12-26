@@ -1,0 +1,6 @@
+-- A property parameter's type is no binding's signature and no arrow's
+-- result, so a row it leads with is read by nothing.
+prop "held" (x : <Env> Int) = x == x
+
+main : <Stdout> Unit
+main = println 1

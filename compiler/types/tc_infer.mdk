@@ -880,6 +880,24 @@ blockRecLet env x xloc bid e =
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
 
+-- The type of a local binding's right-hand side [e], and the rows evaluating
+-- it recorded for the body around it, which they are still charged to.  A
+-- binding that would be evaluated again at each use must have recorded none
+-- that performs (`localIsValue`).
+inferEvaluated : TcEnv -> Expr -> (Mono, List EffRow)
+inferEvaluated env e =
+  let ambient = env.teDyn.dcModule.mcCells.curEffect
+  let before = !ambient
+  ambient := []
+  let t = infer env e
+  let recorded = !ambient
+  ambient := prependRows recorded before
+  (t, recorded)
+
+prependRows : List EffRow -> List EffRow -> List EffRow
+prependRows [] rest = rest
+prependRows (row :: rows) rest = row :: prependRows rows rest
+
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockLet env (PVar x xloc bid) e =
   enterLevel env.teDyn.dcModule ()
@@ -888,7 +906,7 @@ blockLet env (PVar x xloc bid) e =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let t = infer env e
+  let (t, evaluated) = inferEvaluated env e
   closeLocalScope env.teDyn.dcModule lscope
   let residuals =
     finishValueEffectsKeeping env.teDyn [(isNonexpansive env e, t)]
@@ -900,7 +918,7 @@ blockLet env (PVar x xloc bid) e =
       env.teDyn
       marks
       (residualsOf 0 residuals)
-      (localIsValue env marks x t [e])
+      (localIsValue env marks x t evaluated [e])
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
@@ -2914,7 +2932,7 @@ inferLetSimple outer want pat e1 e2 =
   let lscope = match pat
     PVar x _ _ => openLocalScopeIf env.teDyn.dcModule x
     _ => None
-  let t1 = infer env e1
+  let (t1, evaluated) = inferEvaluated env e1
   closeLocalScope env.teDyn.dcModule lscope
   let residuals = finishValueEffectsKeeping env.teDyn [
     (patIsVar pat && isNonexpansive env e1, t1),
@@ -2930,6 +2948,7 @@ inferLetSimple outer want pat e1 e2 =
     outer.teDyn.dcModule.mcLoc
     pat
     t1
+    evaluated
     residuals
     e1
     e2
@@ -2948,6 +2967,7 @@ inferLetBody : TcEnv ->
   Option Loc ->
   Pat ->
   Mono ->
+  List EffRow ->
   Map Int (List AuthResidual) ->
   Expr ->
   Expr ->
@@ -2956,14 +2976,14 @@ inferLetBody : TcEnv ->
   Int ->
   Option ScopeId ->
   Mono
-inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
+inferLetBody env want bodyLoc (PVar x xloc bid) t1 evaluated residuals e1 e2 oblN0 callN0 dictN0 lscope =
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
       env.teDyn
       marks
       (residualsOf 0 residuals)
-      (localIsValue env marks x t1 [e1])
+      (localIsValue env marks x t1 evaluated [e1])
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
@@ -2974,7 +2994,7 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
     sch
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   inferTails (envAt bodyLoc (extendLocalLet env x sch e1)) want e2  -- WS-2: α scope-seed
-inferLetBody env want bodyLoc pat t1 _ _ e2 _ _ _ _ =
+inferLetBody env want bodyLoc pat t1 _ _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
   bindPat env pat (fst pr) t1
@@ -3590,7 +3610,8 @@ processLetGroup env binds =
   each
     (bind => forgetLocalAbs env.teDyn.dcModule.mcGraph (letBindName bind))
     binds
-  let lscopes = inferLetBinds env2 (zipL binds summaries)
+  let inferred = inferLetBinds env2 (zipL binds summaries)
+  let lscopes = map fst inferred
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
   let residuals =
     finishValueEffectsKeeping
@@ -3612,6 +3633,7 @@ processLetGroup env binds =
       env
       GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       residuals
+      (map snd inferred)
       (zipL binds placeholders)
   -- Let-alias evasion (#816): a LOCAL constrained binding (`let f = hh`
   -- re-generalizing `hh : Num x => x -> x`) that registered NOTHING in
@@ -3661,9 +3683,11 @@ groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
   Some sch => (name, sch) :: groupSchemesOf genv rest
   None => groupSchemesOf genv rest
 
+-- Each member's local scope, and the row evaluating the member performs where
+-- the group stands: its body's, for a member with no parameter.
 inferLetBinds : TcEnv ->
   List (LetBind, (String, BindingSummary)) ->
-  List (Option ScopeId)
+  List (Option ScopeId, EffRow)
 inferLetBinds _env [] = []
 inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
   let pairs = map funClausePair clauses
@@ -3672,8 +3696,11 @@ inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
       Some (openLocalScope env.teDyn.dcModule name)
     else
       None
-  let _ = inferMemberClauses env None owned pairs
+  let body = inferMemberRow env None owned pairs
   closeLocalScope env.teDyn.dcModule lscope
+  let evaluated = match pairs
+    [([], _)] => body
+    _ => pureRow
   match pairs
     [([], _)] =>
       performEffect
@@ -3681,7 +3708,7 @@ inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
         env.teDyn.dcModule.mcCells.curEffect
         owned.bsForce
     _ => ()
-  lscope :: inferLetBinds env rest
+  (lscope, evaluated) :: inferLetBinds env rest
 
 -- A binder's declared variables join the set every instance-head matcher holds
 -- rigid (`declaredSigVarIds`), from the binder's close on.
@@ -3805,15 +3832,24 @@ inferMemberClauses : TcEnv ->
   BindingSummary ->
   List (List Pat, Expr) ->
   List Atom
-inferMemberClauses _env _ _ [] = []
 inferMemberClauses env peel owned clauses =
+  effrowLabels (inferMemberRow env peel owned clauses)
+
+-- The same, as the row the clauses' bodies perform between them.
+inferMemberRow : TcEnv ->
+  Option Mono ->
+  BindingSummary ->
+  List (List Pat, Expr) ->
+  EffRow
+inferMemberRow _env _ _ [] = pureRow
+inferMemberRow env peel owned clauses =
   let (values, effects) = inferClauseValues env peel owned clauses
   publishProducedResults env.teDyn owned values
   each
     (((_, body), (_, value)) =>
       boundClause env owned.bsArity (optionOr owned.bsValue peel) body value)
     (zipL clauses values)
-  effrowLabels (collectRows (joinCellOf env.teDyn.dcModule.mcGraph) effects)
+  collectRows (joinCellOf env.teDyn.dcModule.mcGraph) effects
 
 -- A clause runs, and its value is used, at the type of the member it is a clause of.
 boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit

@@ -1,0 +1,21 @@
+#!/bin/sh
+# e2_all.sh: rebuild the eh compiler, repopulate the private stores, then the ordinary and the stubbed emission, compared.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+W=$S/small/e2
+T=tools.em_added4,tools.fmt,tools.lsp,tools.mcp_dispatch,tools.mcp_navigation,tools.mcp_edits,tools.mcp_changed,tools.mcp,tools.codemod,driver.medaka_cli
+/var/tmp/medaka-build-slots/run.sh make -C $S/eh medaka > $S/imp/eh.build.log 2>&1; echo "build rc=$?"
+# the base is populated from the tree without the added module
+mv $S/em/compiler/tools/em_added4.mdk $W/em_added4.mdk.keep; cp $S/em/compiler/tools/fmt.mdk $W/fmt.mdk.with4
+grep -v "emAdded4\|^emUse4" $W/fmt.mdk.with4 > $S/em/compiler/tools/fmt.mdk
+t0=$(date +%s); sh $S/imp/e2.sh A | tail -3; echo "A: $(( $(date +%s) - t0 )) s"
+mv $W/em_added4.mdk.keep $S/em/compiler/tools/em_added4.mdk; cp $W/fmt.mdk.with4 $S/em/compiler/tools/fmt.mdk
+sh $S/imp/e2.sh B b1 0 | tail -3
+sh $S/imp/e2.sh C c1 1 | tail -4
+cd $W
+(cd base/us && find . -type f | sort) > base.us.lst; (cd st.b1/us && find . -type f | sort) > b1.us.lst; (cd st.c1/us && find . -type f | sort) > c1.us.lst
+echo "new in B: $(comm -13 base.us.lst b1.us.lst | wc -l)  new in C: $(comm -13 base.us.lst c1.us.lst | wc -l)"
+grep -v "^\[stage\]\|^units: the whole" units.c1/err | cut -c1-240 | head -8
+cmp units.b1/out.ll units.c1/out.ll && echo "entry IR identical"
+bash -c 'diff <(comm -13 base.us.lst b1.us.lst | grep -v "\.rec$") <(comm -13 base.us.lst c1.us.lst | grep -v "\.rec$") > /dev/null' && echo "same new keys"
+n=0; for f in $(comm -13 base.us.lst c1.us.lst); do cmp -s st.b1/us/$f st.c1/us/$f || { n=$((n+1)); echo "DIFF $f"; }; done; echo "differing files: $n"
+sed "s#st.b1#X#g" units.b1/manifest > m.b; sed "s#st.c1#X#g" units.c1/manifest > m.c; cmp -s m.b m.c && echo "manifest identical"

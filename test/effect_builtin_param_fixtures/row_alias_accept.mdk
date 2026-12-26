@@ -1,0 +1,30 @@
+-- Where a row may stand through an alias: leading an arrow's result, leading
+-- a binding's type, and inside an alias that is itself the arrow.  An alias
+-- that writes the empty row adds nothing under another row.
+type Out a = <Stdout> a
+type Quiet a = <> a
+type Tick = Int -> <Stdout> Unit
+type Id a = a
+
+shout : Int -> Out Int
+shout n =
+  println "shout"
+  n
+
+tick : Tick
+tick _ = println "tick"
+
+still : Int -> <Stdout> Quiet Int
+still n =
+  println "still"
+  n
+
+same : Id (Int -> <Stdout> Int)
+same n =
+  println "same"
+  n
+
+main : <Stdout> Unit
+main =
+  tick 1
+  println (shout 1 + still 1 + same 1)

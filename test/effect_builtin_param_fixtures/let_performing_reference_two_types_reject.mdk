@@ -1,0 +1,19 @@
+-- The same local used at two types would have to take a dictionary and be
+-- evaluated at each use, performing inside a function typed as performing
+-- nothing.  A right-hand side that performs is not a value, so the local
+-- keeps one type and the second use does not fit it.
+interface Made a where
+  made : <Stdout> a
+
+impl Made (List x) where
+  made =
+    println "performed"
+    []
+
+maker : Unit -> <Stdout> (Unit -> Int)
+maker _ =
+  let held = made
+  _ => length (held : List Int) + length (held : List String)
+
+main : <Stdout> Unit
+main = println ((maker ()) ())

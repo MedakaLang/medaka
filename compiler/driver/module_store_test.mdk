@@ -4,8 +4,8 @@
 
 import driver.source_closure.{closureDigest, sourcesUnder}
 import driver.module_store.{
-  ModuleStore(..), checkMadeBy, checkStoreAsked, soundModules, storeAsked,
-  storedModulePath, storedDeclsPath, trimVersions
+  Found(..), ModuleStore(..), checkMadeBy, checkStoreAsked, keptModules,
+  soundModules, storeAsked, storedModulePath, storedDeclsPath, trimVersions
 }
 import support.ordmap.{omKeys}
 import list.{partition, sort, zip}
@@ -688,11 +688,11 @@ test "a stored module names its compiler by the part of its sources a check runs
       (Err e, _) => fail e
       (_, None) => fail "the compiler's sources could not be read")
 
--- The program of `stageCut` checked over a store, then with `hub` edited from
--- [old] to [new], which gives it an error, then with `hub` as it was.  The
--- check with the error typechecks [modules] modules.  Whatever it serves it
--- writes nothing, the store holds what it held, and the source that returns is
--- served.
+-- The program of `stageCut` checked over a store, then twice with `hub` edited
+-- from [old] to [new], which gives it an error, then with `hub` as it was.  The
+-- first check with the error typechecks [modules] modules and keeps `hub` with
+-- its errors, and nothing above it.  The second is served `hub`, says the same
+-- and keeps nothing more.  The source that returns is served.
 expectErred : Int -> String -> String -> <IO> Expectation
 expectErred modules old new = withScratchDir (dir =>
   let store = "\{dir}/store"
@@ -705,21 +705,25 @@ expectErred modules old new = withScratchDir (dir =>
     erred <- checkOver store root
     plain <- checkOver "" root
     after <- Ok (checkedEntries store)
+    again <- checkOver store root
+    last <- Ok (checkedEntries store)
     _ <- writeFile "\{root}/hub.mdk" cutHubSrc
     back <- checkOver store root
     clean <- checkOver "" root
-    Ok (held, erred, plain, after, back, clean)
+    Ok ((held, after, last), (erred, again, plain), (back, clean))
   match run
     Err e => fail e
-    Ok (held, erred, plain, after, back, clean) =>
+    Ok ((held, after, last), (erred, again, plain), (back, clean)) =>
       let (Checked code _ _ _) = erred
       expectAll [
         labelFail
           "the edit is in the source"
           (expectTrue (S.contains old cutHubSrc)),
         labelFail "the error is one" (expectEqual 1 code),
-        labelFail "with the error" (expectChecked modules 0 erred plain),
-        labelFail "module versions held" (expectEqual held after),
+        labelFail "with the error" (expectChecked modules 1 erred plain),
+        labelFail "one module version more" (expectEqual (held + 1) after),
+        labelFail "the error again" (expectChecked (modules - 1) 0 again plain),
+        labelFail "no version more" (expectEqual after last),
         labelFail "the source that returns" (expectChecked 1 0 back clean),
       ])
 
@@ -766,19 +770,23 @@ test "a module with an error and an interface its importers did not read has the
       _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "\"a\"" "\"x\"")
       moved <- checkOver store root
       movedPlain <- checkOver "" root
-      Ok (first, clean, same, samePlain, moved, movedPlain)
+      again <- checkOver store root
+      Ok ((first, clean), (same, samePlain), (moved, again, movedPlain))
     match run
       Err e => fail e
-      Ok (first, clean, same, samePlain, moved, movedPlain) =>
-        let (Checked _ _ said _) = moved
+      Ok ((first, clean), (same, samePlain), (moved, again, movedPlain)) =>
+        let (Checked _ _ said _) = again
         expectAll [
           labelFail "nothing held" (expectChecked 3 2 first clean),
           labelFail
             "an error, the interface as read"
-            (expectChecked 2 0 same samePlain),
+            (expectChecked 2 1 same samePlain),
           labelFail
             "an error, the interface moved"
-            (expectChecked 3 0 moved movedPlain),
+            (expectChecked 3 1 moved movedPlain),
+          labelFail
+            "the module with the error served, its importer checked again"
+            (expectChecked 2 0 again movedPlain),
           labelFail
             "the importer's error is said"
             (expectTrue (S.contains "mid.mdk" said)),
@@ -849,16 +857,20 @@ test "a module is checked again when an import's interface moved under the same 
       _ <- stageRelay root "String"
       moved <- checkOver store root
       movedPlain <- checkOver "" root
+      again <- checkOver store root
       _ <- stageRelay root "Int"
       back <- checkOver store root
-      Ok (served, servedPlain, moved, movedPlain, back)
+      Ok (served, servedPlain, (moved, again, movedPlain), back)
     match run
       Err e => fail e
-      Ok (served, servedPlain, moved, movedPlain, back) =>
+      Ok (served, servedPlain, (moved, again, movedPlain), back) =>
         let (Checked code _ said _) = moved
         expectAll [
           labelFail "held" (expectChecked 1 0 served servedPlain),
-          labelFail "moved" (expectChecked 4 2 moved movedPlain),
+          labelFail "moved" (expectChecked 4 3 moved movedPlain),
+          labelFail
+            "the module with the error is served with it"
+            (expectChecked 1 0 again movedPlain),
           labelFail "the moved check's exit code" (expectEqual 1 code),
           labelFail
             "the moved check's diagnostics"
@@ -907,6 +919,68 @@ test "a served module's interface over a private type with an authority paramete
 
 test "a served module's interface over a private type with an effect parameter is judged by that kind" =
   expectPrivateKindServed "Effect" "<>"
+
+-- A module whose interface signature is ill-kinded is kept with that error.  A
+-- later module checked over it builds the rows of its interface, and what that
+-- build finds wrong the module's own rows already say: the check says the
+-- error once, under the file it is in, as a check with no store does.
+test "an error in a kept module's interface signature is said once, under its own file" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- makeDir root
+      _ <- writeFile
+        "\{root}/kinds.mdk"
+        "export data Later (e : Effect) a = Later (Unit -> <e> a)\n\nexport\ninterface Purify f where\n  purify : f -> Later Int Int\n"
+      _ <- writeFile
+        "\{root}/later.mdk"
+        "import kinds\n\nexport\nplain : Int\nplain = 1\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import kinds\nimport later.{plain}\n\nmain : Int\nmain = plain\n"
+      _ <- checkOver store root
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    match run
+      Err e => fail e
+      Ok (over, plain) => expectChecked 2 0 over plain)
+
+-- A module's stored error names an interface by its spelling alone when no
+-- module it reaches declares another of that spelling.  A module beside it,
+-- which it does not import, gains an interface of the same name: the error is
+-- served as it was written, and a check with no store says the same of it.
+test "a kept error's interface label does not change with a module the kept one does not import" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let beside body = writeFile "\{root}/beside.mdk" body
+    let run = do
+      _ <- makeDir root
+      _ <- writeFile
+        "\{root}/shown.mdk"
+        "data B = B\n\ninterface Sh a where\n  sh : a -> String\n\nexport\nf : String\nf = sh B\n"
+      _ <- beside "export\nq : Int\nq = 1\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import beside\nimport shown\n\nmain : Int\nmain = 1\n"
+      _ <- checkOver store root
+      _ <- beside
+        "export\ninterface Sh a where\n  sh : a -> Int\n\nexport\nq : Int\nq = 1\n"
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    match run
+      Err e => fail e
+      Ok (over, plain) =>
+        let (Checked _ _ said _) = plain
+        expectAll [
+          labelFail
+            "the label is the spelling alone"
+            (expectTrue (S.contains "no impl of Sh for B" said)),
+          expectChecked 2 1 over plain,
+        ])
 
 -- A stdlib of `runtime`, `core` and one more module, under [root].
 stageLibrary : String -> String -> <IO> Result String Unit
@@ -1586,6 +1660,32 @@ test "a trim of a store over its limit leaves half the limit, the newest" = with
             (expectEqual (Ok ["v4", "v5"]) (map sort (listDir dir))),
         ])
 
+-- `b` and `g` have errors of their own over imports that have none; `h` has
+-- them over `b`; the report holds an error of `f` its rows do not give.
+test "a store keeps a module with errors of its own, and nothing above one" =
+  expectEqual
+    ["a", "b", "d", "g"]
+    (omKeys
+      (keptModules
+        (mid =>
+          if mid == "f" then
+            None
+          else
+            Some Found {
+              fdClean = not (elem mid ["b", "g", "h"]),
+              fdRows = [],
+            })
+        [
+          ("a", ["core"]),
+          ("b", ["a"]),
+          ("c", ["b"]),
+          ("d", ["a"]),
+          ("e", ["c", "d"]),
+          ("f", ["a"]),
+          ("g", ["d"]),
+          ("h", ["b"]),
+        ]))
+
 test "the modules a store may hold are those with no error at or below them" =
   expectEqual
     ["a", "d"]
@@ -1669,8 +1769,11 @@ test "a module edited under many importers is checked first, and its importers a
           labelFail "an error" (expectEqual 1 code),
           labelFail
             "says what it says with no store"
-            (expectChecked 2 0 erred erredPlain),
-          labelFail "and again" (expectChecked 2 0 after afterPlain),
+            (expectChecked 1 0 erred erredPlain),
+          labelFail
+            "the first check kept the hub with its error"
+            (expectEqual (1, 0) (editedFirst erred, editedFirst after)),
+          labelFail "and again" (expectChecked 1 0 after afterPlain),
         ])
 
 -- The variable a check sets for the process it starts, left set in a shell:
@@ -1692,3 +1795,48 @@ test "a check told to check edited modules first gives no report of its entry an
           "says so"
           (expectTrue (S.contains "MEDAKA_CHECK_EDITED_FIRST is set" said)),
       ])
+
+-- One store carried through errors that come and go in `hub` and in `mid`,
+-- which imports it.  Each row is a pair of sources, the modules the check over
+-- the store typechecks and what it writes; every check says what the same
+-- check with no store says.  A module with errors of its own is kept and
+-- served until its source changes; a module checked over one is never kept,
+-- so it is checked again each time, and kept once the error below it is gone.
+test "a module kept with its errors is served with them until its source changes" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let hubWith body =
+      S.replaceAll "scale n = n * 2" "scale n = \{body}" cutHubSrc
+    let midWith spare = "\{cutMidSrc}\nspare : Int\nspare = \{spare}\n"
+    let rows = [
+      (hubWith "n * \"two\"", cutMidSrc, 2, 1),
+      (hubWith "n * \"two\"", cutMidSrc, 1, 0),
+      (hubWith "n * \"three\"", cutMidSrc, 2, 1),
+      (hubWith "n * \"three\"", midWith "1", 2, 0),
+      (hubWith "n * \"three\"", midWith "1", 2, 0),
+      (hubWith "n * \"three\"", midWith "\"s\"", 2, 0),
+      (cutHubSrc, midWith "\"s\"", 2, 1),
+      (cutHubSrc, midWith "\"s\"", 1, 0),
+      (cutHubSrc, cutMidSrc, 1, 0),
+    ]
+    let step (hub, mid, _, _) = do
+      _ <- writeFile "\{root}/hub.mdk" hub
+      _ <- writeFile "\{root}/mid.mdk" mid
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    let run = do
+      _ <- stageCut root
+      _ <- checkOver store root
+      traverse step rows
+    match run
+      Err e => fail e
+      Ok checks =>
+        expectAll
+          (map
+            (((n, (_, _, modules, writes)), (over, plain)) =>
+              labelFail
+                "row \{intToString n}"
+                (expectChecked modules writes over plain))
+            (zip (zip [1..=9] rows) checks)))

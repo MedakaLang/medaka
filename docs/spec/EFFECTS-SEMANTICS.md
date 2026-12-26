@@ -465,7 +465,23 @@ own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
 LIBRARY, each atom must have a `bind` clause for its host, and each written
 `bind` clause's host must be named by an atom: the binding a target calls is
 then one its row, and so its manifest, names. The atoms are those of every
-row the signature's arrows carry. On any other
+row the signature's arrows carry. A written row is read in two places:
+before an arrow's result, and first in a binding's type, in each case as
+written or as an alias leads with it (`Int -> Out Int` where `Out a` is
+`<Stdout> a`). Anywhere else nothing would carry its atoms, and it is refused
+on every type that is written, an extern's signature and a definition's
+alike: a second row under the one that was read (`<A> (<B> T)`, or `<A> N T`
+where the alias `N a` is `<B> a`), and a row in a type argument, an alias's
+argument, a tuple's component, an arrow's parameter or a constructor's field
+(`Int -> Id (<FFI "c"> Int)`, `List (<Stdout> Int)`), and a row leading a
+property parameter's type. An `Effect` parameter's argument is a row, written
+bare (`Later <Stdout> Int`) or before a type nothing reads
+(`Later (<Stdout> Unit) Int`); a row in that type is refused too. A row that
+writes nothing (`<>`) is passed over. One place is neither: a row leading an
+impl's head or a predicate's argument is transparent, so
+`impl Sz (<Stdout> Int)` is the impl at `Int`, and it gives no method a row
+to perform. So the atoms a signature shows are the atoms
+its scheme, its manifest and a built binary's profile hold. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
@@ -1177,6 +1193,20 @@ of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
 A type alias's right-hand side is held to the same rules for the qualifiers it writes,
 where it is declared.
+An alias applied to its arguments means its right-hand side with each argument
+in its parameter's place, wherever a type is written, an interface method's
+type and an impl's head included. The argument of an `Authority L` parameter
+is read in `L` wherever the right-hand side names the parameter, in a row, an
+index or a qualifier: over `type Reads (p : Authority FileRead) = String @p`,
+`Reads "cfg/*"` is `String @FileRead "cfg/*"`. An interface method's type, an
+impl's head and a `requires` are read with the alias already expanded, and
+there three uses that a function's signature admits are refused: a qualifier
+alias given anything but literals (a named argument, `*`, a set or axes), a
+join of names as an argument, and any argument of a pattern parameter
+(`Authority L*`). None is accepted with another meaning, in an impl's head, a
+`requires` and a method's own context as in its type: a parameter the
+expansion cannot place is refused, and is never read as an argument the
+signature names or as an authority its caller chooses.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
@@ -2206,7 +2236,11 @@ the manifest line that asked for the library, and a policy's refusal names the
 libraries whose own element it does not admit. The element names the library
 and not where the linker finds it: a search directory of the root manifest is
 the project's own choice. Both verbs judge one profile, the project's or the
-one `--target` names; under a profile of another backend the program is linked
+one `--target` names, and a `main` that profile refuses (a label it does not
+grant, a reached extern it has no binding for) has no row to print or to
+grant: each gives `check`'s refusal. A function that is not the entry is no
+program the profile judges, so `--fn` of another name prints and judges its
+row as before. Under a profile of another backend the program is linked
 with none, and a note names what a native build of the same file would link,
 which the verdict does not cover. `medaka run` links nothing, so `run --policy` judges the row
 alone. The profile a built binary carries is made from the row alone, and the
@@ -2317,7 +2351,13 @@ The policy is the text its file held when the run started. `medaka test --policy
 starts a process for each file and each build, and gives them that text; none
 reads the file again, so a test that writes it changes nothing for the tests
 after it. Each build judges the sources it reads, internal primitives included,
-so neither does a test that rewrites a module.
+so neither does a test that rewrites a module. The object a build makes lies
+in the run's scratch directory, which a policy may grant a test to write
+(`FileWrite = ["/tmp/*"]`), and a run that aborts is followed by another that
+loads the object again. A build therefore tells the runner, over a pipe, the
+entry and the digest of the object it wrote; the runner keeps them in its own
+memory and hands them to each run, and a run loads only bytes with that
+digest. An object written over since is refused, and nothing of it runs.
 
 `medaka manifest --tests <file>` prints what the file's own tests perform
 between them, in a manifest's form, and runs none of them. Each `test` block,
