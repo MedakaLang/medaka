@@ -7,12 +7,14 @@
    the directory it was given: `medaka manifest` of the server reports
    `FileRead` and `FileWrite` as the pattern `data/*`, the same subtree
    `pds.service` makes writable. `d` ranges over patterns (`FileWrite*`), so
-   a path built by appending to the root on the right stays inside it.
+   a path built below the root stays inside it.
 
-   The root is spelled with its trailing separator. `"data/"` closes to the
-   pattern `data/*`; `"data"` would close to `data*`, which also admits a
-   sibling such as `database/`. So a child of the root is written
-   `"\{root}name"`, and anything deeper `"\{dir}/name"` as usual.
+   The root is spelled without a separator at its end, and a child of it is
+   written `"\{root}/name"`. A value at a path authority may be any spelling
+   of a path within it, the directory itself included, so only a text that
+   begins with `/` is known to stay inside. `dataDir` states its bound, since
+   the bare literal `"data"` would close to `data*`, which also admits a
+   sibling such as `database/`.
 
    A path keeps the root's authority only when it is built by interpolating
    the root, or a local already built from it in the same function. A path
@@ -27,21 +29,21 @@
 import io.{ownerOnlyMode}
 import fs.{errCode, isDir}
 
--- | A data directory at the authority `d`: the root path, with its trailing
--- separator.
+-- | A data directory at the authority `d`: the root path, with no separator
+-- at its end.
 public export data DataDir (d : Authority FileWrite*) = DataDir (String @d)
 
 -- | The server's data directory, `data/` under the working directory.
 export
 dataDir : DataDir "data/*"
-dataDir = DataDir "data/"
+dataDir = DataDir ("data" : String @FileWrite "data/*")
 
 {- | A data directory at a path chosen at run time, such as a test's scratch
    directory. Nothing bounds a run-time path, so it is charged the bare
    labels; the server itself uses `dataDir`. -}
 export
 dataDirAt : String -> DataDir *
-dataDirAt path = DataDir "\{path}/"
+dataDirAt path = DataDir path
 
 {- | Create `path` if it is not there, and barrier the new entry into
    `parent`, the directory that holds it, which must already exist.

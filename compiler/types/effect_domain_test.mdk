@@ -4,7 +4,7 @@ import list.{drop as listDrop}
 import types.effect_domain.{
   Param(..), djoin, drender, dsub, extendParam, appendParam, dantichain,
   setCardCap, writtenSetProblem, dsubAny, productPrimaryLift, PathRefusal(..),
-  pathRefusal, retagParam, isSubTop
+  pathRefusal, retagParam, isSubTop, unspelledParam
 }
 import types.effect_rows.{atomBuiltin, atomsDiff, atomsUnion, renderAtoms}
 import types.effect_authority.{Authority(..), authSub, authJoinAll}
@@ -543,4 +543,54 @@ test "a text element at a program label: as written, or the whole label for a pa
     expectTrue (dsub (program "./x") (atProgram "*")),
     expectFalse (isSubTop (retagParam (PPath None) (PPrefix (Some "usr*")))),
     expectFalse (isSubTop (retagParam (PPrefix None) (PPrefix (Some "usr*")))),
+  ]
+
+unspelled : Param -> String
+unspelled = unspelledParam >> drender
+
+test "a value read through a bound begins what every spelling of it begins" = expectAll
+  [
+    expectEqual " \"a*\"" (unspelled (PPath (Some "a/*"))),
+    expectEqual " \"/srv/data*\"" (unspelled (PPath (Some "/srv/data/*"))),
+    expectEqual " \"a/x*\"" (unspelled (PPath (Some "a/x"))),
+    expectEqual " \"a/x*\"" (unspelled (PPath (Some "./a//x/"))),
+    expectEqual " \"a/v*\"" (unspelled (PPath (Some "a/v*"))),
+    expectEqual " \"/*\"" (unspelled (PPath (Some "/*"))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some "a/../x"))),
+    expectEqual " \"./bin*\"" (unspelled (PProgram (Some "bin/*"))),
+    expectEqual " \"./tool*\"" (unspelled (PProgram (Some "./tool"))),
+    expectEqual " \"/usr/bin*\"" (unspelled (PProgram (Some "/usr/bin/*"))),
+    expectEqual " \"./*\"" (unspelled (PPath (Some "./*"))),
+    expectEqual " \"./*\"" (unspelled (PPath (Some "."))),
+    expectEqual " \"./*\"" (unspelled (PProgram (Some "./*"))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some "../*"))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some ".."))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some "../../*"))),
+    expectEqual " \"../a*\"" (unspelled (PPath (Some "../a/*"))),
+    expectEqual " \"git\"" (unspelled (PProgram (Some "git"))),
+    expectEqual " \"git*\"" (unspelled (PProgram (Some "git*"))),
+    expectEqual " \"a/*\"" (unspelled (PPrefix (Some "a/*"))),
+    expectEqual " \"a/x\"" (unspelled (PPrefix (Some "a/x"))),
+  ]
+
+test "a text appended to a bound's directory with no separator has a reason" = expectAll
+  [
+    expectEqual
+      (Some NoSeparator)
+      (pathRefusal (PPath (Some "a*")) (PPath (Some "a/*"))),
+    expectEqual
+      (Some NoSeparator)
+      (pathRefusal (PPath (Some "/srv/data*")) (PPath (Some "/srv/data/*"))),
+    expectEqual
+      (Some NoSeparator)
+      (pathRefusal (PProgram (Some "./bin*")) (PProgram (Some "bin/*"))),
+    expectEqual
+      None
+      (pathRefusal (PProgram (Some "bin*")) (PProgram (Some "bin/*"))),
+    expectEqual None (pathRefusal (PPath (Some "a/x*")) (PPath (Some "a/x"))),
+    expectEqual None (pathRefusal (PPath None) (PPath (Some "../*"))),
+    expectEqual None (pathRefusal (PPath (Some "a/b*")) (PPath (Some "a/*"))),
+    expectEqual None (pathRefusal (PPath (Some "ab*")) (PPath (Some "a/*"))),
+    expectEqual None (pathRefusal (PPath (Some "a*")) (PPath (Some "a/b/*"))),
+    expectEqual None (pathRefusal (PPrefix (Some "a*")) (PPrefix (Some "a/*"))),
   ]

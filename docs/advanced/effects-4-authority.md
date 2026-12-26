@@ -699,6 +699,18 @@ Store "notes/*"> Unit`. So a caller bounded by one exact file, `<Store
 `"cfg/app.toml*"`. An extension on the left, `name ++ dir`, is still the
 whole domain.
 
+`Store` compares text, so a value within `"cfg/*"` is spelled `cfg/…` and any
+text appended to it stays there. `FileRead` and `FileWrite` compare paths, and
+a path within `"cfg/*"` may be the directory itself, spelled `cfg` with no `/`
+at its end. Appending `name` to that gives `cfgname`, a sibling of the
+directory. So under a path label a body extends a directory by a text that
+begins with `/`, `dir ++ "/" ++ name`, and `dir ++ name` is refused with that
+advice. The same holds for a value the compiler reads through its type and
+not its text, such as a parameter declared `(dir : String @FileRead "cfg/*")`:
+`dir ++ "/x"` is within `"cfg/*"`, and `dir ++ "x"` is within `"cfg*"`. Under
+`Exec` a pattern may be a program's name or a directory, so a value read
+through a pattern-ranging binder there is passed on as it is.
+
 A data parameter takes the same `*` in its kind, `(d : Authority Store*)`
 ([chapter 5](effects-5-data.md) builds a data directory this way), and a bare
 index variable in a signature (`Dir d`) takes the range of the slot it fills.

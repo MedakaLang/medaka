@@ -62,7 +62,7 @@ persistSweepStagedBlocks datadir = blockFileSweepStaging datadir
 -- | Where the account's password credential is kept in the data directory.
 export
 credentialPath : DataDir d -> String @d
-credentialPath (DataDir root) = "\{root}credential"
+credentialPath (DataDir root) = "\{root}/credential"
 
 -- The stored credential: iteration count, salt, and derived key, one per line.
 -- The password is not among them and was never held here.
@@ -85,14 +85,14 @@ persistCredential (datadir@(DataDir root)) record =
   let target = credentialPath datadir
   match (replaceDurablyIn
     root
-    "\{root}credential.tmp"
+    "\{root}/credential.tmp"
     target
     (credentialText record))
     Err message => Err "unwritable credential \{target}: \{message}"
     Ok () => Ok ()
 
 headPath : DataDir d -> String @d
-headPath (DataDir root) = "\{root}head"
+headPath (DataDir root) = "\{root}/head"
 
 {- | Whether the data directory already holds a persisted head pointer.
 
@@ -122,7 +122,7 @@ persistSave : DataDir d ->
   <FileRead d, FileWrite d> Result String Unit
 persistSave (datadir@(DataDir root)) head blocks = do
   () <- blockFileWrite datadir blocks
-  replaceDurablyIn root "\{root}head.tmp" (headPath datadir) (cidToString head)
+  replaceDurablyIn root "\{root}/head.tmp" (headPath datadir) (cidToString head)
 
 {- | Read back the persisted head commit CID and every persisted block row.
 
@@ -141,7 +141,7 @@ persistLoad datadir = do
   Ok (head, blocks)
 
 preferencesPath : DataDir d -> String @d
-preferencesPath (DataDir root) = "\{root}preferences"
+preferencesPath (DataDir root) = "\{root}/preferences"
 
 {- | Persist the account's whole `app.bsky` preference set,
    staged then `rename`d exactly like the head file: a process that dies
@@ -151,7 +151,7 @@ persistPreferences : DataDir d -> List Json -> <FileWrite d> Result String Unit
 persistPreferences (datadir@(DataDir root)) prefs =
   replaceDurablyIn
     root
-    "\{root}preferences.tmp"
+    "\{root}/preferences.tmp"
     (preferencesPath datadir)
     (render (jArray prefs))
 
@@ -178,7 +178,7 @@ persistLoadPreferences datadir =
 -- because `pds/serve.mdk` admits this file's mode before reading it back.
 export
 sessionsPath : DataDir d -> String @d
-sessionsPath (DataDir root) = "\{root}sessions"
+sessionsPath (DataDir root) = "\{root}/sessions"
 
 {- One row per line, space-separated, every fingerprint in hex. An open
    session is its access fingerprint, refresh fingerprint, expiry, and family;
@@ -280,7 +280,7 @@ persistSessions : DataDir d ->
   <FileWrite d> Result String Unit
 persistSessions (datadir@(DataDir root)) rows =
   let target = sessionsPath datadir
-  match replaceDurablyIn root "\{root}sessions.tmp" target (sessionsText rows)
+  match replaceDurablyIn root "\{root}/sessions.tmp" target (sessionsText rows)
     Err message => Err "unwritable sessions \{target}: \{message}"
     Ok () => Ok ()
 

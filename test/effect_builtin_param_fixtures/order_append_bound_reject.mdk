@@ -1,0 +1,96 @@
+-- #6027: a value read through a path or a program bound may be any spelling
+-- the bound admits, a directory with no `/` at its end included, so a text
+-- appended to it with no `/` first may name a sibling of that directory.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+wf : (p : String) -> <FileWrite p, Stdout> Unit
+wf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+data DataDir (d : Authority FileWrite*) = DataDir (String @d)
+
+dir : String @FileRead "a/*"
+dir = "a"
+
+exact : String @FileRead "a/x"
+exact = "a/x/"
+
+sibling : String @FileRead "a/*"
+sibling = dir ++ "b/secret"
+
+longer : String @FileRead "a/xy"
+longer = exact ++ "y"
+
+named : (d : String @FileRead "a/*") -> String -> <FileRead "a/*", Stdout> Unit
+named d name = rf (d ++ name)
+
+interpolated : (d : String @FileRead "a/*") -> <FileRead "a/*", Stdout> Unit
+interpolated d = rf "\{d}b"
+
+ranged : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+ranged d = rf (d ++ "b")
+
+held : DataDir d -> <FileWrite d, Stdout> Unit
+held (DataDir root) = wf (root ++ "base")
+
+tool : (d : String @Exec "bin/*") -> <Exec "bin/*", Stdout> Unit
+tool d = ex (d ++ "-other/tool")
+
+anyTool : (d : String @Exec*) -> <Exec d, Stdout> Unit
+anyTool d = ex (d ++ "k")
+
+belowTool : (d : String @Exec*) -> <Exec d, Stdout> Unit
+belowTool d = ex (d ++ "/k")
+
+-- A parent directory is no name, so a text appended to it is in no one
+-- pattern; a relative program keeps its `./` and is no name looked up in
+-- `PATH`.
+up : String @FileRead "../*"
+up = "../"
+
+upward : String @FileRead "..*"
+upward = up ++ "secret"
+
+bin : String @Exec "bin/*"
+bin = "bin/"
+
+asName : String @Exec "bin*"
+asName = bin ++ "k"
+
+local : String @Exec "./tool"
+local = "./tool"
+
+localName : String @Exec "tool*"
+localName = local ++ "k"
+
+-- A branch that shows the directory itself beside a path under it: their join
+-- is the directory's pattern, which no longer says how the value is spelled.
+branched : Bool -> String -> <FileRead "a/*", Stdout> Unit
+branched c name =
+  let root = if c then "a" else "a/" ++ name
+  rf (root ++ "b/secret")
+
+-- A text that brings an exact element under a pattern beside it loses the
+-- element's spelling, as a branch's join does.
+rejoined : Bool -> String -> <FileRead "a/b/*", Stdout> Unit
+rejoined c n =
+  let r = if c then "a" else "a/b/" ++ n
+  let s = r ++ "/b"
+  rf (s ++ "c/secret")
+
+-- A value typed in text order, read at a path label.
+either : String @("a" | "a/*")
+either = "a"
+
+asPath : Unit -> <FileRead "a/*", Stdout> Unit
+asPath () = rf (either ++ "b")
+
+-- A `..` component an exact text stops on is closed by a part not seen.
+parent : String -> <FileRead "a/*", Stdout> Unit
+parent n = rf ("a/.." ++ n)
+
+main : <Stdout> Unit
+main = println "order append bound reject"

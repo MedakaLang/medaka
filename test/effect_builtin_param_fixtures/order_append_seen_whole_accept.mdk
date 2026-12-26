@@ -32,7 +32,7 @@ letProgram : String -> <Exec "git*", Stdout> Unit
 letProgram n = ex ("git" ++ (let u = "-" in u) ++ n)
 
 leading : String -> <FileRead "../*", Stdout> Unit
-leading n = rf ("../.." ++ n)
+leading n = rf ("../..x" ++ n)
 
 -- An exact text takes a `..` into itself, where the bound's order reads it.
 exactDots : String -> <FileRead "cfg/sub/../*", Stdout> Unit
@@ -66,7 +66,7 @@ typedUnder d =
   let root = match d
     "" => d
     d => d ++ "/"
-  rf (root ++ "x")
+  rf (root ++ "/x")
 
 data Held = Held { root : String @FileRead "a/*", other : String }
 
@@ -83,7 +83,7 @@ typedLet n =
   let root = match d
     "" => d
     d => d ++ "/"
-  rf (root ++ "x")
+  rf (root ++ "/x")
 
 typedArm : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
 typedArm d = match d
@@ -92,7 +92,7 @@ typedArm d = match d
     let root = match d
       "" => d
       d => d ++ "/"
-    rf (root ++ "x")
+    rf (root ++ "/x")
 
 typedField : String -> <FileRead "a/*", Stdout> Unit
 typedField n =
