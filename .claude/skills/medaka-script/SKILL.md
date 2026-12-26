@@ -5,8 +5,26 @@ description: Write a throwaway script in Medaka instead of a Python or shell her
 
 # A throwaway script in Medaka
 
-A script an agent writes to count, search, rewrite or report is a `.mdk` file in the
-scratchpad, run by the checkout's own `./medaka`:
+An edit of files, four in five of the scripts agents write here, is one call from the
+checkout's root:
+
+```sh
+./medaka run - <<'EOF'
+import fs.{editFile}
+import string.{replaceEach}
+
+main = resultOrPanic "edit" (editFile "compiler/tools/fmt.mdk" (replaceEach [
+  (r#"old text"#, r#"new text"#),
+  (r#"second old text"#, r#"second new text"#),
+]))
+EOF
+```
+
+Each old text must be there exactly once, or nothing is written and the error says
+where it nearly is. § "A script that edits files" has the other forms.
+
+A script that counts, searches or reports is a `.mdk` file in the scratchpad, run by
+the checkout's own `./medaka`:
 
 ```sh
 ./medaka run --policy scripts/agent/read.toml <abs path>.mdk [arguments]
@@ -28,9 +46,9 @@ and exits non-zero on failure.
 
 ## A script that edits files
 
-Four in five of the scripts agents write here are this one: read a file, check that
-an old text is there once, replace it, write the file back. In Medaka the check is
-the function, and a failed edit writes nothing:
+The script is: read a file, check that an old text is there once, replace it, write
+the file back. In Medaka the check is the function, and a failed edit writes nothing.
+With several files, all are written or none:
 
 ```medaka
 import fs.{editFiles}
@@ -57,8 +75,13 @@ main =
     ])
 ```
 
-Run it with `./medaka run <abs path>.mdk` and no policy: a run without one may read
-and write files, and may not start a program. It is not on the allowlist.
+Feed it on standard input as at the top, or, where a heredoc is refused (an isolated
+worktree) or the script is kept to run again, write it to the scratchpad and run
+`./medaka run <abs path>.mdk`. Neither takes a policy: a run without one may read and
+write files, and may not start a program. It is not on the allowlist.
+
+A hook (`.claude/hooks/script-reminder.py`) adds a note beside a Bash command or a
+scratch `.py` file that makes such an edit in Python. It stops nothing.
 
 | For | Use |
 |---|---|
@@ -81,7 +104,9 @@ number may be in it or end it. Two things to know:
 
 - Do not put the three quotes of a block inside the hashes: `r#"""x"""#` is the text
   `""x""`, not `x`.
-- A text that itself holds `"#` takes two hashes, `r##"..."##`.
+- A text that itself holds `"#` takes two hashes, `r##"..."##`: an edit of Medaka
+  source, or of a page that quotes it. With one hash the literal ends early, and the
+  error is a parse error some lines on, at whatever the rest of the text reads as.
 
 `r"..."` is the short form for one line with no quote in it, a regular expression for
 one. In a plain string `\{` starts an interpolation, so a literal `\{` there is `\\{`.

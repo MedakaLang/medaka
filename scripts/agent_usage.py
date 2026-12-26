@@ -39,6 +39,11 @@ SHELL_CHECK = re.compile(r"\bmedaka check\b")
 INLINE_PYTHON = re.compile(r"\bpython3?\s+(-c\b|-\s*<<|<<)")
 INLINE_MEDAKA = re.compile(r"\bmedaka\s+run\s+(--?\S+\s+)*-(\s|$)")
 SCRATCH = re.compile(r"/tmp/|scratchpad")
+# Python that replaces or cuts text and writes a file: the script `fs.editFile`
+# is for. `.claude/hooks/script-reminder.py` answers these with a note; the two
+# patterns are the same there.
+WRITES = re.compile(r"\.write_text\(|\.write\(|\bopen\([^)\n]*,\s*['\"][wa]")
+REPLACES = re.compile(r"\.replace\(|\bre\.subn?\(|\.subn?\(|\.index\(")
 TOOL_LIBRARY = re.compile(r"\bimport (fs|file|process|process_async|io|json|regex|toml|csv|diff|args)\b|\b(readFile|writeFile|runCommand)\b")
 
 
@@ -229,8 +234,11 @@ def sessions(transcripts, project, since):
                     language = script_language(name, block.get("input"))
                     if language:
                         scripts.setdefault(day_of(when), collections.Counter())[language] += 1
+                    if language == "python" and edits_a_file(name, block.get("input")):
+                        scripts[day_of(when)]["python_edits"] += 1
     by_language = {
-        when: {language: counts[language] for language in ("python", "shell", "medaka")} for when, counts in sorted(scripts.items())
+        when: {language: counts[language] for language in ("python", "python_edits", "shell", "medaka")}
+        for when, counts in sorted(scripts.items())
     }
     return {
         when: {
@@ -267,6 +275,12 @@ def script_language(tool, given):
     if path.endswith(".mdk") and isinstance(content, str) and TOOL_LIBRARY.search(content):
         return "medaka"
     return None
+
+
+def edits_a_file(tool, given):
+    """Whether the Python a tool call runs or writes replaces text in a file."""
+    text = given.get("command" if tool == "Bash" else "content")
+    return isinstance(text, str) and bool(WRITES.search(text)) and bool(REPLACES.search(text))
 
 
 def seconds_of(stamp):
@@ -313,9 +327,10 @@ def worded(report, usage, transcripts, project):
         ],
     )
     lines += ["", "Throwaway scripts agents wrote: run from the command line, or a file written outside the checkout."]
+    lines += ["`python edits` are the Python ones that replace text in a file, which `fs.editFile` does."]
     lines += table(
-        ["day", "python", "shell", "medaka"],
-        [[day, row["python"], row["shell"], row["medaka"]] for day, row in report["scripts"].items()],
+        ["day", "python", "python edits", "shell", "medaka"],
+        [[day, row["python"], row["python_edits"], row["shell"], row["medaka"]] for day, row in report["scripts"].items()],
     )
     return "\n".join(lines)
 
