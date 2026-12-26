@@ -37,7 +37,8 @@
 // The stateful pieces are handled through the parser state object:
 //   blockComment : nesting depth of `{- {- -} -}` block comments (0 = outside)
 //   strKind      : 'normal' | 'triple' when currently scanning a string body,
-//                  else null
+//                  'raw' | 'rawTriple' | 'rawHash' in a raw one, else null
+//   rawHashes    : the number of `#` that opened the raw literal being scanned
 //   interpStack  : stack of { brace, kind } frames for `"a \{expr} b"` string
 //                  interpolation — each frame remembers the enclosing string
 //                  kind to resume when its `{`/`}` balance returns to 0
@@ -93,13 +94,13 @@ const OP1_SET = '+-*/%<>=:.|!?@~^&$';   // single-char operator chars
 const PUNCT_SET = '()[],;';             // delimiters (not braces — see below)
 
 export function startState() {
-  return { blockComment: 0, strKind: null, interpStack: [], typePos: false, decl: null, ctorNext: false, last: null, depth: 0, angle: 0, effHead: false, imp: false, pdepth: 0, ascAt: null, sigColon: false, ifaceNext: false, ifaceList: null, delims: [], lineLast: null };
+  return { blockComment: 0, strKind: null, rawHashes: 0, interpStack: [], typePos: false, decl: null, ctorNext: false, last: null, depth: 0, angle: 0, effHead: false, imp: false, pdepth: 0, ascAt: null, sigColon: false, ifaceNext: false, ifaceList: null, delims: [], lineLast: null };
 }
 
 export function copyState(s) {
   return {
     blockComment: s.blockComment,
-    strKind: s.strKind,
+    strKind: s.strKind, rawHashes: s.rawHashes,
     interpStack: s.interpStack.map((f) => ({ brace: f.brace, kind: f.kind })),
     typePos: s.typePos, decl: s.decl, ctorNext: s.ctorNext,
     last: s.last, depth: s.depth, angle: s.angle,
@@ -134,10 +135,27 @@ function tokenBlockComment(stream, state) {
   return 'comment';
 }
 
+// Inside a raw literal: `r"…"`, `r"""…"""` or `r#"…"#`.  Nothing in the body is
+// an escape or an interpolation, so the rest of the line is one token, up to
+// and with the closing delimiter if it is on this line.  A hashed literal
+// closes at a quote that as many `#` follow as opened it.
+function tokenRawString(stream, state) {
+  const close = state.strKind === 'raw' ? '"'
+    : state.strKind === 'rawTriple' ? '"""'
+    : '"' + '#'.repeat(state.rawHashes);
+  while (!stream.eol()) {
+    if (stream.match(close)) { state.strKind = null; return 'string'; }
+    stream.next();
+  }
+  if (state.strKind === 'raw') state.strKind = null;   // one line at most
+  return 'string';
+}
+
 // Inside a string body (normal `"…"` or triple `"""…"""`).  Emits one token:
 // either the interpolation opener `\{` (switching to code), the closing
 // delimiter, an escape, or a run of literal text.
 function tokenString(stream, state) {
+  if (state.strKind.startsWith('raw')) return tokenRawString(stream, state);
   const triple = state.strKind === 'triple';
 
   // interpolation opener `\{` — begins an embedded code region
@@ -299,6 +317,16 @@ function tokenCode(stream, state) {
 
   // block comment open `{-`
   if (c === '{' && stream.match('{-')) { state.blockComment = 1; return tokenBlockComment(stream, state); }
+
+  // raw literals: the `r` opens one only with the quote, or a run of `#` and
+  // the quote, straight after it.  An identifier that ends in `r` was taken
+  // whole before its `r` could be looked at here.
+  if (c === 'r') {
+    const hashed = stream.match(/^r(#+)"/);
+    if (hashed) { state.strKind = 'rawHash'; state.rawHashes = hashed[1].length; return 'string'; }
+    if (stream.match('r"""')) { state.strKind = 'rawTriple'; return 'string'; }
+    if (stream.match('r"')) { state.strKind = 'raw'; return 'string'; }
+  }
 
   // string / char literals
   if (c === '"') {

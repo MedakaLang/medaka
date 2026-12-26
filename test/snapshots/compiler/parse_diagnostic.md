@@ -286,7 +286,7 @@ problemHelp (QuoteAfterBlock False) =
     "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"
 problemHelp (QuoteAfterBlock True) =
   Some
-    "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"
+    "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes"
 problemHelp RawStringAfterDot =
   Some "insert a space between the `r` and the opening quote"
 problemHelp PositiveIntOverflow =
@@ -526,7 +526,7 @@ unseenCharacters = [
 (DFunDef false "problemHelp" ((PCon "HsSignature")) (EApp (EVar "Some") (ELit (LString "replace `::` with `:`"))))
 (DFunDef false "problemHelp" ((PCon "BadNeq")) (EApp (EVar "Some") (ELit (LString "replace `!=` with `/=`"))))
 (DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "False"))) (EApp (EVar "Some") (ELit (LString "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"))))
-(DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "True"))) (EApp (EVar "Some") (ELit (LString "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"))))
+(DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "True"))) (EApp (EVar "Some") (ELit (LString "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes"))))
 (DFunDef false "problemHelp" ((PCon "RawStringAfterDot")) (EApp (EVar "Some") (ELit (LString "insert a space between the `r` and the opening quote"))))
 (DFunDef false "problemHelp" ((PCon "PositiveIntOverflow")) (EApp (EVar "Some") (ELit (LString "`Int` is 63-bit, spanning [-4611686018427387904, 4611686018427387903]; 4611686018427387904 fits only as the negative -4611686018427387904, so write it with its `-`"))))
 (DFunDef false "problemHelp" ((PCon "NonAsciiByte" PWild (PVar "fixIt"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "write the character as its UTF-8 bytes, ")) (EApp (EVar "$core.display") (EVar "fixIt"))) (ELit (LString "")))))
@@ -706,7 +706,7 @@ unseenCharacters = [
 (DFunDef false "problemHelp" ((PCon "HsSignature")) (EApp (EVar "Some") (ELit (LString "replace `::` with `:`"))))
 (DFunDef false "problemHelp" ((PCon "BadNeq")) (EApp (EVar "Some") (ELit (LString "replace `!=` with `/=`"))))
 (DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "False"))) (EApp (EVar "Some") (ELit (LString "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"))))
-(DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "True"))) (EApp (EVar "Some") (ELit (LString "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"))))
+(DFunDef false "problemHelp" ((PCon "QuoteAfterBlock" (PCon "True"))) (EApp (EVar "Some") (ELit (LString "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes"))))
 (DFunDef false "problemHelp" ((PCon "RawStringAfterDot")) (EApp (EVar "Some") (ELit (LString "insert a space between the `r` and the opening quote"))))
 (DFunDef false "problemHelp" ((PCon "PositiveIntOverflow")) (EApp (EVar "Some") (ELit (LString "`Int` is 63-bit, spanning [-4611686018427387904, 4611686018427387903]; 4611686018427387904 fits only as the negative -4611686018427387904, so write it with its `-`"))))
 (DFunDef false "problemHelp" ((PCon "NonAsciiByte" PWild (PVar "fixIt"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "write the character as its UTF-8 bytes, ")) (EApp (EVar "$core.display") (EVar "fixIt"))) (ELit (LString "")))))

@@ -214,6 +214,10 @@ ruleNameShellInterpolation : String
 ruleNameShellInterpolation = "rule-shell-interpolation"
 
 export
+ruleNameHashedRawBlock : String
+ruleNameHashedRawBlock = "rule-hashed-raw-block"
+
+export
 ruleNamePreludeShadow : String
 ruleNamePreludeShadow = "rule-prelude-shadow"
 

@@ -337,6 +337,6 @@ test "the help for a quote after a block says where the quote can go" =
       (helpOf False),
     expectEqual
       (Some
-        "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`")
+        "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes")
       (helpOf True),
   ]

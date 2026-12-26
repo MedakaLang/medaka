@@ -956,7 +956,9 @@ isTripleStringAt src pos = stringSlice pos (pos + 3) src == "\"\"\""
 
 -- A raw literal's span starts at its `r`; no other literal does.
 isRawStringAt : String -> Int -> Bool
-isRawStringAt src pos = stringSlice pos (pos + 2) src == "r\""
+isRawStringAt src pos =
+  let opening = stringSlice pos (pos + 2) src
+  opening == "r\"" || opening == "r#"
 
 -- Each string and char literal in source order as (start, end).  A plain
 -- literal is one `TString` or `TChar` token.  An interpolated literal is the
@@ -1058,9 +1060,10 @@ mayHaveRestorable : String -> Bool
 mayHaveRestorable src =
   isSome (stringIndexOf "\"\"\"" src)
     || isSome (stringIndexOf "r\"" src)
+    || isSome (stringIndexOf "r#" src)
     || isSome (stringIndexOf "\\u{" src)
 
--- A source with no `"""`, `r"` or `\u{` substring has no literal to keep
+-- A source with no `"""`, `r"`, `r#` or `\u{` substring has no literal to keep
 -- as written, so there is nothing to restore and both tokenizations are
 -- skipped.
 restoreVerbatimLiterals : String -> String -> String

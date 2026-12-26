@@ -158,16 +158,23 @@ binder starts, so a byte literal cannot begin a line at column 0. Elsewhere `b'a
 a byte literal, and a binder spelled that way is a literal pattern, not a name:
 `(b'a' => 1) b'a'` is `1`.
 
-**Raw strings.** `r"…"` is one line and `r"""…"""` runs over several lines. Neither
-processes escapes or interpolation: the body is the source text between the delimiters,
-so `r"\{x}"` is the four characters `\{x}`. Neither can contain its own closing
-delimiter: a one-line body ends at the first `"` and may not cross a line break, and a
-triple-quoted body ends at the first `"""`. Indentation inside a triple-quoted body is
-kept as written. `r` opens a raw literal only when it does not continue an identifier and
-a `"` follows with no space, so `r "x"` applies a function `r` to `"x"`, and `xr"a"` is
-the identifier `xr` followed by the string `a`. An unterminated raw literal is a located
-error (`L-UNTERMINATED-STRING`) at its opening `r`. The hash-delimited forms `r#"…"#` are
-not part of the language.
+**Raw strings.** `r"…"` is one line, `r"""…"""` runs over several lines, and `r#"…"#`
+holds any text. None processes escapes or interpolation: the body is the source text
+between the delimiters, so `r"\{x}"` is the four characters `\{x}`. None can contain its
+own closing delimiter: a one-line body ends at the first `"` and may not cross a line
+break, and a triple-quoted body ends at the first `"""`, so its text can neither hold
+`"""` nor end in `"`. Indentation inside a body of several lines is kept as written.
+
+A hashed raw string opens with `r`, one or more `#`, and a `"`, and ends at the first `"`
+that as many `#` follow. Its body may cross line breaks and may hold any quotes, so it is
+the form for text taken from a file. Everything between the delimiters is text:
+`r#"""x"""#` is the seven characters `""x""`, not `x`. A text that holds `"#` takes two
+hashes, `r##"…"##`, and so on.
+
+`r` opens a raw literal only when it does not continue an identifier and the `"` or the
+run of `#` follows with no space, so `r "x"` applies a function `r` to `"x"`, and `xr"a"`
+is the identifier `xr` followed by the string `a`. An unterminated raw literal is a
+located error (`L-UNTERMINATED-STRING`) at its opening `r`.
 
 | Source | Reads as |
 |---|---|
@@ -177,6 +184,10 @@ not part of the language.
 | `r"\"` | the single character `\` |
 | `r""` | the empty string |
 | `r"""a"b"""` | `a"b` |
+| `r#"say "hi""#` | `say "hi"`, eight characters |
+| `r#"a"""b"#` | `a"""b` |
+| `r##"a"#b"##` | `a"#b` |
+| `r#"a"##` | the string `a`, then a `#` the lexer rejects |
 | `r "x"` | an application of `r` to `"x"` |
 | `xr"a"` | the identifier `xr`, then the string `a` |
 
@@ -201,7 +212,8 @@ A `"` directly after the closing `"""` of a triple-quoted string, plain or raw, 
 `L-QUOTE-AFTER-BLOCK`, located at that quote. The string has already ended at its first
 `"""`, so the fourth quote would open a second string that takes the following code as
 its text. To end the text with a quote, write `\"` before the closing `"""` in a plain
-triple-quoted string; a raw one cannot end its text with `"`. A string may still start
+triple-quoted string; a raw one cannot end its text with `"`, and `r#"…"#` is the
+form for such a text. A string may still start
 with a quote (`""""a"""` is `"a`), and two strings with a space between them are two
 strings.
 

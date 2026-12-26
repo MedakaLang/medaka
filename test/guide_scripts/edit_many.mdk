@@ -18,11 +18,9 @@ serverEdits : List (String, String)
 serverEdits = [
   ("port = 8080", "port = 9090"),
   (
-    r"""host = "localhost"
-""",
-    r"""host = "0.0.0.0"
-workers = 4
-""",
+    r#"host = "localhost""#,
+    r#"host = "0.0.0.0"
+workers = 4"#,
   ),
 ]
 

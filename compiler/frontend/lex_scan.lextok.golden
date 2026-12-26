@@ -68,6 +68,8 @@ IDENT "readByteLiteral"
 COMMA
 IDENT "readRawLiteral"
 COMMA
+IDENT "hashRun"
+COMMA
 IDENT "copyCharRange"
 COMMA
 IDENT "dedentSegments"
@@ -4461,9 +4463,23 @@ IDENT "len"
 IDENT "pos"
 EQUAL
 INDENT
+LET
+IDENT "quote"
+EQUAL
 IDENT "pos"
 PLUS
 INT 1
+PLUS
+IDENT "hashRun"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "quote"
 LT
 IDENT "len"
 AND
@@ -4471,11 +4487,7 @@ IDENT "isQuote"
 LPAREN
 IDENT "at"
 IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
+IDENT "quote"
 RPAREN
 AND
 IDENT "not"

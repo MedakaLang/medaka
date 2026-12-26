@@ -1,5 +1,5 @@
 # META
-source_lines=648
+source_lines=676
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
@@ -617,18 +617,46 @@ isInitial : LiteralPart -> Bool
 isInitial InitialLiteral = True
 isInitial _ = False
 
--- `pos` is the offset of the `r` of `r"…"` / `r"""…"""`; returns the body
--- verbatim and the offset just past the closing delimiter.  A one-line body
--- stops at the first `"` and may not cross a line break; a triple body stops
--- at the first `"""`.  Failure is located at the opening `r`.
+-- `pos` is the offset of the `r` of `r"…"`, `r"""…"""` or `r#"…"#`; returns
+-- the body verbatim and the offset just past the closing delimiter.  A one-line
+-- body stops at the first `"` and may not cross a line break; a triple body
+-- stops at the first `"""`; a hashed body stops at the first `"` that as many
+-- `#` follow as opened it, and may cross line breaks.  Failure is located at
+-- the opening `r`.
 export
 readRawLiteral : Array Char -> Int -> Result LexError (String, Int)
 readRawLiteral src pos =
   let len = arrayLength src
-  if isTripleAt src len (pos + 1) then
+  let hashes = hashRun src len (pos + 1)
+  if hashes > 0 then
+    rawHashGo src len pos hashes (pos + 2 + hashes)
+  else if isTripleAt src len (pos + 1) then
     rawTripleGo src len pos (pos + 4)
   else
     rawLineGo src len pos (pos + 2)
+
+-- How many `#` stand in a row from `p`.
+export
+hashRun : Array Char -> Int -> Int -> Int
+hashRun src len p0 = go p0
+  where
+    go p
+      | p < len && at src p == '#' = go (p + 1)
+      | otherwise = p - p0
+
+rawHashGo : Array Char ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Result LexError (String, Int)
+rawHashGo src len open hashes p0 = go p0
+  where
+    go p
+      | p >= len = lexFailure open len UnterminatedString
+      | isQuote (at src p) && hashRun src len (p + 1) >= hashes =
+        Ok (copyCharRange src (open + 2 + hashes) p, p + 1 + hashes)
+      | otherwise = go (p + 1)
 
 rawLineGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 rawLineGo src len open p0 = go p0
@@ -843,7 +871,11 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "isInitial" ((PCon "InitialLiteral")) (EVar "True"))
 (DFunDef false "isInitial" (PWild) (EVar "False"))
 (DTypeSig true "readRawLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "readRawLiteral" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "rawTripleGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 4)))) (EApp (EApp (EApp (EApp (EVar "rawLineGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))))))
+(DFunDef false "readRawLiteral" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "hashes") (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EVar "hashes") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "rawHashGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "hashes")) (EBinOp "+" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "hashes"))) (EIf (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "rawTripleGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 4)))) (EApp (EApp (EApp (EApp (EVar "rawLineGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))))
+(DTypeSig true "hashRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hashRun" ((PVar "src") (PVar "len") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "len")) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")) (ELit (LChar "#")))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBinOp "-" (EVar "p") (EVar "p0")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
+(DTypeSig false "rawHashGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int")))))))))
+(DFunDef false "rawHashGo" ((PVar "src") (PVar "len") (PVar "open") (PVar "hashes") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "open")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp ">=" (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "hashes"))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EBinOp "+" (EBinOp "+" (EVar "open") (ELit (LInt 2))) (EVar "hashes"))) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "hashes")))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "rawLineGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "rawLineGo" ((PVar "src") (PVar "len") (PVar "open") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isCR") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "open")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EBinOp "+" (EVar "open") (ELit (LInt 2)))) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "rawTripleGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
@@ -1041,7 +1073,11 @@ rawTripleGo src len open p0 = go p0
 (DFunDef false "isInitial" ((PCon "InitialLiteral")) (EVar "True"))
 (DFunDef false "isInitial" (PWild) (EVar "False"))
 (DTypeSig true "readRawLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "readRawLiteral" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "rawTripleGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 4)))) (EApp (EApp (EApp (EApp (EVar "rawLineGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))))))
+(DFunDef false "readRawLiteral" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "hashes") (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EVar "hashes") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "rawHashGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "hashes")) (EBinOp "+" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "hashes"))) (EIf (EApp (EApp (EApp (EVar "isTripleAt") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "rawTripleGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 4)))) (EApp (EApp (EApp (EApp (EVar "rawLineGo") (EVar "src")) (EVar "len")) (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))))
+(DTypeSig true "hashRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hashRun" ((PVar "src") (PVar "len") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "len")) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")) (ELit (LChar "#")))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBinOp "-" (EVar "p") (EVar "p0")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
+(DTypeSig false "rawHashGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int")))))))))
+(DFunDef false "rawHashGo" ((PVar "src") (PVar "len") (PVar "open") (PVar "hashes") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EApp (EApp (EVar "lexFailure") (EVar "open")) (EVar "len")) (EVar "UnterminatedString")) (EIf (EBinOp "&&" (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EBinOp ">=" (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "hashes"))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EBinOp "+" (EBinOp "+" (EVar "open") (ELit (LInt 2))) (EVar "hashes"))) (EVar "p")) (EBinOp "+" (EBinOp "+" (EVar "p") (ELit (LInt 1))) (EVar "hashes")))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "rawLineGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "rawLineGo" ((PVar "src") (PVar "len") (PVar "open") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp ">=" (EVar "p") (EVar "len")) (EApp (EVar "isNL") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EVar "isCR") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p")))) (EApp (EApp (EApp (EVar "lexFailure") (EVar "open")) (EVar "p")) (EVar "UnterminatedString")) (EIf (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "p"))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EBinOp "+" (EVar "open") (ELit (LInt 2)))) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "rawTripleGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "LexError")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
