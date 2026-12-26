@@ -115,6 +115,11 @@ test "target_fixtures: one admitted and one refused program per profile" = expec
       ["--target", "native"]
       "no_main.mdk",
     targetCase
+      "native_refuses_method_main"
+      "check"
+      ["--target", "native"]
+      "method_main.mdk",
+    targetCase
       "evalrun_refuses_net"
       "check"
       ["--target", "eval/run"]

@@ -1,0 +1,7 @@
+-- The only `main` here is an interface method, which is no entry: with a
+-- profile the file is refused as one with no `main`.
+interface Run a where
+  main : a -> Int
+
+impl Run Int where
+  main x = x
