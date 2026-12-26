@@ -458,6 +458,7 @@ binderOrderMsg n (a, b) =
 orderWord : String -> String
 orderWord "path" = "paths"
 orderWord "program" = "program names"
+orderWord "axes" = "axis by axis"
 orderWord _ = "text"
 
 -- [diags] (newest first, as the sticky list holds them) in push order, deduplicated

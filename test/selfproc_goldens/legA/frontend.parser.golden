@@ -46,6 +46,7 @@ assignTailRaw : Expr -> ParserE <> Expr
 atLetSite : Loc -> Expr -> Expr
 atomRawLocated : ParseContext -> Int -> PR Expr
 attrArg : Int -> String -> Token -> ParserE <> Attr
+attribNamed : Int -> Token -> ParserE <> Decl
 authJoinTail : ParserE <> (List EffParamTy)
 authJoinTailFor : Token -> ParserE <> (List EffParamTy)
 authTermFor : Token -> Token -> ParserE <> EffParamTy

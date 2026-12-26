@@ -390,13 +390,15 @@ unifyIndexInOrder mctx label qa qb = match (qa, qb)
 -- other.  Two written bounds of different orders never are (`unifyIndex`),
 -- and that refusal names both, where the half that failed would name one as
 -- the bound of the other.  A variable is left to the solver, which gives each
--- side of such an equation its own domain's top (`linkAuthvar`).
+-- side of such an equation its own domain's top (`linkAuthvar`).  A written
+-- Product authority and a written pattern are the same case: neither half
+-- holds, whatever the two spell.
 unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 unifyQualifiers mctx qa qb =
   let a = authNorm qa
   let b = authNorm qb
   let written t = not (authHasVars t) && not (authIsTop t)
-  match indexOrders a b
+  match orElseOpt (indexOrders a b) (axesBesidePattern a b)
     Some orders if written a && written b =>
       pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
     _ =>
@@ -407,6 +409,19 @@ unifyQualifiers mctx qa qb =
 indexOrders : Authority -> Authority -> Option (String, String)
 indexOrders a b = match (authOrder a, authOrder b)
   (Some oa, Some ob) if oa /= ob => Some (oa, ob)
+  _ => None
+
+-- The same pair when one of [a] and [b] is a Product's authority, compared
+-- axis by axis, and the other a pattern of one order.
+axesBesidePattern : Authority -> Authority -> Option (String, String)
+axesBesidePattern a b = match (
+  authDomainTop a,
+  authOrder a,
+  authDomainTop b,
+  authOrder b,
+)
+  (PProduct _, _, _, Some ob) => Some ("axes", ob)
+  (_, Some oa, PProduct _, _) => Some (oa, "axes")
   _ => None
 
 -- A pattern-ranging cell takes only a pattern-ranging term (EFFECTS-SEMANTICS
@@ -1807,7 +1822,7 @@ indexFixedUpper _mctx _ = False
 -- slot: an index that failed under it is then read as the bound [fn] declared.
 signatureWritesIndex : ModuleCtx -> String -> Bool
 signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
-  Some ty => isNonEmptyL (authSlotNamesIn mctx writtenIndexSlots ty)
+  Some ty => isNonEmptyL (authSlotNamesIn mctx [] writtenIndexSlots ty)
   None => False
 
 writtenIndexSlots : List Kind -> List Ty -> List Unit

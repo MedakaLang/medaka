@@ -53,7 +53,7 @@ import types.tc_types.{
   RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
   UObligation(..), dynFor
 }
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize}
 import map.{Map, entries}
 import support.name_index.{niFromPairs}
 import support.ordmap.{
@@ -1658,7 +1658,10 @@ settleRoot env exported schemes grouped =
     None
     (filterList (f => not (failureMentions unsolvedIds f)) failures)
   let _ =
-    fold (seen u => reportUnsolvedExport mctx grouped seen u) Map.empty unsolved
+    fold
+      (seen u => reportUnsolvedExport mctx schemes grouped seen u)
+      Map.empty
+      unsolved
   ()
 
 rootUnsettledMsg : String
@@ -1694,24 +1697,49 @@ failureMentions ids failure = match failure.esfAuthority
 -- importer cannot supply it later.  Each cell is reported once, at the first
 -- exported binding that holds it; the obligations over it are this failure,
 -- not separate ones.  Located at the binding's first located expression.
+-- When a module-level value that is no function holds the cell, the remedy
+-- names that value: a signature on the exported binding alone leaves the cell
+-- to the next binding that reads the value.
 reportUnsolvedExport : ModuleCtx ->
+  List (String, Scheme) ->
   OrdMap (List (List Pat, Expr)) ->
   Map Int Unit ->
   (String, Map Int Unit) ->
   Map Int Unit
-reportUnsolvedExport mctx grouped seen (name, ids) =
+reportUnsolvedExport mctx schemes grouped seen (name, ids) =
   if IdMap.foldWithKey (acc id _ => acc && IdMap.has id seen) True ids then
     seen
   else
     let loc = match clausesOf name grouped
       (_, body) :: _ => firstExprLoc body
       [] => None
+    let remedy = match filterList (holdsCellOf name ids) schemes
+      (held, _) :: _ =>
+        "the authority is that of the module's value `\{held}`, so give `\{held}` a type signature that names it"
+      [] =>
+        "give `\{name}`, or the value it uses, a type signature that names the authority"
     pushTypeErrorAt
       mctx
       TExportUnsolvedAuthority
       loc
-      "exported binding `\{name}` has an authority in its type that nothing in this module determines; give `\{name}`, or the value it uses, a type signature that names the authority"
+      "exported binding `\{name}` has an authority in its type that nothing in this module determines; \{remedy}"
     IdMap.union seen ids
+
+-- A binding other than [name] that is no function and whose type holds one
+-- of the cells [ids] unquantified.
+holdsCellOf : String -> Map Int Unit -> (String, Scheme) -> Bool
+holdsCellOf name ids (other, scheme) =
+  other /= name
+    && not (functionScheme scheme)
+    && IdMap.foldWithKey
+      (acc id _ => acc || IdMap.has id ids)
+      False
+      (unquantifiedAuthIds scheme)
+
+functionScheme : Scheme -> Bool
+functionScheme (Forall _ _ _ _ _ mono) = match normalize mono
+  TFun _ _ _ => True
+  _ => False
 
 -- process each SCC in topological order, as the letrec groups `bindingGroups` splits
 -- it into.  The clause map is threaded through and returned: a Module-arm group's

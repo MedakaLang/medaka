@@ -1,5 +1,5 @@
 # META
-source_lines=6237
+source_lines=6248
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -3795,6 +3795,17 @@ parseAttrib : Parser Decl
 parseAttrib = defer
   atPos <- getPos
   expectTok TAt
+  label <- peekP
+  attribNamed atPos label
+
+-- A label here is what a type left in the stream: `T @Label` with no literal
+-- is a binder's domain, and a type outside a binder does not read it.
+attribNamed : Int -> Token -> Parser Decl
+attribNamed atPos (TUpper l) =
+  fatalAtP
+    "a label after `@` is followed by the pattern it reads, as in `String @\{l} \"config/*\"`, or is the domain of a binder, `(p : String @\{l})`"
+    atPos
+attribNamed atPos _ = defer
   name <- identNameP
   t <- peekP
   attr <- attrArg atPos name t
@@ -7385,7 +7396,10 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "letRecDeclClause" (TyApp (TyCon "Parser") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))))
 (DFunDef false "letRecDeclClause" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "pats")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TEqual"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseBody")) (ELam ((PVar "body")) (EApp (EVar "deferPure") (ETuple (EVar "name") (EVar "pats") (EVar "body") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1)))))))))))))))))))
 (DTypeSig false "parseAttrib" (TyApp (TyCon "Parser") (TyCon "Decl")))
-(DFunDef false "parseAttrib" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "atPos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "attrArg") (EVar "atPos")) (EVar "name")) (EVar "t"))) (ELam ((PVar "attr")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "inner")) (EApp (EVar "deferPure") (EApp (EApp (EVar "DAttrib") (EListLit (EVar "attr"))) (EVar "inner"))))))))))))))))))
+(DFunDef false "parseAttrib" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "atPos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "label")) (EApp (EApp (EVar "attribNamed") (EVar "atPos")) (EVar "label")))))))))
+(DTypeSig false "attribNamed" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))
+(DFunDef false "attribNamed" ((PVar "atPos") (PCon "TUpper" (PVar "l"))) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a label after `@` is followed by the pattern it reads, as in `String @")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " \"config/*\"`, or is the domain of a binder, `(p : String @"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`")))) (EVar "atPos")))
+(DFunDef false "attribNamed" ((PVar "atPos") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "attrArg") (EVar "atPos")) (EVar "name")) (EVar "t"))) (ELam ((PVar "attr")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "inner")) (EApp (EVar "deferPure") (EApp (EApp (EVar "DAttrib") (EListLit (EVar "attr"))) (EVar "inner"))))))))))))))
 (DTypeSig false "attrArg" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Attr"))))))
 (DFunDef false "attrArg" ((PVar "atPos") (PVar "name") (PCon "TString" (PVar "msg"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EApp (EVar "mkAttr") (EVar "atPos")) (EVar "name")) (EApp (EVar "Some") (EVar "msg"))))))
 (DFunDef false "attrArg" ((PVar "atPos") (PVar "name") PWild) (EApp (EApp (EApp (EVar "mkAttr") (EVar "atPos")) (EVar "name")) (EVar "None")))
@@ -9155,7 +9169,10 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "letRecDeclClause" (TyApp (TyCon "Parser") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))))
 (DFunDef false "letRecDeclClause" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "pats")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TEqual"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseBody")) (ELam ((PVar "body")) (EApp (EMethodRef "deferPure") (ETuple (EVar "name") (EVar "pats") (EVar "body") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1)))))))))))))))))))
 (DTypeSig false "parseAttrib" (TyApp (TyCon "Parser") (TyCon "Decl")))
-(DFunDef false "parseAttrib" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "atPos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "attrArg") (EVar "atPos")) (EVar "name")) (EVar "t"))) (ELam ((PVar "attr")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "inner")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "DAttrib") (EListLit (EVar "attr"))) (EVar "inner"))))))))))))))))))
+(DFunDef false "parseAttrib" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "atPos")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "label")) (EApp (EApp (EVar "attribNamed") (EVar "atPos")) (EVar "label")))))))))
+(DTypeSig false "attribNamed" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))
+(DFunDef false "attribNamed" ((PVar "atPos") (PCon "TUpper" (PVar "l"))) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a label after `@` is followed by the pattern it reads, as in `String @")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " \"config/*\"`, or is the domain of a binder, `(p : String @"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`")))) (EVar "atPos")))
+(DFunDef false "attribNamed" ((PVar "atPos") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "attrArg") (EVar "atPos")) (EVar "name")) (EVar "t"))) (ELam ((PVar "attr")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "inner")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "DAttrib") (EListLit (EVar "attr"))) (EVar "inner"))))))))))))))
 (DTypeSig false "attrArg" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Attr"))))))
 (DFunDef false "attrArg" ((PVar "atPos") (PVar "name") (PCon "TString" (PVar "msg"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EApp (EVar "mkAttr") (EVar "atPos")) (EVar "name")) (EApp (EVar "Some") (EVar "msg"))))))
 (DFunDef false "attrArg" ((PVar "atPos") (PVar "name") PWild) (EApp (EApp (EApp (EVar "mkAttr") (EVar "atPos")) (EVar "name")) (EVar "None")))

@@ -12,6 +12,7 @@ atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
 authElements : Authority -> List Authority
 authSlotNamesIn : ModuleCtx -> List (String, List Kind) -> (List Kind -> List Ty -> List a) -> Ty -> List a
 authorityFailureMsg : ModuleCtx -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> String
+axesBesidePattern : Authority -> Authority -> Option (String, String)
 bindEach : List (Ref Effvar) -> EffRow -> Unit
 bindFrom : DynCtx -> Mono -> Mono -> Unit
 bindRow : Ref Effvar -> EffRow -> Unit
