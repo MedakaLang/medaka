@@ -64,6 +64,7 @@ layOut dir = do
   makeSymlink "bin" "\{dir}/tobin"
   makeSymlink "../other/outside" "\{dir}/bin/leak"
   makeSymlink "../other/outside" "\{dir}/bin/toleak"
+  makeSymlink "tools/deep" "\{dir}/bin/tolink"
 
 -- [command] run from [dir], as (exit code, stdout); stderr is given when it fails.
 inTree : String -> String -> List String -> <Exec> Result String (Int, String)
@@ -146,6 +147,7 @@ bounds = unlines [
   "name pattern, link out: \{refused "toleak" "\"to*\""}",
   "name pattern, path: \{refused "to../bin/tool" "\"to*\""}",
   "name pattern, deeper: \{refused "tobin/tools/deep" "\"to*\""}",
+  "name pattern, link deeper: \{refused "tolink" "\"to*\""}",
   "started by: sh",
   "missing name: exit 127: \"\"",
   "missing under a pattern: exit 127: \"\"",
