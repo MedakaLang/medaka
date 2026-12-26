@@ -22,6 +22,7 @@ import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
 import int as Int
 import json as J
+import fs.{makeDirAll}
 
 nativeBuilt : Option NativeArmResults
 nativeBuilt =
@@ -3372,3 +3373,57 @@ test "a tracked test that was deleted does not fail the run" = withScratchDir
       Ok _ => match nestedRun dir ["app"]
         Ok (0, ran, _) => expectEqual ["own_test.mdk"] ran
         other => fail (debug other))
+
+-- A test that writes over every built test object under the scratch root
+-- [tmp] and then aborts, ahead of one more test.  The run after an abort
+-- reads the object again.
+swappingSrc : String -> String
+swappingSrc tmp =
+  """import test.{expectEqual}
+
+swapAll : List String -> <FileWrite> Unit
+swapAll [] = ()
+swapAll (n :: rest) =
+  let _ = writeFile (\{debug tmp} ++ "/" ++ n ++ "/ts_probe.bco") "junk"
+  swapAll rest
+
+test "swaps the built object and aborts" =
+  let _ = match listDir \{debug tmp}
+    Ok names => swapAll names
+    Err _ => ()
+  panic "abort after the write"
+
+test "later" = expectEqual 2 2
+"""
+
+-- The scratch directory lies where a policy may grant writes (`/tmp/*`), so
+-- the object a run loads is the one the runner's own build named, or none.
+test "a test that writes over the built test object gets nothing of it run" =
+  withFixtures
+    [
+      ("p.toml", "[agent.capabilities]\nFileRead = true\nFileWrite = true\n"),
+      ("medaka.toml", "[package]\nname = \"swapped\"\n"),
+    ]
+    (dir => match makeDirAll "\{dir}/tmp"
+      Err _ => fail "could not make the scratch root \{dir}/tmp"
+      Ok _ => match writeFile "\{dir}/swap_test.mdk" (swappingSrc "\{dir}/tmp")
+        Err e => fail e
+        Ok _ => withSpawn (seededTestEnv
+          ["TMPDIR=\{dir}/tmp"]
+          (Some 7)
+          [
+            "--engines",
+            "vm",
+            "--policy",
+            "\{dir}/p.toml",
+            "\{dir}/swap_test.mdk",
+          ]) ((code, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll
+            [
+              "abort after the write",
+              "is not the one this run built; nothing of it was run",
+              "0/2 passed",
+            ]
+            out,
+        ]))

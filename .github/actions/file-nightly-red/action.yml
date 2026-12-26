@@ -95,7 +95,9 @@ runs:
 
         if [ -n "$last_good_sha" ]; then
           range_desc="\`${last_good_sha}\`..\`${RUN_SHA}\`"
-          commit_log="$(git log --oneline "${last_good_sha}..${RUN_SHA}" -- 2>/dev/null || true)"
+          # GitHub refuses an issue body over 65,536 characters. First parents
+          # are the merges, one a pull request.
+          commit_log="$(git log --first-parent --oneline -n 200 "${last_good_sha}..${RUN_SHA}" -- 2>/dev/null | cut -c1-160 || true)"
         else
           range_desc="(no prior green run of this job found in the last 30 ${WORKFLOW} runs)"
           commit_log=""
@@ -107,7 +109,7 @@ runs:
           echo ""
           echo "Run: ${RUN_URL}"
           echo ""
-          echo "Commit range since this job's last green run: ${range_desc}"
+          echo "Commit range since this job's last green run (at most 200 merges listed): ${range_desc}"
           if [ -n "$commit_log" ]; then
             echo ""
             echo '```'

@@ -1,5 +1,5 @@
 # META
-source_lines=522
+source_lines=531
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -48,6 +48,7 @@ import async.{
   Wait,
   liftIO,
   spawn,
+  sleep,
   awaitAny,
   waitRead,
   waitWrite,
@@ -59,7 +60,7 @@ import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
 import net.{Connection, Listener, joinHostPort}
 import net as N
-import time.duration.{Duration}
+import time.duration.{Duration, millis}
 
 -- What an operation gives up with once its deadline has passed.
 timedOutError : IoError
@@ -242,7 +243,9 @@ acceptStep _ (Err e) = deferPure (Err (fromHostText e))
 {- | Receives up to `n` bytes, parking until some arrive.
 
    The result holds what arrived, which may be fewer than `n` bytes. An
-   empty result means the peer has closed the connection. -}
+   empty result means the peer has closed the connection, unless `n` is zero:
+   that asks for nothing, and the answer is empty at once. A negative `n` is
+   an error. -}
 export
 recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)
@@ -502,9 +505,11 @@ closeListener lis = liftIO (u => N.closeListener lis)
 {- | Accepts connections until `accept` fails, running `handle` on each in
    a task of its own and closing the connection when the handler finishes.
 
-   A failure in `handle` closes that connection and the loop continues. A
-   failure in `accept`, including the listener being closed, ends the loop
-   with the error. -}
+   A failure in `handle` closes that connection and the loop continues. With
+   too many files open to accept another connection, the loop waits a moment
+   and tries again, while the running handlers close theirs. Any other failure
+   in `accept`, including the listener being closed, ends the loop with the
+   error. -}
 export
 serve : Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
@@ -517,7 +522,11 @@ serveStep : Listener a ->
   Async <Clock, Net a | e> (Result IoError Unit)
 serveStep lis handle (Ok conn) =
   deferThen (spawn (handleThenClose handle conn)) (_ => serve lis handle)
-serveStep _ _ (Err e) = deferPure (Err e)
+serveStep lis handle (Err e) =
+  if e.kind == TooManyOpenFiles then
+    deferThen (sleep (millis 20)) (_ => serve lis handle)
+  else
+    deferPure (Err e)
 
 handleThenClose : (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Connection a ->
@@ -526,7 +535,7 @@ handleThenClose handle conn =
   deferThen (handle conn) (_ => deferMap (_ => ()) (close conn))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -536,7 +545,7 @@ handleThenClose handle conn =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "new" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "joinHostPort" false))))
 (DUse false (UseAlias ("net") "N"))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false))))
 (DTypeSig false "timedOutError" (TyCon "IoError"))
 (DFunDef false "timedOutError" () (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "timed out"))))
 (DTypeSig false "cancelledError" (TyCon "IoError"))
@@ -656,12 +665,12 @@ handleThenClose handle conn =
 (DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EApp (EVar "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "serveStep") (EVar "lis")) (EVar "handle")) (EVar "r")))))
 (DTypeSig false "serveStep" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))))
-(DFunDef false "serveStep" (PWild PWild (PCon "Err" (PVar "e"))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e"))))
+(DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "handle") (EVar "conn"))) (ELam (PWild) (EApp (EApp (EVar "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -671,7 +680,7 @@ handleThenClose handle conn =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "new" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "joinHostPort" false))))
 (DUse false (UseAlias ("net") "N"))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false))))
 (DTypeSig false "timedOutError" (TyCon "IoError"))
 (DFunDef false "timedOutError" () (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "timed out"))))
 (DTypeSig false "cancelledError" (TyCon "IoError"))
@@ -791,6 +800,6 @@ handleThenClose handle conn =
 (DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "serveStep") (EVar "lis")) (EVar "handle")) (EVar "r")))))
 (DTypeSig false "serveStep" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))))
-(DFunDef false "serveStep" (PWild PWild (PCon "Err" (PVar "e"))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e"))))
+(DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "handle") (EVar "conn"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))))

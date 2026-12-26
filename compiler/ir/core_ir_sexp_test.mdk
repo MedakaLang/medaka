@@ -657,6 +657,7 @@ roundTripFields = [
   "(CRecordUpdate ",
   "(CVariantUpdate ",
   "(CLet ",
+  "(CLetGroup ",
   "(CRangeList ",
   "(CRangeArray ",
   "(CGBool ",

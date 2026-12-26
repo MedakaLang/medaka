@@ -5,7 +5,9 @@
 -- main, every top-level value whose initialiser is not provably total, and
 -- emitting non-function declarations seed reachability.
 
-import test.{Expectation, expectAll, expectEqual, expectTrue, labelFail}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTrue, labelFail
+}
 import frontend.ast.{
   noBinderId,
   noDeclLoc,
@@ -167,7 +169,7 @@ test "DCE retains a reachable cycle and removes a disconnected cycle" =
   ]
   expectEqual ["main", "liveA", "liveB"] (functionNames (dceFilter decls))
 
-test "DCE roots every top-level value and what it reaches, referenced or not" =
+test "DCE roots a value that may fail and what it reaches, referenced or not" =
   let decls = [
     funDecl "main" [],
     valueDecl "unreferenced" ["viaValue"],
@@ -177,6 +179,111 @@ test "DCE roots every top-level value and what it reaches, referenced or not" =
   expectEqual
     ["main", "unreferenced", "viaValue"]
     (functionNames (dceFilter decls))
+
+valueOf : String -> Expr -> Decl
+valueOf name body = DFunDef False name [] body (Loc "" 1 0 1 0) noBinderId
+
+litString : Expr
+litString = ELit (LString "ab")
+
+call : String -> Expr -> Expr
+call f arg = EApp (EVar f) arg
+
+test "DCE drops an unread value whose initialiser is total" =
+  let keptBeside body =
+    functionNames
+      (dceFilter [
+        funDecl "main" [],
+        funDecl "f" [],
+        valueOf "lit" litString,
+        valueOf "v" body,
+      ])
+  expectEach [
+    ("literal", expectEqual ["main"] (keptBeside litString)),
+    ("array", expectEqual ["main"] (keptBeside (EArrayLit [litString]))),
+    (
+      "characters of a literal",
+      expectEqual ["main"] (keptBeside (call "stringToChars" litString)),
+    ),
+    (
+      "characters of a total value",
+      expectEqual ["main"] (keptBeside (call "stringToChars" (EVar "lit"))),
+    ),
+    (
+      "array of a list",
+      expectEqual
+        ["main"]
+        (keptBeside (call "arrayFromList" (EListLit [EVar "f"]))),
+    ),
+    ("cell", expectEqual ["main"] (keptBeside (call "Ref" litString))),
+  ]
+
+test "DCE keeps an unread value whose initialiser may fail or run an effect" =
+  let keptBeside own body =
+    functionNames
+      (dceFilter ([funDecl "main" [], funDecl "f" [], valueOf "v" body] ++ own))
+  let failing = call "f" litString
+  let kept = ["main", "f", "v"]
+  expectEach [
+    ("a call", expectEqual kept (keptBeside [] failing)),
+    ("in an array", expectEqual kept (keptBeside [] (EArrayLit [failing]))),
+    ("in a cell", expectEqual kept (keptBeside [] (call "Ref" failing))),
+    (
+      "under a primitive",
+      expectEqual kept (keptBeside [] (call "stringToChars" failing)),
+    ),
+    (
+      "a primitive's name the program defines",
+      expectEqual
+        ["main", "v", "stringToChars"]
+        (keptBeside
+          [funDecl "stringToChars" []]
+          (call "stringToChars" litString)),
+    ),
+    (
+      "a primitive's name the program declares foreign",
+      expectEqual
+        ["main", "v"]
+        (keptBeside
+          [mkExtern False "stringToChars" (TyVar "a")]
+          (call "stringToChars" litString)),
+    ),
+    ("itself", expectEqual ["main", "v"] (keptBeside [] (EArrayLit [EVar "v"]))),
+  ]
+
+test "DCE keeps a total value something live reads" =
+  let table = valueOf "table" (call "stringToChars" litString)
+  let readBy decl = functionNames (dceFilter [funDecl "main" [], table, decl])
+  expectEach [
+    (
+      "an instance",
+      expectEqual
+        ["main", "table"]
+        (readBy
+          (dImplUnresolved False "I" [] [] [
+            ImplMethod "method" [] (EVar "table"),
+          ])),
+    ),
+    (
+      "a value that is kept",
+      expectEqual
+        ["main", "table", "w"]
+        (readBy (valueOf "w" (call "g" (EVar "table")))),
+    ),
+    ("a dead function", expectEqual ["main"] (readBy (funDecl "g" ["table"]))),
+  ]
+
+-- Each value holds the one before it twice, so a walk that forgets its answers
+-- visits 2^60 of them.
+test "DCE judges a value many others hold once" =
+  let pairAt i = match i
+    0 => valueOf "v0" litString
+    _ =>
+      let held = EVar "v\{i - 1}"
+      valueOf "v\{i}" (ETuple [held, held])
+  expectEqual
+    ["main"]
+    (functionNames (dceFilter (funDecl "main" [] :: map pairAt [0..=60])))
 
 -- Every directed adjacency matrix on main/a/b, while c/d stay disconnected.
 -- This is an exhaustive fixed corpus, not a second random native sampler.

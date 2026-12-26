@@ -42,6 +42,18 @@ readerChecks dir =
           expectEqual (Some Closed) (map (e => e.kind) (getError afterClose)),
         ]
 
+-- The stream interface has no number for this failure, so its name travels in
+-- the text.
+test "an error with no number of its own keeps the host's code and message" = withScratchDir
+  (dir =>
+    let path = join dir (repeat 300 "x")
+    match F.openReader path
+      Ok _ => fail "opened a file with a name of 300 characters"
+      Err e =>
+        expectEqual
+          (InvalidInput, "ENAMETOOLONG", Some path, "File name too long")
+          (e.kind, e.code, e.subject, e.message))
+
 getError : Result e a -> Option e
 getError (Err e) = Some e
 getError (Ok _) = None

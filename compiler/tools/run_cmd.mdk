@@ -10,7 +10,7 @@ import tools.run_cache.{
   readCachedRun, writeCachedRun, machinePlaces
 }
 import tools.vm_run.{PreparedVm(..), runPreparedVm}
-import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
+import tools.vm_test_probe.{executeVmProbe, saveVmProbe}
 import tools.run_drive.{
   RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
   elaborateRun
@@ -260,8 +260,8 @@ data RunInvocation =
 -- supervisor read them: a test that has run since may have rewritten one.
 export
 runVmProbeCmd : Bool -> List String -> <IO, FFI "c"> Unit
-runVmProbeCmd _ ("run" :: path :: arguments) =
-  match executeVmProbe path arguments
+runVmProbeCmd _ ("run" :: path :: token :: arguments) =
+  match executeVmProbe path token arguments
     Ok () => ()
     Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: file :: text :: entry :: output :: target :: roots) =
@@ -797,7 +797,7 @@ prepareInvocation invocation sourcesMatch argv =
             engine = engine,
             saveProbe = match invocation
               UserRun => None
-              ProbeBuild { output } => Some (writeVmProbe output),
+              ProbeBuild { output } => Some (saveVmProbe output),
             keep = keepRun slot,
             confine = confine,
             perfSince = if perfOn && not jsonMode then Some perfT0 else None,
