@@ -1,0 +1,21 @@
+#!/bin/sh
+BIN=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ch/medaka
+W=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/attack-heads/repro1
+rm -rf $W; mkdir -p $W/p $W/store; cd $W/p
+run() { systemd-run --scope --quiet -p MemoryMax=6G timeout 120 env "$@"; }
+store() { run MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$W/store $BIN check main.mdk; echo "rc=$?"; }
+plain() { run MEDAKA_NO_CHECK_STORE=1 $BIN check main.mdk; echo "rc=$?"; }
+printf 'import n.*\n\nexport\nf : Int -> Int\nf x = intBitAnd x 1\n' > m.mdk
+printf 'import m.{f}\n\nmain : <Stdout> Unit\nmain = println (intToString (f 3))\n' > main.mdk
+# state 1: n supplies the name; accepted without trust
+printf 'export\nintBitAnd : Int -> Int -> Int\nintBitAnd a _ = a\n' > n.mdk
+store >/dev/null 2>&1
+# state 2: n drops it, the project grants allow-internal
+printf 'export\nother : Int\nother = 1\n' > n.mdk
+printf 'allow-internal = true\n' > medaka.toml
+store >/dev/null 2>&1
+# state 3: the grant is removed
+rm medaka.toml
+echo "--- reference"; plain
+echo "--- store, 1st"; store
+echo "--- store, 2nd"; store

@@ -271,6 +271,14 @@ lands with its numbers.
    object: on the four-import script `check` 361 M to 286 M instructions, a repeated
    `run` 179 M to 55 M (52 ms to 28 ms), a first `run` 638 M to 647 M
    (`archive/perf/2026-12-26-saved-syntax-parts.dzqOKL/REPORT.md`).
+   The same for a program's own modules, from a check's store: the store keeps a
+   module's heads by its text and a check loads them in place of a parse, keeping a
+   module so when the drive will serve it and resolve has read its bodies against the
+   same imports under the same answer on internal primitives. The clause and guard
+   rows of a served module come from its file. Check of the compiler's driver with
+   every module served: 21.15 G to 18.78 G instructions with the rows
+   (`archive/perf/2026-12-26-check-store-carried-rows.LrUn4G/REPORT.md`), then
+   19.05 G to 8.62 G with the heads (`archive/perf/2026-12-26-check-store-heads.DpPCvA/REPORT.md`).
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).

@@ -183,8 +183,10 @@ again by the runs that reuse its bytecode.
 `medaka check <file.mdk>` keeps what it found of each module that checked
 clean, and the next check, of that file or of any other program that holds the
 module, does not check it again. The store lives in `check/` under the same
-directory as the run cache, as two files per version of a module. A version is
-found by a hash of:
+directory as the run cache: the files of each version of a module under
+`checked/`, a module's declarations without their bodies under `heads/`, by
+its text, and under `observed/` a hash of what its importers read. A version
+is found by a hash of:
 
 - the part of the `medaka` binary's sources that a check is made by: the
   checker, the front end, the loader and the store itself, and the code
@@ -200,10 +202,14 @@ found by a hash of:
   importers;
 - the prelude and the settings its project gives the checker.
 
-The check still loads, parses and resolves every module, so it reports every
-unreadable or malformed file as it did. Warnings a module's first check
-printed are printed again by the checks served from the store, at the path the
-module has in the program being checked.
+The check still reads every source file, so it reports an unreadable one as it
+did. A module it serves it does not parse: it loads the declarations kept for
+that text, bodies left out. A module is parsed when it is checked again, when
+a module it imports is, and when the store holds nothing that says the names
+in its bodies were resolved against what its imports are now and under the
+answer its project gives on internal primitives (`allow-internal`). Warnings a
+module's first check printed are printed again by the checks served from the
+store, at the path the module has in the program being checked.
 
 - A module with an error is never stored, nor is a module that imports one,
   however far: those are checked again each time.

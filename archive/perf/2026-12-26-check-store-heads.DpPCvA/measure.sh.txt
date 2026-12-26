@@ -1,0 +1,28 @@
+#!/bin/sh
+# measure_heads.sh : `check` of a copy of the compiler's driver over a store, the
+# build before this step (cs) beside the build with it (ch).  Instructions are
+# user-mode, by `perf stat`; each arm has a store of its own.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+P=$S/edge/proj; F=$P/compiler/driver/medaka_cli.mdk
+one() { # one ARM LABEL
+  perf stat -x, -e instructions:u,task-clock -o /dev/shm/mh.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/edge/mstore.$1 MEDAKA_STAGE_COUNTS=1 $S/$1/medaka check $F > $S/edge/mh.$1.out 2>&1
+  rc=$?
+  printf '%s\t%-34s rc=%s %s checked=%s parsed=%s\n' "$1" "$2" "$rc" "$(awk -F, '/instructions/{printf "%.3f G ", $1/1e9} /task-clock/{printf "%.2f cpu-s", $1/1e3}' /dev/shm/mh.$$)" "$(grep 'typecheck.module' $S/edge/mh.$1.out | cut -f3)" "$(grep 'lex.pairs' $S/edge/mh.$1.out | cut -f3)"
+  grep -v '^\[stage\]' $S/edge/mh.$1.out > $S/edge/mh.$1.said
+}
+both() { one cs "$1"; one ch "$1"; cmp -s $S/edge/mh.cs.said $S/edge/mh.ch.said || echo "  OUTPUT DIFFERS at $1"; }
+rm -rf $S/edge/mstore.cs $S/edge/mstore.ch
+rm -rf $P/compiler
+mkdir -p $P
+cp -r $S/ch/compiler $P/compiler
+both "store empty"
+both "warm"
+both "warm again"
+printf '\n-- a comment at the end\n' >> $P/compiler/driver/medaka_cli.mdk
+both "entry edited"
+printf '\nmeasureHeadsProbe : Int -> Int\nmeasureHeadsProbe n = n + 1\n' >> $P/compiler/frontend/parser.mdk
+both "private binding added in parser"
+both "then warm"
+printf '\nexport\nmeasureHeadsUtil : Int -> Int\nmeasureHeadsUtil n = n + 1\n' >> $P/compiler/support/util.mdk
+both "export added in support.util"
+both "then warm"
