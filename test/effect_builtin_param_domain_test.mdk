@@ -18,7 +18,9 @@ import compiler_cli_test_support.{
   fixtureIn,
 }
 import string.{contains, lines, stripSuffix, unlines}
-import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, fail, labelFail, pass
+}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_builtin_param_fixtures" name
@@ -1884,15 +1886,17 @@ test "a container literal beside a variable with no type yet commits to no insta
     0
     "specific\nnames\n"
 
--- `check` says of [path] nothing about an instance: the errors that hold
--- [needle] in its output.
-expectNoErrorHolding : String -> String -> <Exec, IO> Expectation
-expectNoErrorHolding needle path = match runMedaka ["check", path]
+-- `check` refuses [path], and no line of what it says holds [needle].
+expectRefusedWithout : String -> String -> <Exec, IO> Expectation
+expectRefusedWithout needle path = match runMedaka ["check", path]
   Err e => fail "\{path}: could not run `medaka check`: \{e}"
-  Ok (_, out) => expectEqual [] (filter (contains needle) (lines out))
+  Ok (code, out) => expectAll [
+    labelFail "exit status" (expectEqual 1 code),
+    expectEqual [] (filter (contains needle) (lines out)),
+  ]
 
 test "an entry of a container literal outside the declared bound is not reported as a missing instance" =
-  expectNoErrorHolding "no impl of" (fixture "literal_entry_bound_reject.mdk")
+  expectRefusedWithout "no impl of" (fixture "literal_entry_bound_reject.mdk")
 
 test "an entry of a container literal outside the declared bound is refused at the entry" = expectCheckReject
   (fixture "literal_entry_bound_reject.mdk")
