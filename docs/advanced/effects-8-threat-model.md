@@ -295,9 +295,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   by name there. A child started by the `process` module with
   `Inherit`, which `spawnOptions` starts from, shares the caller's standard
   streams, so a program with `Exec` and no `Stdout` can still put text on
-  standard output through the program it starts. The working directory given
-  to such a child is entered with no file label, and the error says whether
-  that path exists and whether it is a directory. Granting
+  standard output through the program it starts. A child starts in the root,
+  in the program's own directory, or in a directory the program named with
+  `process.workDirAt`, whose row carries `FileRead` of that directory. The
+  value it answers holds the path's text, so a directory renamed between
+  `workDirAt` and the launch is not the one that was judged. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
