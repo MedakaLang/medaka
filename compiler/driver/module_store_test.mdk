@@ -13,7 +13,8 @@ import string as S
 import int as Int
 import test.{
   Expectation, expectEqual, expectNotEqual, expectErrContains, expectTrue,
-  expectAll, expectAtLeast, expectTextContainsAll, pass, fail, labelFail
+  expectAll, expectAtLeast, expectFalse, expectTextContainsAll, pass, fail,
+  labelFail
 }
 import test_process.{
   boundedVerbSeconds, medakaBin, medakaRoot, underRoot, withScratchDir
@@ -832,6 +833,77 @@ test "a module served to equal sources under another root gives its warnings at 
               "missing `Line`",
             ]
             said,
+        ])
+
+-- `hub` matches by clauses on a type `relay` hands on from `shapes`, whose
+-- constructors after `Circle` and `Square` are [more].
+stageChain : String -> String -> <IO> Result String Unit
+stageChain root more =
+  bestEffort "an earlier staging made it" (makeDir root)
+  do
+    _ <- writeFile
+      "\{root}/shapes.mdk"
+      "public export data Shape =\n  | Circle\n  | Square\n\{more}"
+    _ <- writeFile "\{root}/relay.mdk" "export import shapes.{Shape(..)}\n"
+    _ <- writeFile
+      "\{root}/hub.mdk"
+      "import relay.{Shape(..)}\n\nexport\narea : Shape -> Int\narea Circle = 1\narea Square = 2\n\nexport\ngrade : Int -> String\ngrade n\n  | n > 3 = \"big\"\n  | n < 0 = \"neg\"\n"
+    writeFile
+      "\{root}/main.mdk"
+      "import hub.{area, grade}\nimport relay.{Shape(..)}\n\nmain : <Stdout> Unit\nmain = println (grade (area Circle))\n"
+
+-- How many modules [checked] ran the guard and clause pass over.
+guardPasses : Checked -> Int
+guardPasses (Checked _ _ _ counts) = countOf "exhaust.guards" counts
+
+-- The rows of the guard, clause, derive and prelude-shadow passes are in a
+-- module's file.  They stand for a module the drive serves and for no other: a
+-- file read for a module the drive then checks was written under other imports.
+test "a served module's clause and guard warnings are its file's, and a module checked again has them computed" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageChain root "  | Line\n"
+      first <- checkOver store root
+      served <- checkOver store root
+      plain <- checkOver "" root
+      _ <- stageChain root "  | Arc\n  | Line\n"
+      grown <- checkOver store root
+      grownPlain <- checkOver "" root
+      _ <- stageChain root ""
+      whole <- checkOver store root
+      wholePlain <- checkOver "" root
+      Ok (first, served, plain, (grown, grownPlain), (whole, wholePlain))
+    match run
+      Err e => fail e
+      Ok (first, served, plain, (grown, grownPlain), (whole, wholePlain)) =>
+        let (Checked _ _ said _) = served
+        let (Checked _ _ grownSaid _) = grown
+        let (Checked _ _ wholeSaid _) = whole
+        expectAll [
+          labelFail "the first check" (expectChecked 4 3 first plain),
+          labelFail "its passes" (expectEqual 4 (guardPasses first)),
+          labelFail "served" (expectChecked 1 0 served plain),
+          labelFail
+            "the served check's passes"
+            (expectEqual 1 (guardPasses served)),
+          labelFail
+            "the served check's warnings"
+            (expectTextContainsAll
+              ["hub.mdk", "guards may not be exhaustive", "missing `Line`"]
+              said),
+          labelFail "grown" (expectChecked 4 3 grown grownPlain),
+          labelFail
+            "the grown check's passes"
+            (expectEqual 4 (guardPasses grown)),
+          labelFail
+            "the grown check's warnings"
+            (expectTextContainsAll ["missing `Arc`"] grownSaid),
+          labelFail "whole" (expectChecked 4 3 whole wholePlain),
+          labelFail
+            "the whole check's warnings"
+            (expectFalse (S.contains "non-exhaustive clauses" wholeSaid)),
         ])
 
 -- A profile's target gate reads each module's calls, which no file holds.

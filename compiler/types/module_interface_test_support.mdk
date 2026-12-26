@@ -112,7 +112,7 @@ chainDrive p seed chainKey leafText entryText =
     ("\{p}_mid", midSrc "\{p}_leaf"),
     ("\{p}_entry", entryText),
   ]
-  (render report, outputs.doServedModules, gctx)
+  (render report, length outputs.doServed, gctx)
 
 export
 render : TcReport -> List String

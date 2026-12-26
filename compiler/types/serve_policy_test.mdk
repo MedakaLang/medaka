@@ -70,7 +70,7 @@ driveOver seed chainKey keyed inputs mods =
 
 -- The rendered report of a drive and the number of modules it served.
 summary : ((TcReport, DriveOutputs), GraphCtx) -> (List String, Int)
-summary ((report, outputs), _) = (render report, outputs.doServedModules)
+summary ((report, outputs), _) = (render report, length outputs.doServed)
 
 -- [mi] as the cache holds it once read from a file under [key]: a serial of its own.
 seededAs : ModuleKey -> ModuleInterface -> ModuleInterface
@@ -253,7 +253,7 @@ test "a linked recording emits only newly checked inputs and keeps their publish
           (map ((mid, source) => (mid, desugar (parseLocated source))) graph))
     let bodies =
       filter ((_, ds) => not (isEmpty ds)) (elab : ElabResult).erModules
-    (map fst bodies, render report, outputs.doServedModules)
+    (map fst bodies, render report, length outputs.doServed)
   let linked = check (ks => RecordingWithFiles ks omEmpty)
   let cold = linked [first]
   let warm = linked [first, second]

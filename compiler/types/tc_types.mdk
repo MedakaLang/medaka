@@ -1092,8 +1092,8 @@ public export data DriveArgs = DriveArgs {
 -- reads.  `doEffvarNext` is the drive's effect-variable counter at its end: a
 -- consumer that mints effect variables over `doInvocationView`'s schemes
 -- (`lastInvocationOps`) starts its own counter there, so its ids cannot collide with
--- an id the drive's schemes hold.  `doServedModules` counts the modules the
--- drive served from recorded interfaces instead of checking.  `doInitOrders` is
+-- an id the drive's schemes hold.  `doServed` names the modules the
+-- drive served from recorded interfaces instead of checking, newest first.  `doInitOrders` is
 -- `CrossRun.initOrdersRef` in drive order, the prelude's row first; a module a
 -- diagnostics drive served has no row, and an absent row is not an empty one.
 public export data DriveOutputs = DriveOutputs {
@@ -1110,7 +1110,7 @@ public export data DriveOutputs = DriveOutputs {
   doFfiAliases : List (TabKey, AliasDecl),
   doOrdIndex : OrdMap Int,
   doEffvarNext : Int,
-  doServedModules : Int,
+  doServed : List String,
   doInitOrders : List (String, List String),
 }
 
@@ -1131,7 +1131,7 @@ emptyDriveOutputs _ = DriveOutputs {
   doFfiAliases = [],
   doOrdIndex = omEmpty,
   doEffvarNext = 0,
-  doServedModules = 0,
+  doServed = [],
   doInitOrders = [],
 }
 
@@ -3576,11 +3576,11 @@ public export data GraphOut = GOutDiags | GOutTrees
 -- it and none otherwise, its payload, and the policy for the next module), or has it
 -- checked (`ServeCheck`: given the module's record after its check, its own export
 -- and private bindings and the payloads so far, newest first, it returns those
--- payloads and the policy for the next module).  `msServed` counts the modules served and `msFrozen`
+-- payloads and the policy for the next module).  `msServed` names the modules served, newest first, and `msFrozen`
 -- the oldest payloads already frozen, which the drive's graph-end freeze skips.  The
 -- interfaces themselves are `types/module_interface.mdk`'s.
 public export data ModuleServe e = ModuleServe {
-  msServed : Int,
+  msServed : List String,
   msFrozen : Int,
   msStep : String -> List Decl -> ModuleCtx -> ServeStep e,
 }
