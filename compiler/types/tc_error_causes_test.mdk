@@ -76,11 +76,11 @@ test "one constructor in two wrong places is two reports" =
     [
       (
         7,
-        "type mismatch: String vs Bool; this is in an argument where `size` takes `List String`",
+        "type mismatch: String vs Bool; the argument is `List Bool` where `size` takes `List String`",
       ),
       (
         9,
-        "type mismatch: String vs Bool; this is in an argument where `both` takes `(Int, List String)`",
+        "type mismatch: String vs Bool; the argument is `(Int, List Bool)` where `both` takes `(Int, List String)`",
       ),
     ]
 
