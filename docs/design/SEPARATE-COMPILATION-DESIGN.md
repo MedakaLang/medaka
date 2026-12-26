@@ -44,7 +44,7 @@ With `MEDAKA_UNIT_STORE` set, a unit is stored under a key and not lowered again
 the key is the same. The key is made in two steps.
 
 The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration, the
-module's id and source, whether the program holds the module's test sibling (§2.4), the
+module's id and source, the
 ids the program gives its types and file, and the **interface digest** of every other
 unit it sees (`restDigest`): the prelude's, then the others' by module id (`visibleTo`),
 which is also the order the unit is lowered against them in. That order is a function
@@ -152,11 +152,21 @@ it (the body of an exported definition with no signature, an interface default, 
 method with no parameter, a definition with no parameter whose signature writes a
 context).
 
-Three kinds of module hide nothing. The entry's unit is seen by no unit. `core` has
-private functions that lowering names itself (`ir.core_ir_lower.siteTrapCalls`). A module
-whose test sibling is in the program is seen whole by the sibling (`readWhole`: the
-sibling of `m` is `m_test`), and since that changes what the unit hands on, it is in the
-unit's key.
+Two kinds of module hide nothing. The entry's unit is seen by no unit. `core` has
+private functions that lowering names itself (`ir.core_ir_lower.siteTrapCalls`).
+
+A module's test sibling (`m_test` for `m`) may name what `m` keeps to itself, and so may
+the scratch copy of the sibling that `medaka test` builds. The unit of `m` is the same
+unit with the sibling in the program or without it: what it hides it writes beside
+itself, as `<key>.kept` (the rows and facts of the hidden bindings, `Kept`), and a unit
+that is the sibling or sees it (`privyTo`) is lowered against what `m` hands on and what
+it keeps. Such a unit reads `w:m`, the digest of that text and of `m`'s declarations as
+the sibling's check reads them (`keptDigest`), so its key holds all of it. It calls a
+hidden function out of line: every function of a unit but a lifted local has external
+linkage, and nothing of a hidden body is handed on. Until 2026-12-26 a module with its
+sibling in the program was another unit, one that hid nothing, under another key; a
+test's program then shared no unit with the build that made the compiler, for the
+subject or for any unit that saw it.
 
 The rule fails loudly when it is wrong in the direction that matters. A unit that names
 a hidden binding has no fact for it, and the emitter refuses the unit ("unbound
@@ -436,6 +446,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_HEADS=0` | An emission of the whole program holds the bodies of every module; without it, of the modules the last record says it will lower (`docs/design/IMPORT-COST-DESIGN.md` §10). What it emits is the same either way. |
 | `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
+| `MEDAKA_TEST_BUILDER=0` | `medaka test` builds every probe whole, by the tree's own emitter (§7.3). |
 | `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
 ## 6. The default
@@ -625,6 +636,55 @@ rule, because it is an earlier front end too
 stood, a refusal by it, or a link that fails on what it printed, starts the build again
 with two stages.
 
+
+### 7.3 A test's probe is emitted by the builder
+
+`medaka test` of a file compiles a probe: a scratch program whose entry is a copy of the
+test under a name made for the run, over the modules the test imports. Built whole by the
+tree's own emitter it reused nothing between runs: every module the test reads was
+checked, lowered and compiled at each run, 17 to 36 CPU-s for a test of a module in the
+middle of the compiler.
+
+A development tree already holds those modules as units: its `medaka` is linked from
+them, its builder made them, and the store keeps them. So in such a tree the builder
+emits the probe of a test of a compiler module as well, under the environment the build
+gave it (`.medaka/builder/probe.env`, written by `probe_env_keep` in
+`test/build_native_medaka.sh`; `driver.build_cmd.builderProbe` reads it). Every unit the
+build made is found, with the object the last probe compiled of it, and the emission
+lowers the test's own modules alone.
+
+- **Which probes.** One whose test belongs to a project that names its trap sites from the
+  tree's root, as `compiler/medaka.toml` does (`site-root`). A unit's key holds the paths
+  its sites are written with, so a probe of any other project would share no unit and
+  would leave units only it can read.
+- **What the store keeps of a probe.** Nothing of its scratch modules: they are named for
+  one run, so the emitter gives them no key (`unitStoreOfEnv`) and the module store takes
+  no file of them (`module_store.withoutFilesUnder`). A module the test edited since the
+  last build is lowered and stored as the build would store it, and the next build finds
+  it.
+- **Which compiler made the probe.** The builder, as it made the tree's `medaka` in a
+  one-stage build. The verdict on the test's source is still the tree's own: the test
+  verb checks the file before it builds anything. A tree whose code generator or runtime
+  is not the builder's has no `probe.env` (the build writes none while the builder's
+  stamp is of other backend or runtime sources), so its tests run through what it
+  edited. `MEDAKA_TEST_BUILDER=0` gives the old path anywhere, as does naming an emitter
+  (`MEDAKA_EMITTER`). CI builds no units and has no `probe.env`, so every probe there is
+  built whole by the tree's own emitter, as before.
+- **How a trap site is named.** From the project's `site-root`, as the build names it
+  (`compiler/frontend/resolve.mdk:3:9`): the units are the build's. A probe built whole
+  names a site by the loader's path, as before; the test file's own sites are named by
+  its path either way.
+- **When the builder cannot build it.** A builder older than the test's source may refuse
+  what the tree's own compiler accepts. The probe is then built the old way, after one
+  line on stderr that says so.
+
+The choice was made under decision-triage (settled by the first question: a one-stage
+build already has the builder compile every module of the compiler, and the probe links
+the same units). Measured 2026-12-26, a second run of each test, in instructions:
+`frontend/resolve_test` 47.5 G to 32.7 G, `types/tc_infer_test` 99.6 G to 68.7 G,
+`ir/core_ir_lower_test` 47.2 G to 24.4 G. A probe of a few small modules costs 6% to 8%
+more, because an emission whose units are all held still runs the front end over every
+module (`archive/perf/2026-12-26-test-probe-builder-default.o7njSb/REPORT.md`).
 
 ## 8. What a unit may not decide for its program
 

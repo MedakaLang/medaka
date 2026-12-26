@@ -1,5 +1,5 @@
 # META
-source_lines=949
+source_lines=966
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -401,6 +401,23 @@ seedStore store headed inputs loaded desugared parsed =
     spContent = content,
     spParsed = parsed,
   }
+
+-- [pending] without the modules and the parses of the files under the
+-- directory [under], a path that ends in `/`.  The scratch modules of a
+-- `medaka test` program are written for one run, each under a name no other
+-- run gives, so nothing of them is worth a file here.
+export
+withoutFilesUnder : String -> StorePending -> StorePending
+withoutFilesUnder under pending = { pending |
+  spModules =
+    filter
+      (((m : LoadedModule), _, _) => not (S.startsWith under m.lmPath))
+      pending.spModules,
+  spParsed =
+    filter
+      ((ParsedMiss path _ _) => not (S.startsWith under path))
+      pending.spParsed,
+}
 
 -- Write what the drive just run checked and recorded, and the parses it made.  A
 -- module still under the identity it was seeded with was not checked; one the
@@ -1039,6 +1056,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DData Public "StorePending" () ((variant "StorePending" (ConNamed (field "spStore" (TyCon "ModuleStore")) (field "spModules" (TyApp (TyCon "List") (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")))) (field "spSeeded" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "spContent" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "spParsed" (TyApp (TyCon "List") (TyCon "ParsedMiss")))))) ())
 (DTypeSig true "seedStore" (TyFun (TyCon "ModuleStore") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "ParsedMiss")) (TyEffect ("IO") None (TyCon "StorePending")))))))))
 (DFunDef false "seedStore" ((PVar "store") (PVar "headed") (PVar "inputs") (PVar "loaded") (PVar "desugared") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "seeded") (PVar "content") (PVar "keyed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredTreeFiles") (EBinOp "==" (EApp (EVar "getEnv") (EVar "storeCutoffEnv")) (EApp (EVar "Some") (ELit (LString "1"))))) (EVar "headed")) (EApp (EVar "storedModulePath") (EVar "store"))) (EVar "inputs")) (EVar "loaded")) (EVar "desugared"))) (DoExpr (ERecordCreate "StorePending" ((fa "spStore" (EVar "store")) (fa "spModules" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EApp (EVar "storedModulePath") (EVar "store")) (EVar "key"))))) (EVar "keyed"))) (fa "spSeeded" (EVar "seeded")) (fa "spContent" (EVar "content")) (fa "spParsed" (EVar "parsed")))))))
+(DTypeSig true "withoutFilesUnder" (TyFun (TyCon "String") (TyFun (TyCon "StorePending") (TyCon "StorePending"))))
+(DFunDef false "withoutFilesUnder" ((PVar "under") (PVar "pending")) (ERecordUpdate (EVar "pending") ((fa "spModules" (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "m") PWild PWild)) (ELet false PWild (EAnnot (EVar "m") (TyCon "LoadedModule")) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EFieldAccess (EVar "m") "lmPath")))))) (EFieldAccess (EVar "pending") "spModules"))) (fa "spParsed" (EApp (EApp (EVar "filter") (ELam ((PCon "ParsedMiss" (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spParsed"))))))
 (DTypeSig true "persistStore" (TyFun (TyCon "StorePending") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "persistStore" ((PVar "pending")) (EBlock (DoLet false false (PVar "store") (EFieldAccess (EVar "pending") "spStore")) (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EVar "mi")))) (EApp (EVar "currentModuleInterfaces") (ELit LUnit)))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EListLit))) (DoExpr (EApp (EVar "ensureDirs") (EListLit (EFieldAccess (EVar "store") "stDir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "modules"))) (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "decls")))))) (DoLet false false (PVar "join") (EApp (EVar "driveJoin") (ELit LUnit))) (DoLet false false (PVar "writable") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "ok") (PVar "row")) (EApp (EApp (EApp (EApp (EApp (EVar "persistModule") (EVar "join")) (EVar "recorded")) (EFieldAccess (EVar "pending") "spSeeded")) (EVar "ok")) (EVar "row")))) (EVar "True")) (EFieldAccess (EVar "pending") "spModules"))) (DoLet false false PWild (EApp (EApp (EApp (EVar "fold") (EApp (EVar "persistParse") (EVar "store"))) (EVar "writable")) (EFieldAccess (EVar "pending") "spParsed"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "persistModule" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
@@ -1187,6 +1206,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DData Public "StorePending" () ((variant "StorePending" (ConNamed (field "spStore" (TyCon "ModuleStore")) (field "spModules" (TyApp (TyCon "List") (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")))) (field "spSeeded" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "spContent" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "spParsed" (TyApp (TyCon "List") (TyCon "ParsedMiss")))))) ())
 (DTypeSig true "seedStore" (TyFun (TyCon "ModuleStore") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "ParsedMiss")) (TyEffect ("IO") None (TyCon "StorePending")))))))))
 (DFunDef false "seedStore" ((PVar "store") (PVar "headed") (PVar "inputs") (PVar "loaded") (PVar "desugared") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "seeded") (PVar "content") (PVar "keyed")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredTreeFiles") (EBinOp "==" (EApp (EVar "getEnv") (EVar "storeCutoffEnv")) (EApp (EVar "Some") (ELit (LString "1"))))) (EVar "headed")) (EApp (EVar "storedModulePath") (EVar "store"))) (EVar "inputs")) (EVar "loaded")) (EVar "desugared"))) (DoExpr (ERecordCreate "StorePending" ((fa "spStore" (EVar "store")) (fa "spModules" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EApp (EVar "storedModulePath") (EVar "store")) (EVar "key"))))) (EVar "keyed"))) (fa "spSeeded" (EVar "seeded")) (fa "spContent" (EVar "content")) (fa "spParsed" (EVar "parsed")))))))
+(DTypeSig true "withoutFilesUnder" (TyFun (TyCon "String") (TyFun (TyCon "StorePending") (TyCon "StorePending"))))
+(DFunDef false "withoutFilesUnder" ((PVar "under") (PVar "pending")) (ERecordUpdate (EVar "pending") ((fa "spModules" (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "m") PWild PWild)) (ELet false PWild (EAnnot (EVar "m") (TyCon "LoadedModule")) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EFieldAccess (EVar "m") "lmPath")))))) (EFieldAccess (EVar "pending") "spModules"))) (fa "spParsed" (EApp (EApp (EMethodRef "filter") (ELam ((PCon "ParsedMiss" (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spParsed"))))))
 (DTypeSig true "persistStore" (TyFun (TyCon "StorePending") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "persistStore" ((PVar "pending")) (EBlock (DoLet false false (PVar "store") (EFieldAccess (EVar "pending") "spStore")) (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EVar "mi")))) (EApp (EVar "currentModuleInterfaces") (ELit LUnit)))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EListLit))) (DoExpr (EApp (EVar "ensureDirs") (EListLit (EFieldAccess (EVar "store") "stDir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "modules"))) (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "decls")))))) (DoLet false false (PVar "join") (EApp (EVar "driveJoin") (ELit LUnit))) (DoLet false false (PVar "writable") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "ok") (PVar "row")) (EApp (EApp (EApp (EApp (EApp (EVar "persistModule") (EVar "join")) (EVar "recorded")) (EFieldAccess (EVar "pending") "spSeeded")) (EVar "ok")) (EVar "row")))) (EVar "True")) (EFieldAccess (EVar "pending") "spModules"))) (DoLet false false PWild (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "persistParse") (EVar "store"))) (EVar "writable")) (EFieldAccess (EVar "pending") "spParsed"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "persistModule" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
