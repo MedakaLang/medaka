@@ -841,21 +841,29 @@ persistFacts said join recorded seeded rows writable (m, key, base) = match (
     && mi.miContent /= ""
     && interfaceClean mi =>
     ensureDirs [dirOf base]
-    storeWriteSaying said writable (_ =>
-      let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
-      let high = max (highWaterOfSections sections) (interfaceHighWater ())
-      let facts =
-        encodeModuleFileCarrying factsFileCodec key high carried sections
-      [
-        ("\{base}i", facts),
-        (
-          observedPath base,
-          encodeObserved
-            mi.miContent
-            (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
-            facts,
-        ),
-      ])
+    storeWriteSaying
+      said
+      writable
+      (_ =>
+        -- The store's one reader steps over the schemes of the module's row and
+        -- its binder rows and reads each as empty
+        -- (`module_interface_sexp.factsSectionReader`), so the file holds neither.
+        let (mid, (_, errs, warns)) = mi.miRow
+        let read = { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+        let sections = [ModuleSection { msJoins = [join], msInterface = read }]
+        let high = max (highWaterOfSections sections) (interfaceHighWater ())
+        let facts =
+          encodeModuleFileCarrying factsFileCodec key high carried sections
+        [
+          ("\{base}i", facts),
+          (
+            observedPath base,
+            encodeObserved
+              mi.miContent
+              (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
+              facts,
+          ),
+        ])
   _ => writable
 
 -- Whether the check that recorded [mi] gave its module no error.

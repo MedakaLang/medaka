@@ -57,6 +57,13 @@ export
 noDeclLoc : Loc
 noDeclLoc = Loc "" 1 0 1 0
 
+-- The site of a body that stands in a module's heads for one they replaced or
+-- left out (`frontend.decl_heads`): line 0, which no parser gives, so no source
+-- body sits under it.
+export
+declHeadSite : Loc
+declHeadSite = Loc "<declaration head>" 0 0 0 0
+
 -- The constructor name and its payload position count (positional or named fields).
 export
 variantArity : Variant -> (String, Int)

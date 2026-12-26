@@ -1,5 +1,5 @@
 # META
-source_lines=2211
+source_lines=2212
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -2095,7 +2095,8 @@ groupText m k = match get (k - 1) m.groups
 
    A leading or trailing separator leaves an empty piece, as `string.split`
    does, so joining the pieces back with a literal separator recovers the
-   subject. A subject with no match is returned whole.
+   subject. A subject with no match is returned whole. The empty pattern cuts
+   between every two characters, so it gives no piece for an empty subject.
 
    > split (compileOrPanic ",\\s*") "a, b,c"
    ["a", "b", "c"]
@@ -2103,7 +2104,7 @@ groupText m k = match get (k - 1) m.groups
    ["", "a", ""] -}
 export
 split : Regex -> String -> List String
-split _ "" = [""]
+split re "" = if re.src == "" then [] else [""]
 split re s = reverse (splitGo s (findAll re s) 0 0 [])
 
 splitGo : String -> List Match -> Int -> Int -> List String -> List String
@@ -2585,7 +2586,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "groupText" ((PVar "m") (PLit (LInt 0))) (EFieldAccess (EVar "m") "text"))
 (DFunDef false "groupText" ((PVar "m") (PVar "k")) (EMatch (EApp (EApp (EVar "get") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EFieldAccess (EVar "m") "groups")) (arm (PCon "Some" (PCon "Some" (PVar "g"))) () (EFieldAccess (EVar "g") "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "split" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "split" (PWild (PLit (LString ""))) (EListLit (ELit (LString ""))))
+(DFunDef false "split" ((PVar "re") (PLit (LString ""))) (EIf (EBinOp "==" (EFieldAccess (EVar "re") "src") (ELit (LString ""))) (EListLit) (EListLit (ELit (LString "")))))
 (DFunDef false "split" ((PVar "re") (PVar "s")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EVar "splitGo") (EVar "s")) (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
 (DTypeSig false "splitGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "splitGo" ((PVar "s") (PList) (PVar "beg") (PVar "lastStart") (PVar "acc")) (EIf (EBinOp "/=" (EVar "lastStart") (EApp (EVar "stringLength") (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "beg")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "acc")) (EVar "acc")))
@@ -2974,7 +2975,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "groupText" ((PVar "m") (PLit (LInt 0))) (EFieldAccess (EVar "m") "text"))
 (DFunDef false "groupText" ((PVar "m") (PVar "k")) (EMatch (EApp (EApp (EVar "get") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EFieldAccess (EVar "m") "groups")) (arm (PCon "Some" (PCon "Some" (PVar "g"))) () (EFieldAccess (EVar "g") "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "split" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "split" (PWild (PLit (LString ""))) (EListLit (ELit (LString ""))))
+(DFunDef false "split" ((PVar "re") (PLit (LString ""))) (EIf (EBinOp "==" (EFieldAccess (EVar "re") "src") (ELit (LString ""))) (EListLit) (EListLit (ELit (LString "")))))
 (DFunDef false "split" ((PVar "re") (PVar "s")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EVar "splitGo") (EVar "s")) (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
 (DTypeSig false "splitGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "splitGo" ((PVar "s") (PList) (PVar "beg") (PVar "lastStart") (PVar "acc")) (EIf (EBinOp "/=" (EVar "lastStart") (EApp (EVar "stringLength") (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "beg")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "acc")) (EVar "acc")))

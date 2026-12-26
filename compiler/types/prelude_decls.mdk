@@ -245,7 +245,7 @@ moduleDeclsKey mid digest compiler =
 public export data SyntaxPart =
   -- its `import` declarations, in order
   | ImportsPart
-  -- `declHeads` of the whole
+  -- `frontend.decl_heads.moduleHeads` of the whole
   | HeadsPart
   | WholePart
 

@@ -136,14 +136,14 @@ gets what it gets today, so the stages move one at a time.
 The first move needs none of that, and is in the tree (`types.prelude_decls`,
 `driver.interface_files.stdlibPartParser`). The saved syntax is three parts, each a line
 with its own digest and its place in the header: the module's imports, its heads as
-`declHeads` gives them, and the whole. A reader cuts out, hashes and decodes one. What a
+`moduleHeads` gives them, and the whole. A reader cuts out, hashes and decodes one. What a
 module needs to be served is its file's key, its imports and the drive's key, none of
 which is a body, so `check` loads heads and takes the load again, whole, only when a
 module read so turns out to be checked. What says whether a kept object answers a `run`
 is each module's file and source, so a `run` that may be kept loads imports and takes
 the load again once nothing was kept. The second load parses no module the first parsed
 whole. One writer cuts the heads, and a test holds the saved heads of every stdlib
-module equal to `declHeads` of its saved whole.
+module equal to `moduleHeads` of its saved whole.
 
 Who reads a library body, by reading the drivers (the survey is in the report):
 
@@ -279,6 +279,13 @@ lands with its numbers.
    every module served: 21.15 G to 18.78 G instructions with the rows
    (`archive/perf/2026-12-26-check-store-carried-rows.LrUn4G/REPORT.md`), then
    19.05 G to 8.62 G with the heads (`archive/perf/2026-12-26-check-store-heads.DpPCvA/REPORT.md`).
+   Heads then lost what only a module's own bodies read: its private functions and
+   their signatures, its tests and its props (`moduleHeads`). The same check 8.80 G to
+   6.56 G, a body edit 6 to 24% less, a check of one module as the entry 7 to 21% less
+   (`archive/perf/2026-12-26-heads-nothing-private.IPHqLB/REPORT.md`). That report
+   also says where the 8.8 G went: the entry's own check is 0.3 G of it.
+   A store's facts file then lost the two fields its reader steps over: 6.56 G to 6.03 G
+   (`archive/perf/2026-12-26-store-facts-unread-fields.Wqcvf6/REPORT.md`).
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).
