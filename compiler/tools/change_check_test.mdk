@@ -487,9 +487,46 @@ test "under a profile, a program that a test imports is judged by the profile" =
       ("every dependent is reached", expectEqual [] check.skUnchecked),
     ])
 
-test "a line that starts with `main` makes a file a program" = expectEach [
-  ("a definition", expectTrue (declaresMain "x = 1\nmain = println x\n")),
-  ("a signature", expectTrue (declaresMain "main : <Stdout> Unit\n")),
-  ("an exported one", expectTrue (declaresMain "export main = println 1\n")),
-  ("no such line", expectFalse (declaresMain "mainly = 1\n  main = 2\n")),
-]
+-- The one check a bound of no time starts is the first entry's, here a test that
+-- reads the program as a module.
+test "a program the bound leaves to another load is named, and counted as a check left" = inFiles
+  ((
+      "lib_test.mdk",
+      "import prog.{ask}\nimport test.{expectEqual}\n\ntest \"first\" = expectEqual 1 1\n",
+    )
+    :: filter (file => fst file /= "prog_test.mdk") profiled)
+  (dir =>
+    let check = scopeOf dir False
+    [
+      (
+        "named and counted",
+        expectEqual
+          (["prog.mdk"], 1)
+          (map nameOf check.skAsModules, check.skWaiting),
+      ),
+      ("its refusal is not yet found", expectEqual [] (errorsOf check)),
+    ])
+
+test "a file that defines `main` is a program, however the definition is written" = expectEach
+  [
+    ("a definition", expectTrue (declaresMain "x = 1\nmain = println x\n")),
+    ("with a tab", expectTrue (declaresMain "main\t= println 1\n")),
+    ("with a comment", expectTrue (declaresMain "main{- c -}= println 1\n")),
+    (
+      "after an attribute",
+      expectTrue (declaresMain "@inline main = println 1\n"),
+    ),
+    ("taking the unit", expectTrue (declaresMain "main() = println 1\n")),
+    ("exported", expectTrue (declaresMain "export  main = println 1\n")),
+    (
+      "exported on the line above",
+      expectTrue (declaresMain "export\nmain = println 1\n"),
+    ),
+    ("another name", expectFalse (declaresMain "mainly = 1\n")),
+    (
+      "a line of a text",
+      expectFalse (declaresMain "x = \"\"\"\nmain = 1\n\"\"\"\n"),
+    ),
+    ("a signature", expectTrue (declaresMain "main : Int\n")),
+    ("a text that does not parse", expectFalse (declaresMain "main = (\n")),
+  ]

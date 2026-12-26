@@ -24,12 +24,16 @@ import driver.loader.{
   dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Decl, Loc(..), Ns(..)}
+import frontend.name_scope.{declaredNames}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
 import list.{head, indexed, partition, reverse, sort, sortOn, take, unique}
-import string.{chars, endsWith, replaceAll, split, stripPrefix, stripSuffix}
+import string.{
+  chars, contains as hasText, endsWith, replaceAll, split, stripPrefix,
+  stripSuffix
+}
 import support.char.{isDigit, isLower}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{dirOf}
@@ -377,19 +381,15 @@ data Entry = Entry {
   enProgram : Bool,
 }
 
--- Whether the source [text] may declare `main`: a line starts with the name.  A line
--- of a string literal that starts so makes one check more, never one less.
+-- Whether the source [text] declares `main`, as its parse says.  A text that does
+-- not parse declares nothing to judge, and each load that reads it says so.  Only a
+-- text that has the word is parsed.
 declaresMain : String -> Bool
-declaresMain text = any startsMain (split "\n" text)
-
-startsMain : String -> Bool
-startsMain line =
-  let unpublished = optionOr line (stripPrefix "public " line)
-  let bare = optionOr unpublished (stripPrefix "export " unpublished)
-  match stripPrefix "main" bare
-    Some "" => True
-    Some after => any (lead => isSome (stripPrefix lead after)) [" ", "=", ":"]
-    None => False
+declaresMain text =
+  hasText "main" text
+    && (match parseLocatedResult text
+      Ok decls => any (== "main") (declaredNames NsValue decls)
+      Err _ => False)
 
 -- What is chosen so far: the files that may still be loaded, the dependents reached,
 -- those that need no load of their own, the entries taken, and the same, last first.
@@ -871,9 +871,18 @@ checkScope toolchain snap limit mayStart files =
         None)
   let asked = setOf files
   let isRead p = isSome (hmGet p side.sdRead) || isSome (hmGet p side.sdUntyped)
-  let isProgram = setOf programs
-  let (asModules, waiting) =
-    partition (p => isSome (hmGet p isProgram)) side.sdWaiting
+  -- A program whose own check did not start, and that another load read, was
+  -- checked as a module only.  A member of the joint load waits on no check the
+  -- bound counts; any other program is counted among the checks left as well.
+  let isJoint = setOf programs
+  let isProgram =
+    setOf
+      (programs
+        ++ map
+          (e => e.enPath)
+          (filter (e => e.enProgram && isRead e.enPath) entries))
+  let asModules = filter (p => isSome (hmGet p isProgram)) side.sdWaiting
+  let waiting = filter (p => isNone (hmGet p isJoint)) side.sdWaiting
   ScopeCheck {
     skFindings = side.sdFindings,
     skEntries = map (e => e.enPath) members ++ scope.scEntries,

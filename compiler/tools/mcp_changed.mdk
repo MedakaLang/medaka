@@ -233,7 +233,7 @@ projectReport session toolchain limit (within, mayStart) files =
             "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
           ])
         ++ listed
-          "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here)"
+          "These programs were checked as modules only, so their `main` was not judged (the same call goes on from here)"
           check.skAsModules
         ++ listed
           "The types of these files were not checked, because a name in them or in a file they import does not resolve"
