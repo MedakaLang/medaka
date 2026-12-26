@@ -1,5 +1,5 @@
 # META
-source_lines=2610
+source_lines=2611
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1693,6 +1693,7 @@ qualifierDebtHolds : QualifierDebt -> Bool
 qualifierDebtHolds (QualifierTop q) = authIsTop q
 qualifierDebtHolds (QualifierSame a b) = matchEqAuth a b
 
+export
 matchEqRow : EffRow -> EffRow -> Bool
 matchEqRow a b =
   let (atomsA, tailsA) = rowFlat a
@@ -3077,7 +3078,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "qualifierDebtHolds" (TyFun (TyCon "QualifierDebt") (TyCon "Bool")))
 (DFunDef false "qualifierDebtHolds" ((PCon "QualifierTop" (PVar "q"))) (EApp (EVar "authIsTop") (EVar "q")))
 (DFunDef false "qualifierDebtHolds" ((PCon "QualifierSame" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "matchEqAuth") (EVar "a")) (EVar "b")))
-(DTypeSig false "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
+(DTypeSig true "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "matchEqRow" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "atomsA") (PVar "tailsA")) (EApp (EVar "rowFlat") (EVar "a"))) (DoLet false false (PTuple (PVar "atomsB") (PVar "tailsB")) (EApp (EVar "rowFlat") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "atomsA")) (EApp (EVar "listLen") (EVar "atomsB"))) (EBinOp "==" (EApp (EVar "listLen") (EVar "tailsA")) (EApp (EVar "listLen") (EVar "tailsB")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "atomsB")) (arm (PCon "Some" (PVar "y")) () (EApp (EApp (EVar "rowAuthSame") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (arm (PCon "None") () (EVar "False"))))) (EVar "atomsA"))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "anyList") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "x")) (EApp (EVar "effvarId") (EVar "y"))))) (EVar "tailsB")))) (EVar "tailsA"))))))
 (DTypeSig true "cohPpPair" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "cohPpPair" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "s1") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "cohPpEach") (EVar "ctx")) (EVar "cnt")) (EVar "xs")))) (DoLet false false (PVar "s2") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "cohPpEach") (EVar "ctx")) (EVar "cnt")) (EVar "ys")))) (DoExpr (ETuple (EVar "s1") (EVar "s2")))))
@@ -3756,7 +3757,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "qualifierDebtHolds" (TyFun (TyCon "QualifierDebt") (TyCon "Bool")))
 (DFunDef false "qualifierDebtHolds" ((PCon "QualifierTop" (PVar "q"))) (EApp (EVar "authIsTop") (EVar "q")))
 (DFunDef false "qualifierDebtHolds" ((PCon "QualifierSame" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "matchEqAuth") (EVar "a")) (EVar "b")))
-(DTypeSig false "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
+(DTypeSig true "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "matchEqRow" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "atomsA") (PVar "tailsA")) (EApp (EVar "rowFlat") (EVar "a"))) (DoLet false false (PTuple (PVar "atomsB") (PVar "tailsB")) (EApp (EVar "rowFlat") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "atomsA")) (EApp (EVar "listLen") (EVar "atomsB"))) (EBinOp "==" (EApp (EVar "listLen") (EVar "tailsA")) (EApp (EVar "listLen") (EVar "tailsB")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "atomsB")) (arm (PCon "Some" (PVar "y")) () (EApp (EApp (EVar "rowAuthSame") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (arm (PCon "None") () (EVar "False"))))) (EVar "atomsA"))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "anyList") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "x")) (EApp (EVar "effvarId") (EVar "y"))))) (EVar "tailsB")))) (EVar "tailsA"))))))
 (DTypeSig true "cohPpPair" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "cohPpPair" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "s1") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "cohPpEach") (EVar "ctx")) (EVar "cnt")) (EVar "xs")))) (DoLet false false (PVar "s2") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "cohPpEach") (EVar "ctx")) (EVar "cnt")) (EVar "ys")))) (DoExpr (ETuple (EVar "s1") (EVar "s2")))))

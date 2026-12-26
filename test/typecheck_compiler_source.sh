@@ -1506,17 +1506,25 @@ fi
 # its caller (`inferClosedBody`) has exited the body's level, so
 # its owner is the level just exited.  So is the owner of the variables that a recursive
 # group's awaited members leave open, settled when the group has ended.
-# Every local binding form settles through `settleLocalBoundary`, called once its level
-# is exited, and says only what becomes of its numeric variables.
-local_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
+# Every local binding form settles through `finishValueEffectsKeeping`, which calls
+# `settleLocalBoundary` before it closes the effect scope, and says only what becomes of
+# its numeric variables.  A recursive `let` does so in `inferRecursiveValue`.
+local_boundaries='inferRecursiveValue sourceBindingArity NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
-inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup'
 printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
-  require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'
-  require_typecheck_arm_flat "$reader" "$next" "settleLocalBoundary env.teDyn $disposition"
+  require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
+for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
+  'processLetGroup inferLetBinds' 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
+done
+for reader in 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  require_typecheck_arm ${reader% *} ${reader#* } 'inferRecursiveValue env x'
+done
+require_typecheck_arm finishValueEffectsKeeping settleOpenLocal 'settleOpenLocal dyn disposition monos'
+require_typecheck_arm_flat settleOpenLocal localRole 'exitLevel dyn.dcModule () settleLocalBoundary dyn disposition members'
 
 numeric_boundaries='settleLocalBoundary connectedTiedIds disposition
 processSCC sccSchemes NumBoundaryOwnedScc

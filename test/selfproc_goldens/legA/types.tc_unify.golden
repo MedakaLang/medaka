@@ -52,6 +52,8 @@ effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
+equateIndices : DynCtx -> Mono -> Mono -> Unit
+equateRows : DynCtx -> EffRow -> EffRow -> Unit
 escapedVariables : ModuleCtx -> List (String, Mono) -> List String
 exitLevel : ModuleCtx -> Unit -> Unit
 fixesHeadRow : DynCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
@@ -124,6 +126,7 @@ keepReadAt : ModuleCtx -> WholeLabelRead -> Unit
 keepUnheldRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> String -> Unit
 keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
 keepWholeLabelRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> Unit
+keptBeside : ModuleCtx -> Ref Authvar -> Authority -> Bool
 labelKeyName : String -> String
 labelsMissing : List Atom -> List Atom -> List Atom
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)

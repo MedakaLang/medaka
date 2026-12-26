@@ -1312,11 +1312,13 @@ undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
               |> flatMap ((below, vec) => go (depth - 1) below vec)
 
 -- How many instance prerequisites deep a qualifier settles before it stops.
+export
 selectionDepth : Int
 selectionDepth = 16
 
 -- The selected row's `requires` at the substitution its head match gives, and its
 -- interface's supers at the same vector.
+export
 rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List (IfaceRef, List Mono)
 rowFollowUps sx row goals =
   let reqs = match selectedRowReqMatch sx.sxModule goals row

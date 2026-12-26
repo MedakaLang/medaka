@@ -55,6 +55,8 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   monoClosed,
+  matchEqRow,
+  peelQual,
   locSpanKey,
   authCellsIn,
   effectCells,
@@ -390,11 +392,21 @@ unifyIndexAt mctx label qa qb =
 
 unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyIndexInOrder mctx label qa qb = match (qa, qb)
-  (AVar a, b) if flexibleIndex mctx a b => substituteIndex mctx a b
+  (AVar a, b) if flexibleIndex mctx a b && not (keptBeside mctx a b) =>
+    substituteIndex mctx a b
   (a, AVar b) if flexibleIndex mctx b a => substituteIndex mctx b a
   (a, b) =>
     wantIndexHalf mctx label False a b
     wantIndexHalf mctx label False b a
+
+-- Of two flexible variables made one, the variable whose scope ended is the one kept:
+-- the other may still take it, at the level its scope had.
+keptBeside : ModuleCtx -> Ref Authvar -> Authority -> Bool
+keptBeside mctx cell (AVar other) =
+  isClosedLevel (authvarLevel cell)
+    && not (isClosedLevel (authvarLevel other))
+    && flexibleAuthvar mctx other
+keptBeside _ _ _ = False
 
 -- Two qualifiers in an invariant slot are one authority: each lies within the
 -- other.  Two written bounds of different orders never are (`unifyIndex`),
@@ -469,7 +481,10 @@ indexOutsidePatterns mctx term =
 
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked mctx cell term =
-  lowerAuthLevels mctx (authvarLevel cell) term
+  let level = authvarLevel cell
+  if isClosedLevel level then
+    reportClosedVariable mctx (authvarId cell) (authvarName cell)
+  lowerAuthLevels mctx level term
   if authHasVars term then
     ()
   else
@@ -825,6 +840,40 @@ unifyRowPlain dyn (EffRow l1 None) (EffRow l2 None) = closedRowEqCheck dyn l1 l2
 --     decision with its own blast radius, tracked separately — not a copy-paste of this.
 unifyIndexRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRow dyn r1 r2 = unifyIndexRowN dyn (effrowNorm r1) (effrowNorm r2)
+
+-- Two types of one shape made one type in their effect rows and authority indices, each
+-- by a variable that inference may still solve: none a declaration quantifies, nor one
+-- whose scope has ended.  Two that differ with none are left as they are, for the check of
+-- what asked for the equation.  A value's qualifier is no index.
+export
+equateIndices : DynCtx -> Mono -> Mono -> Unit
+equateIndices dyn a b = match (peelQual a, peelQual b)
+  (TApp f x, TApp g y) =>
+    equateIndices dyn f g
+    equateIndices dyn x y
+  (TFun x r y, TFun z s w) =>
+    equateIndices dyn x z
+    equateRows dyn r s
+    equateIndices dyn y w
+  (TEff r, TEff s) => equateRows dyn r s
+  (TAuth p, TAuth q) =>
+    let mctx = dyn.dcModule
+    let solves term other = match authNorm term
+      AVar cell =>
+        flexibleIndex mctx cell other && not (isClosedLevel (authvarLevel cell))
+      _ => False
+    if solves p (authNorm q) || solves q (authNorm p) then unifyIndex mctx p q
+  _ => ()
+
+equateRows : DynCtx -> EffRow -> EffRow -> Unit
+equateRows dyn r s =
+  let solvable row =
+    anyList
+      (cell =>
+        not (isRigidCell dyn.dcModule cell || isClosedLevel (effvarLevel cell)))
+      (snd (rowFlat row))
+  if not (matchEqRow r s) && (solvable r || solvable s) then
+    unifyIndexRow dyn r s
 
 -- An index row is a set of atoms, and two index rows are equal when each
 -- covers the other (EFFECTS-SEMANTICS §6.4, §2.2).  Two atoms of one label at
@@ -1821,8 +1870,8 @@ withoutVar cell q =
 
 -- An existential a pattern opened is scoped to its arm or clause, which runs
 -- one level deeper than anything older (`openExistentialScope`).  The arm's
--- own close checks what the arm's inference bound to it, but an authority
--- obligation is solved later, at the binding's close, and its solution can
+-- own close checks what the arm's inference bound to it, but a relation between
+-- authorities or rows is solved later, at the binding's close, and its solution can
 -- name the opened authority for a variable older than the arm (a clause
 -- parameter's index, a binding's row).  Such a solution is widened: the
 -- opened authority becomes its domain's top, the §4 over-approximation a
@@ -1835,7 +1884,7 @@ widenOpenedFor mctx level q =
     flatMap
       (c =>
         if IdMap.has (authvarId c) mctx.mcCells.openedAuthvarsRef.value
-          && authvarLevel c > level then
+          && scopeLevel (authvarLevel c) > level then
           [(authvarId c, authTop (authvarDomain c))]
         else
           [])

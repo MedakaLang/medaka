@@ -198,6 +198,7 @@ import types.tc_solve_entail.{
   rowHeadMatches,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
+  hasOpenIndex,
   selectableHead,
   goalsClosed,
   goalIsProjection,
@@ -219,6 +220,7 @@ import types.tc_solve.{
   givenRulesOut,
   enclosingVarIds,
   fileDeterminedRow,
+  rowTypesMatch,
   goalAnsweredBy,
   goalDefersOpenWorld,
   goalIdsClaimed,
@@ -2039,8 +2041,24 @@ reportIfMany mctx rigidIds window iface args scope loc unifying =
       verdictCandidates mctx window args unifying
         |> map (fst >> ieRowTys)
         |> pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
-    ReachOne row => noteVerdictRow mctx iface args row
+    ReachOne row =>
+      -- An instance that matches but for a row or an authority, none of them open to take
+      -- the head's, is no evidence for the goal.
+      if differsInIndex args row then
+        reportHeadDiffers
+          { siteFor mctx | sxSite = loc }
+          iface
+          (ieRowTys row)
+          args
+      else
+        noteVerdictRow mctx iface args row
     ReachNone => ()
+
+differsInIndex : List Mono -> ImplRow -> Bool
+differsInIndex args row =
+  rowTypesMatch args row
+    && not (hasOpenIndex args)
+    && not (rowHeadMatches args row)
 
 -- Files the instance [row] a verdict reached for a goal it leaves open, so the goal's
 -- route and its hold read the instance the verdict counted, with the goals of its own

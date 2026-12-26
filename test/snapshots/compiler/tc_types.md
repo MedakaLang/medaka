@@ -1,5 +1,5 @@
 # META
-source_lines=4130
+source_lines=4132
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3404,8 +3404,9 @@ public export data HeldVerdict =
 -- each free variable, so a commit is tested against the siblings that share a
 -- variable it binds rather than against the whole window.  An entry may be stale
 -- after a commit re-files a goal; a stale entry costs one test and nothing else.
--- `gwPredsByVar` files the first goal of each predicate alone, for a test whose verdict
--- on a goal does not depend on the scope that poses it.
+-- `gwPredsByVar` files the first goal of each predicate alone, and one goal of those with
+-- open rows or authorities whose types are alike but for them, for a test whose verdict on
+-- a goal depends neither on the scope that poses it nor on such an index.
 public export data GoalWindow = GoalWindow {
   gwGoals : List (Int, UObligation),
   gwByIndex : Map Int UObligation,
@@ -3553,10 +3554,11 @@ public export data MethodBodyInstance = MethodBodyInstance {
 }
 
 -- What checking a body against its declared type reports to the steps after it.
--- [mbcPerformedAt] is the span of the call that ran an effect variable, in a body
--- that collects them (`dcPerformSites`).
+-- [mbcLaundered] reads, once the body's goals are settled, the atoms its arrows took into
+-- a declared row.  [mbcPerformedAt] is the span of the call that ran an effect variable,
+-- in a body that collects them (`dcPerformSites`).
 public export data MethodBodyCheck = MethodBodyCheck {
-  mbcLaunderFlagged : Bool,
+  mbcLaundered : Unit -> List Atom,
   mbcEagerIndexed : List String,
   mbcPerformedAt : Option Loc,
 }
@@ -4420,7 +4422,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiSigVars" (TyCon "SigVars")) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))) ())
-(DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaunderFlagged" (TyCon "Bool")) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
+(DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaundered" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom")))) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
@@ -4750,7 +4752,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiSigVars" (TyCon "SigVars")) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))) ())
-(DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaunderFlagged" (TyCon "Bool")) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
+(DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaundered" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom")))) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())

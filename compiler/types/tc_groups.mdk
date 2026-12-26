@@ -16,6 +16,7 @@
 import support.diag_codes.{DiagCode(..)}
 import list.{findMap, indexed, mapWithIndex, reverse, sortBy, zip}
 import types.tc_types.{
+  dynFor,
   OblProjection(..),
   GoalReach(..),
   BindingRole(..),
@@ -151,6 +152,7 @@ import types.tc_solve_entail.{
 }
 import types.tc_solve.{
   determineByUniqueInstance,
+  equateGoalIndices,
   determinePrerequisite,
   goalVarsAllHeld,
   goalWindowOf,
@@ -1456,7 +1458,9 @@ determineGoals : ModuleCtx ->
   List Mono ->
   List UObligation ->
   Unit
-determineGoals mctx unownedIds quantified obls = sweep ()
+determineGoals mctx unownedIds quantified obls =
+  sweep ()
+  equateGoalIndices (dynFor mctx) obls
   where
     sweep () =
       determineByUniqueInstance mctx unownedIds obls

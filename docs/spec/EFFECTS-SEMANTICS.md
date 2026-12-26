@@ -1289,7 +1289,13 @@ obligations on the quantified authority, and the scheme keeps them. A solution
 for a variable older than a match arm or a
 clause that opened an existential names the opened authority as its domain's
 top, as an inferred row publishes it: the opened authority cannot leave the
-arm through the solve. An obligation over a variable no binding owns — a value binding kept
+arm through the solve. The solution of a row variable older than the arm does the same with an
+atom at the opened authority, wherever the row stands, in the type of a function or of a
+closure a `let` names (`test/dict_fixtures/opened-row-of-let.mdk`,
+`test/dict_fixtures/opened-row-of-let-rejected.mdk`). Only a solution widens, since it
+answers inclusions, which a greater term answers too. An equation (an index position, or a
+variable the arm's value type itself names) has no such slack and is the escape of the
+scoping rule below (`T-AUTHORITY-ESCAPE`). An obligation over a variable no binding owns — a value binding kept
 monomorphic by the value restriction — is decided once over every use in the
 module. An unresolved constraint remains an obligation; it is not successful
 coverage. At a definition, universally bound `κ` is rigid: an unrelated literal
@@ -2053,7 +2059,8 @@ or its types select none yet. A top-level group leaves one to the module when it
 it shares variables with, a type variable that no binding owns. In
 `outer x y = work (g ()) + (x - 1)` with `g () = Job (conv x y)`, the instance of `Conv` is known
 only once `outer` gives `x` its type, and it then fixes the row of the `Job` as that of `y`. So
-the rows and the authorities such a goal names are the enclosing binding's, as is every
+the rows and the authorities such a goal names are the enclosing binding's, less those a
+signature of the group declares and what a relation holds above a declared one, as is every
 authority of the local that a relation joins to one of them: no scheme of the local group
 quantifies one, and the local has one row for all its uses, which the enclosing binding solves
 as it does its own choices, and the module's root as the rows of a module-level value
@@ -2063,7 +2070,35 @@ as it does its own choices, and the module's root as the rows of a module-level 
 would take a copy that the instance never reaches. A goal that the scheme itself carries is not
 left: each use poses it afresh, at rows and authorities of its own
 (`test/dict_fixtures/goal-carried-row.mdk`, `test/dict_fixtures/goal-carried-row-rejected.mdk`).
-A binding decides the goals that name a row left to it before it solves that row.
+
+A row or an authority that a signature declares does not leave with a goal that names it: each
+caller of the signature chooses one, and no enclosing binding has it to solve
+(`test/dict_fixtures/goal-names-declared-row.mdk`). Its scope ends when the body is checked, so
+where the goal is decided after that and its instance would make the variable another declared
+one, a written term, or part of the type of anything older, the equation is the error
+(HM-CORE-SEMANTICS §4; `test/dict_fixtures/goal-names-declared-row-rejected.mdk`,
+`test/dict_fixtures/goal-names-declared-authority-rejected.mdk`).
+
+A binding settles its goals before it solves its rows and authorities: improvement,
+determination and numeric defaulting come first (DICT-SEMANTICS §3, §6), then the index equations below, and
+only then the least solutions of §4. The order is one for a local group, a top-level
+group, a method or default body, and a `test` or `prop` body, and the module settles what
+was left to it before its root solves (`test/dict_fixtures/goal-row-passed-on.mdk`,
+`test/dict_fixtures/goal-row-in-method.mdk`,
+`test/dict_fixtures/goal-row-left-by-signed.mdk`). A row solved first would be the pure one
+where a goal still to be decided gives it an effect.
+
+**Index equations of a goal.** Selection, improvement and determination compare types and
+neither rows nor authorities, so a goal whose types are known can still have open indices.
+When one instance answers the goal whatever its open variables become, and no evidence in
+scope does, the instance is taken at the goal: where its head writes one variable twice, the
+goal's two types there are one type, rows and authorities included, and the same holds
+through its `requires` and its supers'. Each equation is solved by a variable of the goal that
+inference may still solve (`test/dict_fixtures/goal-repeated-head-authority.mdk`,
+`test/dict_fixtures/goal-two-locals.mdk`). A row or an authority the head writes out is no
+equation: the goal is held to it where the instance is judged, as above. For the same reason a goal beside one being
+determined does not refute an instance over an index that is still open
+(`test/dict_fixtures/goal-key-by-goal.mdk`).
 
 A goal need not be ground for an instance to be selected for it. `rank xs`
 at `Rank a (Unit -> <> Int)`, `a` the binder's own variable, is answered by

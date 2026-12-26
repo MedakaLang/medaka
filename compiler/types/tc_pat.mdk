@@ -68,6 +68,7 @@ import types.tc_unify.{
   freshRecordRows,
   freshSubst,
   freshVar,
+  lowerToCurrent,
   operandSlot,
   raiseAuthvarLevel,
   unifyIn,
@@ -840,9 +841,11 @@ openExistentialScope mctx opened =
 
 -- A cell in the scope's value, or lowered below the scope's level, escaped
 -- (`T-AUTHORITY-ESCAPE`): the value cannot carry an authority nothing outside
--- the scope can name.  A row the scope performed at the authority is checked
--- against the enclosing declaration as any row is (rigid: only the label bare
--- admits it), and an inferred row publishes it as the domain's top
+-- the scope can name.  The variables of the value leave with it, so a row the value's
+-- type leaves to inference is as old as the scope's use, and its solution names the
+-- authority as the domain's top (`widenOpenedFor`).  A row the scope performed at the
+-- authority is checked against the enclosing declaration as any row is (rigid: only the
+-- label bare admits it), and an inferred row publishes it as the domain's top
 -- (`defaultSourcelessAuthorities`).  A cell that did not escape is closed: a
 -- goal of the arm decided after it ends still binds no older variable to a term that
 -- holds it (`loweredLevel`).
@@ -872,6 +875,8 @@ closeExistentialScope mctx (ExistentialScope opened level) t loc =
       else
         raiseAuthvarLevel (closedLevel level) cell)
     opened
+  if not (anyList (cell => IdMap.has (authvarId cell) inValue) opened) then
+    lowerToCurrent mctx t
 
 -- A record's params and authorities freshened together; the constructor's
 -- existentials are OPENED (rigid cells, parked at the pattern site) rather

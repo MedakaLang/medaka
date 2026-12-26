@@ -191,7 +191,6 @@ import types.tc_solve_check.{
   declaredPredicateSlots,
   liveCallObls,
   numConstrainedIds,
-  settleLocalBoundary,
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
@@ -863,7 +862,6 @@ blockRecLet env x xloc bid e =
   let (t1, residuals) = inferRecursiveValue env x e
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -895,7 +893,6 @@ blockLet env (PVar x xloc bid) e =
     (isNonexpansive env e, t),
   ]
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t] oblN0 callN0
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
@@ -2775,7 +2772,6 @@ inferRecLet outer want x xloc bid e1 e2 =
   let (t1, residuals) = inferRecursiveValue env x e1
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -2931,10 +2927,6 @@ inferLetSimple outer want pat e1 e2 =
     (patIsVar pat && isNonexpansive env e1, t1),
   ]
   exitLevel env.teDyn.dcModule ()
-  -- PLAN.md #11 / D4: ground an ambiguous Num-only var owned by this inner let
-  -- before it generalizes, so `let z = 2 in y + z` (y:Float) is a clean type
-  -- error and never leaks an unbound Num var.  Scoped to this binding's new obligations.
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   inferLetBody
     env
     want
@@ -3603,12 +3595,6 @@ processLetGroup env binds =
     binds
   let lscopes = inferLetBinds env2 (zipL binds summaries)
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
-  let residuals =
-    finishValueEffectsKeeping
-      env.teDyn
-      NumBoundaryOwnedGroup
-      (map (letBindGeneralizes env) (zipL binds summaries))
-  exitLevel env.teDyn.dcModule ()
   -- DICT-SEMANTICS 6.3 D3 at a where block: hand the Num vars owned by this
   -- just-exited component that no arrow of a member's type mentions to the
   -- enclosing boundary, which determines before it defaults.  One a member
@@ -3617,8 +3603,12 @@ processLetGroup env binds =
   -- the enclosing binding's boundary decides what its uses leave ambiguous.  One a
   -- member value holds (`scale = 100`) stays one shared type.
   -- Scoped to this group's newly added obligations.
-  let memberMonos = map (p => schemeMono (snd p)) placeholders
-  settleLocalBoundary env.teDyn NumBoundaryOwnedGroup memberMonos oblN0 callN0
+  let residuals =
+    finishValueEffectsKeeping
+      env.teDyn
+      NumBoundaryOwnedGroup
+      (map (letBindGeneralizes env) (zipL binds summaries))
+  exitLevel env.teDyn.dcModule ()
   let genv =
     generalizeGroup
       env

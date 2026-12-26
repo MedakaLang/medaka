@@ -942,7 +942,10 @@ second type `π` could have. Against a `π` whose first position is a variable,
 binding that variable to the qualified head peels nothing, and the instance
 counts. A candidate is kept only if its commit leaves every sibling goal on a
 variable it binds satisfiable: a sibling goal the commit closes must have an
-instance in `IE` (joint consistency; `siblingStaysSatisfiable`). A sibling the
+instance in `IE` (joint consistency; `siblingStaysSatisfiable`), read by types alone
+while a row or an authority of the goal is still open: the instance then gives the
+index its term (EFFECTS-SEMANTICS §6.9, `test/dict_fixtures/goal-key-by-goal.mdk`,
+`test/dict_fixtures/numeral-key-open-row.mdk`). A sibling the
 commit leaves open refutes nothing. The goals this rule determines are the ones the
 group posed; a prerequisite of the instances they select has the rule below
 ("Through a prerequisite").

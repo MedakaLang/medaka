@@ -13,7 +13,7 @@ import types.effect_authority.{
   AuthBinder(..)
 }
 import types.effect_rows.{
-  Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
+  Atom(..), atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
   Effvar(..), effvarId, rowFlat, rowFlatMembers, rowHasSummary, linkRow,
   solveSummaryCell
 }
@@ -40,8 +40,6 @@ data SummaryScope c = SummaryScope {
   essLevel : Int,
   essNodes : Ref (Map Int SummaryNode),
   essExistentials : Ref (Map Int (Ref Effvar)),
-  -- Of those, the ones an inner scope left here for a goal it did not decide.
-  essLeft : Ref (Map Int Unit),
   essAllowances : Ref (Map Int (Ref Effvar)),
   essRelations : Ref (List (RowRelation c)),
   essAuthorities : Ref (List (AuthWanted c)),
@@ -209,7 +207,6 @@ openSummaryScope solver owner level =
         essLevel = level,
         essNodes = Ref M.empty,
         essExistentials = Ref M.empty,
-        essLeft = Ref M.empty,
         essAllowances = Ref M.empty,
         essRelations = Ref [],
         essAuthorities = Ref [],
@@ -220,13 +217,6 @@ currentScope : SummarySolver c -> SummaryScope c
 currentScope solver = match solver.essStack.value
   scope :: _ => scope
   [] => panic "effect summary outside an inference scope"
-
--- The rows inner scopes left to the innermost one, whose close solves them.
-export
-rowsLeftHere : SummarySolver c -> Map Int Unit
-rowsLeftHere solver = match solver.essStack.value
-  scope :: _ => scope.essLeft.value
-  [] => M.empty
 
 export
 newSummary : SummarySolver c -> Int -> EffRow
@@ -389,6 +379,8 @@ data SolveWork = SolveWork {
   eswOrdinaryTargets : Ref (Map Int Unit),
   eswExactTargets : Ref (Map Int Unit),
   eswEscape : Bool -> List Atom -> List Atom -> List Atom,
+  -- An atom as a variable of the given level holds it.
+  eswHeld : Int -> Atom -> Atom,
 }
 
 newWorkNode : Ref Effvar -> WorkNode
@@ -448,7 +440,10 @@ grow : SolveWork -> Int -> List Atom -> Map Int (Ref Effvar) -> Unit
 grow work id atoms leaves = match M.get id work.eswNodes
   None => panic "missing effect equation vertex"
   Some node =>
-    let newAtoms = atomsDiff atoms node.ewnAtoms.value
+    let held = match !node.ewnCell
+      EUnbound _ level => map (work.eswHeld level) atoms
+      _ => atoms
+    let newAtoms = atomsDiff held node.ewnAtoms.value
     let newLeaves =
       M.foldWithKey
         (acc key cell =>
@@ -873,6 +868,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     escape
     makeJoin
     makeResidual
+    (atomHeld widen)
   -- Only after summaries have solutions can their evidence constrain a
   -- retained upper row. Normalize/drop reflexive obligations first; fresh bare
   -- inclusion cycles exposed by summary substitution again mean equality.
@@ -891,6 +887,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     escape
     makeJoin
     makeResidual
+    (atomHeld widen)
   let bounded = filter (rel => not (relationProven escape rel)) residual0
   solveFromAbove
     scope
@@ -1038,6 +1035,12 @@ boundLeaves scope frozen escape widen bounds rel =
         M.insert id met acc)
       bounds
       (filter (eligibleUpper scope frozen) (snd (rowFlat rel.esrLower)))
+
+-- [atom] as a row variable of [level] holds it: at the authority [widen] gives a
+-- variable that old.  So the solution of a row older than an arm names an authority the
+-- arm's pattern opened as its domain's top, as an authority's own solution does.
+atomHeld : (Int -> Authority -> Authority) -> Int -> Atom -> Atom
+atomHeld widen level (Atom label auth) = Atom label (widen level auth)
 
 -- The part of a row a leaf may be solved to.  An atom at an authority a
 -- pattern opened after the leaf was made is no part of it ([widen] moves such
@@ -2041,6 +2044,50 @@ relatedAuths solver cells owned =
     cells
     (flatMap identity joined)
 
+-- The rows and the authorities of the closing scope that its relations bound from below
+-- by one [declaredRow] or [declaredAuth] holds of, by id.
+export
+aboveDeclared : SummarySolver c ->
+  (Ref Effvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
+  (Map Int Unit, Map Int Unit)
+aboveDeclared solver declaredRow declaredAuth =
+  let scope = currentScope solver
+  let rows =
+    map
+        (rel => (snd (rowFlat rel.esrLower), snd (rowFlat rel.esrUpper)))
+        scope.essRelations.value
+      ++ map
+        (node =>
+          (flatMap (snd << rowFlat) node.esnLowers.value, [node.esnCell]))
+        (M.values scope.essNodes.value)
+  let auths =
+    map
+      (w => (authVars w.awLower, authVars w.awUpper))
+      scope.essAuthorities.value
+  (idsAbove effvarId declaredRow rows, idsAbove authvarId declaredAuth auths)
+
+-- The ids above a variable [starts] holds of, along [bounds]: each the variables of a
+-- lower side and those of its upper side.  A variable on both sides bounds nothing.
+idsAbove : (v -> Int) -> (v -> Bool) -> List (List v, List v) -> Map Int Unit
+idsAbove idOf starts bounds =
+  let flows (lower, upper) =
+    let covered = map idOf upper
+    filter (v => not (anyList (== idOf v) covered)) lower
+  let above acc (bound@(_, upper)) =
+    fold
+      (m v =>
+        M.insert (idOf v) (map idOf upper ++ optionOr [] (M.get (idOf v) m)) m)
+      acc
+      (flows bound)
+  let edges = fold above M.empty bounds
+  let first =
+    flatMap
+      (bound =>
+        if anyList starts (flows bound) then map idOf (snd bound) else [])
+      bounds
+  componentOf edges first M.empty
+
 -- [cells], which goals the closing scope leaves undecided name, become choices of the
 -- enclosing scope, or of the root.
 export
@@ -2048,7 +2095,6 @@ leaveChoices : SummarySolver c -> Map Int (Ref Effvar) -> Unit
 leaveChoices solver cells = match solver.essStack.value
   _ :: parent :: _ =>
     parent.essExistentials := M.union cells parent.essExistentials.value
-    parent.essLeft := M.union (map (_ => ()) cells) parent.essLeft.value
   _ => solver.essRootChoices := M.union cells solver.essRootChoices.value
 
 -- Once every body of the module is inferred, each row no binding owned takes its
@@ -2075,9 +2121,12 @@ closeRootRows solver owned widen escape makeJoin =
       let known = owned ()
       solver.essRootRows := []
       solver.essRootChoices := M.empty
+      -- What a goal decided here made of a choice is as much the root's as the choice.
+      let chosen = leafSet (snd (rowFlatMembers [] (M.values choices)))
       let isRoot =
         cell => match !cell
-          EUnbound id _ => M.has id known || M.has id choices
+          EUnbound id level =>
+            M.has id known || M.has id chosen && not (isClosedLevel level)
           _ => False
       let nodes =
         fold
@@ -2090,10 +2139,16 @@ closeRootRows solver owned widen escape makeJoin =
                 (rel =>
                   snd (rowFlat rel.esrLower) ++ snd (rowFlat rel.esrUpper))
                 relations))
-      solveEquations 0 nodes [] (map
-        (rootBound isRoot widen makeJoin)
-        relations) M.empty escape makeJoin (_ =>
-        panic "a module-level row has no borrowed residual")
+      solveEquations
+        0
+        nodes
+        []
+        (map (rootBound isRoot widen makeJoin) relations)
+        M.empty
+        escape
+        makeJoin
+        (_ => panic "a module-level row has no borrowed residual")
+        (_ atom => atom)
       map
         relationFailure
         (filter (rel => not (relationProven escape rel)) relations)
@@ -2390,8 +2445,9 @@ solveEquations : Int ->
   (Bool -> List Atom -> List Atom -> List Atom) ->
   (List (Ref Effvar) -> Ref Effvar) ->
   (Int -> Ref Effvar) ->
+  (Int -> Atom -> Atom) ->
   Unit
-solveEquations owner nodes summaries relations borrowed escape makeJoin makeResidual =
+solveEquations owner nodes summaries relations borrowed escape makeJoin makeResidual held =
   let work = SolveWork {
     eswNodes = nodes,
     eswQueue = Ref [],
@@ -2399,6 +2455,7 @@ solveEquations owner nodes summaries relations borrowed escape makeJoin makeResi
     eswOrdinaryTargets = Ref M.empty,
     eswExactTargets = Ref M.empty,
     eswEscape = escape,
+    eswHeld = held,
   }
   addBodyEquations work summaries
   addRelationEquations work relations

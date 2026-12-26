@@ -1689,6 +1689,7 @@ qualifierDebtHolds : QualifierDebt -> Bool
 qualifierDebtHolds (QualifierTop q) = authIsTop q
 qualifierDebtHolds (QualifierSame a b) = matchEqAuth a b
 
+export
 matchEqRow : EffRow -> EffRow -> Bool
 matchEqRow a b =
   let (atomsA, tailsA) = rowFlat a

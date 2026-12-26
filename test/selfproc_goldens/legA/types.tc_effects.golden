@@ -41,12 +41,12 @@ effVarOccEscape : GraphCtx -> String -> List Atom -> List (String, List Atom) ->
 effectSiteOf : ModuleCtx -> ObligationSite -> Option String -> Option Authority -> Option Loc
 extensionBase : Expr -> Option Expr
 failureBound : SummaryFailure ObligationSite -> Option Authority
-finishEffectContract : DynCtx -> EffectContract -> Unit
+finishEffectContract : DynCtx -> EffectContract -> List Mono -> Unit
 finishEffectSummaryScopeKeeping : ModuleCtx -> Option GroupCtx -> ScopeRoles -> Map Int Unit -> Map Int (Ref Effvar) -> Map Int (List AuthResidual)
 finishValueEffectsKeeping : DynCtx -> (Int -> NumBoundaryDisposition) -> List (Bool, Mono) -> Map Int (List AuthResidual)
 flushPendingEscapes : ModuleCtx -> Option GroupCtx -> Unit
 freshEffectSummary : ModuleCtx -> Unit -> EffRow
-goalsReachingOut : ModuleCtx -> Int -> List UObligation -> List UObligation
+goalsReachingOut : List Mono -> ModuleCtx -> Int -> List UObligation -> List UObligation
 indexOnlyEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
 indexedGoals : ModuleCtx -> Int -> List UObligation -> List (UObligation, List Mono)
 isDisplayHead : Expr -> Bool
@@ -56,7 +56,7 @@ krowSlotOccs : ModuleCtx -> List (String, List Kind) -> Bool -> TyConOrigin -> S
 krowSlotVarOccs : ModuleCtx -> List (String, List Kind) -> Bool -> String -> List Ty -> List (String, List Atom)
 launderEscapeFromLog : GraphCtx -> List EffRow -> List EffRow -> List AbsorptionEvent -> List Atom
 launderOpenActualArrow : GraphCtx -> EffRow -> List AbsorptionEvent -> List Atom
-leaveGoalIndices : ModuleCtx -> List Mono -> (Unit -> Unit) -> (Int -> List UObligation -> List UObligation) -> LeftIndices
+leaveGoalIndices : ModuleCtx -> (ModuleCtx -> Int -> List UObligation -> List UObligation) -> List Mono -> LeftIndices
 leavingIndices : LeftIndices -> ScopeRoles -> ScopeRoles
 leftmostPart : Expr -> Expr
 lessDeferred : List Atom -> List Atom -> List Atom
@@ -77,10 +77,10 @@ notePerformSite : TcEnv -> EffRow -> Unit
 noteUnheld : ModuleCtx -> (String, AuthWanted ObligationSite) -> Unit
 noteWholeLabel : ModuleCtx -> AuthWanted ObligationSite -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
-openGoals : ModuleCtx -> Int -> List UObligation -> List (UObligation, List Mono)
 openSiteOf : ModuleCtx -> Map String (List (EffRow, Loc)) -> SummaryFailure ObligationSite -> Option Loc
 openSitesByBinding : ModuleCtx -> Map String (List (EffRow, Loc))
-ownIndices : Int -> List Mono -> LeftIndices
+ownIndices : ModuleCtx -> Int -> List Mono -> LeftIndices
+ownsAuthority : ModuleCtx -> Int -> Ref Authvar -> Bool
 ownsLevel : Int -> Int -> Bool
 pairRowCells : Mono -> Mono -> List (Int, Int)
 pairRows : EffRow -> EffRow -> List (Int, Int)
@@ -107,4 +107,5 @@ undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List Str
 wholeLabelNote : WholeLabelRead -> (String, String)
 withRelatedAuths : ModuleCtx -> Int -> LeftIndices -> LeftIndices
 withinBound : Authority -> Option Authority -> Bool
+withoutDeclared : ModuleCtx -> Int -> LeftIndices -> LeftIndices
 writesEffects : ModuleCtx -> Ty -> Bool

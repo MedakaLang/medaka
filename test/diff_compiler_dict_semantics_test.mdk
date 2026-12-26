@@ -7354,7 +7354,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-NO-IMPL"],
+    codes = [Present "T-EFFECT-LEAK"],
   },
   Row {
     entry = "goal-joined-row.mdk",
@@ -7397,7 +7397,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-NO-IMPL"],
+    codes = [Present "T-EFFECT-LEAK"],
   },
   Row {
     entry = "numeral-key-open-row.mdk",
@@ -7572,6 +7572,190 @@ table = [
     pinned = "None\n",
     codes = [],
   },
+  Row {
+    entry = "goal-names-declared-row.mdk",
+    label =
+      "EFFECTS §6.9: a goal left to the module takes no declared row with it. Hand-derived: loud, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-names-declared-row-rejected.mdk",
+    label =
+      "HM-CORE §4: a goal decided after the signature gives an older variable the row it declares",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "goal-names-declared-authority-rejected.mdk",
+    label =
+      "HM-CORE §4: a goal decided after the signature makes the authority it declares a written name",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "goal-two-locals.mdk",
+    label =
+      "EFFECTS §6.9: the goals of two locals at one authority. Hand-derived: unset twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unsetunset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-two-locals-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the authority two locals share is the caller's, outside the bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-repeated-head-authority.mdk",
+    label =
+      "EFFECTS §6.9: a goal whose types are known gives its result the authority of its argument. Hand-derived: unset",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-repeated-head-authority-rejected.mdk",
+    label = "EFFECTS §6.9: the same authority, outside the bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-row-passed-on.mdk",
+    label =
+      "EFFECTS §6.9: a row a second goal passes on is the enclosing binding's. Hand-derived: loud, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-row-passed-on-rejected.mdk",
+    label = "EFFECTS §6.9: the row passed on does not print under the pure row",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-row-in-method.mdk",
+    label =
+      "EFFECTS §6.9: a method body settles its goals before its rows. Hand-derived: loud, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-row-in-method-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the row a method's goals give is held to the method's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-row-left-by-signed.mdk",
+    label =
+      "EFFECTS §6.9: a signed binding leaves a goal and its row to the module. Hand-derived: loud, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-row-left-by-signed-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the module holds the row to the bound the binding declares",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "opened-row-of-let.mdk",
+    label =
+      "EFFECTS §4.1: a row older than an arm holds the authority it opened as the whole label. Hand-derived: unset",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\n",
+    codes = [],
+  },
+  Row {
+    entry = "opened-row-of-let-rejected.mdk",
+    label = "EFFECTS §4.1: that row is not within one name",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-key-by-goal.mdk",
+    label =
+      "DICT §3: two goals on one key that a third goal gives. Hand-derived: unset",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-key-by-goal-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the authority those goals pass on, outside the bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7583,7 +7767,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 676
+tableRows = 693
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

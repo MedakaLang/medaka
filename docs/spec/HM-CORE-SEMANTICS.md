@@ -159,8 +159,15 @@ join or a held field read makes one as unification does, and it is an error ther
 the scope may still be bound to such a term. The implementation gives a closed variable a level
 above that of every open scope (`closedLevel`, `compiler/types/effect_authority.mdk`), so the
 level lowering that every binding of an older variable does is where the rule is checked
-(`loweredLevel`, `compiler/types/tc_unify.mdk`); `test/dict_fixtures/goal-declared-type-stored-rejected.mdk`
-and `test/dict_fixtures/goal-declared-authority-stored-rejected.mdk` are refused by it.
+(`loweredLevel`, `compiler/types/tc_unify.mdk`), and a closed variable is itself bound to
+nothing (`bindVar`, `bindRow`, `substituteIndexLinked`, the same module).
+`test/dict_fixtures/opened-goal-stored-rejected.mdk`,
+`test/dict_fixtures/goal-names-declared-row-rejected.mdk` and
+`test/dict_fixtures/goal-names-declared-authority-rejected.mdk` are refused by it. A declared
+variable that an older binding holds when the body ends, before its scope has closed, is refused
+there (`checkSigsEscaped`, `compiler/types/tc_groups.mdk`):
+`test/dict_fixtures/goal-declared-type-stored-rejected.mdk` and
+`test/dict_fixtures/goal-declared-authority-stored-rejected.mdk`.
 
 Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `a generalized binding is usable at two distinct instances and at no non-instance` and `a lambda-bound variable is monomorphic and its let-bound twin is polymorphic`.
 

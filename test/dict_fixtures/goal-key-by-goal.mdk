@@ -1,0 +1,27 @@
+-- DICT §3: the key of `one` is itself the result of a goal, `key x`, and two goals of `one`
+-- share it.  Neither refutes the other's instance for an authority still open.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+interface One k a b where
+  one : k -> a -> b
+impl One Int a a where
+  one _ x = x
+interface Key k v where
+  key : k -> v
+impl Key Int Int where
+  key x = x
+impl Key Bool Bool where
+  key x = x
+cell = Ref []
+first : a -> List a -> a
+first d xs = match xs
+  x :: _ => x
+  [] => d
+f x =
+  let _ = x == (1 : Int)
+  cell := [one (key x) (H "MDK_B")]
+  first (one (key x) (H "MDK_B")) !cell
+p : Unit -> <Env {"MDK_B"}> String
+p () = un (f 1)
+main = println (p ())
