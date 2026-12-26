@@ -814,33 +814,41 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
-# .claude/hooks/script-reminder.py — a note beside a file edit written in Python
+# .claude/hooks/script-reminder.py — the gate that refuses throwaway Python
 # ---------------------------------------------------------------------------
 
-# remind <F|S|N> <session> <tool> <field> <text> [path]: the hook must answer
-# with the full note, the short one, or nothing. X is an answer that decides
-# whether the command runs, which this hook never gives.
-REMIND="$ROOT/.claude/hooks/script-reminder.py"
-mkdir -p "$WORK/remind"
-remind() {
+# gate <D|d|U|N> <session> <tool> <field> <text> [path]: the hook must refuse
+# with the full text (D) or the short one (d), let the call run with the note
+# of a checkout that has no compiler (U), or say nothing (N). X is any other
+# answer. The call is made from $GATE_CWD, a directory of a stub checkout.
+GATE="$ROOT/.claude/hooks/script-reminder.py"
+GS="$WORK/gate/s/scratchpad"
+mkdir -p "$WORK/gate/count" "$WORK/gate/built/compiler" "$WORK/gate/built/sub" "$WORK/gate/unbuilt/compiler" "$GS"
+: >"$WORK/gate/built/compiler/medaka.toml"
+: >"$WORK/gate/unbuilt/compiler/medaka.toml"
+printf '#!/bin/sh\n' >"$WORK/gate/built/medaka"
+chmod +x "$WORK/gate/built/medaka"
+GATE_CWD="$WORK/gate/built/sub"
+gate() {
   want="$1"
   got="$(python3 -c 'import json, sys
-given = {sys.argv[3]: sys.argv[4]}
-if len(sys.argv) > 5:
-    given["file_path"] = sys.argv[5]
-print(json.dumps({"session_id": sys.argv[1], "tool_name": sys.argv[2], "tool_input": given}))' "$2" "$3" "$4" "$5" ${6+"$6"} \
-    | MEDAKA_SCRIPT_REMINDER_DIR="$WORK/remind" MEDAKA_NO_SCRIPT_REMINDER="${REMIND_OFF:-}" python3 "$REMIND")"
+given = {sys.argv[4]: sys.argv[5]}
+if len(sys.argv) > 6:
+    given["file_path"] = sys.argv[6]
+print(json.dumps({"session_id": sys.argv[2], "cwd": sys.argv[1], "tool_name": sys.argv[3], "tool_input": given}))' "$GATE_CWD" "$2" "$3" "$4" "$5" ${6+"$6"} \
+    | MEDAKA_SCRIPT_REMINDER_DIR="$WORK/gate/count" MEDAKA_NO_SCRIPT_REMINDER="${GATE_OFF:-}" python3 "$GATE")"
   case "$got" in
+    *'"permissionDecision": "deny"'*'import fs.{editFile}'*'python-because:'*) got=D ;;
+    *'"permissionDecision": "deny"'*'python-because:'*) got=d ;;
     *permissionDecision*) got=X ;;
-    *'import fs.{editFile}'*) got=F ;;
-    *additionalContext*) got=S ;;
+    *additionalContext*'make medaka'*) got=U ;;
     '') got=N ;;
     *) got=X ;;
   esac
   if [ "$got" = "$want" ]; then
     pass=$((pass + 1))
   else
-    fail=$((fail + 1)); echo "FAIL: script-reminder want $want got $got: [$2 $3] $5" >&2
+    fail=$((fail + 1)); echo "FAIL: python gate want $want got $got: [$2 $3] $5" >&2
   fi
 }
 EDIT_PY='python3 - <<EOF
@@ -848,36 +856,104 @@ s = open("a.txt").read()
 assert s.count("x") == 1
 open("a.txt", "w").write(s.replace("x", "y"))
 EOF'
-CUT_PY='s = open("a").read(); i = s.index("x"); open("a", "w").write(s[:i])'
-remind F r1 Bash command "$EDIT_PY"
-remind S r1 Bash command "$EDIT_PY"
-remind F r2 Bash command "python3 -c 'import re, pathlib; p = pathlib.Path(\"a\"); p.write_text(re.sub(\"x\", \"y\", p.read_text()))'"
-remind S r1 Write content "$CUT_PY" /var/tmp/s/scratchpad/fix.py
-remind N r1 Write content "$CUT_PY" /x/proj/scripts/kept.py
-remind N r1 Write content "$CUT_PY" /var/tmp/s/scratchpad/notes.txt
-remind N r1 Bash command 'python3 - <<EOF
-print(open("a").read().replace("x", "y"))
+PRINT_PY='print(open("a").read())'
+# Refused: Python whose program is the command, whatever it does.
+gate D g1 Bash command "$EDIT_PY"
+gate d g1 Bash command "$EDIT_PY"
+gate d g1 Bash command "python3 -c 'print(1)'"
+gate d g1 Bash command 'python3 -I - <<EOF
+print(1)
 EOF'
-remind N r1 Bash command 'python3 -c "open(\"a\", \"w\").write(\"x\")"'
-remind N r1 Bash command 'python3 scripts/agent_usage.py'
-remind N r1 Bash command 'sed -i s/x/y/ a.txt'
-remind N r1 Bash command './medaka run - <<EOF
-main = resultOrPanic "edit" (editFile "a" (replaceOnce "x" "y"))
+gate d g1 Bash command 'cd x && S=1 timeout 60 python3 - a b <<EOF
+print(1)
 EOF'
-remind N r1 Edit old_string 'open("a", "w").write(s.replace("x", "y"))'
-REMIND_OFF=1
-remind N r4 Bash command "$EDIT_PY"
-REMIND_OFF=
-# The full note comes back with every tenth; a session with no name gets it each time.
-remind F r3 Bash command "$EDIT_PY"
-for _ in 2 3 4 5 6 7 8 9 10; do remind S r3 Bash command "$EDIT_PY"; done
-remind F r3 Bash command "$EDIT_PY"
-remind F '../r5' Bash command "$EDIT_PY"
-remind F '../r5' Bash command "$EDIT_PY"
-if [ "$(printf 'not json' | python3 "$REMIND"; echo "rc=$?")" = "rc=0" ] && [ ! -e "$WORK/r5" ]; then
+gate d g1 Bash command 'systemd-run --quiet --scope -p MemoryMax=8G timeout 60 python3 -c "print(1)"'
+gate d g1 Bash command 'for f in a b; do python3 -c "print(1)" "$f"; done'
+gate d g1 Bash command 'gh api x | python3'
+gate d g1 Bash command 'echo "$(python3 -c "print(1)")"'
+gate d g1 Bash command 'sh <<EOF
+python3 -c "print(1)"
+EOF'
+# Refused: a `.py` file written to a scratch directory, and one run from there.
+gate D g2 Write content "$PRINT_PY" "$GS/report.py"
+gate d g2 Bash command "cat > $GS/report.py <<EOF
+$PRINT_PY
+EOF"
+gate d g2 Bash command 'cat > "$S/report.py" <<EOF
+print(1)
+EOF'
+gate d g2 Bash command "cat > $GS/run.sh <<EOF
+python3 -c 'print(1)'
+EOF"
+printf '%s\n' "$PRINT_PY" >"$GS/old.py"
+gate d g2 Bash command "python3 $GS/old.py a.txt"
+# Let through: Python that says why it is not Medaka, in three words or more.
+gate N g2 Bash command "$EDIT_PY
+# python-because: reads a pickle of perf stacks"
+gate N g2 Bash command "python3 -c 'print(1)' # python-because: a test of Python itself"
+gate d g2 Bash command "python3 -c 'print(1)' # python-because: faster"
+gate d g2 Bash command "python3 -c 'print(1)' # python-because:"
+gate N g2 Write content "# python-because: reads a pickle of perf stacks
+$PRINT_PY" "$GS/report.py"
+printf '# python-because: plots with a library Medaka lacks\n%s\n' "$PRINT_PY" >"$GS/kept.py"
+gate N g2 Bash command "python3 $GS/kept.py a.txt"
+# Let through: a script kept in the checkout, a module, and text that names Python.
+gate N g2 Bash command 'python3 scripts/agent_usage.py --days 1'
+gate N g2 Bash command 'python3 "$ROOT/scripts/agent_usage.py"'
+gate N g2 Bash command 'python3 -m json.tool a.json'
+gate N g2 Bash command 'python3 --version'
+gate N g2 Bash command 'grep -rn "python3 -c" test/ && echo python3 - done'
+gate N g2 Bash command 'git commit -m "no more python3 - <<EOF heredocs"'
+gate N g2 Bash command 'cat > docs/x.md <<EOF
+Before:
+python3 - <<PY
+print(1)
+PY
+EOF'
+gate N g2 Bash command 'cat > test/lib/kept.sh <<EOF
+python3 -c "print(1)"
+EOF'
+gate N g2 Bash command './medaka run - <<EOF
+main = resultOrPanic "edit" (editFile "a" (replaceOnce "x" "
+python3 -c 1"))
+EOF'
+gate N g2 Write content "$PRINT_PY" /x/proj/scripts/kept.py
+gate N g2 Write content "$PRINT_PY" "$GS/notes.txt"
+gate N g2 Bash command 'sed -i s/x/y/ a.txt'
+gate N g2 Edit old_string 'open("a", "w").write(s.replace("x", "y"))'
+# Text first, a run after it: the run is what counts.
+gate d g2 Bash command 'cat > docs/x.md <<EOF
+python3 -c 1
+EOF
+python3 -c "print(1)"'
+# A checkout with no compiler has nothing to run a Medaka script with.
+GATE_CWD="$WORK/gate/unbuilt"
+gate U g1 Bash command "$EDIT_PY"
+gate N g1 Bash command 'python3 scripts/agent_usage.py'
+GATE_CWD="$WORK/gate/built/sub"
+GATE_OFF=1
+gate N g4 Bash command "$EDIT_PY"
+GATE_OFF=
+# The full text comes back with every tenth; a session with no name gets it each time.
+gate D g3 Bash command "$EDIT_PY"
+for _ in 2 3 4 5 6 7 8 9 10; do gate d g3 Bash command "$EDIT_PY"; done
+gate D g3 Bash command "$EDIT_PY"
+gate D '../g5' Bash command "$EDIT_PY"
+gate D '../g5' Bash command "$EDIT_PY"
+# Whatever it is given, the hook ends 0: any other code would refuse the call.
+if [ "$(printf 'not json' | python3 "$GATE"; echo "rc=$?")" = "rc=0" ] \
+  && [ "$(printf '{"tool_name":"Bash","tool_input":{"command":7},"cwd":3}' | python3 "$GATE"; echo "rc=$?")" = "rc=0" ] \
+  && [ "$(printf '[1]' | python3 "$GATE"; echo "rc=$?")" = "rc=0" ] \
+  && [ ! -e "$WORK/gate/g5" ]; then
   pass=$((pass + 1))
 else
-  fail=$((fail + 1)); echo "FAIL: script-reminder: input that is not JSON, or a session name used as a path" >&2
+  fail=$((fail + 1)); echo "FAIL: python gate: input that is not a call, or a session name used as a path" >&2
+fi
+# The settings name the hook by the path a running session already calls.
+if grep -q 'hooks/script-reminder.py' "$ROOT/.claude/settings.json"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: python gate: .claude/settings.json no longer names .claude/hooks/script-reminder.py" >&2
 fi
 
 # ---------------------------------------------------------------------------
@@ -1061,7 +1137,7 @@ fi
 # and a session's transcript: two calls of the server's tools (one a subagent's),
 # one `medaka check` in a shell, and the notice of a server that did not connect.
 # The subagent also writes throwaway scripts: two in Python, one of which edits
-# a file, one in shell and two in Medaka, beside a probe and a file kept in the
+# a file and one of which says why it is Python, one in shell and two in Medaka, beside a probe and a file kept in the
 # checkout, which are none.
 # A line that is not the assistant's turn repeats a call and is not one.
 mkdir -p "$EC/usage/mcp" "$EC/transcripts/-x-proj-wt/s1/subagents" "$EC/transcripts/-other/s9"
@@ -1079,7 +1155,7 @@ cat >"$EC/transcripts/-x-proj-wt/s1.jsonl" <<'LINES'
 LINES
 cat >"$EC/transcripts/-x-proj-wt/s1/subagents/agent-a.jsonl" <<'LINES'
 {"type":"assistant","timestamp":"2026-12-25T02:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__medaka__medaka_find","input":{}}]}}
-{"type":"assistant","timestamp":"2026-12-25T02:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 - <<EOF\nprint(1)\nEOF"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/fix.py","content":"s = open('a').read()\nopen('a', 'w').write(s.replace('x', 'y'))\n"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run - <a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run probe.mdk"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/edit.mdk","content":"import fs\nmain = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/probe.mdk","content":"main = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/go.sh","content":"ls\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/x/proj/wt/scripts/kept.py","content":"print(1)\n"}}]}}
+{"type":"assistant","timestamp":"2026-12-25T02:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 -I - <<EOF\n# python-because: reads  a pickle of stacks\nprint(1)\nEOF"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/fix.py","content":"s = open('a').read()\nopen('a', 'w').write(s.replace('x', 'y'))\n"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run - <a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run probe.mdk"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/edit.mdk","content":"import fs\nmain = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/probe.mdk","content":"main = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/go.sh","content":"ls\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/x/proj/wt/scripts/kept.py","content":"print(1)\n"}}]}}
 LINES
 cp "$EC/transcripts/-x-proj-wt/s1.jsonl" "$EC/transcripts/-other/s9.jsonl"
 if python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj --json >"$EC/usage.json" 2>"$EC/usage.err" \
@@ -1093,7 +1169,8 @@ edits = list(r["edits"].values())
 assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 3 and edits[0]["outcomes"]["overtaken"] == 1, edits
 assert days["2026-12-25"] == {"sessions": 1, "with_tool_calls": 1, "not_connected": 0, "tool_calls": {"medaka_check": 1, "medaka_find": 1}, "shell_checks": 1}, days
 assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days
-assert r["scripts"] == {"2026-12-25": {"python": 2, "python_edits": 1, "shell": 1, "medaka": 2}}, r["scripts"]' "$EC/usage.json" 2>>"$EC/usage.err" \
+assert r["scripts"] == {"2026-12-25": {"python": 2, "python_edits": 1, "python_because": 1, "shell": 1, "medaka": 2}}, r["scripts"]
+assert r["python_reasons"] == [["reads a pickle of stacks", 1]], r["python_reasons"]' "$EC/usage.json" 2>>"$EC/usage.err" \
   && python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj | grep -q '^  2026-12-25  1 *1 *0 *medaka_check 1, medaka_find 1 *1$'; then
   pass=$((pass + 1))
 else
