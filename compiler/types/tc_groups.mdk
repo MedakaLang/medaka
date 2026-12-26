@@ -166,6 +166,7 @@ import types.tc_solve_check.{
   joinedVars,
   predsLeftOver,
   residualBoundPreds,
+  uncarriedVars,
   undeterminedGoalExempt,
   prerequisiteOnWalk,
 }
@@ -1433,8 +1434,9 @@ goalsBelow mctx how obls = flatMap identity (foldRight mergeLevels [] (map level
 -- Each round but the last gives a variable of some goal a type, and no round follows a
 -- chain that grows without end (`requiresEnd`), so the rounds end.
 --
--- [quantified] are the types the boundary may generalize.  A prerequisite on a variable
--- of one is a predicate of its scheme, which each use answers, so it binds none.
+-- [quantified] are the types of the members the boundary may generalize.  A prerequisite
+-- on a variable of one is a predicate of its scheme, which each use answers, so it binds
+-- none, except one no use can answer for (`uncarriedVars`): the group owns that.
 export
 determineGoals : ModuleCtx ->
   OrdMap Unit ->
@@ -1445,8 +1447,13 @@ determineGoals mctx unownedIds quantified obls = sweep ()
   where
     sweep () =
       determineByUniqueInstance mctx unownedIds obls
-      let typedIds = map intToString (flatMap monoUnboundIds quantified)
-      let rigidIds = omFromNames typedIds unownedIds
+      let owner = mctx.mcCells.currentLevel.value + 1
+      let uncarried = uncarriedVars mctx owner quantified obls
+      let typedIds =
+        filterList
+          (i => not (IdMap.has i uncarried))
+          (flatMap monoUnboundIds quantified)
+      let rigidIds = omFromNames (map intToString typedIds) unownedIds
       match openPrerequisites mctx rigidIds obls
         [] => ()
         below =>

@@ -376,6 +376,18 @@ test "An instance selected for a goal with a type variable is held to its head" 
       expectCheckAccept (fixture "group_settled_goal_accept.mdk"),
     ),
     (
+      "a goal whose evidence is its verdict's instance is held to that instance",
+      expectCheckReject (fixture "verdict_settled_goal_reject.mdk") [
+        "verdict_settled_goal_reject.mdk:35:21: no impl of Cv for (List a, Unit -> <Stdout> Int) (List a, Unit -> Int)",
+        "verdict_settled_goal_reject.mdk:57:20: ambiguous instance for `Same a a (Unit -> <Stdout> Int) (Unit -> Int)`",
+        "verdict_settled_goal_reject.mdk:62:7: ambiguous instance for `Same`",
+      ],
+    ),
+    (
+      "the same goals at one row",
+      expectCheckAccept (fixture "verdict_settled_goal_accept.mdk"),
+    ),
+    (
       "an instance whose prerequisite determines the goal at a declared variable",
       expectCheckAccept (fixture "open_goal_declared_variable_accept.mdk"),
     ),

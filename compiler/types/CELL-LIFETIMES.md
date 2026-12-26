@@ -175,7 +175,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.quiescentGoalsRef | goals on live-member variables with their boundary data | module | ModuleCtx | judgeQuiescentGoals, undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldLiveGoalsRef | goals a boundary held without a verdict | module | ModuleCtx | undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldWrittenGoalsRef | goals over a written context's variables that were open at its binder's close | module | ModuleCtx | checkWrittenGoal, settleWrittenGoals | freshModuleCtx | ModuleCtx | no | - | - |
-| ModuleCells.determinedRowsRef | impl row chosen by each determination commit, by variable | module | ModuleCtx | fileDeterminedRow, refileDeterminedRows | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.determinedRowsRef | impl row chosen by each determination commit or boundary verdict, by variable | module | ModuleCtx | fileDeterminedRow, refileDeterminedRows | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.declaredSigVarIds | variables a closed binder declares, held rigid | module | ModuleCtx | declareRigidVars | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.tupleCallCandidates | tuple-call hint candidates | module | ModuleCtx | inferAppExpr | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.numlitVarLocs | numeric literal variable locations | module | ModuleCtx | recordNumlitLoc | freshModuleCtx | ModuleCtx | no | - | - |

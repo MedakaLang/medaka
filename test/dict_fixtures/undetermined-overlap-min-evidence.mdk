@@ -1,0 +1,41 @@
+-- §3: a goal over variables alone that two instances match as it stands takes the one ⊑
+-- the other, however it was posed: by a method's own occurrence (`plain`), in a `where`
+-- binding (`inWhere`) or as a prerequisite (`below`, whose `Wrap ?a` needs `Pair ?a ?a`).
+-- `impl Pair a a` is ⊑ `impl Pair a b`.
+-- Hand-derived: ACCEPT on all three verbs, `same` three times, then `any`.
+interface Pair a b where
+  pair : Option a -> Option b -> String
+
+impl Pair a b where
+  pair _ _ = "any"
+
+impl Pair a a where
+  pair _ _ = "same"
+
+interface Wrap a where
+  wrap : Option a -> String
+
+impl Wrap a requires Pair a a where
+  wrap x = pair x x
+
+mk : Unit -> Option a
+mk _ = None
+
+plain : Unit -> String
+plain _ =
+  let x = mk ()
+  pair x x
+
+inWhere : Unit -> String
+inWhere _ = both (mk ())
+  where
+    both x = pair x x
+
+below : Unit -> String
+below _ = wrap (mk ())
+
+main =
+  println (plain ())
+  println (inWhere ())
+  println (below ())
+  println (pair (Some 'c') (Some True))

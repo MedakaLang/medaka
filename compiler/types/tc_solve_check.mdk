@@ -192,6 +192,7 @@ import types.tc_solve_entail.{
   reqWalkEnter,
   reqWalkStart,
   rowCountsFor,
+  rowHeadMatches,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
   selectableHead,
@@ -214,6 +215,7 @@ import types.tc_solve.{
   givenReachable,
   givenRulesOut,
   enclosingVarIds,
+  fileDeterminedRow,
   goalAnsweredBy,
   goalDefersOpenWorld,
   goalIdsClaimed,
@@ -733,6 +735,27 @@ export
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 handOffPartialVars _mctx _ ([] | [_]) _ = ()
 handOffPartialVars mctx owner members goals =
+  let handed = uncarriedVars mctx owner members goals
+  if not (IdMap.isEmpty handed) then
+    each
+      (o =>
+        each
+          (cell =>
+            if IdMap.has (tyvarId cell) handed then
+              lowerOwnedRoot mctx owner (TVar cell))
+          (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
+      goals
+
+-- The variables of [members]' types, those at level [owner] or deeper, that [goals]
+-- mention and no use of the members can answer for (`handOffPartialVars`).
+export
+uncarriedVars : ModuleCtx ->
+  Int ->
+  List Mono ->
+  List UObligation ->
+  Map Int Unit
+uncarriedVars _mctx _ ([] | [_]) _ = IdMap.empty
+uncarriedVars mctx owner members goals =
   let ownIds t =
     monoUnboundVarLevels t |> filterList (v => snd v >= owner) |> map fst
   let holders =
@@ -756,17 +779,7 @@ handOffPartialVars mctx owner members goals =
           (m i => IdMap.insert i (joined :: optionOr [] (IdMap.get i m)) m)
           joins
           partial
-  let joins = fold filePartials IdMap.empty goals
-  if IdMap.size joins > 0 then
-    let handed = handedOffVars holders size joins
-    each
-      (o =>
-        each
-          (cell =>
-            if IdMap.has (tyvarId cell) handed then
-              lowerOwnedRoot mctx owner (TVar cell))
-          (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
-      goals
+  handedOffVars holders size (fold filePartials IdMap.empty goals)
 
 fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
 fileHolder m holders i =
@@ -1955,7 +1968,7 @@ goalJudgedElsewhere mctx iface args scope =
 -- instance is `T-NO-IMPL`: no later binding can satisfy it.  Two or more counted
 -- candidates with no stable minimum is `T-AMBIGUOUS-INSTANCE`: the goal has no
 -- type to choose its dictionary by.  One candidate, or a stable minimum,
--- determines the goal.
+-- determines the goal, and is its evidence (`noteVerdictRow`).
 reportUndeterminedGoal : ModuleCtx ->
   OrdMap Unit ->
   GoalWindow ->
@@ -1984,7 +1997,18 @@ reportIfMany mctx rigidIds window iface args scope loc unifying =
       verdictCandidates mctx window args unifying
         |> map (fst >> ieRowTys)
         |> pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
-    _ => ()
+    ReachOne row => noteVerdictRow mctx iface args row
+    ReachNone => ()
+
+-- Files the instance [row] a verdict reached for a goal it leaves open, so the goal's
+-- route and its hold read the instance the verdict counted, with the goals of its own
+-- boundary, rather than count again without them (`determinedGoalInstance`).  One that
+-- the goal does not take as it stands is the hold's to judge.
+noteVerdictRow : ModuleCtx -> IfaceRef -> List Mono -> ImplRow -> Unit
+noteVerdictRow mctx iface args row =
+  if rowHeadMatches args row
+    && isNone (determinedGoalInstance mctx iface args) then
+    fileDeterminedRow mctx row args
 
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal, each variable rendered
 -- as `_`.

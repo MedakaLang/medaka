@@ -87,6 +87,7 @@ methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -
 nameHeadVar : Ref (List (Int, Mono)) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
 noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
+noteVerdictRow : ModuleCtx -> IfaceRef -> List Mono -> ImplRow -> Unit
 numConstrainedIds : List UObligation -> List Int
 numDefaultOwnerAllows : Option Int -> Mono -> Bool
 numGoalsByVar : List UObligation -> Map Int (Mono, Option Loc)
@@ -165,6 +166,7 @@ superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef
 superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 superGoalsEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 tiedSurvivors : GraphCtx -> List Mono -> NumGuard -> Map String Unit -> Map String Unit
+uncarriedVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Map Int Unit
 undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String

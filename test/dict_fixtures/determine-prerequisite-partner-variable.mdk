@@ -1,0 +1,68 @@
+-- §3 "Through a prerequisite", clause 5, at a mutually recursive group.  `one`'s argument
+-- has a variable `two`'s type lacks, so no caller of `two` could answer a predicate on it
+-- and the group owns it: `Nm ?k` and `Sz ?e`, prerequisites of the instances `Tag` selects,
+-- take their one instance.  An outside use of `one` still answers for itself.
+-- In `local`, `Via (List ?k) (List ?e, Int) (?j, Int)` selects its instance, and that
+-- instance's prerequisite on `?k`, `?e` and the result's `?j` has one of its own.
+-- Hand-derived: ACCEPT on all three verbs, the lines below.
+interface Nm k where
+  nm : Option k -> String
+
+impl Nm k where
+  nm _ = "nm"
+
+interface Sz e where
+  sz : Option e -> Int
+
+impl Sz Char where
+  sz _ = 4
+
+interface Tag a where
+  tag : Option a -> String
+
+impl Tag (Option k) requires Nm k where
+  tag x = "option \{nm (andThen x identity)}"
+
+impl Tag (List e) requires Sz e where
+  tag _ = "list \{debug (sz (None : Option Char))}"
+
+one n x = if n == 0 then tag x else two (n - 1)
+
+two n = one n (Some None)
+
+three n x = if n == 0 then tag x else four (n - 1)
+
+four n = three n (Some [])
+
+interface Cv a b where
+  cv : a -> b
+
+impl Cv a a where
+  cv x = x
+
+interface Under k a b where
+  under : List k -> a -> b
+
+impl Under k a b requires Cv a b where
+  under _ x = cv x
+
+interface Via k a b where
+  via : k -> a -> b
+
+impl Via (List k) a b requires Under k a b where
+  via ks x = under ks x
+
+second : (j, Int) -> Int
+second (_, n) = n
+
+local : Unit -> Int
+local _ = second (od 1)
+  where
+    ev n ks = if n == 0 then via ks ([], 5) else od (n - 1)
+    od n = ev n []
+
+main =
+  println (two 1)
+  println (one 0 (Some (Some 'c')))
+  println (four 1)
+  println (debug (local ()))

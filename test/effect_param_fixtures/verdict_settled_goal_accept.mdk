@@ -1,0 +1,67 @@
+-- The twins of `verdict_settled_goal_reject.mdk` whose instances hold at the goals' own
+-- rows.
+quietly : Unit -> <> Int
+quietly () = 3
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+second : (j, Unit -> <> Int) -> Int
+second (_, f) = f ()
+
+interface Cv a b where
+  cv : a -> b
+
+impl Cv a a where
+  cv x = x
+
+interface Under k a b where
+  under : List k -> a -> b
+
+impl Under k a b requires Cv a b where
+  under _ x = cv x
+
+interface Via k a b where
+  via : k -> a -> b
+
+impl Via (List k) a b requires Under k a b where
+  via ks x = under ks x
+
+-- The prerequisite `Under ?k (List ?e, _) (?j, _)` stays open on `?k`.
+inWhere : Unit -> <> Int
+inWhere () = second (od 1)
+  where
+    ev n ks = if n == 0 then via ks ([], quietly) else od (n - 1)
+    od n = ev n []
+
+interface Pick k a b where
+  pick : Option k -> Option k -> a -> b
+
+impl Pick (Option k) a b requires Same k k a b where
+  pick x y v = same (andThen x identity) (andThen y identity) v
+
+interface Same j k a b where
+  same : Option j -> Option k -> a -> b
+
+impl Same j k a a where
+  same _ _ x = x
+
+impl Same k k a a where
+  same _ _ x = x
+
+-- `Same ?k ?k` takes the more specific of two instances that match it.
+byMinimum : Unit -> <> Int
+byMinimum () = app (pick (Some None) None quietly)
+
+-- The group owns `?k`, which `od`'s type lacks.
+ev n k = if n == 0 then app (pick k k quietly) else od (n - 1)
+
+od n = ev n (Some None)
+
+inGroup : Unit -> <> Int
+inGroup () = od 1
+
+main =
+  println (inWhere ())
+  println (byMinimum ())
+  println (inGroup ())
