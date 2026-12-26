@@ -1,5 +1,5 @@
 # META
-source_lines=444
+source_lines=459
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -446,6 +446,21 @@ prop "withPermit of finished tasks answers the values of the list for any permit
   let prog = deferThen (newSemaphore n) (sem =>
     concurrent (map (x => withPermit sem (Done x)) xs))
   run prog == xs
+
+-- ── where another task may run ─────────────────────────────────────────────
+
+test "a read and a write in two steps may have another task between them, in one step not" =
+  let twoSteps =
+    cell => defer
+      before <- liftIO (_ => !cell)
+      liftIO (_ => cell := before + 1)
+  let oneStep = cell => liftIO (_ => cell := !cell + 1)
+  let after =
+    bump =>
+      let cell = Ref 0
+      let _ = run (concurrent [bump cell, bump cell])
+      !cell
+  expectEqual (1, 2) (after twoSteps, after oneStep)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "withPermit" false) (mem "yield" false))))
@@ -568,6 +583,7 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 (DTest false "a chain of 50 jobs runs no job before the job it needs has finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "chain")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain"))))))
 (DTest false "500 tasks that each yield inside one of 8 permits answer their values in input order" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 8)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "Done") (EVar "k"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true)) (EApp (EVar "run") (EVar "prog"))))))
 (DProp false "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "-" (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (EVar "x"))))) (EVar "xs")))))) (DoExpr (EBinOp "==" (EApp (EVar "run") (EVar "prog")) (EVar "xs")))))
+(DTest false "a read and a write in two steps may have another task between them, in one step not" (EBlock (DoLet false false (PVar "twoSteps") (ELam ((PVar "cell")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EUnOp "!" (EVar "cell"))))) (ELam ((PVar "before")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EVar "before") (ELit (LInt 1)))))))))) (DoLet false false (PVar "oneStep") (ELam ((PVar "cell")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EUnOp "!" (EVar "cell")) (ELit (LInt 1)))))))) (DoLet false false (PVar "after") (ELam ((PVar "bump")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "concurrent") (EListLit (EApp (EVar "bump") (EVar "cell")) (EApp (EVar "bump") (EVar "cell")))))) (DoExpr (EUnOp "!" (EVar "cell")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (EApp (EVar "after") (EVar "twoSteps")) (EApp (EVar "after") (EVar "oneStep")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "withPermit" false) (mem "yield" false))))
@@ -690,3 +706,4 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 (DTest false "a chain of 50 jobs runs no job before the job it needs has finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "chain")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain"))))))
 (DTest false "500 tasks that each yield inside one of 8 permits answer their values in input order" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 8)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "Done") (EVar "k"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true)) (EApp (EVar "run") (EVar "prog"))))))
 (DProp false "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "-" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (EVar "x"))))) (EVar "xs")))))) (DoExpr (EBinOp "==" (EApp (EVar "run") (EVar "prog")) (EVar "xs")))))
+(DTest false "a read and a write in two steps may have another task between them, in one step not" (EBlock (DoLet false false (PVar "twoSteps") (ELam ((PVar "cell")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EUnOp "!" (EVar "cell"))))) (ELam ((PVar "before")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EVar "before") (ELit (LInt 1)))))))))) (DoLet false false (PVar "oneStep") (ELam ((PVar "cell")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EUnOp "!" (EVar "cell")) (ELit (LInt 1)))))))) (DoLet false false (PVar "after") (ELam ((PVar "bump")) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "concurrent") (EListLit (EApp (EVar "bump") (EVar "cell")) (EApp (EVar "bump") (EVar "cell")))))) (DoExpr (EUnOp "!" (EVar "cell")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (EApp (EVar "after") (EVar "twoSteps")) (EApp (EVar "after") (EVar "oneStep")))))))
