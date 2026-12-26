@@ -1,5 +1,5 @@
 # META
-source_lines=1088
+source_lines=1093
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/change_check.mdk — what a change of some files does to the diagnostics
@@ -190,21 +190,26 @@ packageReaders snap packages =
 export
 reachingPackages : String -> HashMap String Unit -> <IO> List String
 reachingPackages root changed =
-  -- The answer for each directory read.  One met again while it is being read
-  -- closes a cycle, which reaches nothing more.
-  let known = hmNew ()
-  let go dir =
-    let real = canonicalOrSelf dir
-    match hmGet real known
-      Some answer => answer
-      None =>
-        hmSet real False known
-        let answer =
-          isSome (hmGet real changed)
-            || any (dep => go (snd dep)) (readDeps dir)
-        hmSet real answer known
-        answer
-  map fst (filter (dep => go (snd dep)) (readDeps root))
+  let manifests = hmNew ()
+  let depsOf real = match hmGet real manifests
+    Some deps => deps
+    None =>
+      let deps = map (dep => canonicalOrSelf (snd dep)) (readDeps real)
+      hmSet real deps manifests
+      deps
+  -- One search for each dependency, with its own set of directories met: an
+  -- answer found while a cycle is open is not the answer of a directory on
+  -- it, so none is kept from one search to the next.
+  let reaches start =
+    let met = hmNew ()
+    let go real =
+      if isSome (hmGet real met) then
+        False
+      else
+        hmSet real () met
+        isSome (hmGet real changed) || any go (depsOf real)
+    go start
+  map fst (filter (dep => reaches (canonicalOrSelf (snd dep))) (readDeps root))
 
 fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"
@@ -1128,7 +1133,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DTypeSig true "packageReaders" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "packageReaders" ((PVar "snap") (PVar "packages")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "setOf") (EVar "packages"))) (DoLet false true (PVar "readsOne") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "firstSegment") (EVar "m"))) (EVar "wanted")))))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "filter") (EVar "readsOne")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap")))))))
 (DTypeSig true "reachingPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "known")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "False")) (EVar "known"))) (DoLet false false (PVar "answer") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "any") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "dir"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "answer")) (EVar "known"))) (DoExpr (EVar "answer"))))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "root")))))))
+(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "manifests") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "depsOf") (ELam ((PVar "real")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "manifests")) (arm (PCon "Some" (PVar "deps")) () (EVar "deps")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EVar "map") (ELam ((PVar "dep")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "real")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "deps")) (EVar "manifests"))) (DoExpr (EVar "deps"))))))) (DoLet false true (PVar "reaches") (ELam ((PVar "start")) (EBlock (DoLet false false (PVar "met") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "real")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "met"))) (EVar "False") (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "met"))) (DoExpr (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "any") (EVar "go")) (EApp (EVar "depsOf") (EVar "real"))))))))) (DoExpr (EApp (EVar "go") (EVar "start")))))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PVar "dep")) (EApp (EVar "reaches") (EApp (EVar "canonicalOrSelf") (EApp (EVar "snd") (EVar "dep")))))) (EApp (EVar "readDeps") (EVar "root")))))))
 (DTypeSig false "fileOfImport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "fileOfImport" ((PVar "dir") (PVar "spelling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "spelling")))) (ELit (LString ".mdk"))))
 (DTypeSig false "remembered" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))
@@ -1254,7 +1259,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DTypeSig true "packageReaders" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "packageReaders" ((PVar "snap") (PVar "packages")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "setOf") (EVar "packages"))) (DoLet false true (PVar "readsOne") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "firstSegment") (EVar "m"))) (EVar "wanted")))))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (DoExpr (EApp (EApp (EMethodRef "filter") (EVar "readsOne")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap")))))))
 (DTypeSig true "reachingPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "known")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "False")) (EVar "known"))) (DoLet false false (PVar "answer") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "dir"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "answer")) (EVar "known"))) (DoExpr (EVar "answer"))))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "root")))))))
+(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "manifests") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "depsOf") (ELam ((PVar "real")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "manifests")) (arm (PCon "Some" (PVar "deps")) () (EVar "deps")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "deps") (EApp (EApp (EMethodRef "map") (ELam ((PVar "dep")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "real")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "deps")) (EVar "manifests"))) (DoExpr (EVar "deps"))))))) (DoLet false true (PVar "reaches") (ELam ((PVar "start")) (EBlock (DoLet false false (PVar "met") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "real")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "met"))) (EVar "False") (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "met"))) (DoExpr (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EDictApp "any") (EVar "go")) (EApp (EVar "depsOf") (EVar "real"))))))))) (DoExpr (EApp (EVar "go") (EVar "start")))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "dep")) (EApp (EVar "reaches") (EApp (EVar "canonicalOrSelf") (EApp (EVar "snd") (EVar "dep")))))) (EApp (EVar "readDeps") (EVar "root")))))))
 (DTypeSig false "fileOfImport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "fileOfImport" ((PVar "dir") (PVar "spelling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "spelling")))) (ELit (LString ".mdk"))))
 (DTypeSig false "remembered" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))

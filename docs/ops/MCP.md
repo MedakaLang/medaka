@@ -138,8 +138,9 @@ a tool error. The server continues handling subsequent requests.
   dependency of the project at the working directory, or of the project its own project
   lies inside, the files of that project that import the changed package are checked
   with their dependents, under a line `In <root>:`. Its member of the document names
-  them in `importers`, with `changedPackages`. Other projects that depend on the
-  changed one are not looked for.
+  them in `importers`, with `changedPackages`. They count as files asked for, so
+  `limit` and `seconds` bound their dependents and not them. Other projects that
+  depend on the changed one are not looked for.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
   `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
   it: what its `main` gives, and under a target profile what the profile grants it. A

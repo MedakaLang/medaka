@@ -186,21 +186,26 @@ packageReaders snap packages =
 export
 reachingPackages : String -> HashMap String Unit -> <IO> List String
 reachingPackages root changed =
-  -- The answer for each directory read.  One met again while it is being read
-  -- closes a cycle, which reaches nothing more.
-  let known = hmNew ()
-  let go dir =
-    let real = canonicalOrSelf dir
-    match hmGet real known
-      Some answer => answer
-      None =>
-        hmSet real False known
-        let answer =
-          isSome (hmGet real changed)
-            || any (dep => go (snd dep)) (readDeps dir)
-        hmSet real answer known
-        answer
-  map fst (filter (dep => go (snd dep)) (readDeps root))
+  let manifests = hmNew ()
+  let depsOf real = match hmGet real manifests
+    Some deps => deps
+    None =>
+      let deps = map (dep => canonicalOrSelf (snd dep)) (readDeps real)
+      hmSet real deps manifests
+      deps
+  -- One search for each dependency, with its own set of directories met: an
+  -- answer found while a cycle is open is not the answer of a directory on
+  -- it, so none is kept from one search to the next.
+  let reaches start =
+    let met = hmNew ()
+    let go real =
+      if isSome (hmGet real met) then
+        False
+      else
+        hmSet real () met
+        isSome (hmGet real changed) || any go (depsOf real)
+    go start
+  map fst (filter (dep => reaches (canonicalOrSelf (snd dep))) (readDeps root))
 
 fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"

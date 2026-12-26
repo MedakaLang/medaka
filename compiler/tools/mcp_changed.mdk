@@ -167,7 +167,8 @@ checkWithDependents session toolchain limit within files =
 -- The directory that holds the directory [dir].
 dirAbove : String -> String
 dirAbove dir
-  | dir == "." || endsWith ".." dir = "\{dir}/.."
+  | dir == "." = ".."
+  | endsWith ".." dir = "\{dir}/.."
   | otherwise = match dirOf (optionOr dir (stripSuffix "/" dir))
     "" => "/"
     above => above
