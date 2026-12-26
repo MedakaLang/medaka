@@ -129,6 +129,11 @@ a tool error. The server continues handling subsequent requests.
   Outside a git repository the call is an argument error that says to pass `paths`,
   the files edited, which are checked with their dependents.
   With nothing changed the answer starts `Nothing to check:`.
+- **A changed manifest is a change to its project.** A `medaka.toml` that differs
+  from `since`, or is new, decides the target and the dependencies of every file
+  under it, so every file of that project is checked, within the same bounds:
+  `Checked the 12 files of the project, whose medaka.toml changed`. Its member
+  of `projects` has `manifestChanged: true`.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. A file with no manifest above it is a program of its own and is checked
