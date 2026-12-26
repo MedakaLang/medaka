@@ -1,0 +1,27 @@
+# ref.py: the string hash written from its definition, to check the engines against.
+import sys
+M = (1 << 64) - 1
+def rotl(h, r): return ((h << r) | (h >> (64 - r))) & M
+def step(h, w): return ((rotl(h, 5) ^ w) * 0x517CC1B727220A95) & M
+def mix(x):
+    z = (x + 0x9E3779B97F4A7C15) & M
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & M
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M
+    return z ^ (z >> 31)
+def hash_string(s):
+    b = s.encode("utf-8"); n = len(b)
+    h = 0x9E3779B97F4A7C15 ^ n
+    if 0 < n < 8:
+        h = step(h, int.from_bytes(b, "little"))
+    elif n >= 8:
+        i = 0
+        while i + 8 <= n:
+            h = step(h, int.from_bytes(b[i:i + 8], "little")); i += 8
+        if i < n:
+            h = step(h, int.from_bytes(b[n - 8:n], "little"))
+    return mix(h) & 0x3FFFFFFF
+alphabet = "The quick brown fox jumps over the lazy dog, twice."
+for n in range(41): print(n, hash_string(alphabet[:n]))
+for s in ["héllo", "日本語テキスト", "naïve café", "🙂", "🙂🙂🙂", "medaka", "compiler.types.tc_infer.inferExpr", "a\0b", "\0", "\0\0"]:
+    print(s, hash_string(s))
+for s in sys.argv[1:]: print(repr(s), hash_string(s))

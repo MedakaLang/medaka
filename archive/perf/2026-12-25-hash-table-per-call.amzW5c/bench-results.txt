@@ -1,0 +1,47 @@
+== base: main 622ace2b6, old tables, FNV-1a
+loop     n=32     cycles per lookup     3.5   per insert    -0.1
+loop     n=32               per lookup    24.2   per insert     0.0
+map      n=32     cycles per lookup    41.1   per insert   234.7
+map      n=32               per lookup   258.7   per insert  1127.9
+hashmap  n=32     cycles per lookup    44.1   per insert   187.3
+hashmap  n=32               per lookup   175.7   per insert   549.8
+loop     n=1000   cycles per lookup     4.7   per insert    -0.0
+loop     n=1000             per lookup    24.0   per insert     0.0
+map      n=1000   cycles per lookup   110.7   per insert   659.0
+map      n=1000             per lookup   535.7   per insert  3017.9
+hashmap  n=1000   cycles per lookup    51.9   per insert   191.8
+hashmap  n=1000             per lookup   174.0   per insert   573.9
+loop     n=30000  cycles per lookup     5.7   per insert     0.6
+loop     n=30000            per lookup    24.0   per insert    -0.0
+map      n=30000  cycles per lookup   591.0   per insert  1597.4
+map      n=30000            per lookup   814.1   per insert  4539.1
+hashmap  n=30000  cycles per lookup   136.8   per insert   816.2
+hashmap  n=30000            per lookup   172.4   per insert   901.4
+
+== old tables, new hash (work tree before the table change)
+hashmap  n=32     cycles per lookup    28.2   per insert   144.5
+hashmap  n=32               per lookup   143.2   per insert   480.5
+hashmap  n=1000   cycles per lookup    36.5   per insert   179.3
+hashmap  n=1000             per lookup   143.8   per insert   506.8
+hashmap  n=30000  cycles per lookup   147.1   per insert   800.2
+hashmap  n=30000            per lookup   143.0   per insert   835.0
+
+== new: new tables, new hash
+loop     n=32     cycles per lookup     3.5   per insert    -1.5
+loop     n=32               per lookup    23.3   per insert     0.0
+map      n=32     cycles per lookup    46.0   per insert   257.6
+map      n=32               per lookup   258.7   per insert  1126.9
+hashmap  n=32     cycles per lookup    23.3   per insert    87.1
+hashmap  n=32               per lookup   136.0   per insert   325.7
+loop     n=1000   cycles per lookup     4.4   per insert     0.2
+loop     n=1000             per lookup    23.0   per insert    -0.0
+map      n=1000   cycles per lookup   131.4   per insert   859.8
+map      n=1000             per lookup   535.7   per insert  3004.8
+hashmap  n=1000   cycles per lookup    27.9   per insert   107.3
+hashmap  n=1000             per lookup   137.5   per insert   332.2
+loop     n=30000  cycles per lookup     5.1   per insert     1.8
+loop     n=30000            per lookup    23.0   per insert    -0.0
+map      n=30000  cycles per lookup   654.1   per insert  1660.9
+map      n=30000            per lookup   814.1   per insert  4540.3
+hashmap  n=30000  cycles per lookup    96.1   per insert   297.2
+hashmap  n=30000            per lookup   136.8   per insert   445.1

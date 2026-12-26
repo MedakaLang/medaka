@@ -1,0 +1,4 @@
+base run 1: 49.14 G instructions, 1556212 KB 15.39 s
+base run 2: 49.13 G instructions, 1553716 KB 16.49 s
+new run 1: 49.04 G instructions, 1561460 KB 15.27 s
+new run 2: 49.04 G instructions, 1552564 KB 14.09 s
