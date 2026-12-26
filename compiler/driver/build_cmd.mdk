@@ -1483,6 +1483,15 @@ targetGraph stdlibDir input =
     Err fault => Err (loadErrorMessage fault)
     Ok (_, g) => Ok g
 
+-- The libraries a native build of the entry [input] links, in link order, or
+-- the fault of its packages.
+export
+linkedLibraries : String -> String -> <IO> Result String (List ForeignLib)
+linkedLibraries stdlibDir input = do
+  g <- targetGraph stdlibDir input
+  (_, plan) <- planOfGraph "" g
+  Ok plan.lpLibs
+
 -- The directory of the build's root package, which the provenance stamp reads,
 -- and the plan of the link.  A library the linker does not find is its own
 -- error; a line that cannot name a library or a directory is the graph's fault,

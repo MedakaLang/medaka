@@ -10,6 +10,7 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
+import driver.link_libraries.{ForeignLib(..)}
 import string.{
   chars, contains as hasText, lines, split, splitOnce, trimAscii, trimLeft,
   unlines
@@ -20,7 +21,7 @@ import tools.run_policy.{
 }
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
-  canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
+  canonParam, drender, dsub, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
 }
 import types.effect_param_decode.{atomOfLabel, dtopIn}
@@ -566,10 +567,13 @@ unitSteps u =
 stepText : (String, String) -> String
 stepText (mid, name) = "\{mid}\t\{name}"
 
+-- [eaLinked] are the C libraries the native link of the program's packages
+-- carries, none for a caller that judges a program nothing is linked into.
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
   eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
+  eaLinked : List ForeignLib,
 }
 
 -- [inputs] is the drive's configuration, which the caller decided.  [valueMain]
@@ -651,6 +655,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
         tiStdlibOwned = omKeys inputs.diStdlibOwned,
         tiModuleSchemes = moduleSchemes report,
       },
+      eaLinked = [],
     },
     report,
     outputs,
@@ -820,7 +825,17 @@ policyVerdict policy analysis fnName =
           let header =
             "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
           let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
-          PolicyReject (header ++ via ++ stringConcat lines)
+          let linked =
+            if anyList
+              (a => a.label == "FFI" && isHostOrigin a.origin)
+              refused then
+              stringConcat
+                (map
+                  (remark => "   \{remark}\n")
+                  (linkedRemarks analysis.eaLinked))
+            else
+              ""
+          PolicyReject (header ++ via ++ linked ++ stringConcat lines)
 
     (_, Err message) => PolicyReject ("rejected. " ++ message ++ "\n")
     (None, _) => PolicyReject "rejected. no '\{fnName}' entry found\n"
@@ -946,10 +961,78 @@ hostManifest analysis name =
         request
         outputs.doManifestRequests
         outputs.doManifests)
-        Published manifest => Ok manifest
+        Published manifest =>
+          Ok
+            (withLinked
+              (dtopIn outputs.doEffectDomains (EffLabel "FFI" OriginBuiltin))
+              (map (lib => lib.flName) analysis.eaLinked)
+              manifest)
         _ => Err "missing checked manifest for '\{name}'"
     [] => Err "no '\{name}' entry requested"
     _ => Err "ambiguous checked manifest for '\{name}'"
+
+-- [manifest] with `FFI "c/<name>"` for each library of [linked], [top]
+-- being the label's whole domain.  A library the link carries is foreign code
+-- that runs in the program, at load before `main`, whether or not a row of
+-- the program names it: the manifest states it and a policy grants it like
+-- any other `FFI` element.
+withLinked : Param -> List String -> CapabilityManifest -> CapabilityManifest
+withLinked _ [] manifest = manifest
+withLinked top linked manifest =
+  let elements = map (name => PPrefix (Some "c/\{name}")) linked
+  let hostFfi a = a.label == "FFI" && isHostOrigin a.origin
+  let atoms =
+    if anyList hostFfi manifest.atoms then
+      map
+        (a =>
+          if hostFfi a then
+            { a | authority = linkedInto a.authority elements }
+          else
+            a)
+        manifest.atoms
+    else
+      insertByLabel
+        FrozenAtom {
+          label = "FFI",
+          origin = OriginBuiltin,
+          domainTop = top,
+          authority = FrozenJoin (map FrozenConst elements),
+        }
+        manifest.atoms
+  { manifest | atoms = atoms }
+
+-- For each library of [linked], where the `FFI` element that stands for it
+-- comes from: no row of the program need name it.
+export
+linkedRemarks : List ForeignLib -> List String
+linkedRemarks linked =
+  map
+    (lib =>
+      "`FFI \"c/\{lib.flName}\"` is the C library `\{lib.flName}`, which \{lib.flManifest}:\{intToString lib.flLine} has the program linked with; a linked library can run code when the program starts, before `main`")
+    linked
+
+isHostOrigin : TyConOrigin -> Bool
+isHostOrigin OriginBuiltin = True
+isHostOrigin _ = False
+
+-- [atom] before the first atom of [atoms] whose label sorts after its own,
+-- the order a manifest lists its labels in.
+insertByLabel : FrozenAtom -> List FrozenAtom -> List FrozenAtom
+insertByLabel atom [] = [atom]
+insertByLabel atom (a :: rest) =
+  if atom.label < a.label then
+    atom :: a :: rest
+  else
+    a :: insertByLabel atom rest
+
+-- [held] joined with each of [elements] it does not hold already.  An
+-- authority with a variable is written as the whole label and holds them all.
+linkedInto : FrozenAuthority -> List Param -> FrozenAuthority
+linkedInto held elements = match frozenConsts held
+  None => held
+  Some ps => match filterList (e => not (anyList (dsub e) ps)) elements
+    [] => held
+    more => FrozenJoin (map FrozenConst (ps ++ more))
 
 isExecuted : InvocationProtocol -> Bool
 isExecuted ExecutedMain = True

@@ -1,5 +1,5 @@
 # META
-source_lines=2909
+source_lines=2918
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -1486,6 +1486,15 @@ targetGraph stdlibDir input =
   match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
     Err fault => Err (loadErrorMessage fault)
     Ok (_, g) => Ok g
+
+-- The libraries a native build of the entry [input] links, in link order, or
+-- the fault of its packages.
+export
+linkedLibraries : String -> String -> <IO> Result String (List ForeignLib)
+linkedLibraries stdlibDir input = do
+  g <- targetGraph stdlibDir input
+  (_, plan) <- planOfGraph "" g
+  Ok plan.lpLibs
 
 -- The directory of the build's root package, which the provenance stamp reads,
 -- and the plan of the link.  A library the linker does not find is its own
@@ -3156,6 +3165,8 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
 (DTypeSig false "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
 (DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
+(DTypeSig true "linkedLibraries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ForeignLib")))))))
+(DFunDef false "linkedLibraries" ((PVar "stdlibDir") (PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EVar "stdlibDir")) (EVar "input"))) (ELam ((PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (ELit (LString ""))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "lpLibs")))))))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
 (DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (ELam ((PVar "g")) (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
 (DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome"))) (EVar "g")))))
@@ -3544,6 +3555,8 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
 (DTypeSig false "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
 (DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
+(DTypeSig true "linkedLibraries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ForeignLib")))))))
+(DFunDef false "linkedLibraries" ((PVar "stdlibDir") (PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EVar "stdlibDir")) (EVar "input"))) (ELam ((PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (ELit (LString ""))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "lpLibs")))))))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
 (DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (ELam ((PVar "g")) (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
 (DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome"))) (EVar "g")))))

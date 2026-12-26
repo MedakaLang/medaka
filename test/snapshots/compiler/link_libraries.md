@@ -16,8 +16,8 @@ stages=DESUGAR,MARK
 -- The key is the linker's library name, the `<name>` of `-l<name>`, so `m`
 -- means libm.  The value is a search directory (`-L`), relative to the
 -- manifest's directory unless absolute; `""` means wherever the linker already
--- looks.  The list says what to link: it is not cross-checked against the
--- `<FFI "lib">` effect parameters of the program, which document a row.
+-- looks.  The list says what to link, whatever `<FFI "lib">` the program's rows
+-- name; its manifest holds `FFI "c/<name>"` for each (`check_policy.withLinked`).
 --
 -- Every package of the graph contributes its library names, whether or not a
 -- module of it is imported.  Only the root manifest gives search directories:

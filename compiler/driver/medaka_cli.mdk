@@ -52,8 +52,10 @@ import driver.build_cmd.{
   emitPreludeObj,
   defaultMedakaRoot,
   readPreludeSources,
+  linkedLibraries,
 }
 import types.serve_policy.{ServedLibraries(..)}
+import driver.link_libraries.{ForeignLib}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
@@ -298,6 +300,7 @@ import tools.check_policy.{
   ManifestArgs(..),
   analyzeProgramReport,
   EntryAnalysis(..),
+  linkedRemarks,
 }
 
 -- Full version string: version + commit + build date, from the ONE stamping
@@ -3206,8 +3209,17 @@ analyzeTarget verb target fn =
   let tsrc = orExit (readKeptTarget verb target)
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
-    Ok modsWithPath =>
-      analyzeLoaded prelude target roots stdlibDir fn modsWithPath
+    Ok modsWithPath => do
+      linked <- linkedOf stdlibDir target
+      analysis <- analyzeLoaded prelude target roots stdlibDir fn modsWithPath
+      Ok ({ analysis | eaLinked = linked })
+
+-- The C libraries the program at [target] is linked with: those of a native
+-- build of it, and none under a profile of another backend, which links none.
+linkedOf : String -> String -> <IO> Result String (List ForeignLib)
+linkedOf stdlibDir target = match map profileBackend !selectedProfile
+  Some BackendWasmgc | Some BackendEval => Ok []
+  Some BackendLlvm | None => linkedLibraries stdlibDir target
 
 -- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
 -- built binary execute, so its manifest is asked for as they judge it: a `main`
@@ -3357,6 +3369,9 @@ runManifestArgs (ManifestArgs (Some target) fn) =
         (Some d, _) => dieMsg (ppMainEntryError (readFileSafe target) target d)
         (None, Ok toml) =>
           putStr toml
+          each
+            (remark => ePutStrLn "note: \{remark}")
+            (linkedRemarks analysis.eaLinked)
           remarkManifest target toml
         (None, Err refusal) => dieMsg refusal
 

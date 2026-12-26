@@ -2153,6 +2153,20 @@ refuse. Asking whether a descriptor is a terminal, and of what size
 either; only the standard library can name those externs, and `term` charges the
 label of the stream it asks about.
 
+**Linked libraries.** A native program is linked with the C libraries its
+packages declare ([`MANIFEST.md`](MANIFEST.md), `[foreign-libraries]`), those of
+a dependency included, whether or not a module of that package is imported. A
+linked library is foreign code inside the program, and it can run when the
+program is loaded, before `main`. So the manifest `medaka manifest` prints and
+`check-policy` judges holds `FFI "c/<name>"` for each library of that link,
+joined with what the row performs: a program whose row is `<Stdout>` and whose
+dependency declares `z` has the manifest `FFI = "c/z"`, `Stdout = true`, and a
+policy admits it only with an `FFI` grant that holds `"c/z"`. Both verbs name
+the manifest line that asked for the library. A program under a profile of
+another backend is linked with none. `medaka run` links nothing, so `run
+--policy` judges the row alone, and the profile a built binary carries is made
+from the row alone: a linked library adds no line to it.
+
 **The invocation summary.** The host forces the entry, calls it, and may invoke
 any function value the entry hands back; a function value the host supplies is
 the host's own. So the effects charged are the forcing row joined with every

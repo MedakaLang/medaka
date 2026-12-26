@@ -596,6 +596,109 @@ test "manifest_emit: a dependency's label is keyed by the dependency's name" =
       run "\"x.Store\" = true\n" ["performs <Store \"t\"> via `main → theirs`"],
     ])
 
+-- A project `app` whose dependency `dep` declares the C library `m`, and a
+-- program of it that imports nothing from `dep`.
+linkedTree : String -> List (String, String)
+linkedTree target = [
+  (
+    "dep/medaka.toml",
+    "[package]\nname = \"dep\"\n\n[foreign-libraries]\nm = \"\"\n",
+  ),
+  ("dep/d.mdk", "export\ntwice : Int -> Int\ntwice n = n * 2\n"),
+  (
+    "app/medaka.toml",
+    "[package]\nname = \"app\"\n\{target}\n[dependencies]\ndep = \"../dep\"\n",
+  ),
+  ("app/main.mdk", "main = println 1\n"),
+]
+
+-- `medaka manifest` of the program of `linkedTree target`: exit 0, [want] on
+-- standard output, and each of [notes] on standard error.
+linkedManifest : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+linkedManifest target want notes = withScratchDir
+  (dir => match writeTree dir (linkedTree target)
+    Err e => fail e
+    Ok () =>
+      match boundedInTree 90 (medakaBin ()) ["manifest", "\{dir}/app/main.mdk"]
+        Err e => fail "could not spawn manifest: \{e}"
+        Ok (code, out, err) => expectAll [
+          expectEqual 0 code,
+          expectEqualText want (trim out),
+          expectTextContainsAll notes err,
+        ])
+
+-- `check-policy` of that program under [grants]: accepted when [needles] is
+-- empty, else rejected with each of them.
+linkedUnder : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+linkedUnder grants needles =
+  let policy = ("policy.toml", "[agent.capabilities]\n\{grants}")
+  withScratchDir (dir => match writeTree dir (policy :: linkedTree "")
+    Err e => fail e
+    Ok () => match spawnBoth [
+      "check-policy",
+      "\{dir}/app/main.mdk",
+      "--policy",
+      "\{dir}/policy.toml",
+      "--fn",
+      "main",
+    ]
+      Err e => fail "could not spawn check-policy: \{e}"
+      Ok (code, out) =>
+        if isEmpty needles then
+          expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll
+              ["accepted. main requires only <FFI \"c/m\", Stdout>"]
+              out,
+          ]
+        else
+          expectAll [expectEqual 1 code, expectTextContainsAll needles out])
+
+test "manifest_emit: a library the link carries is an FFI element of the manifest" = expectEach
+  [
+    (
+      "a dependency's library, in a program that imports nothing of it",
+      linkedManifest "" "[package.capabilities]\nFFI = \"c/m\"\nStdout = true" [
+        "note: `FFI \"c/m\"` is the C library `m`, which",
+        "dep/medaka.toml:5 has the program linked with",
+      ],
+    ),
+    (
+      "a profile of another backend links none",
+      linkedManifest
+        "\n[target]\nprofile = \"wasm\"\n"
+        "[package.capabilities]\nStdout = true"
+        [],
+    ),
+    (
+      "a policy without the element is refused, and told where it comes from",
+      linkedUnder "Stdout = true\n" [
+        "rejected. main requires <FFI \"c/m\", Stdout>",
+        "`FFI \"c/m\"` is the C library `m`, which",
+        "dep/medaka.toml:5 has the program linked with",
+      ],
+    ),
+    (
+      "another library's grant does not admit it",
+      linkedUnder "Stdout = true\nFFI = \"c/z\"\n" [
+        "rejected. main requires <FFI \"c/m\", Stdout>",
+      ],
+    ),
+    (
+      "the element's grant admits it",
+      linkedUnder "Stdout = true\nFFI = \"c/m\"\n" [],
+    ),
+    (
+      "a pattern over it admits it",
+      linkedUnder "Stdout = true\nFFI = \"c/*\"\n" [],
+    ),
+  ]
+
 test "manifest_emit: a module's key for a built-in label is refused, not ignored" =
   withEntry
     [("main.mdk", "main = println (fileExists \"no-such-file\")\n")]
