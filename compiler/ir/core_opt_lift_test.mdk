@@ -1,7 +1,7 @@
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{Addr(..), Decl, Lit(..), Pat(..), noBinderId, noDeclLoc}
 import types.program_facts.{ProgramFacts}
-import string.{contains}
+import string.{contains, join}
 import ir.core_ir.{
   CallMode(..), CallSite(..), CBind(..), CClause(..), CExpr(..), CProgram(..)
 }
@@ -184,9 +184,11 @@ f d = go 1 2
 main = f 5
 """)
 
-test "a call under a lambda is left alone" =
-  expectKept
+-- The lambda held one word for `go` and holds one for `d`.
+test "a local with one capture is lifted from under a lambda" =
+  expectCase
     "(CLetGroup ((CBind \"go$passcase$f$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"applyTo\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CVar \"go$passcase$f$0$lb\" AGlobal) ((CVar \"x\" AGlobal)) CallExact true)) (CLit (LInt 1))) CallExact true))"
+    "(CApp (CVar \"applyTo\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CVar \"go$passcase$f$0$lb\" AGlobal) ((CVar \"x\" AGlobal) (CVar \"d\" AGlobal)) CallExact true)) (CLit (LInt 1))) CallExact true)"
     "6"
     (liftCase
       "f"
@@ -198,10 +200,76 @@ f d = applyTo (x => go x) 1
 main = f 5
 """)
 
-test "a local called from a sibling is left in the group" =
+test "a lambda that rebinds a capture keeps the local it calls in the group" =
+  let (before, after, was, is) =
+    liftCase
+      "f"
+      """
+f : Int -> Int
+f d = applyTo (d => go d) 1
+  where
+    go x = x + d
+main = f 5
+"""
+  expectAll [expectEqual before after, expectEqual "6" was, expectEqual "6" is]
+
+twoCaptures : String -> String
+twoCaptures body =
+  """
+f : Int -> Int -> Int
+f a b = \{body}
+  where
+    go x = x + a * b
+main = f 5 7
+"""
+
+-- One lambda gains one word and the closure of `go`, five words, is gone.
+test "a local with two captures is lifted from under one lambda" =
+  let (_, after, was, is) = liftCase "f" (twoCaptures "applyTo (x => go x) 1")
+  expectAll [
+    expectFalse (contains "CLetGroup" after),
+    expectEqual "36" was,
+    expectEqual "36" is,
+  ]
+
+-- The inner lambda is built on every call of the outer one.
+test "a local with two captures stays under a lambda inside a lambda" =
+  let (before, after, was, is) =
+    liftCase "f" (twoCaptures "applyTo (x => applyTo (y => go (x + y)) 2) 1")
+  expectAll [
+    expectTrue (contains "CLetGroup" before),
+    expectEqual before after,
+    expectEqual "38" was,
+    expectEqual "38" is,
+  ]
+
+threeCaptures : Int -> String
+threeCaptures lambdas =
+  let calls =
+    [1..=lambdas] |> map (i => "applyTo (x => go x) \{i}") |> join " + "
+  """
+f : Int -> Int -> Int -> Int
+f a b c = \{calls}
+  where
+    go x = x + a * b * c
+main = f 2 3 5
+"""
+
+-- With three captures each lambda gains two words, and `go`'s closure takes six.
+test "lambdas that would gain more than the local's closure keep it" =
+  let (_, three, _, answer3) = liftCase "f" (threeCaptures 3)
+  let (before, four, _, answer4) = liftCase "f" (threeCaptures 4)
+  expectAll [
+    expectFalse (contains "CLetGroup" three),
+    expectEqual "96" answer3,
+    expectEqual before four,
+    expectEqual "130" answer4,
+  ]
+
+test "a local called from a sibling is lifted first and its capture replaces it" =
   expectCase
     "(CLetGroup ((CBind \"g$passcase$f$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CApp (CVar \"h$passcase$f$1$lb\" AGlobal) ((CVar \"x\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\"))) (CBind \"h$passcase$f$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"g$passcase$f$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact true))"
-    "(CLetGroup ((CBind \"h$passcase$f$1$lb\" (CClause ((PVar \"y\")) (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"g$passcase$f$0$lb\" AGlobal) ((CLit (LInt 1)) (CVar \"h$passcase$f$1$lb\" AGlobal)) CallExact true))"
+    "(CApp (CVar \"g$passcase$f$0$lb\" AGlobal) ((CLit (LInt 1)) (CVar \"d\" AGlobal)) CallExact true)"
     "7"
     (liftCase
       "f"

@@ -3,7 +3,8 @@
 -- dispatches `lt` via `RDictFwd "$dict_myClamp_0"`; before the fix, freeVars
 -- returned [] for CMethod nodes so the dict was not captured into the closure →
 -- dictOperand gapped.  Oracle: myClamp 0 10 99 → 10, plus 0.
--- Two instances reach myClamp, so its dict param stays a runtime value.
+-- Two instances reach myClamp, so its dict param stays a runtime value, and
+-- `clip` is stored in a list, so it stays a closure.
 interface Ord a where
   lt : a -> a -> Bool
 
@@ -18,10 +19,14 @@ impl Ord W where
 unW : W -> Int
 unW (W n) = n
 
+applyAll : List (a -> a) -> a -> a
+applyAll [] x = x
+applyAll (f :: fs) x = applyAll fs (f x)
+
 myClamp : Ord a => a -> a -> a -> a
 myClamp lo hi x =
   let clip = y => if lt y lo then lo else if lt hi y then hi else y
-  clip (clip x)
+  applyAll [clip, clip] x
 
 main =
   let big = match args ()
