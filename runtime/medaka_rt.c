@@ -5513,6 +5513,23 @@ static int mdk_confine_entry(const char *path, uint64_t rights) {
   return mdk_confine_directory(path, rights, 1);
 }
 
+/* Says that the read or start pattern `elem` gets no rule, when its directory
+ * `dir` is not there: a rule names a directory that exists when the profile
+ * is made, and a rule on the one above would let a started program read all
+ * of that one.  The program's own check still admits the pattern, so without
+ * this line the kernel's refusal of a file in a directory made after the
+ * start names no cause. */
+static void mdk_confine_absent(const char *elem, const char *dir, char label) {
+  struct stat st;
+  if (stat(dir, &st) == 0 || errno != ENOENT) return;
+  fprintf(stderr,
+          "medaka: warning: `%s \"%s\"`: there is no directory %s, so the kernel has no rule "
+          "for it and will refuse %s in it if it is made after the start; make the directory "
+          "before the program starts\n",
+          label == 'x' ? "Exec" : "FileRead", elem, dir,
+          label == 'x' ? "to start a program" : "a read");
+}
+
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
  * whose rights are `rights`.
  *
@@ -5559,6 +5576,7 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       }
     } else if (!mdk_confine_standing(dir)) {
       memcpy(dir, form.followed, strlen(form.followed) + 1);
+      mdk_confine_absent(elem, dir, label);
     }
     return mdk_confine_directory(dir, rights, write);
   }
