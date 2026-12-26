@@ -1,6 +1,7 @@
 import frontend.ast.{
-  Decl(..), Expr(..), Lit(..), Pat(..), Loc, UsePath(..), UseMember(..),
-  DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
+  EvEntry(..), EvId(..), EvTable, Decl(..), Expr(..), Lit(..), Pat(..), Loc,
+  UsePath(..), UseMember(..), DataVis(..), Variant(..), ConPayload(..),
+  IfaceMethod(..), noDeclLoc, noBinderId, variantName
 }
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
@@ -21,7 +22,9 @@ import list.{indexed, reverse}
 import ir.core_ir.{LinkedBinding(..), LinkedInstance, LinkedRows, linkedRowsOf}
 import backend.package_identity.{PackageIdentity}
 import support.util.{joinDot}
-import support.ordmap.{OrdMap, omDelete, omEmpty, omHasKey, omInsert, omLookup}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
 import types.private_mangle.{mangledName}
 import types.publish.{
   PubScheme(..), CheckedProgram, CompletedMains, emptyCompletedMains,
@@ -65,6 +68,10 @@ data History = History {
   past : List ResolvedModule,
   codeUnits : List (String, List Decl),
   keys : List String,
+  -- What the check decided at each dispatch in the inputs that declare an
+  -- interface. An impl of a later input that leaves a method to its default
+  -- compiles that default's body again.
+  evidence : EvTable,
 }
 
 export data ReplSession = ReplSession {
@@ -107,7 +114,7 @@ openSession walk args = do
       machine
       omEmpty
       omEmpty
-      (History walk end omEmpty [] [] [])
+      (History walk end omEmpty [] [] [] [])
       emptyCompletedMains
       None
       omEmpty
@@ -127,9 +134,10 @@ export data ReplInput = ReplInput {
   codeDecls : List Decl,
   source : String,
   expressionOnly : Bool,
-  -- The input's module as its check elaborated it (`checkedAs`), where the
-  -- session keeps that in place of the source declarations.
-  elaborated : Option (List Decl),
+  -- The input's module as its check elaborated it (`checkedAs`), and the evidence
+  -- its dispatches are read against, where the session keeps those in place of the
+  -- source declarations.
+  elaborated : Option (List Decl, EvTable),
 }
 
 export
@@ -229,12 +237,31 @@ inputCodeUnits input current =
 -- lowering tells this module's `Color` from an earlier input's. An input of
 -- values alone declares no type and keeps its source.
 export
-checkedAs : List Decl -> ReplInput -> ReplInput
-checkedAs current input =
+checkedAs : List Decl -> EvTable -> ReplInput -> ReplInput
+checkedAs current evidence input =
   if all definesOnlyValues input.codeDecls then
     input
   else
-    { input | elaborated = Some current }
+    let kept =
+      if isEmpty (inputMethods input) then
+        []
+      else
+        filter (e => evidenceOwner e == input.owner) evidence
+    { input | elaborated = Some (current, kept) }
+
+-- What [input] is compiled against: [checked], the evidence of its own check, with
+-- that kept of the earlier inputs whose bodies it may compile again. A check that
+-- read one of those inputs again published it again; the bodies held are the kept
+-- one's.
+export
+inputEvidence : ReplInput -> EvTable -> EvTable
+inputEvidence input checked =
+  let kept = input.prior.history.evidence
+  let owners = omFromNames (map evidenceOwner kept) omEmpty
+  kept ++ filter (e => not (omHasKey (evidenceOwner e) owners)) checked
+
+evidenceOwner : EvEntry -> String
+evidenceOwner (EvEntry (EvId m _) _) = m
 
 appendInput : ReplInput -> History -> History
 appendInput input h =
@@ -252,10 +279,11 @@ appendInput input h =
           input.owner,
           stampDeclOrigins
             input.owner
-            (optionOr input.codeDecls input.elaborated),
+            (option input.codeDecls fst input.elaborated),
         )
         :: h.codeUnits,
     keys = input.source :: h.keys,
+    evidence = option [] snd input.elaborated ++ h.evidence,
   }
 
 export
@@ -846,8 +874,21 @@ exportValue (DFunDef _ name pats body loc id) =
 exportValue (DLetGroup _ binds) = DLetGroup True binds
 exportValue (DAttrib attr d) = DAttrib attr (exportValue d)
 exportValue (d@(DData { dataName = _ })) = DData { d | dataVis = VisPublic }
-exportValue (d@(DNewtype { newtypeName = _ })) =
-  DNewtype { d | newtypePub = True }
+-- No module exports a newtype's constructor, and every later input is another module
+-- of the session, so a newtype is declared as the `data` of its one constructor.
+exportValue (DNewtype { newtypeName, newtypeParams, newtypeParamKinds, newtypeCtor, newtypeCtorBinders, newtypeFieldTy, newtypeDerives, newtypeOrigin, newtypeNameLoc, ... }) = DData {
+  dataVis = VisPublic,
+  dataName = newtypeName,
+  dataParams = newtypeParams,
+  dataParamKinds = newtypeParamKinds,
+  dataCtors = [Variant newtypeCtor (ConPos [newtypeFieldTy])],
+  dataCtorBinders = [newtypeCtorBinders],
+  dataDerives = newtypeDerives,
+  dataOrigin = newtypeOrigin,
+  dataExtern = False,
+  dataNameLoc = newtypeNameLoc,
+  dataCtorLocs = [newtypeNameLoc],
+}
 exportValue (d@(DTypeAlias { tyAliasName = _ })) =
   DTypeAlias { d | tyAliasPub = True }
 exportValue (d@(DInterface { ifaceOrigin = _ })) = DInterface { d | pub = True }

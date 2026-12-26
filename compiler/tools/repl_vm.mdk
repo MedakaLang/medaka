@@ -353,6 +353,7 @@ typeOf host state source site body =
 
 declaredLine : Decl -> Option String
 declaredLine (DData { dataName = name }) = Some "type \{name}"
+declaredLine (DNewtype { newtypeName = name }) = Some "type \{name}"
 declaredLine (DInterface { name = name, ... }) = Some "interface \{name}"
 declaredLine (DAttrib _ inner) = declaredLine inner
 declaredLine _ = None
@@ -405,7 +406,10 @@ holdingSource host state m = do
   input <- resolveHinted host (prepareModule state m)
   (typed, built) <- compiled host state input
   accepted <- oneLine
-    (acceptModule (checkedAs typed.current input) built.object typed.published)
+    (acceptModule
+      (checkedAs typed.current typed.evidence input)
+      built.object
+      typed.published)
   Ok (linkedWith built.instances built.identity accepted)
 
 -- The line of the value [name] an input declared with [scheme]. A method's
@@ -439,7 +443,7 @@ declare host state source parsed = do
   (typed, built) <- compiled host state input
   accepted <- oneLine
     (acceptDeclarations
-      (checkedAs typed.current input)
+      (checkedAs typed.current typed.evidence input)
       built.object
       typed.published)
   let next = linkedWith built.instances built.identity accepted
