@@ -1,5 +1,5 @@
 # META
-source_lines=1261
+source_lines=1301
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -24,8 +24,8 @@ import tools.run_policy.{
 }
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
-  canonParam, drender, dsub, isSubTop, Param(..), pathClimbs, pathSpelling,
-  programSpelling
+  canonParam, dantichain, drender, dsub, isSubTop, Param(..), pathClimbs,
+  pathSpelling, programSpelling
 }
 import types.effect_param_decode.{atomOfLabel, dtopIn}
 import backend.core_validate.{externLabels}
@@ -955,6 +955,41 @@ runManifest : EntryAnalysis -> String -> Result String String
 runManifest analysis fnName =
   map frozenManifestToml (hostManifest analysis fnName)
 
+-- The manifest of what the functions [names] perform between them, each read
+-- as `runManifest` reads one: the tests of a file, written as functions
+-- (`tools/test_manifest.mdk`).  No function is an empty manifest.
+export
+runTestsManifest : EntryAnalysis -> List String -> Result String String
+runTestsManifest _ [] = Ok "[package.capabilities]\n"
+runTestsManifest analysis (first :: rest) = do
+  held <- hostManifest analysis first
+  others <- traverse (hostManifest analysis) rest
+  Ok
+    (frozenManifestToml { held |
+      atoms = fold (atoms m => fold joinAtom atoms m.atoms) held.atoms others,
+    })
+
+-- [atoms], in the order a manifest lists its labels, holding [atom] too: joined
+-- into the atom of its label, or in its place.
+joinAtom : List FrozenAtom -> FrozenAtom -> List FrozenAtom
+joinAtom [] atom = [atom]
+joinAtom (a :: rest) atom
+  | a.label == atom.label && qualifiedLabel a == qualifiedLabel atom =
+    { a | authority = joinedAuthority a.authority atom.authority } :: rest
+  | atom.label < a.label = atom :: a :: rest
+  | otherwise = a :: joinAtom rest atom
+
+-- Two authorities of one label as one: the elements of both in the form a
+-- join of constants has in a row (`dantichain`), so the manifest reads as that
+-- of one function that performs both.  With a variable in either the label is
+-- written whole (`frozenAtomGrant`), so the two are kept as they are.
+joinedAuthority : FrozenAuthority -> FrozenAuthority -> FrozenAuthority
+joinedAuthority a b = match (frozenConsts a, frozenConsts b)
+  (Some ps, Some qs) => match dantichain (ps ++ qs)
+    [p] => FrozenConst p
+    all => FrozenJoin (map FrozenConst all)
+  _ => FrozenJoin [a, b]
+
 -- The manifest of the entry [name].  A program's `main` is executed, not
 -- called by a host: when the drive published its executed manifest, which is
 -- the host one joined with what printing a value `main` performs, that is the
@@ -1252,10 +1287,15 @@ manifestHelpText = stringConcat [
   "medaka manifest — Emit a module's verified capability manifest as TOML\n",
   "\n",
   "Usage:\n",
-  "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n",
+  "  medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]\n",
   "\n",
   "  --fn name        the function whose inferred effect row is emitted\n",
   "                   (default: main)\n",
+  "  --tests          what the file's own `test` blocks, properties and\n",
+  "                   doctest examples perform between them, in place of a\n",
+  "                   function: what `medaka test <file.mdk>` runs of the\n",
+  "                   file's code.  Nothing is run.  An imported module's\n",
+  "                   tests are not the file's\n",
   "  --target <name>  the target profile whose labels a written `IO` stands\n",
   "                   for (default: [target] in medaka.toml, else every label)\n",
   "\n",
@@ -1277,7 +1317,7 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "dantichain" false) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomOfLabel" false) (mem "dtopIn" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "externLabels" false))))
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
@@ -1438,6 +1478,14 @@ manifestHelpText = stringConcat [
 (DFunDef false "joinTomlLines" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinTomlLines") (EVar "xs")))) (ELit (LString ""))))
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EVar "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
+(DTypeSig true "runTestsManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "runTestsManifest" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString "[package.capabilities]\n"))))
+(DFunDef false "runTestsManifest" ((PVar "analysis") (PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "first"))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EVar "hostManifest") (EVar "analysis"))) (EVar "rest"))) (ELam ((PVar "others")) (EApp (EVar "Ok") (EApp (EVar "frozenManifestToml") (ERecordUpdate (EVar "held") ((fa "atoms" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "atoms") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (EVar "joinAtom")) (EVar "atoms")) (EFieldAccess (EVar "m") "atoms")))) (EFieldAccess (EVar "held") "atoms")) (EVar "others"))))))))))))
+(DTypeSig false "joinAtom" (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "FrozenAtom")))))
+(DFunDef false "joinAtom" ((PList) (PVar "atom")) (EListLit (EVar "atom")))
+(DFunDef false "joinAtom" ((PCons (PVar "a") (PVar "rest")) (PVar "atom")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "label") (EFieldAccess (EVar "atom") "label")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "a")) (EApp (EVar "qualifiedLabel") (EVar "atom")))) (EBinOp "::" (ERecordUpdate (EVar "a") ((fa "authority" (EApp (EApp (EVar "joinedAuthority") (EFieldAccess (EVar "a") "authority")) (EFieldAccess (EVar "atom") "authority"))))) (EVar "rest")) (EIf (EBinOp "<" (EFieldAccess (EVar "atom") "label") (EFieldAccess (EVar "a") "label")) (EBinOp "::" (EVar "atom") (EBinOp "::" (EVar "a") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "a") (EApp (EApp (EVar "joinAtom") (EVar "rest")) (EVar "atom"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "joinedAuthority" (TyFun (TyCon "FrozenAuthority") (TyFun (TyCon "FrozenAuthority") (TyCon "FrozenAuthority"))))
+(DFunDef false "joinedAuthority" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "frozenConsts") (EVar "a")) (EApp (EVar "frozenConsts") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "ps")) (PCon "Some" (PVar "qs"))) () (EMatch (EApp (EVar "dantichain") (EBinOp "++" (EVar "ps") (EVar "qs"))) (arm (PList (PVar "p")) () (EApp (EVar "FrozenConst") (EVar "p"))) (arm (PVar "all") () (EApp (EVar "FrozenJoin") (EApp (EApp (EVar "map") (EVar "FrozenConst")) (EVar "all")))))) (arm PWild () (EApp (EVar "FrozenJoin") (EListLit (EVar "a") (EVar "b"))))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "withLinked") (EApp (EApp (EVar "dtopIn") (EFieldAccess (EVar "outputs") "doEffectDomains")) (EApp (EApp (EVar "EffLabel") (ELit (LString "FFI"))) (EVar "OriginBuiltin")))) (EFieldAccess (EVar "analysis") "eaLinked")) (EVar "manifest")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
 (DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
@@ -1512,7 +1560,7 @@ manifestHelpText = stringConcat [
 (DTypeSig true "checkPolicyHelpText" (TyCon "String"))
 (DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "  --target <name>    the target profile whose labels a written `IO` stands\n")) (ELit (LString "                     for (default: [target] in medaka.toml, else every\n")) (ELit (LString "                     label)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
 (DTypeSig true "manifestHelpText" (TyCon "String"))
-(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))
+(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --tests          what the file's own `test` blocks, properties and\n")) (ELit (LString "                   doctest examples perform between them, in place of a\n")) (ELit (LString "                   function: what `medaka test <file.mdk>` runs of the\n")) (ELit (LString "                   file's code.  Nothing is run.  An imported module's\n")) (ELit (LString "                   tests are not the file's\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" false) (mem "lookupManifest" false))))
@@ -1527,7 +1575,7 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "dantichain" false) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomOfLabel" false) (mem "dtopIn" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "externLabels" false))))
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
@@ -1688,6 +1736,14 @@ manifestHelpText = stringConcat [
 (DFunDef false "joinTomlLines" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinTomlLines") (EVar "xs")))) (ELit (LString ""))))
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EMethodRef "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
+(DTypeSig true "runTestsManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "runTestsManifest" (PWild (PList)) (EApp (EVar "Ok") (ELit (LString "[package.capabilities]\n"))))
+(DFunDef false "runTestsManifest" ((PVar "analysis") (PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "first"))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EVar "hostManifest") (EVar "analysis"))) (EVar "rest"))) (ELam ((PVar "others")) (EApp (EVar "Ok") (EApp (EVar "frozenManifestToml") (ERecordUpdate (EVar "held") ((fa "atoms" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "atoms") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "joinAtom")) (EVar "atoms")) (EFieldAccess (EVar "m") "atoms")))) (EFieldAccess (EVar "held") "atoms")) (EVar "others"))))))))))))
+(DTypeSig false "joinAtom" (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "FrozenAtom")))))
+(DFunDef false "joinAtom" ((PList) (PVar "atom")) (EListLit (EVar "atom")))
+(DFunDef false "joinAtom" ((PCons (PVar "a") (PVar "rest")) (PVar "atom")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "label") (EFieldAccess (EVar "atom") "label")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "a")) (EApp (EVar "qualifiedLabel") (EVar "atom")))) (EBinOp "::" (ERecordUpdate (EVar "a") ((fa "authority" (EApp (EApp (EVar "joinedAuthority") (EFieldAccess (EVar "a") "authority")) (EFieldAccess (EVar "atom") "authority"))))) (EVar "rest")) (EIf (EBinOp "<" (EFieldAccess (EVar "atom") "label") (EFieldAccess (EVar "a") "label")) (EBinOp "::" (EVar "atom") (EBinOp "::" (EVar "a") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "a") (EApp (EApp (EVar "joinAtom") (EVar "rest")) (EVar "atom"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "joinedAuthority" (TyFun (TyCon "FrozenAuthority") (TyFun (TyCon "FrozenAuthority") (TyCon "FrozenAuthority"))))
+(DFunDef false "joinedAuthority" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "frozenConsts") (EVar "a")) (EApp (EVar "frozenConsts") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "ps")) (PCon "Some" (PVar "qs"))) () (EMatch (EApp (EVar "dantichain") (EBinOp "++" (EVar "ps") (EVar "qs"))) (arm (PList (PVar "p")) () (EApp (EVar "FrozenConst") (EVar "p"))) (arm (PVar "all") () (EApp (EVar "FrozenJoin") (EApp (EApp (EMethodRef "map") (EVar "FrozenConst")) (EDictApp "all")))))) (arm PWild () (EApp (EVar "FrozenJoin") (EListLit (EVar "a") (EVar "b"))))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "withLinked") (EApp (EApp (EVar "dtopIn") (EFieldAccess (EVar "outputs") "doEffectDomains")) (EApp (EApp (EVar "EffLabel") (ELit (LString "FFI"))) (EVar "OriginBuiltin")))) (EFieldAccess (EVar "analysis") "eaLinked")) (EVar "manifest")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
 (DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
@@ -1762,4 +1818,4 @@ manifestHelpText = stringConcat [
 (DTypeSig true "checkPolicyHelpText" (TyCon "String"))
 (DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "  --target <name>    the target profile whose labels a written `IO` stands\n")) (ELit (LString "                     for (default: [target] in medaka.toml, else every\n")) (ELit (LString "                     label)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
 (DTypeSig true "manifestHelpText" (TyCon "String"))
-(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))
+(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --tests          what the file's own `test` blocks, properties and\n")) (ELit (LString "                   doctest examples perform between them, in place of a\n")) (ELit (LString "                   function: what `medaka test <file.mdk>` runs of the\n")) (ELit (LString "                   file's code.  Nothing is run.  An imported module's\n")) (ELit (LString "                   tests are not the file's\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))

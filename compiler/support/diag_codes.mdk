@@ -233,6 +233,7 @@ public export data DiagCode =
   | TUnroutedDispatch
   | TUpdateMultiCtor
   | TWrittenKindMismatch
+  | WAuthorityWholeLabel
   | WFfiLibDirUnused
   | WGuardInexhaustive
   | WIncomparableImpls
@@ -462,6 +463,7 @@ codeText WIncomparableImpls = "W-INCOMPARABLE-IMPLS"
 codeText WKeepIrFailed = "W-KEEP-IR-FAILED"
 codeText WMainMissing = "W-MAIN-MISSING"
 codeText WMainShape = "W-MAIN-SHAPE"
+codeText WAuthorityWholeLabel = "W-AUTHORITY-WHOLE-LABEL"
 codeText WNonexhaustive = "W-NONEXHAUSTIVE"
 codeText WNonexhaustiveClauses = "W-NONEXHAUSTIVE-CLAUSES"
 codeText WPackageOverride = "W-PACKAGE-OVERRIDE"
@@ -547,10 +549,11 @@ allDiagCodes = [
   TRunPolicy, TSigOverExpansive, TTargetCapability, TTargetNoBinding,
   TTargetNotProvided, TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound,
   TUnknownCtor, TUnknownField, TUnknownRecord, TUnroutedDispatch,
-  TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm, WUnreachableClause
+  TUpdateMultiCtor, TWrittenKindMismatch, WAuthorityWholeLabel,
+  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
+  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
+  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm,
+  WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

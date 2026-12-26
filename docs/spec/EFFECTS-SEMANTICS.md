@@ -464,7 +464,8 @@ The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
 LIBRARY, each atom must have a `bind` clause for its host, and each written
 `bind` clause's host must be named by an atom: the binding a target calls is
-then one its row, and so its manifest, names. On any other
+then one its row, and so its manifest, names. The atoms are those of every
+row the signature's arrows carry. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
@@ -1087,7 +1088,18 @@ a text label's type (`Db "a/*"` for
 and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
 match of an instance head or a given alike). A pattern-ranging variable
 (`d : String @Store*`) is solved to the least pattern that holds its values in
-both orders, which for `"k/../x"` is the whole label. A row of a text label is
+both orders, which for `"k/../x"` is the whole label. The row then prints the
+label bare, so `check` says which text widened it and why
+(`W-AUTHORITY-WHOLE-LABEL`): at the text, in a binding with no signature or a
+test's body, and in the help of a refusal of the whole label, as for a text
+authority not known where it is used (below). It is said only where a
+pattern-ranging variable took the text. A refusal is offered it as a
+possible cause, by the label the variable's binder writes in its domain
+(`d : String @Store*`): a row that uses the variable at another label is not
+offered it, and where the binder writes no label, or two modules declare
+labels of one name, any label of the order is. A `..` in an append with a
+part that is not a literal, or in an interpolated part, widens the same way
+and is not named. A row of a text label is
 not a value and compares text alone (§2.3), wherever two rows are compared:
 in a function type, under an instance's repeated variable or a given, and as
 an index (`Act <Store "a/*", Store "a/../x">` is `Act <Store "a/*">`). A label
@@ -1139,7 +1151,21 @@ that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
 (`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
 value of a text-indexed type passed to a path label where its index is not yet
-solved (inside a local function) is likewise that label's whole domain. An
+solved (inside a local function), or is never solved (an element of `[]`), is
+likewise that label's whole domain. `check`
+says so at the value (`W-AUTHORITY-WHOLE-LABEL`) in a binding with no
+signature, whose inferred type is the only other place the lost bound shows,
+and in the body of a test or a property, which has no type to show it; a
+signed binding and a method are checked against a written row, which holds the
+label whole or refuses the body. The same is said where an element type makes
+the two one (`each wr (map path ds)`). A refusal of a whole path or program
+label names the binding and the line of such a reading in its module, one in
+the refused binding first and otherwise the earliest in a binding with no
+written type, since a refusal is printed without the warnings: the reading may
+not be where the refused row comes from, and the help says so. Neither is said
+for a path authority that reaches a text label, for a text one that a path
+authority reached first (a cell assigned both), for a text interpolated into a
+path, nor for a reading in another module: each is whole in the same way. An
 annotation that is the argument itself, or the right-hand side of the `let`
 that names it, states the bound again: `wr (p : String @"a/x")` is held to the
 value as text and read at the label as written. Two
@@ -2292,6 +2318,33 @@ starts a process for each file and each build, and gives them that text; none
 reads the file again, so a test that writes it changes nothing for the tests
 after it. Each build judges the sources it reads, internal primitives included,
 so neither does a test that rewrites a module.
+
+`medaka manifest --tests <file>` prints what the file's own tests perform
+between them, in a manifest's form, and runs none of them. Each `test` block,
+each property and each doctest example that parses is checked as a function
+written after the file's text, and the manifests of those functions are joined
+as the elements of one row are (§2.2), so the answer is the manifest of one
+function that performs them all. It is what the file's code does in a test
+run: the labels a probe adds on the verb's account (`Stdout`, `Stderr`,
+`Rand`) are not in it, and neither are the tests of a module the file imports.
+A property is read at the types its parameters write, and an authority that is
+a parameter's own is written as the whole label, as for any function. A test
+or an example that does not typecheck refuses the manifest, since leaving it
+out would name less than the tests perform once it is repaired. `medaka test
+--policy` judges each probe as it is about to run it, so a phase the policy
+admits has run by the time a later one is refused; the manifest is how the
+whole demand is read first. `test/manifest_emit_test.mdk` holds the two
+together: the manifest's capabilities are a policy every phase starts under,
+and one element less refuses the phase that needs it.
+
+A property's parameter is generated, and a draw honours no bound. So no
+engine makes a value whose type is written at one, on the parameter's own
+type (`(s : String @FileRead "cfg/*")`), under a container, as an argument
+of a type the draw builds (whether or not a field stores it), or in a field of
+a constructor the draw would fill: the property fails as one whose parameter
+cannot be generated, and its body, which may treat the value as within the
+bound, is never run on a value outside it. A type with an `Arbitrary` instance
+is made by that instance, which is checked as any function is.
 
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or

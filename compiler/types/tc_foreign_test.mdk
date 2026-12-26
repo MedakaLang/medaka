@@ -328,3 +328,53 @@ test "an alias is read through before two signatures are compared" =
       bind c "labs"
     """
   expectEqual [] (codesFrom ffiCheckExternSymbols (aliasCtx src) True src)
+
+-- A full call performs the row of each arrow, so each is the declaration's.
+test "the row of an extern is every row on its arrow spine" = expectEach [
+  (
+    "a later arrow's host needs its binding",
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"js\"> Int"),
+  ),
+  (
+    "an earlier arrow's host needs its binding",
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (labelCodes True "Int -> <FFI \"js\"> Int -> <FFI \"c\"> Int"),
+  ),
+  (
+    "one host on two arrows",
+    expectEqual
+      []
+      (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"c/lib\"> Int"),
+  ),
+  (
+    "a later arrow names the host of a written binding",
+    expectEqual
+      []
+      (codesFrom
+        ffiCheckExternsLabelled
+        (fresh ())
+        True
+        """
+        extern probe : Int -> <FFI "c"> Int -> <FFI "c", FFI "js"> Int
+          bind c "labs"
+          bind js "abs"
+        """),
+  ),
+  (
+    "a written binding's host no arrow names",
+    expectEqual
+      ["T-FFI-UNNAMED-HOST"]
+      (codesFrom
+        ffiCheckExternsLabelled
+        (fresh ())
+        True
+        """
+        extern probe : Int -> <FFI "c"> Int -> <FFI "c/lib"> Int
+          bind c "labs"
+          bind js "abs"
+        """),
+  ),
+]

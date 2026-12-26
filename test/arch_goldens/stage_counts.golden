@@ -252,7 +252,7 @@ checkpolicy_hello.exhaust.oracle	3
 checkpolicy_hello.lex.pairs	1
 checkpolicy_hello.load.located	1
 checkpolicy_hello.parse.prescan	1
-checkpolicy_hello.read.source	2
+checkpolicy_hello.read.source	1
 checkpolicy_hello.resolve	1
 checkpolicy_hello.typecheck.drive	1
 checkpolicy_hello.typecheck.module	1
@@ -263,7 +263,7 @@ manifest_hello.exhaust.oracle	3
 manifest_hello.lex.pairs	1
 manifest_hello.load.located	1
 manifest_hello.parse.prescan	1
-manifest_hello.read.source	2
+manifest_hello.read.source	1
 manifest_hello.resolve	1
 manifest_hello.typecheck.drive	1
 manifest_hello.typecheck.module	1

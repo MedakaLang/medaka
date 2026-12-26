@@ -1,0 +1,10 @@
+-- A text-indexed value read at a program label through an unsigned helper is
+-- the whole label there, and the help writes a program bound.
+effect Tool Prefix
+data Cmd (p : Authority Tool) = Cmd (String @p)
+name : Cmd p -> String @p
+name (Cmd s) = s
+sh : (p : String) -> <Exec p, Stdout> Unit
+sh p = println p
+launch c = sh (name c)
+main = launch (Cmd "git")

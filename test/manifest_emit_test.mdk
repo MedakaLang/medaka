@@ -10,7 +10,7 @@ import test_process.{withScratchDir}
 import test_process.{medakaBin, underRoot}
 import compiler_cli_test_support.{boundedInTree, writeTree}
 import string as S
-import string.{join, split, trim, lines}
+import string.{join, trim, lines}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectEqualText,
   expectSatisfies, expectTextContainsAll, fail, pass
@@ -889,3 +889,226 @@ test "check-policy reads the project's target, and --target reads another" = tar
           "",
       ),
     ])
+
+-- A file whose `main`, `test` block, property and doctest example each read a
+-- different file, and whose second example does not parse.
+testedProgram : String
+testedProgram =
+  """
+import test.{Expectation, expectEqual}
+
+-- | The text of a file, or none.
+--
+-- > load "data/doc"
+-- ""
+--
+-- > load (
+load : (p : String) -> <FileRead p> String
+load p = match readFile p
+  Ok s => s
+  Err _ => ""
+
+main = println (load "cfg/main")
+
+test "reads" = expectEqual "" (load "data/test")
+
+prop "law" (n : Int) = stringLength (load "data/prop") >= n - n
+
+prop "same" (n : Int) = stringLength (load "data/test") >= n - n
+"""
+
+-- A test sibling reads its subject's private function.
+siblingProgram : List (String, String)
+siblingProgram = [
+  (
+    "subject.mdk",
+    "hidden : Unit -> <Env \"HOME\"> Option String\nhidden () = getEnv \"HOME\"\n\nexport\nshown : Int\nshown = 1\n",
+  ),
+  (
+    "subject_test.mdk",
+    "import test.{Expectation, expectEqual}\nimport subject.{hidden}\n\ntest \"reads home\" = expectEqual None (hidden ())\n",
+  ),
+]
+
+test "manifest --tests: what a file's tests, properties and doctest examples perform between them" =
+  withEntryFile
+    [("tested.mdk", testedProgram)]
+    "tested.mdk"
+    (entry => expectAll [
+      says
+        ["manifest", "--tests", entry]
+        0
+        "[package.capabilities]\nFileRead = [\"data/doc\", \"data/prop\", \"data/test\"]\n"
+        "",
+      says
+        ["manifest", entry]
+        0
+        "[package.capabilities]\nFileRead = \"cfg/main\"\nStdout = true\n"
+        "",
+    ])
+
+test "manifest --tests: a file with no test performs nothing, and a sibling's tests read its subject" = expectAll
+  [
+    withEntryFile
+      [("plain.mdk", "main = println \"x\"\n")]
+      "plain.mdk"
+      (entry =>
+        says ["manifest", "--tests", entry] 0 "[package.capabilities]\n" ""),
+    withEntryFile siblingProgram "subject_test.mdk" (entry =>
+      says
+        ["manifest", "--tests", entry]
+        0
+        "[package.capabilities]\nEnv = [\"HOME\"]\n"
+        ""),
+  ]
+
+test "manifest --tests: a refusal names the test a written function stands for" =
+  withEntryFile
+    [
+      (
+        "bad.mdk",
+        "-- | Twice.\n--\n-- > twice \"x\"\n-- 1\ntwice : Int -> Int\ntwice n = n * 2\n",
+      ),
+    ]
+    "bad.mdk"
+    (entry => expectAll [
+      says ["manifest", "--tests", entry] 1 "" "type mismatch: Int vs String",
+      says
+        ["manifest", "--tests", entry]
+        1
+        ""
+        "the tests are checked as functions written after line 7, the file's last:\n  `__manifest_test_0_` is the doctest example at line 3",
+      says
+        ["manifest", "--tests", "--fn", "twice", entry]
+        1
+        ""
+        "--tests reads the file's tests and --fn one function; give one of them",
+    ])
+
+-- Properties whose parameter is written at a bound: on its own type, under
+-- a list, and in a field of the constructor a draw would fill.  Each body
+-- holds only for a value within the bound.
+boundedProps : String
+boundedProps =
+  """
+data Cfg = Cfg (String @FileRead "cfg/*")
+
+inCfg : String @FileRead "cfg/*" -> Bool
+inCfg _ = True
+
+held : Cfg -> Bool
+held (Cfg s) = inCfg s
+
+prop "own" (s : String @FileRead "cfg/*") = inCfg s
+
+prop "deep" (ss : List (String @FileRead "cfg/*")) = all inCfg ss
+
+prop "field" (c : Cfg) = held c
+
+prop "plain" (s : String) (n : Int) = stringLength s >= n - n
+"""
+
+-- A draw honours no bound, so no engine makes a value written at one: the
+-- property fails as one whose parameter cannot be generated, and the plain
+-- one beside it runs.
+test "medaka test: a property's parameter written at a bound is not generated" =
+  withEntryFile
+    [("props.mdk", boundedProps)]
+    "props.mdk"
+    (entry => match boundedInTree 240 (medakaBin ()) [
+      "test",
+      "--engines",
+      "vm",
+      "--cases",
+      "5",
+      entry,
+    ]
+      Err e => fail e
+      Ok (code, out, err) =>
+        let refused name param =
+          "Testing \"\{name}\" [vm] ... FAILED (property '\{name}', parameter '\{param}' cannot be generated: a generated value is within no bound"
+        expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll
+            [
+              refused "own" "s",
+              refused "deep" "ss",
+              refused "field" "c",
+              "Testing \"plain\" [vm] ... OK (5 tests passed)",
+            ]
+            (out ++ err),
+        ])
+
+-- `medaka test --policy` on the vm engine with the capabilities [grants]
+-- written as its policy: the exit code and both streams of the run.
+heldTests : String -> String -> <Exec, IO> Result String (Int, String)
+heldTests entry grants =
+  let policy = "\{entry}.policy.toml"
+  andThen (writeFile policy "[agent.capabilities]\n\{grants}") (_ =>
+    map
+      ((code, out, err) => (code, out ++ err))
+      (boundedInTree 240 (medakaBin ()) [
+        "test",
+        "--engines",
+        "vm",
+        "--policy",
+        policy,
+        entry,
+      ]))
+
+-- `test --policy` judges each probe it is about to run, and `manifest --tests`
+-- the tests as the file writes them.  The two are held together here: what
+-- the manifest names is a policy the held run starts every phase under, and
+-- one element less refuses the phase that needs it.
+test "manifest --tests: its capabilities are the policy `medaka test --policy` asks for" =
+  withEntryFile
+    [("tested.mdk", S.replaceAll "--\n-- > load (\n" "" testedProgram)]
+    "tested.mdk"
+    (entry =>
+      let whole = "FileRead = [\"data/doc\", \"data/prop\", \"data/test\"]\n"
+      expectAll [
+        match heldTests entry whole
+          Err e => fail e
+          Ok (code, said) => expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll ["properties 2/2 passed", "1/1 passed"] said,
+            expectEqual [] (filter (S.contains "a test performs") (lines said)),
+          ],
+        match heldTests entry "FileRead = [\"data/doc\", \"data/test\"]\n"
+          Err e => fail e
+          Ok (code, said) => expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll
+              ["a test performs <FileRead \"data/prop\"", "does not grant"]
+              said,
+          ],
+      ])
+
+-- `medaka test` runs a test or a property under an attribute, so the manifest
+-- of a file's tests names what it performs.
+test "manifest --tests: a test and a property under attributes are read as the bare ones are" =
+  withEntryFile
+    [
+      (
+        "attributed.mdk",
+        """
+import test.{Expectation, expectEqual}
+
+@inline
+test "under one" = expectEqual None (getEnv "ATTR_TEST")
+
+@deprecated "old"
+@inline
+prop "under two" (n : Int) = getEnv "ATTR_PROP" == None || n == n
+
+test "bare" = expectEqual None (getEnv "PLAIN")
+""",
+      ),
+    ]
+    "attributed.mdk"
+    (entry =>
+      says
+        ["manifest", "--tests", entry]
+        0
+        "[package.capabilities]\nEnv = [\"ATTR_PROP\", \"ATTR_TEST\", \"PLAIN\"]\n"
+        "")

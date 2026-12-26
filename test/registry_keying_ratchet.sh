@@ -1305,6 +1305,7 @@ typeErrorKeySetRef W -- OrdMap keyed by the (code, location, message) triple of 
 typeErrorMsgSetRef W -- OrdMap Unit keyed by rendered message and by message-at-site: a membership index over typeErrors of this record
 typeErrorSitesRef W -- keyed by rendered message and help: the spans typeErrors of this record holds each at
 typeErrors - -- windowed diagnostic channel; not keyed
+wholeLabelReads W -- OrdMap keyed by source span of this module`s own values, file included, beside the list of those keys not yet settled
 wideLitRanges W -- list; not keyed
 ALLOWLIST_EOF
 )

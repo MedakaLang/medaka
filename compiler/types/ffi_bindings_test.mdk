@@ -87,6 +87,16 @@ test "a written binding's host is one the row names" = expectAll
     expectEqual
       ["T-FFI-UNBOUND-HOST"]
       (codes (decl "f" [("js", "g")]) (Some [hostAtom "c"])),
+    -- A host bound twice is reported once as unnamed, and as bound twice.
+    expectEqual
+      ["T-FFI-UNNAMED-HOST", "T-FFI-DUPLICATE-HOST"]
+      (codes
+        (decl "f" [("c", "g"), ("js", "g"), ("js", "h")])
+        (Some [hostAtom "c"])),
+    -- An unbound host the row writes twice is one report.
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (codes (decl "f" []) (Some [hostAtom "js", hostAtom "js"])),
     -- The binding no clause writes is the row's own, and is not judged.
     expectEqual
       ["T-FFI-UNBOUND-HOST"]

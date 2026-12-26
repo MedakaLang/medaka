@@ -1,0 +1,20 @@
+-- The same reading by other routes: an element type that makes a text and a
+-- path authority one, a text authority nothing in the body ever determines,
+-- and a test's body, which has no type to show the loss.
+import test.{pass}
+
+effect Store Prefix
+data Db (p : Authority Store) = Db (String @p)
+path : Db p -> String @p
+path (Db s) = s
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+flushAll ds = each wr (map path ds)
+plain xs = each wr (map (x => x) xs)
+made () = each (d => wr (path d)) []
+main = println "x"
+
+test "a test's body" =
+  let unsolved d = wr (path d)
+  let kept = unsolved
+  pass

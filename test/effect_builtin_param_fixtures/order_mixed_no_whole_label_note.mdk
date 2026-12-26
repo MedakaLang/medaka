@@ -1,0 +1,45 @@
+-- Nothing is said where no bound a text gives is lost without a trace: a
+-- signature or an interface that writes the label whole, a path and a program
+-- authority that meet, and a path authority that reaches a text one.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+data Dir (p : Authority FileRead) = Dir (String @p)
+
+path : Db p -> String @p
+path (Db s) = s
+
+dirPath : Dir p -> String @p
+dirPath (Dir s) = s
+
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+
+rd : (p : String) -> <FileRead p> Unit
+rd _ = ()
+
+ex : (p : String) -> <Exec p> Unit
+ex _ = ()
+
+flush : Db p -> <FileWrite, Stdout> Unit
+flush d = wr (path d)
+
+asDir : Db p -> Dir *
+asDir d = Dir (path d)
+
+both p c =
+  rd p
+  ex c
+  [p, c]
+
+mixed d e = [path d, dirPath e]
+
+interface Flush a where
+  flushWith : a -> Db p -> <FileWrite, Stdout> Unit
+  flushWith _ d = wr (path d)
+
+impl Flush Int where
+  flushWith _ d = wr (path d)
+
+main = flush (Db "a/x")

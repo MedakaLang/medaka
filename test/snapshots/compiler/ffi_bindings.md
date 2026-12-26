@@ -1,10 +1,10 @@
 # META
-source_lines=359
+source_lines=367
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
 -- and the messages of every `T-FFI-*` declaration rule.  Pure over the
--- declaration record and the atoms of its terminal result row, which the
+-- declaration record and the atoms of the rows on its arrow spine, which the
 -- typechecker reads with aliases expanded (`ffiDeclaredRow`) and passes in;
 -- the rules return their diagnostics as data and the typechecker reports
 -- them.  Ownership gating (`ffiStampMode`) stays with the typechecker, which
@@ -32,6 +32,7 @@ import types.repr.{ppTy}
 import support.util.{
   generatedExternSpelling,
   anyList,
+  dedupBy,
   joinWith,
   contains,
   filterList,
@@ -103,7 +104,13 @@ isForeignCallAtom a = match a.eatOrigin
 ffiRowHostDiags : ExternDecl -> Option (List EffAtomTy) -> List FfiDiag
 ffiRowHostDiags _ None = []
 ffiRowHostDiags d (Some atoms) =
-  flatMap (ffiAtomHostDiags d) (filterList isForeignCallAtom atoms)
+  -- An atom two arrows of the signature both write is one report.
+  dedupBy
+    diagText
+    (flatMap (ffiAtomHostDiags d) (filterList isForeignCallAtom atoms))
+
+diagText : FfiDiag -> String
+diagText (FfiDiag _ _ text) = text
 
 ffiAtomHostDiags : ExternDecl -> EffAtomTy -> List FfiDiag
 ffiAtomHostDiags d a = match a.eatParam
@@ -139,7 +146,8 @@ ffiUnnamedHostDiags d (Some atoms) =
                 (Some b.ebLoc)
                 (ffiUnnamedHostMsg d.edName b.ebHost named),
             ])
-        d.edBinds
+        -- A host bound twice has its own report, at the second clause.
+        (dedupBy (b => b.ebHost) d.edBinds)
 
 -- The host a declaration row's atom names, none for one that names none.
 atomHost : EffAtomTy -> Option String
@@ -366,7 +374,7 @@ ffiGeneratedNameMsg written =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "Loc" false) (mem "Ty" false) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "firstTyLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "dedupBy" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
@@ -384,12 +392,14 @@ ffiGeneratedNameMsg written =
 (DFunDef false "isForeignCallAtom" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatOrigin") (arm (PCon "OriginModule" PWild) () (EVar "False")) (arm PWild () (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (ELit (LString "FFI"))))))
 (DTypeSig false "ffiRowHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))) (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiRowHostDiags" (PWild (PCon "None")) (EListLit))
-(DFunDef false "ffiRowHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "ffiAtomHostDiags") (EVar "d"))) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))))
+(DFunDef false "ffiRowHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EApp (EApp (EVar "dedupBy") (EVar "diagText")) (EApp (EApp (EVar "flatMap") (EApp (EVar "ffiAtomHostDiags") (EVar "d"))) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms")))))
+(DTypeSig false "diagText" (TyFun (TyCon "FfiDiag") (TyCon "String")))
+(DFunDef false "diagText" ((PCon "FfiDiag" PWild PWild (PVar "text"))) (EVar "text"))
 (DTypeSig false "ffiAtomHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiAtomHostDiags" ((PVar "d") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatParam") (arm (PCon "EPLit" (PLit (LString ""))) () (EListLit)) (arm (PCon "EPLit" (PVar "p")) () (EMatch (EApp (EApp (EVar "ffiParamHost") (EVar "p")) (EVar "ffiHosts")) (arm (PCon "Some" (PVar "h")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "d"))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnboundHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiUnboundHostMsg") (EFieldAccess (EVar "d") "edName")) (EVar "h")))))) (arm (PCon "None") () (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiNoHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiNoHostMsg") (EFieldAccess (EVar "d") "edName")) (EApp (EVar "Some") (EVar "p")))))))) (arm PWild () (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiNoHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiNoHostMsg") (EFieldAccess (EVar "d") "edName")) (EVar "None")))))))
 (DTypeSig false "ffiUnnamedHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))) (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiUnnamedHostDiags" (PWild (PCon "None")) (EListLit))
-(DFunDef false "ffiUnnamedHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EMatch (EApp (EApp (EVar "traverse") (EVar "atomHost")) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EListLit)) (arm (PCon "Some" (PVar "named")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "named")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts")))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnnamedHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiUnnamedHostMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebHost")) (EVar "named"))))))) (EFieldAccess (EVar "d") "edBinds")))))
+(DFunDef false "ffiUnnamedHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EMatch (EApp (EApp (EVar "traverse") (EVar "atomHost")) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EListLit)) (arm (PCon "Some" (PVar "named")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "named")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts")))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnnamedHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiUnnamedHostMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebHost")) (EVar "named"))))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "ebHost"))) (EFieldAccess (EVar "d") "edBinds"))))))
 (DTypeSig false "atomHost" (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "atomHost" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatParam") (arm (PCon "EPLit" (PVar "p")) () (EApp (EApp (EVar "ffiParamHost") (EVar "p")) (EVar "ffiHosts"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ffiParamHost" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -461,7 +471,7 @@ ffiGeneratedNameMsg written =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "Loc" false) (mem "Ty" false) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "firstTyLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "dedupBy" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
@@ -479,12 +489,14 @@ ffiGeneratedNameMsg written =
 (DFunDef false "isForeignCallAtom" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatOrigin") (arm (PCon "OriginModule" PWild) () (EVar "False")) (arm PWild () (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (ELit (LString "FFI"))))))
 (DTypeSig false "ffiRowHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))) (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiRowHostDiags" (PWild (PCon "None")) (EListLit))
-(DFunDef false "ffiRowHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ffiAtomHostDiags") (EVar "d"))) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))))
+(DFunDef false "ffiRowHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EApp (EApp (EVar "dedupBy") (EVar "diagText")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ffiAtomHostDiags") (EVar "d"))) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms")))))
+(DTypeSig false "diagText" (TyFun (TyCon "FfiDiag") (TyCon "String")))
+(DFunDef false "diagText" ((PCon "FfiDiag" PWild PWild (PVar "text"))) (EVar "text"))
 (DTypeSig false "ffiAtomHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiAtomHostDiags" ((PVar "d") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatParam") (arm (PCon "EPLit" (PLit (LString ""))) () (EListLit)) (arm (PCon "EPLit" (PVar "p")) () (EMatch (EApp (EApp (EVar "ffiParamHost") (EVar "p")) (EVar "ffiHosts")) (arm (PCon "Some" (PVar "h")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "d"))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnboundHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiUnboundHostMsg") (EFieldAccess (EVar "d") "edName")) (EVar "h")))))) (arm (PCon "None") () (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiNoHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiNoHostMsg") (EFieldAccess (EVar "d") "edName")) (EApp (EVar "Some") (EVar "p")))))))) (arm PWild () (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiNoHost")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "edLoc"))) (EApp (EApp (EVar "ffiNoHostMsg") (EFieldAccess (EVar "d") "edName")) (EVar "None")))))))
 (DTypeSig false "ffiUnnamedHostDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "EffAtomTy"))) (TyApp (TyCon "List") (TyCon "FfiDiag")))))
 (DFunDef false "ffiUnnamedHostDiags" (PWild (PCon "None")) (EListLit))
-(DFunDef false "ffiUnnamedHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EMatch (EApp (EApp (EMethodRef "traverse") (EVar "atomHost")) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EListLit)) (arm (PCon "Some" (PVar "named")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "named")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts")))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnnamedHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiUnnamedHostMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebHost")) (EVar "named"))))))) (EFieldAccess (EVar "d") "edBinds")))))
+(DFunDef false "ffiUnnamedHostDiags" ((PVar "d") (PCon "Some" (PVar "atoms"))) (EMatch (EApp (EApp (EMethodRef "traverse") (EVar "atomHost")) (EApp (EApp (EVar "filterList") (EVar "isForeignCallAtom")) (EVar "atoms"))) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EListLit)) (arm (PCon "Some" (PVar "named")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "named")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts")))) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnnamedHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiUnnamedHostMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebHost")) (EVar "named"))))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "ebHost"))) (EFieldAccess (EVar "d") "edBinds"))))))
 (DTypeSig false "atomHost" (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "atomHost" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "eatParam") (arm (PCon "EPLit" (PVar "p")) () (EApp (EApp (EVar "ffiParamHost") (EVar "p")) (EVar "ffiHosts"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ffiParamHost" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
