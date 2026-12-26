@@ -23,6 +23,20 @@ IDENT "list"
 AS
 UPPER "L"
 NEWLINE
+DATA
+UPPER "Chain"
+IDENT "a"
+EQUAL
+UPPER "End"
+PIPE
+UPPER "Link"
+UPPER "Int"
+IDENT "a"
+LPAREN
+UPPER "Chain"
+IDENT "a"
+RPAREN
+NEWLINE
 EXPORT
 DATA
 UPPER "HashSet"
@@ -34,7 +48,7 @@ UPPER "Ref"
 LPAREN
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 RPAREN
@@ -54,27 +68,23 @@ INT 8
 NEWLINE
 IDENT "slotOf"
 COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
-IDENT "a"
+UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
 UPPER "Int"
 NEWLINE
 IDENT "slotOf"
-IDENT "x"
+IDENT "h"
 IDENT "cap"
 EQUAL
 IDENT "bitAnd"
+IDENT "h"
 LPAREN
-IDENT "hash"
-IDENT "x"
-RPAREN
-IDENT "intMaxBound"
-MOD
 IDENT "cap"
+MINUS
+INT 1
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -94,8 +104,7 @@ UPPER "Ref"
 LPAREN
 IDENT "arrayMake"
 IDENT "initialCapacity"
-LBRACKET
-RBRACKET
+UPPER "End"
 RPAREN
 RPAREN
 LPAREN
@@ -229,34 +238,42 @@ EQUAL
 BANG
 IDENT "count"
 NEWLINE
-IDENT "bucketHas"
+IDENT "chainHas"
 COLON
 UPPER "Eq"
 IDENT "a"
 FAT_ARROW
+UPPER "Int"
+ARROW
 IDENT "a"
 ARROW
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "bucketHas"
+IDENT "chainHas"
 UNDERSCORE
-LBRACKET
-RBRACKET
+UNDERSCORE
+UPPER "End"
 EQUAL
 UPPER "False"
 NEWLINE
-IDENT "bucketHas"
+IDENT "chainHas"
+IDENT "h"
 IDENT "x"
 LPAREN
+UPPER "Link"
+IDENT "h2"
 IDENT "y"
-CONS
 IDENT "rest"
 RPAREN
 INDENT
 PIPE
+IDENT "h"
+EQ_EQ
+IDENT "h2"
+AND
 IDENT "x"
 EQ_EQ
 IDENT "y"
@@ -266,7 +283,8 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "bucketHas"
+IDENT "chainHas"
+IDENT "h"
 IDENT "x"
 IDENT "rest"
 NEWLINE
@@ -306,13 +324,20 @@ EQUAL
 BANG
 IDENT "buckets"
 NEWLINE
-IDENT "bucketHas"
+LET
+IDENT "h"
+EQUAL
+IDENT "hash"
+IDENT "x"
+NEWLINE
+IDENT "chainHas"
+IDENT "h"
 IDENT "x"
 LPAREN
 IDENT "arrayGetUnsafe"
 LPAREN
 IDENT "slotOf"
-IDENT "x"
+IDENT "h"
 LPAREN
 IDENT "arrayLength"
 IDENT "arr"
@@ -323,36 +348,43 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "bucketRemove"
+IDENT "chainRemove"
 COLON
 UPPER "Eq"
 IDENT "a"
 FAT_ARROW
+UPPER "Int"
+ARROW
 IDENT "a"
 ARROW
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 ARROW
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 NEWLINE
-IDENT "bucketRemove"
+IDENT "chainRemove"
 UNDERSCORE
-LBRACKET
-RBRACKET
+UNDERSCORE
+UPPER "End"
 EQUAL
-LBRACKET
-RBRACKET
+UPPER "End"
 NEWLINE
-IDENT "bucketRemove"
+IDENT "chainRemove"
+IDENT "h"
 IDENT "x"
 LPAREN
+UPPER "Link"
+IDENT "h2"
 IDENT "y"
-CONS
 IDENT "rest"
 RPAREN
 INDENT
 PIPE
+IDENT "h"
+EQ_EQ
+IDENT "h2"
+AND
 IDENT "x"
 EQ_EQ
 IDENT "y"
@@ -362,11 +394,15 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
+UPPER "Link"
+IDENT "h2"
 IDENT "y"
-CONS
-IDENT "bucketRemove"
+LPAREN
+IDENT "chainRemove"
+IDENT "h"
 IDENT "x"
 IDENT "rest"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
@@ -405,97 +441,45 @@ BANG
 IDENT "buckets"
 NEWLINE
 LET
+IDENT "h"
+EQUAL
+IDENT "hash"
+IDENT "x"
+NEWLINE
+LET
 IDENT "idx"
 EQUAL
 IDENT "slotOf"
-IDENT "x"
+IDENT "h"
 LPAREN
 IDENT "arrayLength"
 IDENT "arr"
 RPAREN
 NEWLINE
-IDENT "insertAt"
-IDENT "x"
-IDENT "arr"
-IDENT "idx"
-IDENT "buckets"
-IDENT "count"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "insertAt"
-COLON
-LPAREN
-UPPER "Eq"
-IDENT "a"
-COMMA
-UPPER "Hashable"
-IDENT "a"
-RPAREN
-FAT_ARROW
-INDENT
-IDENT "a"
-ARROW
-NEWLINE
-UPPER "Array"
-LPAREN
-UPPER "List"
-IDENT "a"
-RPAREN
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Ref"
-LPAREN
-UPPER "Array"
-LPAREN
-UPPER "List"
-IDENT "a"
-RPAREN
-RPAREN
-ARROW
-NEWLINE
-UPPER "Ref"
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Unit"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "insertAt"
-IDENT "x"
-IDENT "arr"
-IDENT "idx"
-IDENT "buckets"
-IDENT "count"
-INDENT
-PIPE
-IDENT "bucketHas"
-IDENT "x"
-LPAREN
+LET
+IDENT "chain"
+EQUAL
 IDENT "arrayGetUnsafe"
 IDENT "idx"
 IDENT "arr"
-RPAREN
-EQUAL
-LPAREN
-RPAREN
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+IF
+IDENT "not"
+LPAREN
+IDENT "chainHas"
+IDENT "h"
+IDENT "x"
+IDENT "chain"
+RPAREN
+THEN
 INDENT
 IDENT "arraySetUnsafe"
 IDENT "idx"
 LPAREN
+UPPER "Link"
+IDENT "h"
 IDENT "x"
-CONS
-IDENT "arrayGetUnsafe"
-IDENT "idx"
-IDENT "arr"
+IDENT "chain"
 RPAREN
 IDENT "arr"
 NEWLINE
@@ -516,14 +500,11 @@ DEDENT
 NEWLINE
 IDENT "maybeResize"
 COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
 UPPER "Ref"
 LPAREN
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 RPAREN
@@ -551,7 +532,6 @@ INT 3
 EQUAL
 IDENT "resize"
 IDENT "buckets"
-IDENT "count"
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -563,110 +543,79 @@ DEDENT
 NEWLINE
 IDENT "resize"
 COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
 UPPER "Ref"
 LPAREN
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 RPAREN
-ARROW
-UPPER "Ref"
-UPPER "Int"
 ARROW
 UPPER "Unit"
 NEWLINE
 IDENT "resize"
 IDENT "buckets"
-IDENT "count"
 EQUAL
 INDENT
 LET
-IDENT "oldArr"
+IDENT "old"
 EQUAL
 BANG
 IDENT "buckets"
 NEWLINE
 LET
-IDENT "newArr"
+IDENT "fresh"
 EQUAL
 IDENT "arrayMake"
 LPAREN
 IDENT "arrayLength"
-IDENT "oldArr"
+IDENT "old"
 STAR
 INT 2
 RPAREN
-LBRACKET
-RBRACKET
+UPPER "End"
 NEWLINE
-IDENT "buckets"
-COLONEQ
-IDENT "newArr"
-NEWLINE
-IDENT "count"
-COLONEQ
-INT 0
-NEWLINE
-IDENT "reinsertAll"
-IDENT "oldArr"
+IDENT "moveAll"
+IDENT "old"
 INT 0
 LPAREN
 IDENT "arrayLength"
-IDENT "oldArr"
+IDENT "old"
 RPAREN
+IDENT "fresh"
+NEWLINE
 IDENT "buckets"
-IDENT "count"
+COLONEQ
+IDENT "fresh"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "reinsertAll"
+IDENT "moveAll"
 COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
-INDENT
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 ARROW
-NEWLINE
 UPPER "Int"
 ARROW
-NEWLINE
 UPPER "Int"
 ARROW
-NEWLINE
-UPPER "Ref"
-LPAREN
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
-RPAREN
 ARROW
-NEWLINE
-UPPER "Ref"
-UPPER "Int"
-ARROW
-NEWLINE
 UPPER "Unit"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "reinsertAll"
-IDENT "oldArr"
+IDENT "moveAll"
+IDENT "old"
 IDENT "i0"
 IDENT "n"
-IDENT "buckets"
-IDENT "count"
+IDENT "fresh"
 EQUAL
 IDENT "go"
 IDENT "i0"
@@ -688,14 +637,13 @@ PIPE
 IDENT "otherwise"
 EQUAL
 INDENT
-IDENT "reinsertBucket"
+IDENT "moveChain"
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
-IDENT "oldArr"
+IDENT "old"
 RPAREN
-IDENT "buckets"
-IDENT "count"
+IDENT "fresh"
 NEWLINE
 IDENT "go"
 LPAREN
@@ -712,127 +660,63 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "reinsertBucket"
+IDENT "moveChain"
 COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 ARROW
-UPPER "Ref"
-LPAREN
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
-RPAREN
-ARROW
-UPPER "Ref"
-UPPER "Int"
 ARROW
 UPPER "Unit"
 NEWLINE
-IDENT "reinsertBucket"
-IDENT "xs0"
-IDENT "buckets"
-IDENT "count"
-EQUAL
-IDENT "go"
-IDENT "xs0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-LBRACKET
-RBRACKET
+IDENT "moveChain"
+UPPER "End"
+UNDERSCORE
 EQUAL
 LPAREN
 RPAREN
 NEWLINE
-IDENT "go"
+IDENT "moveChain"
 LPAREN
+UPPER "Link"
+IDENT "h"
 IDENT "x"
-CONS
 IDENT "rest"
 RPAREN
+IDENT "fresh"
 EQUAL
 INDENT
-IDENT "putRaw"
-IDENT "x"
-IDENT "buckets"
-IDENT "count"
-NEWLINE
-IDENT "go"
-IDENT "rest"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "putRaw"
-COLON
-UPPER "Hashable"
-IDENT "a"
-FAT_ARROW
-IDENT "a"
-ARROW
-UPPER "Ref"
-LPAREN
-UPPER "Array"
-LPAREN
-UPPER "List"
-IDENT "a"
-RPAREN
-RPAREN
-ARROW
-UPPER "Ref"
-UPPER "Int"
-ARROW
-UPPER "Unit"
-NEWLINE
-IDENT "putRaw"
-IDENT "x"
-IDENT "buckets"
-IDENT "count"
-EQUAL
-INDENT
-LET
-IDENT "arr"
-EQUAL
-BANG
-IDENT "buckets"
-NEWLINE
 LET
 IDENT "idx"
 EQUAL
 IDENT "slotOf"
-IDENT "x"
+IDENT "h"
 LPAREN
 IDENT "arrayLength"
-IDENT "arr"
+IDENT "fresh"
 RPAREN
 NEWLINE
 IDENT "arraySetUnsafe"
 IDENT "idx"
 LPAREN
+UPPER "Link"
+IDENT "h"
 IDENT "x"
-CONS
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "idx"
-IDENT "arr"
+IDENT "fresh"
 RPAREN
-IDENT "arr"
+RPAREN
+IDENT "fresh"
 NEWLINE
-IDENT "count"
-COLONEQ
-BANG
-IDENT "count"
-PLUS
-INT 1
+IDENT "moveChain"
+IDENT "rest"
+IDENT "fresh"
 NEWLINE
 DEDENT
 NEWLINE
@@ -871,75 +755,42 @@ BANG
 IDENT "buckets"
 NEWLINE
 LET
+IDENT "h"
+EQUAL
+IDENT "hash"
+IDENT "x"
+NEWLINE
+LET
 IDENT "idx"
 EQUAL
 IDENT "slotOf"
-IDENT "x"
+IDENT "h"
 LPAREN
 IDENT "arrayLength"
 IDENT "arr"
 RPAREN
 NEWLINE
-IDENT "deleteAt"
-IDENT "x"
-IDENT "arr"
-IDENT "idx"
-IDENT "count"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "deleteAt"
-COLON
-LPAREN
-UPPER "Eq"
-IDENT "a"
-COMMA
-UPPER "Hashable"
-IDENT "a"
-RPAREN
-FAT_ARROW
-IDENT "a"
-ARROW
-UPPER "Array"
-LPAREN
-UPPER "List"
-IDENT "a"
-RPAREN
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Ref"
-UPPER "Int"
-ARROW
-UPPER "Unit"
-NEWLINE
-IDENT "deleteAt"
-IDENT "x"
-IDENT "arr"
-IDENT "idx"
-IDENT "count"
+LET
+IDENT "chain"
 EQUAL
-INDENT
-IF
-IDENT "bucketHas"
-IDENT "x"
-LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "idx"
 IDENT "arr"
-RPAREN
+NEWLINE
+IF
+IDENT "chainHas"
+IDENT "h"
+IDENT "x"
+IDENT "chain"
 THEN
 INDENT
 IDENT "arraySetUnsafe"
 IDENT "idx"
 LPAREN
-IDENT "bucketRemove"
+IDENT "chainRemove"
+IDENT "h"
 IDENT "x"
-LPAREN
-IDENT "arrayGetUnsafe"
-IDENT "idx"
-IDENT "arr"
-RPAREN
+IDENT "chain"
 RPAREN
 IDENT "arr"
 NEWLINE
@@ -975,8 +826,7 @@ IDENT "buckets"
 COLONEQ
 IDENT "arrayMake"
 IDENT "initialCapacity"
-LBRACKET
-RBRACKET
+UPPER "End"
 NEWLINE
 IDENT "count"
 COLONEQ
@@ -1294,11 +1144,43 @@ IDENT "a"
 RPAREN
 IDENT "b"
 NEWLINE
+IDENT "chainOnto"
+COLON
+UPPER "Chain"
+IDENT "a"
+ARROW
+UPPER "List"
+IDENT "a"
+ARROW
+UPPER "List"
+IDENT "a"
+NEWLINE
+IDENT "chainOnto"
+UPPER "End"
+IDENT "acc"
+EQUAL
+IDENT "acc"
+NEWLINE
+IDENT "chainOnto"
+LPAREN
+UPPER "Link"
+UNDERSCORE
+IDENT "x"
+IDENT "rest"
+RPAREN
+IDENT "acc"
+EQUAL
+IDENT "x"
+CONS
+IDENT "chainOnto"
+IDENT "rest"
+IDENT "acc"
+NEWLINE
 IDENT "collectElems"
 COLON
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 ARROW
@@ -1345,10 +1227,12 @@ PLUS
 INT 1
 RPAREN
 LPAREN
+IDENT "chainOnto"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
 IDENT "arr"
-PLUSPLUS
+RPAREN
 IDENT "acc"
 RPAREN
 NEWLINE
@@ -1491,7 +1375,7 @@ IDENT "x"
 RPAREN
 IDENT "rest"
 NEWLINE
-IDENT "foldUntilBucket"
+IDENT "foldUntilChain"
 COLON
 LPAREN
 IDENT "b"
@@ -1512,7 +1396,7 @@ NEWLINE
 IDENT "a"
 ARROW
 NEWLINE
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 ARROW
 LT
@@ -1523,24 +1407,24 @@ IDENT "b"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "foldUntilBucket"
+IDENT "foldUntilChain"
 IDENT "f"
 IDENT "z"
 IDENT "x"
-LBRACKET
-RBRACKET
+UPPER "End"
 EQUAL
 IDENT "f"
 IDENT "z"
 IDENT "x"
 NEWLINE
-IDENT "foldUntilBucket"
+IDENT "foldUntilChain"
 IDENT "f"
 IDENT "z"
 IDENT "x"
 LPAREN
+UPPER "Link"
+UNDERSCORE
 IDENT "y"
-CONS
 IDENT "rest"
 RPAREN
 EQUAL
@@ -1552,7 +1436,7 @@ INDENT
 UPPER "Continue"
 IDENT "z'"
 FAT_ARROW
-IDENT "foldUntilBucket"
+IDENT "foldUntilChain"
 IDENT "f"
 IDENT "z'"
 IDENT "y"
@@ -1580,18 +1464,22 @@ UPPER "ControlFlow"
 IDENT "b"
 RPAREN
 ARROW
+INDENT
 UPPER "Array"
 LPAREN
-UPPER "List"
+UPPER "Chain"
 IDENT "a"
 RPAREN
 ARROW
+NEWLINE
 IDENT "b"
 ARROW
 LT
 IDENT "e"
 GT
 IDENT "b"
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "foldUntilBuckets"
 IDENT "f"
@@ -1628,8 +1516,7 @@ IDENT "arrayGetUnsafe"
 IDENT "next"
 IDENT "arr"
 INDENT
-LBRACKET
-RBRACKET
+UPPER "End"
 FAT_ARROW
 IDENT "go"
 IDENT "z"
@@ -1639,12 +1526,13 @@ MINUS
 INT 1
 RPAREN
 NEWLINE
+UPPER "Link"
+UNDERSCORE
 IDENT "x"
-CONS
 IDENT "rest"
 FAT_ARROW
 MATCH
-IDENT "foldUntilBucket"
+IDENT "foldUntilChain"
 IDENT "f"
 IDENT "z"
 IDENT "x"
