@@ -2306,3 +2306,58 @@ test "a kind error on a head whose field carries no position is at the declarati
       ],
     ),
   ]
+
+test "a refusal against an index no signature of the binding writes says the index is the type's" = expectEach
+  [
+    (
+      "two literals of an unsigned value",
+      checks (only
+        """
+        data QS (p : Authority FileRead) = QS (String @p)
+        main =
+          let r = Ref (QS "cfg/a")
+          let z = QS "etc/a"
+          r := z
+        """) [
+        "error: main.mdk:3:18: `main` reaches \"cfg/a\" where the value's type has the index \"etc/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+      ],
+    ),
+    (
+      "the result of an unsigned function",
+      checks (only
+        """
+        data H (p : Authority FileRead) = H (String @p)
+        newJob x = Ref (H "cfg/a")
+        v : Unit -> Unit
+        v _ =
+          let j = newJob 1
+          j := H "cfg/z"
+        main = v ()
+        """) [
+        "error: main.mdk:6:9: `v` reaches \"cfg/z\" where the value's type has the index \"cfg/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+      ],
+    ),
+    (
+      "an index the binding's own signature writes is its declared bound",
+      checks (only
+        """
+        data H (p : Authority FileRead) = H (String @p)
+        cfg : Unit -> H "config/*"
+        cfg _ = H "/etc/passwd"
+        main = println 1
+        """) [
+        "error: main.mdk:3:10: `cfg` reaches \"/etc/passwd\" where its declared bound admits only \"config/*\"; stay within the bound, or widen it",
+      ],
+    ),
+    (
+      "a qualifier the binding writes is its declared bound",
+      checks (only
+        """
+        k : String @FileRead "cfg/a"
+        k = "cfg/z"
+        main = println k
+        """) [
+        "error: main.mdk:2:4: `k` reaches \"cfg/z\" where its declared bound admits only \"cfg/a\"; stay within the bound, or widen it",
+      ],
+    ),
+  ]
