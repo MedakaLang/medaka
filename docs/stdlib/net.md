@@ -160,8 +160,9 @@ recv conn n
 
 Receives up to `n` bytes in one call.
 
-An empty result means the peer has closed the connection. `recvAll` is
-the form that reads to the end.
+An empty result means the peer has closed the connection, unless `n` is
+zero: that asks for nothing, and the answer is empty at once. A negative
+`n` is an error. `recvAll` is the form that reads to the end.
 
 ### `sendAll`
 
@@ -276,8 +277,10 @@ setTimeout conn d
 
 Sets a connection's send and receive timeout.
 
-A zero duration means no timeout. Set one on any long-lived connection
-so a stalled peer cannot block forever.
+A send or a receive that has waited this long is an error of kind
+`io_error.TimedOut`. A zero duration means no timeout, a negative one is an
+error, and any other is rounded up to a whole millisecond. Set one on any
+long-lived connection so a stalled peer cannot block forever.
 
 ### `withConnection`
 

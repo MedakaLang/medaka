@@ -2599,7 +2599,8 @@ static void mdk_stdout_note_error(void) {
    program printed could reach its reader after something the program did
    later: a line on standard error, a prompt's answer, a pause, a child's own
    output.  The runtime calls this before each of those (a write to standard
-   error, a read of standard input, a sleep, a poll, the start of a child),
+   error, a read of standard input, a sleep, a poll, a socket call that can wait,
+   the start of a child),
    as C++ ties cout to cin and cerr.  A program that only prints keeps its
    full buffering. */
 void mdk_stdout_sync(void) {
@@ -9557,12 +9558,85 @@ static int mdk_open_socket(const struct addrinfo *ai) {
 #endif
 }
 
+/* A connection whose peer gave up before it was accepted is not the listener's
+ * failure, so the next one is taken. */
 static int mdk_accept(int listener) {
+  int fd;
+  do {
 #ifdef __linux__
-  return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+    fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
 #else
-  return mdk_keep_from_children(accept(listener, NULL, NULL));
+    fd = mdk_keep_from_children(accept(listener, NULL, NULL));
 #endif
+  } while (fd < 0 && (errno == EINTR || errno == ECONNABORTED));
+  return fd;
+}
+
+/* What a blocking call does about the `err` its system call on `fd` failed
+ * with: 0 to make the call again, else the errno it reports.  A socket that
+ * blocks answers EAGAIN only when the limit of netSetTimeout has passed.  One
+ * that the readiness shims below have switched to non-blocking answers it at
+ * once, so the wait is made here, under the same limit. */
+static int mdk_net_blocked(int fd, int err, short events, int limit) {
+  if (err == EINTR) return 0;
+  if (err != EAGAIN && err != EWOULDBLOCK) return err;
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || !(flags & O_NONBLOCK)) return ETIMEDOUT;
+  struct timeval tv = {0, 0};
+  socklen_t len = sizeof tv;
+  if (getsockopt(fd, SOL_SOCKET, limit, &tv, &len) != 0) return errno;
+  long long ms = (long long)tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
+  struct pollfd ready = {.fd = fd, .events = events};
+  int rc = poll(&ready, 1, ms == 0 ? -1 : ms > INT_MAX ? INT_MAX : (int)ms);
+  if (rc == 0) return ETIMEDOUT;
+  return rc < 0 && errno != EINTR ? errno : 0;
+}
+
+/* accept, recv and send on the descriptor of a borrowed socket, waiting until
+ * the call is done.  The answer is the system call's, with errno set. */
+static int mdk_net_accept_wait(int fd) {
+  int c, err;
+  mdk_stdout_sync();
+  while ((c = mdk_accept(fd)) < 0 && !(err = mdk_net_blocked(fd, errno, POLLIN, SO_RCVTIMEO))) {}
+  if (c < 0) errno = err;
+  return c;
+}
+
+static ssize_t mdk_net_recv_wait(int fd, void *buf, size_t size) {
+  ssize_t r;
+  int err;
+  mdk_stdout_sync();
+  while ((r = recv(fd, buf, size, 0)) < 0 && !(err = mdk_net_blocked(fd, errno, POLLIN, SO_RCVTIMEO))) {}
+  if (r < 0) errno = err;
+  return r;
+}
+
+static ssize_t mdk_net_send_wait(int fd, const void *buf, size_t size) {
+  int flags = 0, err;
+  ssize_t w;
+#ifdef MSG_NOSIGNAL
+  flags = MSG_NOSIGNAL;
+#endif
+  mdk_stdout_sync();
+  while ((w = send(fd, buf, size, flags)) < 0 && !(err = mdk_net_blocked(fd, errno, POLLOUT, SO_SNDTIMEO))) {}
+  if (w < 0) errno = err;
+  return w;
+}
+
+/* The most bytes one receive asks for: a count is an upper limit, and a caller
+ * may name any, so the buffer does not grow with it past this. */
+#define MDK_RECV_MOST (1LL << 20)
+
+/* Reads the byte count of a receive into *max.  Answers 0 when the receive is
+ * to be made, 1 for a count of zero, which asks for nothing and so waits for
+ * nothing, or the `Result` cell of a refusal. */
+static long long mdk_net_recv_count(mdk_socket *s, long long max_tagged, long long *max) {
+  *max = max_tagged >> 1;
+  if (*max > MDK_RECV_MOST) *max = MDK_RECV_MOST;
+  if (*max > 0) return 0;
+  int err = mdk_socket_release(s, 0);
+  if (err) return mdk_err_errno(err);
+  return *max < 0 ? mdk_err_token("EINVAL", mdk_str_cstr("receive count out of range")) : 1;
 }
 
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
@@ -9580,6 +9654,7 @@ long long mdk_net_tcp_connect_granted(long long host_cell, long long port_tagged
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
+  mdk_stdout_sync();
   int gai = getaddrinfo(host, port, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
@@ -9617,13 +9692,24 @@ long long mdk_net_tcp_listen_granted(long long addr_cell, long long port_tagged,
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
-  int fd = mdk_open_socket(res);
-  if (fd < 0) { int e = errno; freeaddrinfo(res); return mdk_err_errno(e); }
-  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); }
-  if (bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 128) != 0) {
-    int e = errno; close(fd); freeaddrinfo(res); return mdk_err_errno(e);
+  /* A name can have an address this host does not, as `localhost` has `::1` on
+   * one without IPv6; the next is tried then.  Any other failure is about the
+   * address that was asked for. */
+  int fd = -1, last = 0;
+  for (const struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+    fd = mdk_open_socket(ai);
+    if (fd >= 0) {
+      int on = 1;
+      setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+      if (bind(fd, ai->ai_addr, ai->ai_addrlen) == 0 && listen(fd, 128) == 0) break;
+    }
+    last = errno;
+    if (fd >= 0) close(fd);
+    fd = -1;
+    if (last != EAFNOSUPPORT && last != EADDRNOTAVAIL) break;
   }
   freeaddrinfo(res);
+  if (fd < 0) return mdk_err_errno(last);
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
 }
@@ -9651,7 +9737,7 @@ long long mdk_net_tcp_accept(long long lis_tagged) {
   mdk_performed_extern("netTcpAccept", 0);
   mdk_socket *s = mdk_socket_acquire(lis_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  int c = mdk_accept(s->fd);
+  int c = mdk_net_accept_wait(s->fd);
   int err = mdk_socket_release(s, c < 0 ? errno : 0);
   if (err) {
     if (c >= 0) close(c);
@@ -9672,13 +9758,9 @@ long long mdk_net_send(long long fd_tagged, long long arr) {
   long long n = a[0];
   unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[i + 1] >> 1) & 0xFF);
-  int flags = 0;
-#ifdef MSG_NOSIGNAL
-  flags = MSG_NOSIGNAL;
-#endif
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  ssize_t w = mdk_net_send_wait(s->fd, buf, (size_t)n);
   int err = mdk_socket_release(s, w < 0 ? errno : 0);
   if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));
@@ -9698,13 +9780,9 @@ long long mdk_net_send_from(long long fd_tagged, long long arr, long long off_ta
   if (n > MDK_SEND_CHUNK) n = MDK_SEND_CHUNK;
   unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[off + i + 1] >> 1) & 0xFF);
-  int flags = 0;
-#ifdef MSG_NOSIGNAL
-  flags = MSG_NOSIGNAL;
-#endif
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  ssize_t w = mdk_net_send_wait(s->fd, buf, (size_t)n);
   int err = mdk_socket_release(s, w < 0 ? errno : 0);
   if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));
@@ -9714,11 +9792,17 @@ long long mdk_net_send_from(long long fd_tagged, long long arr, long long off_ta
  * Array cell = [len (raw), tagged byte...] matching mdk_read_file_bytes. */
 long long mdk_net_recv(long long fd_tagged, long long max_tagged) {
   mdk_performed_extern("netRecv", 0);
-  long long max = max_tagged >> 1;
-  unsigned char *buf = (unsigned char *)mdk_alloc(max > 0 ? max : 1);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  ssize_t r = recv(s->fd, buf, (size_t)(max > 0 ? max : 0), 0);
+  long long max, settled = mdk_net_recv_count(s, max_tagged, &max);
+  if (settled == 1) {
+    long long *none = (long long *)mdk_alloc(8);
+    none[0] = 0;
+    return mdk_ok((long long)none);
+  }
+  if (settled) return settled;
+  unsigned char *buf = (unsigned char *)mdk_alloc(max);
+  ssize_t r = mdk_net_recv_wait(s->fd, buf, (size_t)max);
   int err = mdk_socket_release(s, r < 0 ? errno : 0);
   if (err) return mdk_err_errno(err);
   long long *cell = (long long *)mdk_alloc(8 * (r + 1));
@@ -9758,6 +9842,7 @@ long long mdk_net_close(long long fd_tagged) {
 long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
   mdk_performed_extern("netSetTimeout", 0);
   long long ms = ms_tagged >> 1;
+  if (ms < 0) return mdk_err_token("EINVAL", mdk_str_cstr("timeout is negative"));
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
   struct timeval tv;
@@ -10426,11 +10511,17 @@ long long mdk_net_try_accept(long long lis_tagged) {
  * None = would-block; Some [] = EOF (matches netRecv). */
 long long mdk_net_try_recv(long long fd_tagged, long long max_tagged) {
   mdk_performed_extern("netTryRecv", 0);
-  long long max = max_tagged >> 1;
-  unsigned char *buf = (unsigned char *)mdk_alloc(max > 0 ? max : 1);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  ssize_t r = recv(s->fd, buf, (size_t)(max > 0 ? max : 0), 0);
+  long long max, settled = mdk_net_recv_count(s, max_tagged, &max);
+  if (settled == 1) {
+    long long *none = (long long *)mdk_alloc(8);
+    none[0] = 0;
+    return mdk_ok(mdk_some((long long)none));
+  }
+  if (settled) return settled;
+  unsigned char *buf = (unsigned char *)mdk_alloc(max);
+  ssize_t r = recv(s->fd, buf, (size_t)max, 0);
   int err = mdk_socket_release(s, r < 0 ? errno : 0);
   if (err) {
     if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
@@ -10455,11 +10546,12 @@ long long mdk_net_try_recv(long long fd_tagged, long long max_tagged) {
  * None = would-block; Some (a zero-length block) = EOF (matches netTryRecv). */
 long long mdk_net_try_recv_bytes(long long fd_tagged, long long max_tagged) {
   mdk_performed_extern("netTryRecvBytes", 0);
-  long long max = max_tagged >> 1;
-  if (max < 0) max = 0;
-  long long *cell = mdk_byteblock_alloc(max);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
+  long long max, settled = mdk_net_recv_count(s, max_tagged, &max);
+  if (settled == 1) return mdk_ok(mdk_some((long long)mdk_byteblock_alloc(0)));
+  if (settled) return settled;
+  long long *cell = mdk_byteblock_alloc(max);
   ssize_t r = recv(s->fd,
                    mdk_byteblock_bytes((long long)cell), (size_t)max, 0);
   int err = mdk_socket_release(s, r < 0 ? errno : 0);
@@ -10559,14 +10651,9 @@ long long mdk_net_send_bytes_from(long long fd_tagged, long long bb,
   long long start = start_tagged >> 1, n = 0, refused = 0;
   if (!mdk_net_send_window("netSendBytesFrom", bb, start, end_tagged >> 1, &n, &refused))
     return refused;
-  int flags = 0;
-#ifdef MSG_NOSIGNAL
-  flags = MSG_NOSIGNAL;
-#endif
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  ssize_t w = send(s->fd, mdk_byteblock_bytes(bb) + start,
-                   (size_t)n, flags);
+  ssize_t w = mdk_net_send_wait(s->fd, mdk_byteblock_bytes(bb) + start, (size_t)n);
   int err = mdk_socket_release(s, w < 0 ? errno : 0);
   if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));

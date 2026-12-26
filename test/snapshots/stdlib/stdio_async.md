@@ -119,9 +119,9 @@ release (Stdio token _ _) = match stdioReleaseRaw token
 {- | Reads one chunk of at most `limit` bytes, parking until some arrive.
 
    The result is whatever one read delivers, not a whole message: call it
-   again for more. When the token is cancelled, the deadline has passed and
-   bytes are ready all at once, cancellation is reported first, then the
-   deadline. -}
+   again for more. `limit` must be from 1 to 4096. When the token is
+   cancelled, the deadline has passed and bytes are ready all at once,
+   cancellation is reported first, then the deadline. -}
 export
 readUntil : Stdio ->
   Int ->
