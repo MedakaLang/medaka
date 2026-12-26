@@ -1,0 +1,18 @@
+#!/bin/sh
+# ab.sh <binary's tree> <tag> [runs]: instructions, cycles, peak memory and output hash of
+# `check` over the compiler source of the fixed workload tree, by the binary of <tree>.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=$S/wt-w
+T=$1; tag=$2; runs=${3:-2}
+mkdir -p "$S/hm/ab"
+i=1
+while [ "$i" -le "$runs" ]; do
+  MEDAKA_NO_CHECK_STORE=1 GC_MARKERS=1 MEDAKA_GC_GENERATIONAL=64 \
+    systemd-run --quiet --scope -p MemoryMax=6G -p MemorySwapMax=0 \
+    perf stat -x, -e instructions:u,cycles:u -o "$S/hm/ab/$tag.$i.stat" \
+    /usr/bin/time -f "%M KB %e s" -o "$S/hm/ab/$tag.$i.time" \
+    timeout 600 "$T/medaka" check "$W/compiler/driver/medaka_cli.mdk" > "$S/hm/ab/$tag.$i.out" 2> "$S/hm/ab/$tag.$i.err"
+  code=$?
+  echo "$tag run $i exit=$code ins=$(awk -F, '/instructions/ {printf "%.3f G", $1/1e9}' "$S/hm/ab/$tag.$i.stat") cyc=$(awk -F, '/cycles/ {printf "%.2f G", $1/1e9}' "$S/hm/ab/$tag.$i.stat") $(cat "$S/hm/ab/$tag.$i.time") out=$(md5sum < "$S/hm/ab/$tag.$i.out" | cut -c1-8) err=$(grep -v 'was built from compiler source' "$S/hm/ab/$tag.$i.err" | md5sum | cut -c1-8)"
+  i=$((i + 1))
+done
