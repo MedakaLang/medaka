@@ -33,12 +33,18 @@ import process.{
   inheritOptions,
   runOptions,
   spawnOptions,
+  WorkDir(..),
+  rootDir,
+  ownDir,
+  workDirAt,
+  workDirPath,
 }
 import string.{contains, repeat, trim}
 import int as Int
 import test.{
   Expectation(..),
   expectAll,
+  expectEach,
   expectEqual,
   expectEqualLines,
   expectTextContainsAll,
@@ -50,7 +56,7 @@ import test.{
 options : SpawnOptions
 options = SpawnOptions {
   arguments = ["-c", "read line; exit 42"],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Piped,
   stdout = Null,
@@ -396,19 +402,22 @@ test "runStreaming answers a program that does not exist with an error and hands
   ]
 
 test "run gives the child the working directory and the environment" =
-  let opts = { sh "pwd; echo \"[$FOO]\"" |
-    workDir = "/usr",
-    environment = [("PATH", "/usr/bin:/bin"), ("FOO", "bar")],
-  }
-  expectAll [
-    expectEqual (Ok (ended 0 "/usr\n[bar]\n" "")) (run "/bin/sh" opts),
-    expectEqual
-      (Ok (ended 0 "" ""))
-      (run "/usr/bin/env" { runOptions | environment = [] }),
-    expectEqual
-      (Ok (ended 0 "FOO=1\n" ""))
-      (run "/usr/bin/env" { runOptions | environment = [("FOO", "1")] }),
-  ]
+  match workDirAt "/usr"
+    Err e => fail (display e)
+    Ok usr =>
+      let opts = { sh "pwd; echo \"[$FOO]\"" |
+        workDir = usr,
+        environment = [("PATH", "/usr/bin:/bin"), ("FOO", "bar")],
+      }
+      expectAll [
+        expectEqual (Ok (ended 0 "/usr\n[bar]\n" "")) (run "/bin/sh" opts),
+        expectEqual
+          (Ok (ended 0 "" ""))
+          (run "/usr/bin/env" { runOptions | environment = [] }),
+        expectEqual
+          (Ok (ended 0 "FOO=1\n" ""))
+          (run "/usr/bin/env" { runOptions | environment = [("FOO", "1")] }),
+      ]
 
 test "run sends the input and then closes standard input" = expectAll [
   expectEqual
@@ -620,7 +629,7 @@ test "launchPaths names the directory or the program and leaves other errors alo
     e => match e
       SpawnFailed _ io => io.subject
       _ => None
-  let opts = { options | workDir = "/work" }
+  let opts = { options | workDir = WorkDir "/work" }
   expectEqual
     [Some "/work", Some "/bin/prog", None]
     [
@@ -720,17 +729,21 @@ onlyHere _ =
 
 test "run does not look a name up in the child's directory or environment" =
   let dir = "/tmp/medaka-process-test-only-here"
-  let opts = { runOptions | workDir = dir, environment = [("PATH", dir)] }
   match onlyHere ()
     Err e => fail (display e)
-    Ok () => expectAll [
-      expectEqual
-        (Ok (ended 0 "ran\n" ""))
-        (run "/tmp/medaka-process-test-only-here/medaka-only-here" opts),
-      expectTrue (match run "medaka-only-here" opts
-        Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
-        _ => False),
-    ]
+    Ok () => match workDirAt dir
+      Err e => fail (display e)
+      Ok here =>
+        let opts =
+          { runOptions | workDir = here, environment = [("PATH", dir)] }
+        expectAll [
+          expectEqual
+            (Ok (ended 0 "ran\n" ""))
+            (run "/tmp/medaka-process-test-only-here/medaka-only-here" opts),
+          expectTrue (match run "medaka-only-here" opts
+            Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
+            _ => False),
+        ]
 
 test "start and a relative path keep the absolute-path rule" = expectAll [
   expectTrue (match start "sh" spawnOptions
@@ -739,16 +752,40 @@ test "start and a relative path keep the absolute-path rule" = expectAll [
   expectTrue (match run "./sh" runOptions
     Err (InvalidSpawn _) => True
     _ => False),
-  expectTrue (match run "bin/sh" { runOptions | workDir = "/" }
+  expectTrue (match run "bin/sh" { runOptions | workDir = rootDir }
     Err (InvalidSpawn _) => True
     _ => False),
 ]
 
 test "run answers a missing working directory with an error that names it" = expectEqual
   "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"
-  (match run "/bin/sh" { sh "exit 0" | workDir = "/medaka-no-such-dir" }
+  (match run "/bin/sh" { sh "exit 0" | workDir = WorkDir "/medaka-no-such-dir" }
     Err e => display e
     Ok _ => "ran")
+
+-- # WorkDir
+
+-- The path of the answer, or the kind of the refusal.
+asked : (dir : String) -> <FileRead dir> Result IoError.Kind String
+asked dir = match workDirAt dir
+  Ok d => Ok (workDirPath d)
+  Err e => Err e.kind
+
+test "workDirAt answers a directory that exists with its path" =
+  expectEqual (Ok "/usr") (asked "/usr")
+
+test "workDirAt refuses what is not an absolute directory" = expectEach [
+  (
+    "a missing path",
+    expectEqual (Err IoError.NotFound) (asked "/medaka-no-such-dir"),
+  ),
+  ("a file", expectEqual (Err IoError.NotADirectory) (asked "/bin/sh")),
+  ("a relative path", expectEqual (Err IoError.InvalidInput) (asked "usr")),
+]
+
+test "ownDir is the directory the program is in" = match currentDir ()
+  Err e => fail "currentDir failed: \{e}"
+  Ok dir => expectEqual dir (workDirPath (ownDir ()))
 
 test "run replaces bytes that are not UTF-8 and runBytes keeps them" =
   let raw = B.fromArrayAssumeByteDomain [|255, 97|]
@@ -825,7 +862,7 @@ test "inheritOptions starts the child in the directory the program is in" =
   match currentDir ()
     Err e => fail "currentDir failed: \{e}"
     Ok dir => expectAll [
-      expectEqual dir (inheritOptions ()).workDir,
+      expectEqual dir (workDirPath (inheritOptions ()).workDir),
       expectEqual
         (Ok (ended 0 "\{dir}\n" ""))
         (run "/bin/sh" { inheritOptions () | arguments = ["-c", "pwd -P"] }),

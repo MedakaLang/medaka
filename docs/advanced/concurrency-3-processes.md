@@ -25,13 +25,13 @@ A child is described by a `SpawnOptions` record and started with `start`:
 ```medaka
 import process.{
   GroupChoice(..), PipeChoice(..), ProcessError(..), ProcessOperation(..),
-  SpawnOptions(..), StartError(..), start
+  SpawnOptions(..), StartError(..), rootDir, start
 }
 
 quiet : SpawnOptions
 quiet = SpawnOptions {
   arguments = [],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
@@ -69,7 +69,10 @@ is built on: **a child inherits nothing it is not given.**
 - The program is an absolute path. There is no search of `PATH` and no shell, so
   the second call above is refused before anything is started.
 - `arguments` is the arguments after the program name.
-- `workDir` is the child's working directory, also an absolute path.
+- `workDir` is the directory the child starts in: `rootDir`, `ownDir ()` or the
+  answer of `workDirAt dir`. `rootDir` is `/`, and `ownDir ()` is this program's own
+  current directory. `workDirAt dir` names another absolute directory, answers an
+  `Err` when there is no directory at it, and carries `FileRead dir` in its row.
 - `environment` is the child's entire environment. The empty list means no variables at
   all, not a copy of this program's.
 - `stdin`, `stdout` and `stderr` are each `Piped`, a pipe this program reads or
@@ -98,7 +101,7 @@ import async.deadline.{Deadline}
 import bytes as B
 import process.{
   ExitStatus(..), GroupChoice(..), OutputStream(..), PipeChoice(..),
-  SpawnOptions(..), closeStdin, dispose, start
+  SpawnOptions(..), closeStdin, dispose, rootDir, start
 }
 import process_async.{
   ReadResult(..), WaitResult(..), WriteResult(..), readUntil, waitUntil,
@@ -112,7 +115,7 @@ say s = liftIO (_ => putStrLn s)
 options : SpawnOptions
 options = SpawnOptions {
   arguments = ["a-z", "A-Z"],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Piped,
   stdout = Piped,
@@ -217,7 +220,7 @@ that does not leave it behind. `terminateUntil` does it in two stages:
 import async.{Async, liftIO}
 import process.{
   ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose,
-  start
+  rootDir, start
 }
 import async.deadline.{Deadline}
 import process_async.{StopResult(..), terminateUntil}
@@ -229,7 +232,7 @@ say s = liftIO (_ => putStrLn s)
 sleeper : SpawnOptions
 sleeper = SpawnOptions {
   arguments = ["60"],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
@@ -308,7 +311,8 @@ import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import list.{zip}
 import process.{
-  ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose
+  ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose,
+  rootDir
 }
 import process_async.{StartResult(..), WaitResult(..), startUntil, waitUntil}
 import time.duration.{seconds}
@@ -316,7 +320,7 @@ import time.duration.{seconds}
 shell : String -> SpawnOptions
 shell script = SpawnOptions {
   arguments = ["-c", script],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,

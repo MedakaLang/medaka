@@ -1,9 +1,11 @@
-import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), submit}
+import process.{
+  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), submit
+}
 
 options : SpawnOptions
 options = SpawnOptions {
   arguments = [],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
