@@ -641,10 +641,26 @@ typeMismatchMsg scope a b =
 
 -- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
+-- Two types that differ without their qualifiers print without them: the
+-- authority a `String` is at is not why it is no `Int`.
 mismatchSides : TypeScope -> Mono -> Mono -> (String, String)
-mismatchSides scope a b = match qualifyTypes scope [a, b]
+mismatchSides scope a b =
+  let plain = renderedSides scope (unqualified a) (unqualified b)
+  if fst plain == snd plain then renderedSides scope a b else plain
+
+renderedSides : TypeScope -> Mono -> Mono -> (String, String)
+renderedSides scope a b = match qualifyTypes scope [a, b]
   [left, right] => (ppMono left, ppMono right)
   _ => (ppMono a, ppMono b)
+
+-- [t] with every qualifier forgotten toward its plain type.
+export
+unqualified : Mono -> Mono
+unqualified t = match normalize t
+  TApp f x => TApp (unqualified f) (unqualified x)
+  TFun d row r => TFun (unqualified d) row (unqualified r)
+  TQual inner _ => unqualified inner
+  TCon _ _ | TVar _ | TRigid _ | TEff _ | TAuth _ => t
 
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
@@ -768,12 +784,20 @@ namePatternRefusal lower upper = match (authConsts lower, authConsts upper)
       los
   _ => None
 
+-- What a refusal says reached past a bound: the binding [name], or the value
+-- at the refusal's place where it is in no named binding (a `test` or `prop`
+-- body, a judgment the module's end makes).
+export
+refusalSubject : String -> String
+refusalSubject "" = "the value here"
+refusalSubject name = "`\{name}`"
+
 -- [hi]: the bound as it renders.
 export
 namePatternRefusalMsg : String -> String -> Param -> String
 namePatternRefusalMsg name hi p =
   let lo = trimLeft (drender p)
-  "`\{name}` reaches the text \{lo}, which holds paths as well as program names, where its declared bound \{hi} holds program names alone; bound the value by `@Exec \{lo}`, or widen the declared bound to the label bare"
+  "\{refusalSubject name} reaches the text \{lo}, which holds paths as well as program names, where its declared bound \{hi} holds program names alone; bound the value by `@Exec \{lo}`, or widen the declared bound to the label bare"
 
 -- [hi]: the bound as it renders; [upper] one of its elements.
 export
@@ -787,7 +811,7 @@ orderRefusalMsg name hi upper p =
       None => "so a value of one is not within the other"
     else
       "so a value of one is not within the other"
-  "`\{name}` reaches \{lo}, which compares \{orderWord (orderKey p)}, where its declared bound \{hi} compares \{orderWord (orderKey upper)}; one pattern admits different strings in each, \{remedy}"
+  "\{refusalSubject name} reaches \{lo}, which compares \{orderWord (orderKey p)}, where its declared bound \{hi} compares \{orderWord (orderKey upper)}; one pattern admits different strings in each, \{remedy}"
 
 -- A qualifier's labelled literal whose label reads its pattern another way
 -- than the qualifier's other terms do.
@@ -1947,13 +1971,15 @@ ordinalWord i = "\{intToString (i + 1)}th"
 -- reject (`No impl of Eq for List Int`) renders byte-identically.  This message is prose,
 -- not source — `renderConstraintCtx` is the surface that owes parens unconditionally.
 -- A goal that is one open variable has no impl only when the interface has none, and a
--- letter for it would read as a type the program names.
+-- letter for it would read as a type the program names.  An impl is chosen by a type's
+-- shape, so the types print without their qualifiers.
 export
 noImplFoundMsg : String -> List Mono -> String
 noImplFoundMsg iface [arg]
   | isUnboundTvar arg = "no impl of \{iface} for any type"
-  | otherwise = "no impl of \{iface} for \{ppMonosShared [arg]}"
-noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
+  | otherwise = "no impl of \{iface} for \{ppMonosShared [unqualified arg]}"
+noImplFoundMsg iface args =
+  "no impl of \{iface} for \{ppPredArgsShared (map unqualified args)}"
 
 -- Roadmap #18a: only a DERIVABLE interface may be suggested via `deriving`.  A
 -- `deriving <iface>` for anything outside that set is silently DROPPED by desugar's
