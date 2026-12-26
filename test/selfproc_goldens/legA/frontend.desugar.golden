@@ -9,6 +9,10 @@ annotsOut : Pat -> Int -> (Pat, List Expr, Int)
 annotsOutOf : List Pat -> Int -> (List Pat, List Expr, Int)
 appliedHead : String -> List String -> Ty
 appliedHeadGo : Ty -> List String -> Ty
+appliedIn : List String -> Ty -> List String
+appliedParamDerive : String -> List String -> List String -> DeriveRef -> List (String, Option Loc)
+appliedParamMsg : String -> String -> String -> String
+appliedParams : List String -> List Variant -> List String
 applyDeriveParams : String -> List String -> List (Option KindAnn) -> Decl -> Decl
 armChain : List Guard -> Expr -> Expr -> Expr
 armHasAnnot : Arm -> Bool

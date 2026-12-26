@@ -26,6 +26,7 @@ buildsValue : Expr -> Bool
 builtArgument : TcEnv -> Option Mono -> Mono -> (Expr, Mono) -> Expr -> (Expr, Mono)
 builtAt : TcEnv -> Mono -> Mono -> Bool
 callMeantHelp : TcEnv -> List Pat -> Option String
+calleeName : TcEnv -> Expr -> Option String
 checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> Int -> Int -> Unit
 checkAnnotationRow : ModuleCtx -> Ty -> Unit
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
@@ -68,6 +69,7 @@ groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 headsLeaveRoom : Option (Option Int) -> Map String (List HeadRows) -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+inArgumentBuilt : TcEnv -> TcEnv
 inBodyOf : List Pat -> TcEnv -> TcEnv
 inDoChain : TcEnv -> Loc -> Expr -> TcEnv
 inPlaceIndexMutTypes : List (Option HeadKey)
@@ -79,8 +81,8 @@ inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppExpr : TcEnv -> Expr -> Expr -> Mono
 inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
-inferArgument : TcEnv -> Expr -> Mono -> Mono
-inferArgumentAt : TcEnv -> Expr -> Mono -> Mono
+inferArgument : TcEnv -> Expr -> Expr -> Mono -> Mono
+inferArgumentAt : TcEnv -> Option String -> Expr -> Mono -> Mono
 inferArm : TcEnv -> Option Mono -> Expr -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArmGuards : TcEnv -> List Guard -> TcEnv
 inferArmOpening : TcEnv -> Option Mono -> Mono -> Pat -> List Guard -> Expr -> Mono
