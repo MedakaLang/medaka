@@ -84,8 +84,9 @@ import types.tc_env.{
 import types.tc_decls.{
   addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
   declEnvSeedDataUniverse, ifaceMethodSchemeRows, importerDefiners, isAliasDecl,
-  loadDataUniverse, recordDeclKinds, registerAllData, registerAllDataScoped,
-  registerData, rejectCyclicAliases, numLitRowIn, sigToScheme
+  withDeclaredKinds, loadDataUniverse, recordDeclKinds, registerAllData,
+  registerAllDataScoped, registerData, rejectCyclicAliases, numLitRowIn,
+  sigToScheme
 }
 import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
@@ -597,7 +598,10 @@ containsRowKey k (r :: rest)
 -- of the modules before it, newest first.  An interface's rows are built once in a
 -- drive, in its own module's check or, where that module is not checked, in the first
 -- that reads it, so a module does no work for the interfaces already built.  A row is
--- found by its interface's identity, never by a name.
+-- found by its interface's identity, never by a name.  A method signature is judged
+-- against the kinds its own module's heads declare, and a private head's are in no
+-- later module's table, so the rows of [prior] are built with the kinds of the heads
+-- [prior] holds beside its interfaces.
 growMethodRows : ModuleCtx ->
   List Decl ->
   List MethodSchemeRow ->
@@ -607,7 +611,11 @@ growMethodRows mctx prior own prog =
   let read = mctx.mcGraph.crossRun.universeMethodRowsRef.value
   let unread = unreadInterfaces read.mruIfaces prior []
   let withPrior =
-    addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read
+    if isEmptyL unread then
+      read
+    else
+      withDeclaredKinds mctx prior (_ =>
+        addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read)
   let grown = addMethodRows mctx prog own withPrior
   mctx.mcGraph.crossRun.universeMethodRowsRef := grown
   grown

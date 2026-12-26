@@ -1,5 +1,5 @@
 # META
-source_lines=680
+source_lines=669
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -150,17 +150,6 @@ recordWithheld _ = match getEnv testRecordEnv
 export
 emptyInputRef : Ref Bool
 emptyInputRef = Ref False
-
--- The line a VM probe build prints on standard output for its runner: the
--- token that names the object it wrote (`tools/vm_test_probe.mdk`).
-export
-builtLine : String -> String
-builtLine token = "vm-probe-built \{token}"
-
--- The token of such a line, or None for any other line.
-export
-builtToken : String -> Option String
-builtToken line = sentTagOf "vm-probe-built " line
 
 -- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
 -- without the record this run was asked for.
@@ -708,10 +697,6 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
 (DTypeSig true "emptyInputRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "emptyInputRef" () (EApp (EVar "Ref") (EVar "False")))
-(DTypeSig true "builtLine" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "builtLine" ((PVar "token")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-probe-built ")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString ""))))
-(DTypeSig true "builtToken" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "builtToken" ((PVar "line")) (EApp (EApp (EVar "sentTagOf") (ELit (LString "vm-probe-built "))) (EVar "line")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -881,10 +866,6 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
 (DTypeSig true "emptyInputRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "emptyInputRef" () (EApp (EVar "Ref") (EVar "False")))
-(DTypeSig true "builtLine" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "builtLine" ((PVar "token")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-probe-built ")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString ""))))
-(DTypeSig true "builtToken" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "builtToken" ((PVar "line")) (EApp (EApp (EVar "sentTagOf") (ELit (LString "vm-probe-built "))) (EVar "line")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
 (DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

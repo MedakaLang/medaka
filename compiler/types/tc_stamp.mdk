@@ -351,10 +351,26 @@ spanKeys (loc :: rest) = locKey loc :: spanKeys rest
 
 -- Earlier modules are held newest first. Keep each attributed interface
 -- intact so consumers that accept only direct declarations can still tell.
+-- A head that declares a parameter's kind is kept beside the interfaces: a
+-- method signature of its module may name it, and a module that builds that
+-- interface's rows reads a private head's kinds nowhere else
+-- (`tc_module.growMethodRows`).
 export
 prependInterfaces : List Decl -> List Decl -> List Decl
 prependInterfaces earlier decls =
-  fold (acc d => if isInterfaceDecl d then d :: acc else acc) earlier decls
+  fold
+    (acc d =>
+      if isInterfaceDecl d || declaresParamKind d then d :: acc else acc)
+    earlier
+    decls
+
+declaresParamKind : Decl -> Bool
+declaresParamKind (DAttrib _ d) = declaresParamKind d
+declaresParamKind (DData { dataParamKinds = anns, ... }) = any isSome anns
+declaresParamKind (DNewtype { newtypeParamKinds = anns, ... }) = any isSome anns
+declaresParamKind (DTypeAlias { tyAliasParamKinds = anns, ... }) =
+  any isSome anns
+declaresParamKind _ = False
 
 isInterfaceDecl : Decl -> Bool
 isInterfaceDecl (DAttrib _ d) = isInterfaceDecl d

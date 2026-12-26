@@ -238,7 +238,6 @@ requiresKindMsg : String -> String -> String
 residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
-rowUnderRowMsg : List EffAtomTy -> List String -> List EffAtomTy -> List String -> String
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sequencingIfaceOf : String -> Option String
@@ -259,7 +258,6 @@ starSpelling : String -> Option String -> String
 startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 storedFunctionHelp : String -> String
-strayRowMsg : List EffAtomTy -> List String -> String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
 takesRow : List Kind -> Bool

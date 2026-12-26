@@ -866,6 +866,48 @@ test "a module is checked again when an import's interface moved under the same 
           labelFail "back" (expectChecked 1 0 back servedPlain),
         ])
 
+-- A module that declares a private type with a parameter of the kind [kind]
+-- and names it, at [index], in a method signature; a module beside it that
+-- imports nothing; and an entry over both.  Checked over a store, then with
+-- the second module edited: the first is served, and the rows of its interface
+-- are built in the check of the second, in whose tables a private head of
+-- another module has no kinds.  The check says what a check with no store
+-- says.
+expectPrivateKindServed : String -> String -> <IO> Expectation
+expectPrivateKindServed kind index = withScratchDir (dir =>
+  let store = "\{dir}/store"
+  let root = "\{dir}/p"
+  let later body =
+    writeFile "\{root}/later.mdk" "export\nplain : Int\nplain = \{body}\n"
+  let run = do
+    _ <- makeDir root
+    _ <- writeFile
+      "\{root}/kinds.mdk"
+      "data Held (p : \{kind}) a = Held a\n\nexport\ninterface Relabel t where\n  relabel : t -> Held \{index} Int\n"
+    _ <- later "1"
+    _ <- writeFile
+      "\{root}/main.mdk"
+      "import kinds\nimport later.{plain}\n\nmain : Int\nmain = plain\n"
+    _ <- checkOver store root
+    _ <- later "2"
+    over <- checkOver store root
+    plain <- checkOver "" root
+    Ok (over, plain)
+  match run
+    Err e => fail e
+    Ok (over, plain) =>
+      let (Checked code _ _ _) = over
+      expectAll [
+        labelFail "the program is accepted" (expectEqual 0 code),
+        expectChecked 2 1 over plain,
+      ])
+
+test "a served module's interface over a private type with an authority parameter is judged by that kind" =
+  expectPrivateKindServed "Authority FileRead" "\"a/*\""
+
+test "a served module's interface over a private type with an effect parameter is judged by that kind" =
+  expectPrivateKindServed "Effect" "<>"
+
 -- A stdlib of `runtime`, `core` and one more module, under [root].
 stageLibrary : String -> String -> <IO> Result String Unit
 stageLibrary root extra = do
