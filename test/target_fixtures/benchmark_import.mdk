@@ -1,0 +1,6 @@
+-- `benchmark` imports on every target: a row of its own is judged only where the
+-- program reaches the function that performs it.
+import benchmark
+
+main : <Stdout> Unit
+main = println "ok"

@@ -82,7 +82,7 @@ Instances: `Eq`, `Debug`, [`Display`](#display-measurement)
 ### `run`
 
 ```
-run : String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+run : String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 run label f
 ```
 
@@ -93,7 +93,7 @@ See `runWith` for how the runs are chosen.
 ### `runWith`
 
 ```
-runWith : Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+runWith : Options -> String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 runWith opts label f
 ```
 
@@ -108,7 +108,7 @@ run already takes the whole budget, that run is the only sample.
 ### `allocated`
 
 ```
-allocated : Int -> (Unit -> <e> a) -> <IO | e> Float
+allocated : Int -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float
 allocated n f
 ```
 

@@ -738,3 +738,24 @@ test "target_fixtures: a refusal reached through an imported stdlib body, on eve
       []
       "project_evalrun/main.mdk",
   ]
+
+-- A stdlib module that measures any computation imports on a target without
+-- processes; the program that calls it is what the target refuses.
+test "target_fixtures: `benchmark` imports on a target that refuses its functions" = expectEach
+  [
+    targetCase
+      "benchmark_import_node"
+      "check"
+      ["--target", "wasm"]
+      "benchmark_import.mdk",
+    targetCase
+      "benchmark_allocated_node_refused"
+      "check"
+      ["--target", "wasm"]
+      "benchmark_allocated.mdk",
+    targetCase
+      "benchmark_allocated_native"
+      "check"
+      ["--target", "native"]
+      "benchmark_allocated.mdk",
+  ]
