@@ -1,0 +1,19 @@
+#!/bin/sh
+# one.sh SEED : builds and compares; prints a line only for a difference
+i=$1; d=$S/gen/w$i; mkdir -p $d; cd $d
+node $S/gen/gen.mjs $i > p.mdk
+export MEDAKA_WASM_EMITTER=$S/a13_emit MEDAKA_NO_RUN_CACHE=1
+timeout 60 $W/medaka run p.mdk > vm.o 2> vm.e; echo "exit $?" >> vm.o
+if grep -q '^error' vm.e && ! grep -q 'runtime error' vm.e; then echo "$i REJECT $(grep -m1 '^error' vm.e)"; exit; fi
+timeout 120 $W/medaka build --target wasm p.mdk -o p.wasm > w.log 2>&1 || { echo "$i WASMBUILD $(grep -m1 error w.log)"; exit; }
+timeout 60 node $W/test/wasm/run.js p.wasm > w.o 2> w.e; echo "exit $?" >> w.o
+ok=1
+cmp -s vm.o w.o || { echo "$i STDOUT vm/wasm"; ok=0; }
+[ "$(grep -m1 'runtime error' vm.e)" = "$(grep -m1 'runtime error' w.e)" ] || { echo "$i ERR vm:$(head -1 vm.e) wasm:$(head -1 w.e)"; ok=0; }
+if [ $((i % 5)) = 0 ]; then
+ timeout 120 $W/medaka build p.mdk -o p.nat > n.log 2>&1 || { echo "$i NATBUILD"; exit; }
+ timeout 60 ./p.nat > n.o 2> n.e; echo "exit $?" >> n.o
+ cmp -s n.o w.o || { echo "$i STDOUT nat/wasm"; ok=0; }
+ [ "$(grep -m1 'runtime error' n.e)" = "$(grep -m1 'runtime error' w.e)" ] || { echo "$i ERR nat:$(head -1 n.e) wasm:$(head -1 w.e)"; ok=0; }
+fi
+[ $ok = 1 ] && { grep -q 'exit 0' w.o && echo "$i same0" || echo "$i same1"; rm -f p.nat p.wasm; }
