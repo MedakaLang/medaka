@@ -40,12 +40,13 @@
 import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
-import io_error.{IoError, Kind(..), newAt}
+import io_error.{IoError, Kind(..), fromHostTextAt, newAt}
 import list.{reverse}
 
 -- The host reports a failure as a number and its own text. A directory where
 -- a file was wanted and a path that runs through a file are two numbers, so
--- each has its own kind.
+-- each has its own kind. A failure with no number of its own is `Other` here,
+-- and its text opens with the host's token.
 errorKind : Int -> Kind
 errorKind 1 = NotFound
 errorKind 2 = PermissionDenied
@@ -61,7 +62,9 @@ errorKind _ = Other
 -- [IsADirectory, NotADirectory]
 
 fileError : String -> (Int, String) -> IoError
-fileError path (kind, message) = newAt path (errorKind kind) message
+fileError path (kind, message) = match errorKind kind
+  Other => fromHostTextAt path message
+  known => newAt path known message
 
 -- | An open byte reader, with the authority of its path.
 export data Reader (path : Authority FileRead) =

@@ -5,6 +5,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <time.h>
 #include <stdio.h>
@@ -16,6 +17,8 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 
 long long mdk_read_line_opt(long long);
+long long mdk_read_exactly(long long);
+long long mdk_read_all(long long);
 
 /* This definition stands before libc's for the runtime linked here. A dup2 onto
    descriptor n fails while deny_dup2[n] is above zero, once per count. */
@@ -25,6 +28,21 @@ int dup2(int from, int to) {
   if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
   if ((to == 0 || to == 1) && deny_dup2[to] > 0) { --deny_dup2[to]; errno = EBUSY; return -1; }
   return real(from, to);
+}
+
+/* The same for poll: a wait for standard input first writes the next of
+   `pieces` to `feed`, so a reader finds each one missing before it comes, and
+   the end of input after the last. */
+static const char *const *pieces;
+static int feed;
+int poll(struct pollfd *fds, nfds_t n, int timeout) {
+  static int (*real)(struct pollfd *, nfds_t, int);
+  if (!real) real = (int (*)(struct pollfd *, nfds_t, int))dlsym(RTLD_NEXT, "poll");
+  if (n == 1 && fds[0].fd == 0 && pieces) {
+    if (*pieces) { if (write(feed, *pieces, strlen(*pieces)) < 0) _exit(1); ++pieces; }
+    else { close(feed); pieces = NULL; }
+  }
+  return real(fds, n, timeout);
 }
 
 static int checks, log_fd;
@@ -486,6 +504,29 @@ static void scenario_failed_unwind(void) {
   close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 }
 
+/* The text of a String cell: tag, byte count, character count, bytes. */
+static const char *text_of(long long s) { return (const char *)s + 24; }
+
+/* A non-blocking standard input with nothing to read yet is not at its end: a
+   line, a count and the rest are each put together from the pieces. */
+static void scenario_nonblocking_input(void) {
+  static const char *const fed[] = {"he", "llo\nwor", "ld\nfi", "ve", "re", "st", NULL};
+  int in[2];
+  CHECK(!pipe(in) && dup2(in[0], 0) == 0);
+  close(in[0]);
+  CHECK(!fcntl(0, F_SETFL, O_NONBLOCK));
+  clearerr(stdin);
+  feed = in[1];
+  pieces = fed;
+  expect_text(text_of(mdk_read_line_opt(1)), "hello");
+  expect_text(text_of(mdk_read_line_opt(1)), "world");
+  expect_text(text_of(mdk_read_exactly(boxed(4))), "five");
+  expect_text(text_of(mdk_read_all(1)), "rest");
+  CHECK(mdk_read_line_opt(1) == mdk_none());
+  CHECK(pieces == NULL);
+  restore_std();
+}
+
 /* The exit hook has no caller to try again, so it puts back what it can.  Runs
    before any other open, so that its own handler is the older and runs last. */
 static void write_last_line(void) { CHECK(write(1, "LAST", 4) == 4); }
@@ -518,6 +559,7 @@ int mdk_program_main(int argc, char **argv) {
   scenario_ending();
   scenario_sticky_eof();
   scenario_legacy_read_first();
+  scenario_nonblocking_input();
   printf("stdio channel: %d checks passed\n", checks);
   return 0;
 }

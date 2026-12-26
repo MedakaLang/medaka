@@ -1,0 +1,57 @@
+-- A server that has no file left to accept a connection with waits for one (the
+-- gate runs every binary under a limit of 256 open files).  The client is
+-- connected before the program opens listeners up to its limit, so the first
+-- accept fails; once another task has closed them the same connection is
+-- answered.  Closing the server's own listener still ends the loop.
+import async.{Async, await, liftIO, sleep, spawn, spawnTask}
+import bytes as B
+import io_error.{IoError, toHostText}
+import net.{Connection, Listener, connect, listen, listenPort}
+import net as N
+import net_async as A
+import time.duration.{millis}
+
+-- Listeners until one cannot be opened, and the kind of that failure.
+fill : List (Listener *) -> <Net> (List (Listener *), String)
+fill held = match listen "127.0.0.1" 0
+  Ok lis => fill (lis :: held)
+  Err e => (held, debug e.kind)
+
+echo : Connection * -> Async <Clock, Net | e> (Result IoError Unit)
+echo conn = deferThen (A.recv conn 16) (r => match r
+  Ok some => A.sendAll conn some
+  Err e => deferPure (Err e))
+
+session : Listener * -> Connection * -> Async <Clock, Net, Stdout | e> Unit
+session lis client = defer
+  (held, why) <- liftIO (_ => fill [])
+  liftIO (_ => putStrLn "full: \{why}")
+  serving <- spawnTask (A.serve lis echo)
+  _ <- spawn
+    (deferThen (sleep (millis 60)) (_ => liftIO (_ =>
+      each
+        (h =>
+          bestEffort
+            "the next accept shows whether it closed"
+            (N.closeListener h))
+        held)))
+  _ <- A.sendAll client (B.encodeUtf8 "hello")
+  got <- A.recv client 16
+  liftIO (_ => putStrLn "answered: \{debug (map B.length got)}")
+  _ <- A.closeListener lis
+  ended <- await serving
+  liftIO (_ => putStrLn (match ended
+    Ok () => "ended"
+    Err e => "ended: \{debug e.kind}"))
+
+pair : Unit -> <Net> Result IoError (Listener *, Connection *)
+pair () = do
+  lis <- listen "127.0.0.1" 0
+  port <- listenPort lis
+  client <- connect "127.0.0.1" port
+  Ok (lis, client)
+
+main : Async <Clock, Net, Stdout> Unit
+main = deferThen (liftIO pair) (r => match r
+  Err e => liftIO (_ => putStrLn (toHostText e))
+  Ok (lis, client) => session lis client)

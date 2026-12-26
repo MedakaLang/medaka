@@ -81,8 +81,8 @@ running doctests in stdlib/map.mdk
   ok   stdlib/map.mdk:1372: isEmpty (empty : Map Int Int)
   ok   stdlib/map.mdk:1383: countOn (x => x % 2) [1, 2, 3, 5]
   ok   stdlib/map.mdk:1385: countOn (x => x) ([] : List Int)
-  ok   stdlib/map.mdk:1395: groupOn (x => x % 2) [1, 2, 3, 4, 5]
-  ok   stdlib/map.mdk:1397: groupOn (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:1412: groupOn (x => x % 2) [1, 2, 3, 4, 5]
+  ok   stdlib/map.mdk:1414: groupOn (x => x) ([] : List Int)
 
 stdlib/map.mdk: 84/84 passed
 Testing "fromList builds a well-formed tree" [eval] ... OK (100 tests passed)

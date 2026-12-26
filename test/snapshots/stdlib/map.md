@@ -1,5 +1,5 @@
 # META
-source_lines=1933
+source_lines=1950
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -1390,7 +1390,24 @@ export impl Monoid (Map k v) requires Ord k where
    fromList [] -}
 export
 countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
-countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
+countOn key xs = map (cell => !cell) (fold (m x => countKey (key x) m) Tip xs)
+
+-- `countKey` and `collectAt` write the cell a repeat key already has, so only
+-- a new key rebuilds a path. The cells stay inside the fold that made them:
+-- `countOn` and `groupOn` return a map of what the cells hold at the end.
+countKey : Ord k => k -> Map k (Ref Int) -> Map k (Ref Int)
+countKey k cells = match get k cells
+  Some cell =>
+    cell := !cell + 1
+    cells
+  None => insert k (Ref 1) cells
+
+collectAt : Ord k => k -> a -> Map k (Ref (List a)) -> Map k (Ref (List a))
+collectAt k x cells = match get k cells
+  Some cell =>
+    cell := x :: !cell
+    cells
+  None => insert k (Ref [x]) cells
 
 {- | The elements of the list collected under the key each maps to.
 
@@ -1403,7 +1420,7 @@ countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
 export
 groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
 groupOn key xs =
-  map reverse (fold (m x => insertWith (++) (key x) [x] m) Tip xs)
+  map (cell => reverse !cell) (fold (m x => collectAt (key x) x m) Tip xs)
 
 -- # Invariants
 
@@ -2219,9 +2236,13 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DImpl true "FromEntries" ((TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyVar "k") (TyVar "v"))) ((req "Ord" ((TyVar "k")))) ((im "fromEntries" ((PVar "es")) (EApp (EVar "fromList") (EVar "es")))))
 (DImpl true "Monoid" ((TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) ((req "Ord" ((TyVar "k")))) ((im "empty" () (EVar "Tip"))))
 (DTypeSig true "countOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyCon "Int")))))))
-(DFunDef false "countOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EApp (EVar "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "key") (EVar "x"))) (ELit (LInt 1))) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
+(DFunDef false "countOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (EUnOp "!" (EVar "cell")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EVar "countKey") (EApp (EVar "key") (EVar "x"))) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
+(DTypeSig false "countKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyCon "Int"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyCon "Int")))))))
+(DFunDef false "countKey" ((PVar "k") (PVar "cells")) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EUnOp "!" (EVar "cell")) (ELit (LInt 1))))) (DoExpr (EVar "cells")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EApp (EVar "Ref") (ELit (LInt 1)))) (EVar "cells")))))
+(DTypeSig false "collectAt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "a") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "collectAt" ((PVar "k") (PVar "x") (PVar "cells")) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "cell"))))) (DoExpr (EVar "cells")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "k")) (EApp (EVar "Ref") (EListLit (EVar "x")))) (EVar "cells")))))
 (DTypeSig true "groupOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "List") (TyVar "a"))))))))
-(DFunDef false "groupOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EVar "map") (EVar "reverse")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EApp (EVar "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "key") (EVar "x"))) (EListLit (EVar "x"))) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
+(DFunDef false "groupOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (EApp (EVar "reverse") (EUnOp "!" (EVar "cell"))))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EVar "collectAt") (EApp (EVar "key") (EVar "x"))) (EVar "x")) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
 (DTypeSig true "wellFormed" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyCon "Bool"))))
 (DFunDef false "wellFormed" ((PCon "Tip")) (EVar "True"))
 (DFunDef false "wellFormed" ((PCon "Bin" (PVar "s") (PVar "k") (PVar "_v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "sizeOk") (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1))) (EVar "s"))) (DoLet false false (PVar "orderOk") (EBinOp "&&" (EApp (EApp (EVar "allKeys") (ELam ((PVar "lk")) (EApp (EApp (EVar "lt") (EVar "lk")) (EVar "k")))) (EVar "l")) (EApp (EApp (EVar "allKeys") (ELam ((PVar "gk")) (EApp (EApp (EVar "gt") (EVar "gk")) (EVar "k")))) (EVar "r")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "sizeOk") (EApp (EApp (EVar "balancedAt") (EVar "l")) (EVar "r"))) (EVar "orderOk")) (EApp (EVar "wellFormed") (EVar "l"))) (EApp (EVar "wellFormed") (EVar "r"))))))
@@ -2658,9 +2679,13 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DImpl true "FromEntries" ((TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyTuple (TyVar "k") (TyVar "v"))) ((req "Ord" ((TyVar "k")))) ((im "fromEntries" ((PVar "es")) (EApp (EDictApp "fromList") (EVar "es")))))
 (DImpl true "Monoid" ((TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) ((req "Ord" ((TyVar "k")))) ((im "empty" () (EVar "Tip"))))
 (DTypeSig true "countOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyCon "Int")))))))
-(DFunDef false "countOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "key") (EVar "x"))) (ELit (LInt 1))) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
+(DFunDef false "countOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (EUnOp "!" (EVar "cell")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EDictApp "countKey") (EApp (EVar "key") (EVar "x"))) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
+(DTypeSig false "countKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyCon "Int"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyCon "Int")))))))
+(DFunDef false "countKey" ((PVar "k") (PVar "cells")) (EMatch (EApp (EApp (EDictApp "get") (EVar "k")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "+" (EUnOp "!" (EVar "cell")) (ELit (LInt 1))))) (DoExpr (EVar "cells")))) (arm (PCon "None") () (EApp (EApp (EApp (EDictApp "insert") (EVar "k")) (EApp (EVar "Ref") (ELit (LInt 1)))) (EVar "cells")))))
+(DTypeSig false "collectAt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyVar "a") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "collectAt" ((PVar "k") (PVar "x") (PVar "cells")) (EMatch (EApp (EApp (EDictApp "get") (EVar "k")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "cell"))))) (DoExpr (EVar "cells")))) (arm (PCon "None") () (EApp (EApp (EApp (EDictApp "insert") (EVar "k")) (EApp (EVar "Ref") (EListLit (EVar "x")))) (EVar "cells")))))
 (DTypeSig true "groupOn" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyApp (TyCon "List") (TyVar "a"))))))))
-(DFunDef false "groupOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EMethodRef "map") (EVar "reverse")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "key") (EVar "x"))) (EListLit (EVar "x"))) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
+(DFunDef false "groupOn" ((PVar "key") (PVar "xs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (EApp (EVar "reverse") (EUnOp "!" (EVar "cell"))))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "x")) (EApp (EApp (EApp (EDictApp "collectAt") (EApp (EVar "key") (EVar "x"))) (EVar "x")) (EVar "m")))) (EVar "Tip")) (EVar "xs"))))
 (DTypeSig true "wellFormed" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyCon "Bool"))))
 (DFunDef false "wellFormed" ((PCon "Tip")) (EVar "True"))
 (DFunDef false "wellFormed" ((PCon "Bin" (PVar "s") (PVar "k") (PVar "_v") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "sizeOk") (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1))) (EVar "s"))) (DoLet false false (PVar "orderOk") (EBinOp "&&" (EApp (EApp (EVar "allKeys") (ELam ((PVar "lk")) (EApp (EApp (EMethodRef "lt") (EVar "lk")) (EVar "k")))) (EVar "l")) (EApp (EApp (EVar "allKeys") (ELam ((PVar "gk")) (EApp (EApp (EMethodRef "gt") (EVar "gk")) (EVar "k")))) (EVar "r")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "sizeOk") (EApp (EApp (EVar "balancedAt") (EVar "l")) (EVar "r"))) (EVar "orderOk")) (EApp (EDictApp "wellFormed") (EVar "l"))) (EApp (EDictApp "wellFormed") (EVar "r"))))))

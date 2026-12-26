@@ -1,0 +1,70 @@
+-- More waits than the limit on open files (the gate runs every binary under a
+-- limit of 256): 400 tasks wait on one connection, each for one byte, with a
+-- deadline further off than any count of milliseconds.  Meanwhile two tasks
+-- whose sleeps are over at once, half a round apart, keep a deadline ready in
+-- every round; they stop when every byte has arrived, or after 20,000 rounds,
+-- which is what happens when a ready deadline keeps the socket from being
+-- asked about.
+import async.{Async, await, concurrent, liftIO, sleep, spawnTask, yield}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import bytes as B
+import io_error.{IoError, toHostText}
+import list.{replicate}
+import net.{Connection, accept, connect, listen, listenPort}
+import net_async as A
+import time.duration.{days, millis}
+
+waiters : Int
+waiters = 400
+
+receiver : Connection * ->
+  Deadline ->
+  Ref Int ->
+  Async <Clock, Net, Stdout | e> Bool
+receiver conn deadline arrived = defer
+  r <- A.recvUntil deadline CancelToken.never conn 1
+  match r
+    Ok b => defer
+      _ <- liftIO (_ => arrived := !arrived + 1)
+      deferPure (B.length b == 1)
+    Err _ => deferPure False
+
+ticker : Ref Int -> Int -> Async <Clock, Net, Stdout | e> Bool
+ticker _ 0 = deferPure False
+ticker arrived n =
+  if !arrived == waiters then
+    deferPure True
+  else
+    deferThen (sleep (millis 0)) (_ => ticker arrived (n - 1))
+
+session : Connection * -> Connection * -> Async <Clock, Net, Stdout | e> Unit
+session client server = defer
+  arrived <- liftIO (_ => Ref 0)
+  deadline <- Deadline.after (days 1000000000000)
+  first <- spawnTask (ticker arrived 20000)
+  _ <- yield
+  second <- spawnTask (ticker arrived 20000)
+  reading <- spawnTask
+    (concurrent (replicate waiters (receiver client deadline arrived)))
+  _ <- yield
+  _ <- A.sendAll server (B.fromArrayAssumeByteDomain (arrayMake waiters 7))
+  got <- await reading
+  a <- await first
+  b <- await second
+  liftIO (_ =>
+    putStrLn
+      "one byte each=\{all identity got} while the sleepers ran=\{a && b}")
+
+pair : Unit -> <Net> Result IoError (Connection *, Connection *)
+pair () = do
+  lis <- listen "127.0.0.1" 0
+  port <- listenPort lis
+  client <- connect "127.0.0.1" port
+  server <- accept lis
+  Ok (client, server)
+
+main : Async <Clock, Net, Stdout> Unit
+main = deferThen (liftIO pair) (r => match r
+  Err e => liftIO (_ => putStrLn (toHostText e))
+  Ok (client, server) => session client server)
