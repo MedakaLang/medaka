@@ -2924,7 +2924,21 @@ IDENT "isRadixPrefix"
 IDENT "src"
 IDENT "len"
 IDENT "pos"
+AND
+IDENT "not"
+LPAREN
+IDENT "isGlued"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "numberEnd"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+RPAREN
+RPAREN
 EQUAL
+INDENT
 IDENT "scanRadix"
 IDENT "ctx"
 IDENT "src"
@@ -2932,6 +2946,8 @@ IDENT "len"
 IDENT "pos"
 IDENT "depth"
 IDENT "id"
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "isMalformedRadixPrefix"
@@ -2944,6 +2960,32 @@ IDENT "ctx"
 IDENT "src"
 IDENT "len"
 IDENT "pos"
+NEWLINE
+PIPE
+IDENT "isGlued"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "numberEnd"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+RPAREN
+EQUAL
+INDENT
+IDENT "gluedNumberTok"
+IDENT "ctx"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+LPAREN
+IDENT "numberEnd"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -2961,6 +3003,164 @@ IDENT "pos"
 RPAREN
 IDENT "depth"
 IDENT "id"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "numberEnd"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "numberEnd"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+INDENT
+PIPE
+IDENT "isRadixPrefix"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+EQUAL
+IDENT "radixEnd"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+LPAREN
+IDENT "at"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "whole"
+EQUAL
+IDENT "digitsEnd"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+NEWLINE
+IDENT "expEnd"
+IDENT "src"
+IDENT "len"
+LPAREN
+IF
+IDENT "isFloatAt"
+IDENT "src"
+IDENT "len"
+IDENT "whole"
+THEN
+IDENT "digitsEnd"
+IDENT "src"
+IDENT "len"
+LPAREN
+IDENT "whole"
+PLUS
+INT 1
+RPAREN
+ELSE
+IDENT "whole"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isGlued"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isGlued"
+IDENT "src"
+IDENT "len"
+IDENT "e"
+EQUAL
+IDENT "e"
+LT
+IDENT "len"
+AND
+IDENT "isAlnum"
+LPAREN
+IDENT "at"
+IDENT "src"
+IDENT "e"
+RPAREN
+NEWLINE
+IDENT "gluedNumberTok"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "gluedNumberTok"
+IDENT "ctx"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+IDENT "e"
+EQUAL
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "identEnd"
+IDENT "src"
+IDENT "len"
+IDENT "e"
+NEWLINE
+IDENT "lexErrorTok"
+IDENT "ctx"
+IDENT "pos"
+IDENT "end"
+LPAREN
+UPPER "GluedNumber"
+LPAREN
+IDENT "copyCharRange"
+IDENT "src"
+IDENT "pos"
+IDENT "e"
+RPAREN
+LPAREN
+IDENT "copyCharRange"
+IDENT "src"
+IDENT "e"
+IDENT "end"
+RPAREN
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
