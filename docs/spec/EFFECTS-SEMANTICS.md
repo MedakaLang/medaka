@@ -2206,7 +2206,11 @@ the manifest line that asked for the library, and a policy's refusal names the
 libraries whose own element it does not admit. The element names the library
 and not where the linker finds it: a search directory of the root manifest is
 the project's own choice. Both verbs judge one profile, the project's or the
-one `--target` names; under a profile of another backend the program is linked
+one `--target` names, and a `main` that profile refuses (a label it does not
+grant, a reached extern it has no binding for) has no row to print or to
+grant: each gives `check`'s refusal. A function that is not the entry is no
+program the profile judges, so `--fn` of another name prints and judges its
+row as before. Under a profile of another backend the program is linked
 with none, and a note names what a native build of the same file would link,
 which the verdict does not cover. `medaka run` links nothing, so `run --policy` judges the row
 alone. The profile a built binary carries is made from the row alone, and the
