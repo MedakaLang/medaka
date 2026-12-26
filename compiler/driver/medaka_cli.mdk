@@ -3044,13 +3044,15 @@ checkPolicyHelpText = stringConcat [
   "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
   "\n", "Usage:\n",
   "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n",
-  "\n",
+  "                      [--target name]\n", "\n",
   "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
   "                     granted whole (default: Cache,Log)\n",
   "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
   "                     --policy` reads it; a grant with a value goes here\n",
   "  --fn name          the function whose inferred effect row is checked\n",
-  "                     (default: transform)\n", "\n",
+  "                     (default: transform)\n",
+  "  --target name      the target profile a written `IO` stands for\n",
+  "                     (default: the project's)\n", "\n",
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
   "sample request, unless the plugin reaches a function the sample run does\n",
   "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
@@ -3069,6 +3071,7 @@ policyArgSpec =
       value ["--allow"] "L1,L2,..." "effect labels the plugin may use",
       value ["--policy"] "FILE" "the policy file the plugin must fit",
       value ["--fn"] "NAME" "the function whose effect row is checked",
+      value ["--target"] "NAME" "target profile a written `IO` stands for",
     ])
 
 runCheckPolicyCmd : List String -> <IO> Unit
@@ -3077,6 +3080,11 @@ runCheckPolicyCmd argv0 =
   -- Last wins on each value, the first positional is the file, and the
   -- defaults are the documented ones (Cache,Log / transform).
   let fn = optDefault (lastValue "--fn" a) "transform"
+  -- The sample run is this command again, so it is given the same profile.
+  let profile = lastValue "--target" a
+  let carried = match profile
+    Some name => ["--target", name]
+    None => []
   let refuse msg =
     ePutStrLn "medaka check-policy: \{msg}"
     stageExit 1
@@ -3102,15 +3110,21 @@ runCheckPolicyCmd argv0 =
         else
           readPolicyFile path
       checkPolicyOf
+        profile
         target
-        (["--policy", path], Some text)
+        (carried ++ ["--policy", path], Some text)
         (PolicyFile path text)
         fn
     (Some target, allow, _) =>
       let labels = match allow
         [named] => named
         _ => "Cache,Log"
-      checkPolicyOf target (["--allow", labels], None) (AllowLabels labels) fn
+      checkPolicyOf
+        profile
+        target
+        (carried ++ ["--allow", labels], None)
+        (AllowLabels labels)
+        fn
 
 -- The first positional, or `None` — keeps the first bare token and ignores
 -- every later one.
@@ -3126,13 +3140,14 @@ optDefault None d = d
 -- Judges [fn] of [target] against the policy [asked], which the flags of
 -- [given] state: the sample run is this command again with them, and with the
 -- text of a policy file, where one was read, in `samplePolicyEnv`.
-checkPolicyOf : String ->
+checkPolicyOf : Option String ->
+  String ->
   (List String, Option String) ->
   PolicyAsked ->
   String ->
   <IO> Unit
-checkPolicyOf target (given, text) asked fn =
-  match analyzeTarget "check-policy" target fn
+checkPolicyOf profile target (given, text) asked fn =
+  match analyzeTarget "check-policy" profile target fn
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
     -- A target `check` refuses has no row to judge: the refusal names what
@@ -3194,12 +3209,18 @@ judgedPolicy target given text fn (PolicyAccept header (Sample run))
 -- imports), `check`'s resolve diagnostics, then one elaboration of the graph
 -- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
 -- two verbs therefore read the entry's row from the same analysis, and a
--- manifest's claim is one `check-policy` can verify.
-analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
-analyzeTarget verb target fn =
+-- manifest's claim is one `check-policy` can verify.  [profile] is the verb's
+-- `--target`: the profile a written `IO` is expanded for, in place of the
+-- project's.
+analyzeTarget : String ->
+  Option String ->
+  String ->
+  String ->
+  <IO> Result String EntryAnalysis
+analyzeTarget verb profile target fn =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  carryTargetProfile None stdlibDir target
+  carryTargetProfile profile stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
@@ -3309,10 +3330,12 @@ manifestHelpText = stringConcat [
   "medaka manifest — Emit a module's verified capability manifest as TOML\n",
   "\n",
   "Usage:\n",
-  "  medaka manifest <file.mdk> [--fn name]\n",
+  "  medaka manifest <file.mdk> [--fn name] [--target name]\n",
   "\n",
-  "  --fn name  the function whose inferred effect row is emitted\n",
-  "             (default: main)\n",
+  "  --fn name      the function whose inferred effect row is emitted\n",
+  "                 (default: main)\n",
+  "  --target name  the target profile a written `IO` stands for\n",
+  "                 (default: the project's)\n",
   "\n",
   "Prints a [package.capabilities] TOML block: one entry per effect label\n",
   "in the function's inferred effect row (a prefix-param becomes a string\n",
@@ -3327,23 +3350,25 @@ manifestArgSpec =
   withStrictDash
     (spec "manifest" [
       value ["--fn"] "NAME" "the function whose effect row is emitted",
+      value ["--target"] "NAME" "target profile a written `IO` stands for",
     ])
 
 runManifestCmd : List String -> <IO> Unit
 runManifestCmd argv0 =
   let a = requireArgs manifestArgSpec argv0
   runManifestArgs
+    (lastValue "--target" a)
     (ManifestArgs (firstPositional a) (optDefault (lastValue "--fn" a) "main"))
 
 -- `medaka manifest` loads and analyzes the target exactly as `medaka check`
 -- does (`analyzeTarget`), refusing on anything `check` would refuse — an
 -- ill-typed target or import, an unresolvable import, or a missing `--fn`
 -- binding — all to STDERR at exit 1, nothing on stdout.
-runManifestArgs : ManifestArgs -> <IO> Unit
-runManifestArgs (ManifestArgs None _) =
-  dieMsg "usage: medaka manifest <file.mdk> [--fn name]"
-runManifestArgs (ManifestArgs (Some target) fn) =
-  match analyzeTarget "manifest" target fn
+runManifestArgs : Option String -> ManifestArgs -> <IO> Unit
+runManifestArgs _ (ManifestArgs None _) =
+  dieMsg "usage: medaka manifest <file.mdk> [--fn name] [--target name]"
+runManifestArgs profile (ManifestArgs (Some target) fn) =
+  match analyzeTarget "manifest" profile target fn
     Err diags => dieMsg diags
     -- `main` is judged as `run` judges it: one it would refuse to start has no
     -- manifest to grant.

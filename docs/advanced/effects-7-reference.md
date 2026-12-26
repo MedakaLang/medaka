@@ -51,7 +51,7 @@ where the system is known not to express something yet.
 | Command | What it shows |
 |---|---|
 | `medaka check file.mdk` | the inferred scheme, row included, of every top-level binding |
-| `medaka manifest file.mdk [--fn name]` | the entry's verified capability row as TOML, and on standard error a `note:` for each grant that hands authority on |
+| `medaka manifest file.mdk [--fn name] [--target name]` | the entry's verified capability row as TOML, with a written `IO` read as the labels of the project's target or of the one named (`check-policy` takes the same `--target`), and on standard error a `note:` for each grant that hands authority on |
 | `medaka check-policy file.mdk --fn name --allow L1,L2,…` | accept or reject against a list of labels, each granted whole |
 | `medaka check-policy file.mdk --fn name --policy policy.toml` | accept or reject against a policy file, which may grant values |
 | `medaka run --policy policy.toml file.mdk` | run the program only if the row of `main` fits the policy file ([Engines and targets](engines-and-targets.md#running-under-a-policy)) |

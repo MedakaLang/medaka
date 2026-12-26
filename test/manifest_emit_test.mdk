@@ -615,3 +615,88 @@ test "manifest_emit: the stdlib declares no effect label" =
     Ok (1, out, _) => expectEqual "" out
     Ok (_, out, err) => fail "\{out}\{err}"
     Err e => fail e
+
+-- A written `IO` stands for the labels of a target: the project's, unless the
+-- verb is told another, as `check`, `run` and `build` are.
+edgeProject : List (String, String)
+edgeProject = [
+  (
+    "medaka.toml",
+    "[project]\nname = \"tp\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
+  ),
+  ("io.mdk", "main : <IO> Unit\nmain = println \"x\"\n"),
+]
+
+-- [args] exits [code] and prints every one of [needles], on either stream.
+spawnSays : Int -> List String -> List String -> <Exec, IO> Expectation
+spawnSays code needles args = match spawnBoth args
+  Err e => fail e
+  Ok (got, text) => expectAll [
+    expectEqual code got,
+    expectTextContainsAll needles text,
+  ]
+
+test "manifest_emit: `--target` names the profile a written IO stands for" = withEntry
+  edgeProject
+  "io.mdk"
+  (entry _ =>
+    let edge = "Clock,Net,Rand,Stderr,Stdout"
+    expectEach [
+      (
+        "the project's profile where none is named",
+        expectEqual
+          (Ok (
+            0,
+            "[package.capabilities]\nClock = true\nNet = true\nRand = true\nStderr = true\nStdout = true\n",
+          ))
+          (spawnBoth ["manifest", entry]),
+      ),
+      (
+        "the named profile in its place",
+        spawnSays
+          0
+          ["Exec = true", "FileWrite = true", "Stdin = true"]
+          [
+            "manifest",
+            "--target",
+            "native",
+            entry,
+          ],
+      ),
+      (
+        "check-policy judges under the project's profile",
+        spawnSays
+          0
+          ["accepted. main requires only <Clock, Net, Rand, Stderr, Stdout>"]
+          ["check-policy", entry, "--fn", "main", "--allow", edge],
+      ),
+      (
+        "and under the named one, with the same policy",
+        spawnSays
+          1
+          [
+            "rejected. main requires <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>",
+          ]
+          [
+            "check-policy",
+            entry,
+            "--fn",
+            "main",
+            "--allow",
+            edge,
+            "--target=native",
+          ],
+      ),
+      (
+        "a name no profile has is refused",
+        spawnSays
+          1
+          ["unknown target `nope`"]
+          [
+            "manifest",
+            "--target",
+            "nope",
+            entry,
+          ],
+      ),
+    ])
