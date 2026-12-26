@@ -1,0 +1,8 @@
+#!/bin/sh
+# clang without the ThinLTO cache flags: the baseline arm
+n=$#
+for a in "$@"; do
+  case "$a" in -Wl,--thinlto-cache-*) ;; *) set -- "$@" "$a";; esac
+done
+shift "$n"
+exec clang "$@"

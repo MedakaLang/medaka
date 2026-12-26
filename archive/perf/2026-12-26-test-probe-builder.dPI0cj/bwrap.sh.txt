@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stand-in for the emitter of a `medaka test` probe: the tree's builder, with the
+# environment the compiler's own build gives it, and trap sites named from the tree's root.
+# Use: MEDAKA_EMITTER=<this> MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE=<store> BW_TREE=<tree> ./medaka test <file>
+tree="$BW_TREE"
+scratch="$4"
+if [ -f "$scratch/medaka.toml" ] && ! grep -q '^site-root' "$scratch/medaka.toml"; then
+  rel="$(realpath --relative-to="$scratch" "$tree")"
+  sed -i "s#^name = \"medaka_native_test\"#name = \"medaka_native_test\"\nsite-root = \"$rel\"#" "$scratch/medaka.toml"
+fi
+unset MEDAKA_TARGET_PROFILE MEDAKA_PRELUDE_COMPILER
+MEDAKA_MODULE_STORE=<scratch>/medaka-module-store MEDAKA_STORE_CUTOFF=1 \
+MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=2 MEDAKA_UNIT_BASE="$tree/.medaka/base-record" \
+MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 MEDAKA_STRICT= \
+exec "$tree/.medaka/builder/medaka_emitter" "$@"

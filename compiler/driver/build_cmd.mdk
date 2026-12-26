@@ -954,6 +954,26 @@ ltoLinkFlags : Option (List String) -> List String
 ltoLinkFlags None = []
 ltoLinkFlags (Some linker) = "-flto=thin" :: linker
 
+-- The flags that have an lld ThinLTO link keep what it compiled under
+-- [cacheDir], the object cache ("" for none), and read it back.  lld keys an
+-- entry on a module's bitcode, on the symbols the link keeps of it and on its
+-- own revision, and a link served from entries writes the binary it would
+-- have written without them.  Without them every link compiles the runtime's
+-- module again beside the program's, so a program built a second time, by
+-- this tree or another, costs about a tenth of its first link.  lld prunes
+-- the directory itself, by the policy.  A link that is not lld's takes none,
+-- and so does a directory with a comma in its path, where `-Wl,` splits.
+ltoCacheFlags : Option (List String) -> String -> List String
+ltoCacheFlags (Some (_ :: _)) cacheDir =
+  if cacheDir == "" || contains "," cacheDir then
+    []
+  else
+    [
+      "-Wl,--thinlto-cache-dir=\{joinPath cacheDir "thinlto"}",
+      "-Wl,--thinlto-cache-policy=prune_after=48h:cache_size_bytes=1g",
+    ]
+ltoCacheFlags _ _ = []
+
 -- The name clang records for the program module.  Under ThinLTO it feeds the
 -- module hash that suffixes every promoted local symbol (`f.llvm.<hash>`).  Left
 -- to default it is the IR file's path, inside a per-build mktemp directory, and
@@ -2723,6 +2743,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         made process libs =>
           [optFlag, "-pthread"]
             ++ ltoLinkFlags lto
+            ++ ltoCacheFlags lto cacheDir
             ++ gcSectionsCflags
             ++ gcCflags
             ++ linkInputs process
