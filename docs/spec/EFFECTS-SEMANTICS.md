@@ -1093,8 +1093,10 @@ label bare, so `check` says which text widened it and why
 (`W-AUTHORITY-WHOLE-LABEL`): at the text, in a binding with no signature or a
 test's body, and in the help of a refusal of the whole label, as for a text
 authority not known where it is used (below). It is said only where a
-pattern-ranging variable took the text; a `..` in an append or an interpolated
-part widens the same way and is not named. A row of a text label is
+pattern-ranging variable took the text, and a refusal is offered it only for
+the label that variable's binder names; a `..` in an append with a part that
+is not a literal, or in an interpolated part, widens the same way and is not
+named. A row of a text label is
 not a value and compares text alone (§2.3), wherever two rows are compared:
 in a function type, under an instance's repeated variable or a given, and as
 an index (`Act <Store "a/*", Store "a/../x">` is `Act <Store "a/*">`). A label

@@ -2713,6 +2713,8 @@ public export data GroupCtx = GroupCtx {
 public export data WholeLabelRead = WholeLabelRead {
   wrFn : String,
   wrOrder : String,
+  -- the label the variable's binder names, where it names one
+  wrLabel : String,
   wrWhy : Option PathRefusal,
   wrLoc : Option Loc,
   wrDeclared : Option Bool,

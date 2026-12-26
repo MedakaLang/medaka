@@ -1,0 +1,14 @@
+-- The text that widened one label is not offered as the cause of a refusal of
+-- another label's whole domain.
+effect Store Prefix
+effect Queue Prefix
+put : (k : String) -> <Store k, Stdout> Unit
+put k = println k
+under : (d : String @Store*) -> <Store d, Stdout> Unit
+under d = put d
+send : (q : String @Queue*) -> <Queue q, Stdout> Unit
+send q = println q
+climbs _ = under "k/../x"
+bad : Unit -> <Queue "jobs/*", Stdin, Stdout> Unit
+bad _ = send (readLine ())
+main = println "x"

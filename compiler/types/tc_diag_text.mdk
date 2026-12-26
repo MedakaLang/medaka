@@ -372,7 +372,11 @@ authorityUnheldCause fn why at =
 export
 authorityUnheldHelp : PathRefusal -> String
 authorityUnheldHelp ClimbsOut = "write the text without the `..`"
-authorityUnheldHelp (FinalDots _) = "end the text with a `/`"
+authorityUnheldHelp (FinalDots dots) =
+  if dots == ".." then
+    "write the text without the `..`"
+  else
+    "end the text with a `/`"
 authorityUnheldHelp NoSeparator =
   "begin what is appended to the directory with a `/`"
 

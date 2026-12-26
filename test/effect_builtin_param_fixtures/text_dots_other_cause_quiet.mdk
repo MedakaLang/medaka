@@ -1,0 +1,13 @@
+-- A variable of any other range keeps a text with a `..` as it is written, so
+-- where its label is whole for another reason the text is not named.
+effect Store Prefix
+data Db (p : Authority Store) = Db (String @p)
+put : (k : String) -> <Store k, Stdout> Unit
+put k = println k
+eq : Db d -> Db d -> <Store d, Stdout> Unit
+eq (Db a) _ = put a
+mk : (d : String) -> Db d
+mk d = Db d
+same _ = eq (mk "k/../x") (mk "k/../x")
+other _ = eq (mk (readLine ())) (mk "k/../x")
+main = println "x"

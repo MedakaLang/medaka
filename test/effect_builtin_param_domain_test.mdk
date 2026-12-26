@@ -43,6 +43,16 @@ expectNoWholeLabelNoteAt place path = match runMedaka ["check", path]
         (lines out)),
   ]
 
+-- `check` refuses [path], and no line of its output offers a text that
+-- widened a label as the cause.
+expectRejectNamesNoText : String -> <Exec, IO> Expectation
+expectRejectNamesNoText path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (code, out) => expectAll [
+    expectEqual 1 code,
+    expectEqual [] (filter (contains "passes a text") (lines out)),
+  ]
+
 stripTrailingNewlines : String -> String
 stripTrailingNewlines s = match stripSuffix "\n" s
   Some rest => stripTrailingNewlines rest
@@ -1200,6 +1210,14 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
       expectCheckReject (fixture "text_dots_pattern_whole_label_reject.mdk") [
         "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink; if this row comes from there, write the text without the `..`",
       ],
+    ),
+    (
+      "a variable of another range, whole for another reason, names no text",
+      expectNoWholeLabelNote (fixture "text_dots_other_cause_quiet.mdk"),
+    ),
+    (
+      "a refusal of another label's whole domain is not offered the text",
+      expectRejectNamesNoText (fixture "text_dots_other_label_reject.mdk"),
     ),
     (
       "a text bound read as a path is printed as it is written",

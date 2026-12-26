@@ -317,8 +317,8 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
       (joinCellOf mctx.mcGraph)
       (freshEffvarAt mctx.mcGraph)
       (widenOpenedFor mctx)
-  each (noteWholeLabel mctx keepWholeLabelRead) outcome.esoWidened
-  each (noteWholeLabel mctx keepUnheldRead) outcome.esoUnheld
+  each (noteWholeLabel mctx) outcome.esoWidened
+  each (noteUnheld mctx) outcome.esoUnheld
   settleWholeLabelReads mctx (fn =>
     omHasKey fn mctx.mcCells.sigTyMapRef.value || isNone group && fn /= "")
   reportEffectSummaryFailures mctx group outcome.esoFailures
@@ -339,21 +339,31 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
     Map.empty
     outcome.esoResiduals
 
--- An obligation the scope's solve read as a whole label (`orderWidened`,
--- `unheldWidened`), kept by [keep] as a unification that does the same is
--- (`keepWholeLabelRead`, `keepUnheldRead`).
-noteWholeLabel : ModuleCtx ->
-  (ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> Unit) ->
-  AuthWanted ObligationSite ->
-  Unit
-noteWholeLabel mctx keep w = match w.awUpper
+-- An obligation the scope's solve read as a whole label (`orderWidened`), kept
+-- as a unification that does the same is (`keepWholeLabelRead`).
+noteWholeLabel : ModuleCtx -> AuthWanted ObligationSite -> Unit
+noteWholeLabel mctx w = match w.awUpper
   AVar cell =>
-    keep
+    keepWholeLabelRead
       mctx
       w.awContext.osFn
       (orElseLoc w.awContext.osLoc mctx.mcLoc)
       cell
       w.awLower
+  _ => ()
+
+-- An obligation whose pattern-ranging variable a text widened to the whole
+-- label (`unheldWidened`), with the domain its binder writes.
+noteUnheld : ModuleCtx -> (String, AuthWanted ObligationSite) -> Unit
+noteUnheld mctx (domain, w) = match w.awUpper
+  AVar cell =>
+    keepUnheldRead
+      mctx
+      w.awContext.osFn
+      (orElseLoc w.awContext.osLoc mctx.mcLoc)
+      cell
+      w.awLower
+      domain
   _ => ()
 
 -- The warning for a kept place, and its help.
