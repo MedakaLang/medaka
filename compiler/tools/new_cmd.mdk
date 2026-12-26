@@ -21,6 +21,8 @@ invalidName name =
     || name == ".."
     || nameContainsChar '/' name
     || nameContainsChar '\\' name
+    || nameContainsChar '"' name
+    || any (< ' ') (stringToChars name)
 
 -- File templates, interpolating the project name where needed.
 tomlTemplate : String -> String
@@ -55,7 +57,8 @@ export
 newProject : String -> <IO> Int
 newProject name =
   if invalidName name then
-    ePutStrLn ("medaka new: invalid project name: \"" ++ name ++ "\"")
+    ePutStrLn
+      "medaka new: invalid project name: \"\{hostText name}\"; a name is one directory here, with no `/`, `\\` or `\"`"
     2
   else if fileExists name then
     ePutStrLn ("medaka new: path already exists: " ++ name)
