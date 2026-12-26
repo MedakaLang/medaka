@@ -308,7 +308,7 @@ test "the dependents are checked in one load, and a program whose `main` gives a
               "the program",
               expectTrue
                 (contains
-                  "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here): \{dir}/main.mdk"
+                  "These programs were checked as modules only, so their `main` was not judged (the same call goes on from here): \{dir}/main.mdk"
                   (textOf short)),
             ),
           ],

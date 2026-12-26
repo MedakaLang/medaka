@@ -15,8 +15,8 @@ import tools.agent_symbols.{
 }
 import tools.change_check.{
   ChangeCheck(..), Entry(..), Joint(..), ScopeCheck(..), Toolchain(..),
-  checkAfterFirst, checkChange, checkScope, entriesIn, graphOf, jointOf,
-  spellingOf
+  checkAfterFirst, checkChange, checkScope, declaresMain, entriesIn, graphOf,
+  jointOf, spellingOf
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..)}
 import tools.mcp_edits_test.{writeIn}
@@ -184,7 +184,7 @@ test "an entry whose files read others beside it than below the project is left 
     let tc = toolchain ()
     let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/shared.mdk"
     let graph = graphOf tc.tcStdlibDir snap
-    let entries = entriesIn graph ["\{dir}/shared.mdk"]
+    let entries = entriesIn graph (_ => False) ["\{dir}/shared.mdk"]
     let members = match jointOf snap graph 100000 entries
       Some joint => sort (map (e => nameOf e.enPath) joint.jnMembers)
       None => []
@@ -420,3 +420,113 @@ test "one entry's reading of an import is not taken for another's" = inFiles
       ("nothing before", expectEqual 0 (length check.ccDelta.dlKept)),
       ("nothing left out", expectEqual [] check.ccUnchecked),
     ]))
+
+-- `prog` is a program that a test imports, so a load of the test reads it as a module.
+-- What its `main` gives cannot be shown, which only a check of `prog` as a program says.
+imported : List (String, String)
+imported = [
+  ("medaka.toml", "[project]\nname = \"imported\"\n"),
+  ("lib.mdk", "export size : Int\nsize = 1\n"),
+  (
+    "prog.mdk",
+    "import lib.{size}\n\nexport data Q = Q Int\n\nexport made : Q\nmade = Q size\n\nmain = made\n",
+  ),
+  (
+    "prog_test.mdk",
+    "import prog.{made}\nimport test.{expectEqual}\n\ntest \"made\" = expectEqual 1 1\n",
+  ),
+]
+
+test "a program that a test imports is checked as a program too" = inFiles
+  imported
+  (dir =>
+    let check = scopeOf dir True
+    [
+      (
+        "what a check of the program finds",
+        expectEqual ["prog.mdk: no impl of Display for Q"] (errorsOf check),
+      ),
+      ("every dependent is reached", expectEqual [] check.skUnchecked),
+    ])
+
+-- The same under a target profile, which judges what each program's `main` performs:
+-- `lib` reads the environment, and the profile does not grant it to `prog`.
+profiled : List (String, String)
+profiled = [
+  (
+    "medaka.toml",
+    "[project]\nname = \"profiled\"\n\n[target]\nprofile = \"wasmgc/browser-worker\"\n",
+  ),
+  (
+    "lib.mdk",
+    "export home : Unit -> <Env> Option String\nhome () = getEnv \"MEDAKA_TEST_UNSET\"\n",
+  ),
+  (
+    "prog.mdk",
+    "import lib.{home}\n\nexport ask : Unit -> <Env, Stdout> Unit\nask () = match home ()\n  Some _ => println \"set\"\n  None => println \"unset\"\n\nmain = ask ()\n",
+  ),
+  (
+    "prog_test.mdk",
+    "import prog.{ask}\nimport test.{expectEqual}\n\ntest \"asked\" = expectEqual 1 1\n",
+  ),
+]
+
+test "under a profile, a program that a test imports is judged by the profile" = inFiles
+  profiled
+  (dir =>
+    let check = scopeOf dir True
+    [
+      (
+        "the profile's refusal of the program",
+        expectEqual
+          [
+            "prog.mdk: `main` performs <Env> via `main → ask → home`, and the target `wasmgc/browser-worker` does not grant Env",
+          ]
+          (errorsOf check),
+      ),
+      ("every dependent is reached", expectEqual [] check.skUnchecked),
+    ])
+
+-- The one check a bound of no time starts is the first entry's, here a test that
+-- reads the program as a module.
+test "a program the bound leaves to another load is named, and counted as a check left" = inFiles
+  ((
+      "lib_test.mdk",
+      "import prog.{ask}\nimport test.{expectEqual}\n\ntest \"first\" = expectEqual 1 1\n",
+    )
+    :: filter (file => fst file /= "prog_test.mdk") profiled)
+  (dir =>
+    let check = scopeOf dir False
+    [
+      (
+        "named and counted",
+        expectEqual
+          (["prog.mdk"], 1)
+          (map nameOf check.skAsModules, check.skWaiting),
+      ),
+      ("its refusal is not yet found", expectEqual [] (errorsOf check)),
+    ])
+
+test "a file that defines `main` is a program, however the definition is written" = expectEach
+  [
+    ("a definition", expectTrue (declaresMain "x = 1\nmain = println x\n")),
+    ("with a tab", expectTrue (declaresMain "main\t= println 1\n")),
+    ("with a comment", expectTrue (declaresMain "main{- c -}= println 1\n")),
+    (
+      "after an attribute",
+      expectTrue (declaresMain "@inline main = println 1\n"),
+    ),
+    ("taking the unit", expectTrue (declaresMain "main() = println 1\n")),
+    ("exported", expectTrue (declaresMain "export  main = println 1\n")),
+    (
+      "exported on the line above",
+      expectTrue (declaresMain "export\nmain = println 1\n"),
+    ),
+    ("another name", expectFalse (declaresMain "mainly = 1\n")),
+    (
+      "a line of a text",
+      expectFalse (declaresMain "x = \"\"\"\nmain = 1\n\"\"\"\n"),
+    ),
+    ("a signature", expectTrue (declaresMain "main : Int\n")),
+    ("a text that does not parse", expectFalse (declaresMain "main = (\n")),
+  ]

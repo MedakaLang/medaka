@@ -367,7 +367,7 @@ incompleteOf snap check unknown =
   let parts = [
     listed
       "programsCheckedAsModules"
-      "these programs were checked as modules only, so whether what their `main` gives can be shown was not judged (`medaka_check` with them as `paths` judges it)"
+      "these programs were checked as modules only, so their `main` was not judged (`medaka_check` with them as `paths` judges it)"
       check.ccAsModules,
     listed
       "typesNotCheckedAfter"

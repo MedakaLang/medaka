@@ -134,6 +134,12 @@ a tool error. The server continues handling subsequent requests.
   process. A file with no manifest above it is a program of its own and is checked
   alone, under `Checked alone, with no project manifest above it:`. With several
   projects, each part starts `In <root>:`.
+- **A program is checked as a program.** A changed file, or a dependent, that declares
+  `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
+  it: what its `main` gives, and under a target profile what the profile grants it. A
+  changed program is always checked so. A dependent one that a bound leaves out is
+  counted among the checks left, and is named in `asModulesOnly` when another check
+  read it.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
 - **A name nothing binds is answered with its import.** The compiler's own help names
@@ -165,7 +171,8 @@ a tool error. The server continues handling subsequent requests.
   many more checks reach the rest and which bound stopped the call. A file of the
   project that does not parse is listed on such a line too, unless a check read it
   and reported its error: whether it depends on the change is not known. A program
-  that was checked only as a module of the one load is listed on a line of its own
+  that was checked only as a module of another load, so that its `main` was not
+  judged, is listed on a line of its own
   and in `asModulesOnly`. A server keeps what its checks found while no file
   changes, so the same call goes on from where the last one stopped. The project's
   member of the document has `checksMade`, `checksLeft` and `stoppedAfterSeconds`,
