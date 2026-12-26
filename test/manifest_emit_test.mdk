@@ -648,10 +648,11 @@ withEntryFile files entry check = withScratchDir
 -- `medaka` on [args] exits [code] with exactly [out] on standard output and [err]
 -- somewhere on standard error.
 says : List String -> Int -> String -> String -> <Exec, IO> Expectation
-says args code out err = match boundedInTree 90 (medakaBin ()) args
+says args wantCode out err = match boundedInTree 90 (medakaBin ()) args
   Err e => fail "could not spawn medaka \{join " " args}: \{e}"
-  Ok (got, gotOut, gotErr) => expectAll [
-    expectEqual (code, out) (got, gotOut),
+  Ok (code, gotOut, gotErr) => expectAll [
+    expectEqual wantCode code,
+    expectEqual out gotOut,
     expectTextContainsAll [err] gotErr,
   ]
 
