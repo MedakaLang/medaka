@@ -1140,7 +1140,21 @@ that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
 (`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
 value of a text-indexed type passed to a path label where its index is not yet
-solved (inside a local function) is likewise that label's whole domain. An
+solved (inside a local function), or is never solved (an element of `[]`), is
+likewise that label's whole domain. `check`
+says so at the value (`W-AUTHORITY-WHOLE-LABEL`) in a binding with no
+signature, whose inferred type is the only other place the lost bound shows,
+and in the body of a test or a property, which has no type to show it; a
+signed binding and a method are checked against a written row, which holds the
+label whole or refuses the body. The same is said where an element type makes
+the two one (`each wr (map path ds)`). A refusal of a whole path or program
+label names the binding and the line of such a reading in its module, one in
+the refused binding first and otherwise the earliest in a binding with no
+written type, since a refusal is printed without the warnings: the reading may
+not be where the refused row comes from, and the help says so. Neither is said
+for a path authority that reaches a text label, for a text one that a path
+authority reached first (a cell assigned both), for a text interpolated into a
+path, nor for a reading in another module: each is whole in the same way. An
 annotation that is the argument itself, or the right-hand side of the `let`
 that names it, states the bound again: `wr (p : String @"a/x")` is held to the
 value as text and read at the label as written. Two

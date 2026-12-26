@@ -1,5 +1,5 @@
 # META
-source_lines=913
+source_lines=945
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -176,6 +176,38 @@ foreignVar : Param -> Ref Authvar -> Bool
 foreignVar top v =
   let own = authvarDomain v
   hasOrder own && orderKey own /= orderKey top
+
+-- The open text variables of [a], where [top] is a path or a program domain:
+-- a variable of that domain reads each as its top (`authInOrder`), and what
+-- the text comes to stand for is then not kept.
+export
+authOpenTextVars : Param -> Authority -> List (Ref Authvar)
+authOpenTextVars top a =
+  if orderKey top == "" then
+    []
+  else
+    filterList (v => textOrder (authvarDomain v)) (authVars (authNorm a))
+
+textOrder : Param -> Bool
+textOrder top = hasOrder top && orderKey top == ""
+
+-- The text variables of [a] that were not known when a path or a program
+-- variable of [top]'s domain was solved from it: those still open, and those
+-- nothing bounded, which a solve gives the empty authority once every class
+-- is solved (`bottomUnbounded`, compiler/types/effect_solver.mdk).  Read
+-- through the links, since the canonical form of the second kind is empty.
+export
+authUnknownTextVars : Param -> Authority -> List (Ref Authvar)
+authUnknownTextVars top a = if orderKey top == "" then [] else unknownText a
+
+unknownText : Authority -> List (Ref Authvar)
+unknownText (AVar cell) = match !cell
+  AUnbound _ _ own _ _ => if textOrder own then [cell] else []
+  ALink _ own (AJoin []) _ => if textOrder own then [cell] else []
+  ALink _ _ target _ => unknownText target
+unknownText (AJoin ms) = flatMap unknownText ms
+unknownText (AProduct axes) = flatMap (ax => unknownText (snd ax)) axes
+unknownText (AConst _) = []
 
 -- The order [a] is compared in, when its domain has one: a variable's
 -- domain's, or its first constant's.
@@ -959,6 +991,17 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "constInOrder" ((PVar "top") (PVar "p")) (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "hasOrder") (EVar "p"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "top")))) (EVar "p") (EIf (EBinOp "||" (EApp (EVar "isSubTop") (EVar "p")) (EBinOp "/=" (EApp (EVar "orderKey") (EVar "p")) (ELit (LString "")))) (EApp (EVar "subTopOf") (EVar "top")) (EIf (EVar "otherwise") (EApp (EApp (EVar "retagParam") (EVar "top")) (EVar "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "foreignVar" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
 (DFunDef false "foreignVar" ((PVar "top") (PVar "v")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "authvarDomain") (EVar "v"))) (DoExpr (EBinOp "&&" (EApp (EVar "hasOrder") (EVar "own")) (EBinOp "/=" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top")))))))
+(DTypeSig true "authOpenTextVars" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authOpenTextVars" ((PVar "top") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))) (EListLit) (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EApp (EVar "textOrder") (EApp (EVar "authvarDomain") (EVar "v"))))) (EApp (EVar "authVars") (EApp (EVar "authNorm") (EVar "a"))))))
+(DTypeSig false "textOrder" (TyFun (TyCon "Param") (TyCon "Bool")))
+(DFunDef false "textOrder" ((PVar "top")) (EBinOp "&&" (EApp (EVar "hasOrder") (EVar "top")) (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "")))))
+(DTypeSig true "authUnknownTextVars" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authUnknownTextVars" ((PVar "top") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))) (EListLit) (EApp (EVar "unknownText") (EVar "a"))))
+(DTypeSig false "unknownText" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))
+(DFunDef false "unknownText" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "own") PWild PWild) () (EIf (EApp (EVar "textOrder") (EVar "own")) (EListLit (EVar "cell")) (EListLit))) (arm (PCon "ALink" PWild (PVar "own") (PCon "AJoin" (PList)) PWild) () (EIf (EApp (EVar "textOrder") (EVar "own")) (EListLit (EVar "cell")) (EListLit))) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EVar "unknownText") (EVar "target")))))
+(DFunDef false "unknownText" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EVar "flatMap") (EVar "unknownText")) (EVar "ms")))
+(DFunDef false "unknownText" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "ax")) (EApp (EVar "unknownText") (EApp (EVar "snd") (EVar "ax"))))) (EVar "axes")))
+(DFunDef false "unknownText" ((PCon "AConst" PWild)) (EListLit))
 (DTypeSig true "authOrder" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "authOrder" ((PVar "a")) (EBlock (DoLet false false (PVar "top") (EApp (EVar "authDomainTop") (EApp (EVar "authNorm") (EVar "a")))) (DoExpr (EIf (EApp (EVar "hasOrder") (EVar "top")) (EApp (EVar "Some") (EApp (EVar "orderKey") (EVar "top"))) (EVar "None")))))
 (DTypeSig true "authPatternClose" (TyFun (TyCon "Authority") (TyCon "Authority")))
@@ -1212,6 +1255,17 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "constInOrder" ((PVar "top") (PVar "p")) (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "hasOrder") (EVar "p"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "top")))) (EVar "p") (EIf (EBinOp "||" (EApp (EVar "isSubTop") (EVar "p")) (EBinOp "/=" (EApp (EVar "orderKey") (EVar "p")) (ELit (LString "")))) (EApp (EVar "subTopOf") (EVar "top")) (EIf (EVar "otherwise") (EApp (EApp (EVar "retagParam") (EVar "top")) (EVar "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "foreignVar" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
 (DFunDef false "foreignVar" ((PVar "top") (PVar "v")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "authvarDomain") (EVar "v"))) (DoExpr (EBinOp "&&" (EApp (EVar "hasOrder") (EVar "own")) (EBinOp "/=" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top")))))))
+(DTypeSig true "authOpenTextVars" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authOpenTextVars" ((PVar "top") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))) (EListLit) (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EApp (EVar "textOrder") (EApp (EVar "authvarDomain") (EVar "v"))))) (EApp (EVar "authVars") (EApp (EVar "authNorm") (EVar "a"))))))
+(DTypeSig false "textOrder" (TyFun (TyCon "Param") (TyCon "Bool")))
+(DFunDef false "textOrder" ((PVar "top")) (EBinOp "&&" (EApp (EVar "hasOrder") (EVar "top")) (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "")))))
+(DTypeSig true "authUnknownTextVars" (TyFun (TyCon "Param") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authUnknownTextVars" ((PVar "top") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))) (EListLit) (EApp (EVar "unknownText") (EVar "a"))))
+(DTypeSig false "unknownText" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))
+(DFunDef false "unknownText" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "own") PWild PWild) () (EIf (EApp (EVar "textOrder") (EVar "own")) (EListLit (EVar "cell")) (EListLit))) (arm (PCon "ALink" PWild (PVar "own") (PCon "AJoin" (PList)) PWild) () (EIf (EApp (EVar "textOrder") (EVar "own")) (EListLit (EVar "cell")) (EListLit))) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EVar "unknownText") (EVar "target")))))
+(DFunDef false "unknownText" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EDictApp "flatMap") (EVar "unknownText")) (EVar "ms")))
+(DFunDef false "unknownText" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ax")) (EApp (EVar "unknownText") (EApp (EVar "snd") (EVar "ax"))))) (EVar "axes")))
+(DFunDef false "unknownText" ((PCon "AConst" PWild)) (EListLit))
 (DTypeSig true "authOrder" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "authOrder" ((PVar "a")) (EBlock (DoLet false false (PVar "top") (EApp (EVar "authDomainTop") (EApp (EVar "authNorm") (EVar "a")))) (DoExpr (EIf (EApp (EVar "hasOrder") (EVar "top")) (EApp (EVar "Some") (EApp (EVar "orderKey") (EVar "top"))) (EVar "None")))))
 (DTypeSig true "authPatternClose" (TyFun (TyCon "Authority") (TyCon "Authority")))

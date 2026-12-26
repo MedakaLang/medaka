@@ -8,7 +8,8 @@ import types.effect_authority.{
   renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
   authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
   linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
-  authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond
+  authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond,
+  authUnknownTextVars
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -160,6 +161,10 @@ internalAuth roles cell = match roles.rlTyped
 public export data ScopeOutcome c = ScopeOutcome {
   esoFailures : List (SummaryFailure c),
   esoResiduals : List (List Int, AuthWanted c),
+  -- the obligations whose upper variable, a path or a program one, took its
+  -- domain's top because the lower side names an open text variable
+  -- (`orderWidened`)
+  esoWidened : List (AuthWanted c),
 }
 
 export
@@ -769,6 +774,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- authority before any row is compared, so a row check sees concrete atoms
   -- wherever the body determined them.
   let _ = solveOwnedStaged scope rigidAuths roles widen
+  let widened = orderWidened (reverseL scope.essAuthorities.value)
   let summaries = M.values scope.essNodes.value
   let untransferred =
     filter
@@ -872,7 +878,27 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   ScopeOutcome {
     esoFailures = failures ++ authFailures,
     esoResiduals = residuals,
+    esoWidened = widened,
   }
+
+-- The obligations of a scope just solved whose upper side is a path or a
+-- program variable that now stands for its domain's top while the lower side
+-- names a text variable not known when it was solved
+-- (`authUnknownTextVars`).  A variable never links outside its order, so such
+-- a lower bound is read as the top (`authInOrder`), and the bound the text
+-- would have given once known is not kept: the checker says so where it
+-- happens, since nothing else does.  A text variable that was itself given its
+-- top first, by a path one that reached it, is not among these.
+orderWidened : List (AuthWanted c) -> List (AuthWanted c)
+orderWidened wanteds =
+  filter
+    (w => match w.awUpper
+      AVar cell =>
+        not (isUnboundAuth cell)
+          && authIsTop (AVar cell)
+          && isNonEmptyL (authUnknownTextVars (authvarDomain cell) w.awLower)
+      _ => False)
+    wanteds
 
 -- What still fails after the least solutions may hold a flexible row this
 -- scope owns that is bounded only from above: the row of a callback an

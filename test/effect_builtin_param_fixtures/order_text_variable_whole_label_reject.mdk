@@ -1,0 +1,11 @@
+-- The refusal of a whole path label points back at the line where a text
+-- authority was read as the whole label.
+effect Store Prefix
+data Db (p : Authority Store) = Db (String @p)
+path : Db p -> String @p
+path (Db s) = s
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+flush d = wr (path d)
+main : <FileWrite "a/*", Stdout> Unit
+main = flush (Db "a/x")
