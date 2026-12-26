@@ -134,6 +134,11 @@ a tool error. The server continues handling subsequent requests.
   process. A file with no manifest above it is a program of its own and is checked
   alone, under `Checked alone, with no project manifest above it:`. With several
   projects, each part starts `In <root>:`.
+- **A program is checked as a program.** A changed file, or a dependent, that declares
+  `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
+  it: what its `main` gives, and under a target profile what the profile grants it. A
+  changed program is always checked so; a dependent one that a bound leaves out is
+  counted among the checks left.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
 - **A name nothing binds is answered with its import.** The compiler's own help names
