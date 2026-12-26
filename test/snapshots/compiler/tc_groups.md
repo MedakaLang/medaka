@@ -2577,8 +2577,8 @@ vecOblOfPred mctx generalizing boundIds (iface, ds, loc) =
 -- ambiguous the selector calls `reportAmbiguousOverlap`, which reads the context's `sxSite` and
 -- falls back to the record's `mcLoc` when it is `None`.  At a generalized group's close
 -- that is the construct around the close, not the site that recorded the
--- predicate; and because `pushTypeErrorOnceAt` dedups on the message, that badly-located
--- push WINS over the well-located one a later resolver drain would emit.
+-- predicate, so that badly-located push stands beside, or in place of, the well-located
+-- one a later resolver drain would emit.
 -- MEASURED on `test/dict_fixtures/s6-c1-rigid-goal-no-call-discriminator.mdk`
 -- (`firstRow xss = index xss 0`): with the recorded loc dropped, the caret moved off the
 -- `index` call at 29:15 onto the literal `0` at 29:25 — same code, same message, worse
