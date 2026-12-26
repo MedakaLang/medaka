@@ -48,6 +48,7 @@ import types.tc_types.{
   DoCtx,
   dynFor,
   GraphCtx,
+  PinWatch(..),
   ModuleCtx,
   PredicateSlot,
 }
@@ -97,8 +98,8 @@ import types.tc_state.{
 }
 import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
 import types.tc_diag.{
-  firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
-  pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
+  firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
@@ -472,7 +473,7 @@ unifyRowN dyn r1 r2 =
     || rowTailIsJoin r2
     || rowHasRigid dyn.dcModule r1
     || rowHasRigid dyn.dcModule r2 then
-    unifyJoinRows dyn.dcModule False r1 r2
+    unifyJoinRows dyn False r1 r2
   else
     unifyRowPlain dyn r1 r2
 
@@ -507,8 +508,9 @@ rowTailIsJoin (EffRow _ None) = False
 --   * no flexible member anywhere — the rigid residues must both be empty and
 --     (index mode) the atoms equal; an arrow row with equal member sets and
 --     differing prefixes keeps the plain SAME-TAIL arm's leniency.
-unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
-unifyJoinRows mctx isIndex r1 r2 =
+unifyJoinRows : DynCtx -> Bool -> EffRow -> EffRow -> Unit
+unifyJoinRows dyn isIndex r1 r2 =
+  let mctx = dyn.dcModule
   let fa = rowFlat r1
   let fb = rowFlat r2
   let ma = snd fa
@@ -531,37 +533,78 @@ unifyJoinRows mctx isIndex r1 r2 =
     unifyIndexAtomAuthorities mctx (fst fa) (fst fb)
   let dA = atomsDiff (fst fa) (fst fb)
   let dB = atomsDiff (fst fb) (fst fa)
-  -- A's leftovers (rigidA, dA) must be absorbed on B's side: by B's own
-  -- flexible leftovers if any, else by a shared flexible member.
-  let bindC =
-    isNonEmptyL cflex
-      && (isNonEmptyL rigidA && isEmptyL flexB
-        || isNonEmptyL rigidB && isEmptyL flexA
-        || isNonEmptyL dA && isEmptyL flexB
-        || isNonEmptyL dB && isEmptyL flexA)
-  let useV3 = isNonEmptyL flexA && isNonEmptyL flexB || bindC
-  let v3s =
-    if useV3 then
-      [freshEffvarAt mctx.mcGraph (minLevelOf (flexA ++ flexB ++ cflex))]
-    else
-      []
-  if isNonEmptyL rigidA && isEmptyL flexB && not bindC then
-    joinMismatch mctx isIndex fa fb
-  if isNonEmptyL rigidB && isEmptyL flexA && not bindC then
-    joinMismatch mctx isIndex fa fb
-  if isNonEmptyL dA && isEmptyL flexB && not bindC then
-    joinSideCheck mctx isIndex dA dB (fst fa) (fst fb)
-  if isNonEmptyL dB && isEmptyL flexA && not bindC then
-    joinSideCheck mctx isIndex dB dA (fst fb) (fst fa)
-  bindEach flexA (rowOfMembers mctx.mcGraph dB (v3s ++ rigidB))
-  bindEach flexB (rowOfMembers mctx.mcGraph dA (v3s ++ rigidA))
-  if bindC then
-    bindEach
-      cflex
-      (rowOfMembers mctx.mcGraph (atomsUnion dA dB) (v3s ++ rigidA ++ rigidB))
-  match v3s
-    v3 :: _ => recordAbsorptions mctx (dA ++ dB) v3
-    [] => ()
+  let onlyRigid = isEmptyL flexA && isEmptyL flexB && isEmptyL cflex
+  if not (onlyRigid && fixesHeadRow dyn (dA, rigidA) (dB, rigidB)) then
+    -- A's leftovers (rigidA, dA) must be absorbed on B's side: by B's own
+    -- flexible leftovers if any, else by a shared flexible member.
+    let bindC =
+      isNonEmptyL cflex
+        && (isNonEmptyL rigidA && isEmptyL flexB
+          || isNonEmptyL rigidB && isEmptyL flexA
+          || isNonEmptyL dA && isEmptyL flexB
+          || isNonEmptyL dB && isEmptyL flexA)
+    let useV3 = isNonEmptyL flexA && isNonEmptyL flexB || bindC
+    let v3s =
+      if useV3 then
+        [freshEffvarAt mctx.mcGraph (minLevelOf (flexA ++ flexB ++ cflex))]
+      else
+        []
+    if isNonEmptyL rigidA && isEmptyL flexB && not bindC then
+      joinMismatch mctx isIndex fa fb
+    if isNonEmptyL rigidB && isEmptyL flexA && not bindC then
+      joinMismatch mctx isIndex fa fb
+    if isNonEmptyL dA && isEmptyL flexB && not bindC then
+      joinSideCheck mctx isIndex dA dB (fst fa) (fst fb)
+    if isNonEmptyL dB && isEmptyL flexA && not bindC then
+      joinSideCheck mctx isIndex dB dA (fst fb) (fst fa)
+    bindEach flexA (rowOfMembers mctx.mcGraph dB (v3s ++ rigidB))
+    bindEach flexB (rowOfMembers mctx.mcGraph dA (v3s ++ rigidA))
+    if bindC then
+      bindEach
+        cflex
+        (rowOfMembers mctx.mcGraph (atomsUnion dA dB) (v3s ++ rigidA ++ rigidB))
+    match v3s
+      v3 :: _ => recordAbsorptions mctx (dA ++ dB) v3
+      [] => ()
+
+-- Gives a row variable of the impl's head the one row the body holds at, as
+-- unification gives one of its type variables a type, and answers whether it did.
+-- Each side is the atoms and the rigid members the other lacks, where neither has a
+-- variable to solve.  The head's variable stands alone on its side, so its row is
+-- what is left on the other: atoms, or those and another variable of the head.  The
+-- mismatch is an error either way, and `checkImplHeadRigidity` reports this one as
+-- the head the body does support.
+fixesHeadRow : DynCtx ->
+  (List Atom, List (Ref Effvar)) ->
+  (List Atom, List (Ref Effvar)) ->
+  Bool
+fixesHeadRow dyn a b = match dyn.dcPins
+  None => False
+  Some watch => fixesRowOf dyn watch a b || fixesRowOf dyn watch b a
+
+fixesRowOf : DynCtx ->
+  PinWatch ->
+  (List Atom, List (Ref Effvar)) ->
+  (List Atom, List (Ref Effvar)) ->
+  Bool
+fixesRowOf dyn watch ([], [cell]) (atoms, rest)
+  | listLen rest <= 1
+    && all (isSome << headRowName watch) rest = match headRowName watch cell
+    None => False
+    Some name =>
+      noteTypeErrorDetected dyn.dcModule ()
+      watch.pwPins := watch.pwPins.value ++ [(name, dyn.dcModule.mcLoc)]
+      bindRow cell (EffRow atoms (head rest))
+      True
+fixesRowOf _ _ _ _ = False
+
+-- The name the impl's head gives the row variable at [cell].
+headRowName : PinWatch -> Ref Effvar -> Option String
+headRowName watch cell =
+  let isHere bound = match rowFlat (EffRow [] (Some bound))
+    ([], [root]) => effvarId root == effvarId cell
+    _ => False
+  map fst (find (named => isHere (snd named)) watch.pwRows)
 
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
@@ -913,7 +956,7 @@ unifyIndexRowSolved dyn r1 r2 =
     || rowTailIsJoin r2
     || rowHasRigid dyn.dcModule r1
     || rowHasRigid dyn.dcModule r2 then
-    unifyJoinRows dyn.dcModule True r1 r2
+    unifyJoinRows dyn True r1 r2
   else
     unifyIndexRowPlain dyn r1 r2
 
@@ -1685,7 +1728,7 @@ binderLabelIn mctx n ty = match lookupAssoc n (namedArgDomains ty)
   Some (Some d) => Some d.eatLabel
   _ =>
     match (atomBindersIn (a => atomNaming n a) ty
-      ++ authSlotNamesIn mctx (slotLabelsNaming n) ty)
+      ++ authSlotNamesIn mctx [] (slotLabelsNaming n) ty)
       l :: _ => Some l
       [] => None
 
@@ -2518,34 +2561,52 @@ freshAuthvarRanged mctx top pat binder =
       IdMap.insert id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
   Ref (AUnbound id mctx.mcCells.currentLevel.value top pat binder)
 
--- What [readSlots] reads off every registered head's argument list, given
--- the head's declared kinds.
+-- What [readSlots] reads off the argument list of every registered head, given its
+-- declared kinds, and of every abstract head [scope] gives kinds to.
 export
-authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
+authSlotNamesIn : ModuleCtx ->
+  List (String, List Kind) ->
+  (List Kind -> List Ty -> List a) ->
+  Ty ->
+  List a
 -- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 -- lint-disable-next-line rule-threaded-invariant
-authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
+authSlotNamesIn mctx scope readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
     match (appliedKinds
       mctx.mcCells.dataParamNameIndexRef.value
       (tyTabKey o n)
       args)
       Some kinds =>
-        readSlots kinds args ++ flatMap (authSlotNamesIn mctx readSlots) args
-      _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b
-  _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b
-authSlotNamesIn mctx readSlots (TyFun a b) =
-  authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b
-authSlotNamesIn mctx readSlots (TyTuple ts) =
-  flatMap (authSlotNamesIn mctx readSlots) ts
-authSlotNamesIn mctx readSlots (TyEffect _ _ t) =
-  authSlotNamesIn mctx readSlots t
-authSlotNamesIn mctx readSlots (TyConstrained _ t) =
-  authSlotNamesIn mctx readSlots t
-authSlotNamesIn mctx readSlots (TyNamed _ t _) =
-  authSlotNamesIn mctx readSlots t
-authSlotNamesIn mctx readSlots (TyQual t _ _) = authSlotNamesIn mctx readSlots t
-authSlotNamesIn _mctx _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+        readSlots kinds args
+          ++ flatMap (authSlotNamesIn mctx scope readSlots) args
+      _ =>
+        authSlotNamesIn mctx scope readSlots a
+          ++ authSlotNamesIn mctx scope readSlots b
+  (TyVar h, args) => match lookupAssoc h scope
+    Some kinds =>
+      readSlots kinds args
+        ++ flatMap (authSlotNamesIn mctx scope readSlots) args
+    None =>
+      authSlotNamesIn mctx scope readSlots a
+        ++ authSlotNamesIn mctx scope readSlots b
+  _ =>
+    authSlotNamesIn mctx scope readSlots a
+      ++ authSlotNamesIn mctx scope readSlots b
+authSlotNamesIn mctx scope readSlots (TyFun a b) =
+  authSlotNamesIn mctx scope readSlots a
+    ++ authSlotNamesIn mctx scope readSlots b
+authSlotNamesIn mctx scope readSlots (TyTuple ts) =
+  flatMap (authSlotNamesIn mctx scope readSlots) ts
+authSlotNamesIn mctx scope readSlots (TyEffect _ _ t) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyConstrained _ t) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyNamed _ t _) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyQual t _ _) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- What [readAtom] reads off every effect atom a written type holds.
 export

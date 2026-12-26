@@ -1,5 +1,5 @@
 # META
-source_lines=1118
+source_lines=1154
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -915,11 +915,6 @@ joinTomlLines : List String -> String
 joinTomlLines [] = ""
 joinTomlLines (x :: xs) = "\{x}\n\{joinTomlLines xs}"
 
--- Parse args for `medaka manifest <file.mdk> [--fn name]`.
--- Default fn name: "main" (the conventional entry point for manifest extraction;
--- differs from check-policy's "transform" which is the plugin convention).
-public export data ManifestArgs = ManifestArgs (Option String) String
-
 -- The manifest for `fnName`, read from the same analysis `check-policy`
 -- decides its verdict from (`analyzeProgram`), over an analysis the caller
 -- already found free of diagnostics.  A name absent from the scheme list is
@@ -1120,6 +1115,47 @@ frozenAxisText (FrozenJoin members) =
   "(" ++ joinWith " | " (map frozenAxisText members) ++ ")"
 frozenAxisText authority =
   "(" ++ trimLeft (frozenAuthorityText authority) ++ ")"
+
+-- ── the verbs' help ────────────────────────────────────────────────────────
+export
+checkPolicyHelpText : String
+checkPolicyHelpText = stringConcat [
+  "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
+  "\n", "Usage:\n",
+  "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n",
+  "\n",
+  "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
+  "                     granted whole (default: Cache,Log)\n",
+  "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
+  "                     --policy` reads it; a grant with a value goes here\n",
+  "  --fn name          the function whose inferred effect row is checked\n",
+  "                     (default: transform)\n",
+  "  --target <name>    the target profile whose labels a written `IO` stands\n",
+  "                     for (default: [target] in medaka.toml, else every\n",
+  "                     label)\n", "\n",
+  "Prints an accept/reject header; on accept, also runs the plugin on a\n",
+  "sample request, unless the plugin reaches a function the sample run does\n",
+  "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
+  "sample is still accepted: one line after the header gives its error.\n"
+]
+
+export
+manifestHelpText : String
+manifestHelpText = stringConcat [
+  "medaka manifest — Emit a module's verified capability manifest as TOML\n",
+  "\n",
+  "Usage:\n",
+  "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n",
+  "\n",
+  "  --fn name        the function whose inferred effect row is emitted\n",
+  "                   (default: main)\n",
+  "  --target <name>  the target profile whose labels a written `IO` stands\n",
+  "                   for (default: [target] in medaka.toml, else every label)\n",
+  "\n",
+  "Prints a [package.capabilities] TOML block: one entry per effect label\n",
+  "in the function's inferred effect row (a prefix-param becomes a string\n",
+  "value; a Unit/top param becomes `true`).\n",
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" false) (mem "lookupManifest" false))))
@@ -1292,7 +1328,6 @@ frozenAxisText authority =
 (DTypeSig false "joinTomlLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinTomlLines" ((PList)) (ELit (LString "")))
 (DFunDef false "joinTomlLines" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinTomlLines") (EVar "xs")))) (ELit (LString ""))))
-(DData Public "ManifestArgs" () ((variant "ManifestArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))) ())
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EVar "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
@@ -1351,6 +1386,10 @@ frozenAxisText authority =
 (DFunDef false "frozenAxisText" ((PCon "FrozenJoin" (PList))) (ELit (LString "{}")))
 (DFunDef false "frozenAxisText" ((PCon "FrozenJoin" (PVar "members"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EVar "frozenAxisText")) (EVar "members")))) (ELit (LString ")"))))
 (DFunDef false "frozenAxisText" ((PVar "authority")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "trimLeft") (EApp (EVar "frozenAuthorityText") (EVar "authority")))) (ELit (LString ")"))))
+(DTypeSig true "checkPolicyHelpText" (TyCon "String"))
+(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "  --target <name>    the target profile whose labels a written `IO` stands\n")) (ELit (LString "                     for (default: [target] in medaka.toml, else every\n")) (ELit (LString "                     label)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
+(DTypeSig true "manifestHelpText" (TyCon "String"))
+(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" false) (mem "lookupManifest" false))))
@@ -1523,7 +1562,6 @@ frozenAxisText authority =
 (DTypeSig false "joinTomlLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinTomlLines" ((PList)) (ELit (LString "")))
 (DFunDef false "joinTomlLines" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinTomlLines") (EVar "xs")))) (ELit (LString ""))))
-(DData Public "ManifestArgs" () ((variant "ManifestArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))) ())
 (DTypeSig true "runManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EMethodRef "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
@@ -1582,3 +1620,7 @@ frozenAxisText authority =
 (DFunDef false "frozenAxisText" ((PCon "FrozenJoin" (PList))) (ELit (LString "{}")))
 (DFunDef false "frozenAxisText" ((PCon "FrozenJoin" (PVar "members"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EVar "frozenAxisText")) (EVar "members")))) (ELit (LString ")"))))
 (DFunDef false "frozenAxisText" ((PVar "authority")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "trimLeft") (EApp (EVar "frozenAuthorityText") (EVar "authority")))) (ELit (LString ")"))))
+(DTypeSig true "checkPolicyHelpText" (TyCon "String"))
+(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "  --target <name>    the target profile whose labels a written `IO` stands\n")) (ELit (LString "                     for (default: [target] in medaka.toml, else every\n")) (ELit (LString "                     label)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
+(DTypeSig true "manifestHelpText" (TyCon "String"))
+(DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))

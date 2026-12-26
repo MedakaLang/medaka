@@ -217,7 +217,7 @@ import support.util.{
   zipL,
   preludeModuleId,
 }
-import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
+import list.{drop, filterMap, findMap, get, mapWithIndex, take, zipWith}
 import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
@@ -506,7 +506,7 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
   let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
   checkDeclAuthorityDomains mctx heads [] [rhs]
   let named = namedArgTypes rhs
-  let slots = map fst (authArgBindersIn mctx rhs)
+  let slots = map fst (authArgBindersIn mctx [] rhs)
   let uses = authorityUsesOf mctx rhs
   let domainOf n = match lookupAssoc n heads
     Some top => Some top
@@ -679,7 +679,7 @@ checkAliasPatternSlots : ModuleCtx ->
   Ty ->
   Unit
 checkAliasPatternSlots mctx params rhs =
-  let slots = patternSlotNamesIn mctx rhs
+  let slots = patternSlotNamesIn mctx [] rhs
   fold
     (_ pk => match pk
       (p, Some (KindAuthority l _ False loc)) =>
@@ -1325,11 +1325,13 @@ export
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars
 sigVarsWithAuths auths sv = SigVars { sv | svAuths = auths ++ sv.svAuths }
 
--- [inner]'s binders shadow [outer]'s of the same name.
+-- [inner]'s binders shadow [outer]'s of the same name.  An alias's right-hand side
+-- does not see the signature's constructor variables, so their kinds stay outside.
 sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsUnion inner outer = SigVars {
   svRows = inner.svRows ++ outer.svRows,
   svAuths = inner.svAuths ++ outer.svAuths,
+  svKinds = inner.svKinds,
 }
 
 -- An authority has exactly one domain: a name the signature uses at two
@@ -1553,7 +1555,7 @@ authorityUsesOf : ModuleCtx -> Ty -> List (String, Param)
 authorityUsesOf mctx ty =
   binderDomainsIn mctx.mcGraph ty
     ++ namedAtomBinders mctx.mcGraph ty
-    ++ authArgBindersIn mctx ty
+    ++ authArgBindersIn mctx [] ty
 
 -- The binders a signature writes a domain for, `(n : String @L)`, each with
 -- the domain its authority is drawn from: the label's, or for a Product label
@@ -1579,17 +1581,22 @@ binderDomainsIn gctx (TyQual t _ _) = binderDomainsIn gctx t
 binderDomainsIn _gctx (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The bare names sitting in `Authority`-kinded argument slots of registered
--- heads, with the slot's domain: the twin of `rowArgNamesIn` for authorities.
+-- heads and of the abstract heads [scope] gives kinds to, with the slot's domain:
+-- the twin of `rowArgNamesIn` for authorities.
 export
-authArgBindersIn : ModuleCtx -> Ty -> List (String, Param)
-authArgBindersIn mctx ty =
-  authSlotNamesIn mctx (kauthArgVarNames mctx.mcGraph) ty
+authArgBindersIn : ModuleCtx ->
+  List (String, List Kind) ->
+  Ty ->
+  List (String, Param)
+authArgBindersIn mctx scope ty =
+  authSlotNamesIn mctx scope (kauthArgVarNames mctx.mcGraph) ty
 
 -- The names sitting in pattern-ranging `Authority L*` slots, the slots a
 -- bare name inherits its range from (`binderIsPattern`).
 export
-patternSlotNamesIn : ModuleCtx -> Ty -> List String
-patternSlotNamesIn mctx ty = authSlotNamesIn mctx patternArgVarNames ty
+patternSlotNamesIn : ModuleCtx -> List (String, List Kind) -> Ty -> List String
+patternSlotNamesIn mctx scope ty =
+  authSlotNamesIn mctx scope patternArgVarNames ty
 
 patternArgVarNames : List Kind -> List Ty -> List String
 patternArgVarNames ((KAuth _ True) :: ks) ((TyVar n) :: as2) =
@@ -1729,7 +1736,7 @@ fromAstTypeE mctx etbl tvs (TyVar n) = match lookupAssoc n tvs
     -- An authority binder written where a TYPE goes (`List p` for an
     -- `Authority` binder `p`): a kind error, recovered as a rigid.
     if isSome (lookupAssoc n etbl.svAuths) then
-      pushTypeErrorOnce mctx TAuthorityKind (authorityAsTypeMsg n)
+      pushTypeErrorOnceAt mctx TAuthorityKind None (authorityAsTypeMsg n)
     TRigid n
 -- A written authority term reached an ordinary (`Type`) slot: only an
 -- `Authority`-kinded argument slot consumes one (`kindArgMono`).
@@ -2186,7 +2193,28 @@ fromAstTypeVarApp : ModuleCtx ->
   Ty ->
   Ty ->
   Mono
-fromAstTypeVarApp mctx etbl tvs h args a b
+fromAstTypeVarApp mctx etbl tvs h args a b = match lookupAssoc h etbl.svKinds
+  Some kinds if listLen args <= listLen kinds =>
+    foldAppKinds
+      mctx
+      etbl
+      tvs
+      (fromAstTypeE mctx etbl tvs (TyVar h))
+      (take (listLen args) kinds)
+      args
+  _ => unkindedVarApp mctx etbl tvs h args a b
+
+-- A spine whose head nothing gives a kind: each argument is what the caller's
+-- tables say it is.
+unkindedVarApp : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  String ->
+  List Ty ->
+  Ty ->
+  Ty ->
+  Mono
+unkindedVarApp mctx etbl tvs h args a b
   | anyRowSlotArg etbl tvs args =
     foldRowSlotArgs mctx etbl tvs (fromAstTypeE mctx etbl tvs (TyVar h)) args
   | otherwise =
@@ -2586,8 +2614,8 @@ reqTyToMono mctx sub (TyVar n) =
 reqTyToMono mctx sub ty =
   let isFree n = isNone (lookupAssoc n sub)
   let rows = filterList isFree (dedup (effTailNames ty ++ rowArgNames mctx ty))
-  let auths = filterList (b => isFree (fst b)) (authArgBindersIn mctx ty)
-  let pats = patternSlotNamesIn mctx ty
+  let auths = filterList (b => isFree (fst b)) (authArgBindersIn mctx [] ty)
+  let pats = patternSlotNamesIn mctx [] ty
   let types =
     filterList
       isFree
@@ -2596,7 +2624,10 @@ reqTyToMono mctx sub ty =
     svRows = substRowVars mctx.mcGraph sub ++ freshEffMap mctx rows,
     svAuths =
       substAuthVars mctx.mcGraph sub
-        ++ map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
+        ++ map
+          (b => freshAuthBinderRanged mctx (contains (fst b) pats) b)
+          auths,
+    svKinds = [],
   }
   fromAstTypeE mctx scope (sub ++ freshTvMap mctx types) ty
 

@@ -1630,6 +1630,9 @@ Signature variables likewise obtain kinds from their uses. All the uses of one
 variable in one signature, annotation, method type or impl head give it one kind:
 a name written both as a row, `<e>` or `<Stdout | e>`, and as a type, the parameter
 in `(Unit -> <e> Int) -> e -> <e> e`, is refused with `T-EFFECT-KIND-MISMATCH`.
+An interface's constructor parameter gives its arguments their kinds as a data
+type's does: under `interface Op (f : Authority FileRead -> Type -> Type)` a method
+may write `f p Int -> <FileRead p> String`, and `p` is a signature-bound authority.
 
 ### 6.3 Partial annotations
 

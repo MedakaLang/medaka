@@ -2586,10 +2586,12 @@ public export data InvocationBasis =
 -- arguments) and its authority binders, each name to one fresh cell shared by
 -- every occurrence in that signature.  A binder is an authority only where
 -- its written domain, an effect atom or an index names it; its domain is that
--- label's.
+-- label's.  [svKinds] are the slot kinds of the constructor variables the signature
+-- applies, where its interface or its constraints declare them.
 public export data SigVars = SigVars {
   svRows : List (String, Ref Effvar),
   svAuths : List (String, Ref Authvar),
+  svKinds : List (String, List Kind),
 }
 
 public export data ValueScheme = ValueScheme {
@@ -2706,9 +2708,13 @@ public export data PendingEscape = PendingEscape {
 
 -- The declared variables of one method body, by the id each is known by, and the span
 -- of the first unification that fixed one or made it another's.  A variable bound to
--- one the body introduced is followed under the new id.
+-- one the body introduced is followed under the new id.  [pwRows] are the row
+-- variables of an impl's head: a unification no other row can absorb fixes one of
+-- them (`fixesHeadRow`, compiler/types/tc_unify.mdk), and the impl is refused for it
+-- once its body is checked (`checkImplHeadRigidity`, compiler/types/tc_global.mdk).
 public export data PinWatch = PinWatch {
   pwVars : Ref (List (Int, String)),
+  pwRows : List (String, Ref Effvar),
   pwPins : Ref (List (String, Option Loc)),
 }
 

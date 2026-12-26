@@ -227,6 +227,7 @@ kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
 kindHeadStart : KindHead -> (TabKey, List Kind)
 kindHeadsOf : GraphCtx -> List Decl -> List (Option KindHead)
 kindHeadsPassHeads : List (Option KindHead) -> Bool
+kindIsIndex : Kind -> Bool
 kindJoin : Kind -> Kind -> Kind
 kindMisfits : Option Kind -> Option (List Kind) -> Int -> Bool
 kindOfAnn : GraphCtx -> Option KindAnn -> Kind

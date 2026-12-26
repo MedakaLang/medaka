@@ -562,7 +562,7 @@ test "sigConstraintsOf collects the constraints of the whole spine" = withFirstS
 test "patternSlotNamesIn and rowArgNames find nothing in a signature without such slots" =
   let m = ctxFor []
   withFirstSig "f : Int -> Int\n" (t => expectAll [
-    expectEqual [] (patternSlotNamesIn m t),
+    expectEqual [] (patternSlotNamesIn m [] t),
     expectEqual [] (rowArgNames m t),
   ])
 

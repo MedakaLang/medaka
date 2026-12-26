@@ -1436,7 +1436,7 @@ bucketRecvMatch ((ImplRow _ _ _ tys _ _ _) :: rest) dm = match tys
 -- `Debug (1,2)` would share a key, and skipping the second (a different-verdict sibling)
 -- would suppress its checkNestedReqs `No impl Debug Color` reject → check-green,
 -- run-CRASH.  The ONLY dedup is at EMISSION: `checkOneCallObligation`'s
--- `pushTypeErrorOnceAt` collapses two IDENTICAL rendered messages to one report —
+-- `pushTypeErrorOnceAt` folds one rendered message at one expression to one report —
 -- DICT-SEMANTICS §4.2 OD5.
 export
 checkCallObligationsU : ModuleCtx ->

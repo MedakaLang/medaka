@@ -3387,13 +3387,13 @@ table = [
   Row {
     entry = "impl-head-effect-row-fixed.mdk",
     label =
-      "§3 W3-inst over an `Effect`-kinded head variable, the negative half: `impl Mappable (Box e)` whose body returns `Box <Stdout> b` holds only for `impl Mappable (Box <Stdout>)`, so it is refused at the body. The head's `e` is a row variable, as in the saturated `impl C (Box e a)`, so the refusal is the row's: `<Stdout>` cannot equal the head's `e`",
+      "§3 W3-inst over an `Effect`-kinded head variable, the negative half: `impl Mappable (Box e)` whose body returns `Box <Stdout> b` holds only for `impl Mappable (Box <Stdout>)`, so it is refused at the body as an impl that is too specific, which names that head",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-EFFECT-INDEX-MISMATCH"],
+    codes = [Present "T-IMPL-TOO-SPECIFIC"],
   },
   Row {
     entry = "impl-head-missing-requires.mdk",

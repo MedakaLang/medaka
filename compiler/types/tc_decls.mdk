@@ -1098,9 +1098,9 @@ freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mon
   Ty ->
   (Mono, List (String, Mono), SigVars)
 freshTblWith written outer ty = atSignature outer ty (mctx =>
-  let (tyVars, rows, auths) =
-    signatureNames mctx (qualifiedKindScope mctx [] ty) ty
-  let etbl = sigVarsForWith mctx ty rows auths
+  let kinds = qualifiedKindScope mctx [] ty
+  let (tyVars, rows, auths) = signatureNames mctx kinds ty
+  let etbl = sigVarsForWith mctx kinds ty rows auths
   let tvs = freshTvMap mctx tyVars
   let (converted, scope) = written mctx tvs ty
   (fromAstTypeE mctx etbl scope converted, tvs, etbl))
@@ -1160,10 +1160,10 @@ sigToSchemeTvsIn outer scope ty = atSignature
   outer
   ty
   (mctx =>
-    let (tyVars, rows, auths) =
-      signatureNames mctx (qualifiedKindScope mctx scope ty) ty
+    let kinds = qualifiedKindScope mctx scope ty
+    let (tyVars, rows, auths) = signatureNames mctx kinds ty
     let tvs = freshTvMap mctx tyVars
-    let etbl = sigVarsForWith mctx ty rows auths
+    let etbl = sigVarsForWith mctx kinds ty rows auths
     -- A rejected occurrence's variable is quantified, not returned: no written
     -- name or constraint refers to it.
     let (written, quantified) = recoveredScope mctx tvs ty
@@ -1190,8 +1190,8 @@ implHeadScope : ModuleCtx ->
   List Ty ->
   (List (String, Mono), SigVars, List Mono)
 implHeadScope mctx tys =
-  let auths = dedupBinders (flatMap (authArgBindersIn mctx) tys) []
-  let pats = flatMap (patternSlotNamesIn mctx) tys
+  let auths = dedupBinders (flatMap (authArgBindersIn mctx []) tys) []
+  let pats = flatMap (patternSlotNamesIn mctx []) tys
   let rows = dedup (flatMap (ty => effTailNames ty ++ rowArgNames mctx ty) tys)
   let tvMap =
     freshTvMap
@@ -1201,6 +1201,7 @@ implHeadScope mctx tys =
     svRows = freshEffMap mctx rows,
     svAuths =
       map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
+    svKinds = [],
   }
   (tvMap, etbl, map (fromAstTypeE mctx etbl tvMap) tys)
 
@@ -1219,7 +1220,7 @@ signatureNames : ModuleCtx ->
 signatureNames mctx scope ty =
   let written = signatureTypes ty
   let rowArgs = flatMap (rowArgNamesIn mctx scope) written
-  let auths = flatMap (authArgBindersIn mctx) written
+  let auths = flatMap (authArgBindersIn mctx scope) written
   (
     sigTyVarNames ty rowArgs (map fst auths),
     dedup (flatMap effTailNames written ++ rowArgs),
@@ -1228,16 +1229,18 @@ signatureNames mctx scope ty =
 
 -- The table of a signature's row variables and authority binders, given its row
 -- names and its index-slot binders (`signatureNames`), already walked once
+-- [kinds] gives those of its abstract heads, as it gave `signatureNames`.
 -- (`authArgBindersIn` looks the head's kinds up per type application, so a
 -- seam that also needs the names for its type-variable set walks once and
 -- hands the result here).
 export
 sigVarsForWith : ModuleCtx ->
+  List (String, List Kind) ->
   Ty ->
   List String ->
   List (String, Param) ->
   SigVars
-sigVarsForWith mctx ty rowNames auths =
+sigVarsForWith mctx kinds ty rowNames auths =
   -- Binders are read off the signature's arrow spine, through any alias that
   -- stands on it (`signatureSpine`).
   let spine = signatureSpine mctx ty
@@ -1253,7 +1256,7 @@ sigVarsForWith mctx ty rowNames auths =
     binderIsPattern
       mctx.mcGraph
       written
-      (flatMap (patternSlotNamesIn mctx) (signatureTypes ty))
+      (flatMap (patternSlotNamesIn mctx kinds) (signatureTypes ty))
   let sv = SigVars {
     svRows = freshEffMap mctx rowNames,
     svAuths =
@@ -1265,6 +1268,7 @@ sigVarsForWith mctx ty rowNames auths =
         (filterList
           (b => authorityBinderBound named authNames (fst b))
           (dedupBinders uses [])),
+    svKinds = kinds,
   }
   reportUnboundAuthorityNames mctx ty sv
   sv
@@ -1817,6 +1821,7 @@ paramEtbl : List String -> List Kind -> List Mono -> SigVars
 paramEtbl params kinds reprs = SigVars {
   svRows = krowRows params kinds reprs,
   svAuths = kauthCells params kinds reprs,
+  svKinds = [],
 }
 
 kauthCells : List String -> List Kind -> List Mono -> List (String, Ref Authvar)
@@ -2421,6 +2426,7 @@ sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 sigVarsIn rows auths vars = SigVars {
   svRows = filterList (p => IdMap.has (effvarIdOf p) rows) vars.svRows,
   svAuths = filterList (p => IdMap.has (authvarIdOf p) auths) vars.svAuths,
+  svKinds = vars.svKinds,
 }
 
 -- like astTypeFresh but also returns the variables of the instance, as
@@ -2430,10 +2436,10 @@ instantiateSigTracked : ModuleCtx ->
   Ty ->
   (Mono, List (String, Mono), SigVars, Option EffRow)
 instantiateSigTracked outer ty = atSignature outer ty (mctx =>
-  let (tyVars, rows, auths) =
-    signatureNames mctx (qualifiedKindScope mctx [] ty) ty
+  let kinds = qualifiedKindScope mctx [] ty
+  let (tyVars, rows, auths) = signatureNames mctx kinds ty
   let tvs = freshTvMap mctx tyVars
-  let etbl = sigVarsForWith mctx ty rows auths
+  let etbl = sigVarsForWith mctx kinds ty rows auths
   let (written, scope) = recoveredScope mctx tvs ty
   (
     fromAstTypeE mctx etbl scope written,
