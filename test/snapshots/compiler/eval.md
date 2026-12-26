@@ -1,5 +1,5 @@
 # META
-source_lines=6209
+source_lines=6216
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -4414,13 +4414,20 @@ pPanicAt : Value e -> Value e -> <e> a
 pPanicAt _ v = pPanic v
 
 -- sliceError (lo, hiIncl): the coded E-SLICE-OOB abort the Slice impl raises;
--- prints `slice [lo..hiIncl] out of bounds`, byte-identical to the array-slice abort.
+-- prints `slice [lo..hi] out of bounds` with the exclusive bound, as `..` reads
+-- in a program.
 pSliceError : Value e -> Value e -> <e> Value e
 pSliceError (VInt lo) (VInt hi) =
   runtimePanic
     ESliceOob
-    "slice [\{intToString lo}..\{intToString hi}] out of bounds"
+    "slice [\{intToString lo}..\{pastText hi}] out of bounds"
 pSliceError _ _ = panic "sliceError: bad operands"
+
+-- The number after [n], which for the last `Int` is no `Int`.
+pastText : Int -> String
+pastText n
+  | n == maxBound = "4611686018427387904"
+  | otherwise = intToString (n + 1)
 
 pArrayLength : Value e -> <e> Value e
 pArrayLength (VArray a) = VInt (arrayLength a)
@@ -7716,8 +7723,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pPanicAt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a")))))
 (DFunDef false "pPanicAt" (PWild (PVar "v")) (EApp (EVar "pPanic") (EVar "v")))
 (DTypeSig false "pSliceError" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pSliceError" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EApp (EApp (EVar "runtimePanic") (EVar "ESliceOob")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "slice [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "lo")))) (ELit (LString ".."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "hi")))) (ELit (LString "] out of bounds")))))
+(DFunDef false "pSliceError" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EApp (EApp (EVar "runtimePanic") (EVar "ESliceOob")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "slice [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "lo")))) (ELit (LString ".."))) (EApp (EVar "$core.display") (EApp (EVar "pastText") (EVar "hi")))) (ELit (LString "] out of bounds")))))
 (DFunDef false "pSliceError" (PWild PWild) (EApp (EVar "panic") (ELit (LString "sliceError: bad operands"))))
+(DTypeSig false "pastText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pastText" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "maxBound")) (ELit (LString "4611686018427387904")) (EIf (EVar "otherwise") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pArrayLength" ((PCon "VArray" (PVar "a"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "a"))))
 (DFunDef false "pArrayLength" (PWild) (EApp (EVar "panic") (ELit (LString "arrayLength: not an Array"))))
@@ -9722,8 +9731,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pPanicAt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a")))))
 (DFunDef false "pPanicAt" (PWild (PVar "v")) (EApp (EVar "pPanic") (EVar "v")))
 (DTypeSig false "pSliceError" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pSliceError" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EApp (EApp (EVar "runtimePanic") (EVar "ESliceOob")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "slice [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "lo")))) (ELit (LString ".."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "hi")))) (ELit (LString "] out of bounds")))))
+(DFunDef false "pSliceError" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EApp (EApp (EVar "runtimePanic") (EVar "ESliceOob")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "slice [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "lo")))) (ELit (LString ".."))) (EApp (EVar "$core.display") (EApp (EVar "pastText") (EVar "hi")))) (ELit (LString "] out of bounds")))))
 (DFunDef false "pSliceError" (PWild PWild) (EApp (EVar "panic") (ELit (LString "sliceError: bad operands"))))
+(DTypeSig false "pastText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "pastText" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EMethodRef "maxBound")) (ELit (LString "4611686018427387904")) (EIf (EVar "otherwise") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pArrayLength" ((PCon "VArray" (PVar "a"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "a"))))
 (DFunDef false "pArrayLength" (PWild) (EApp (EVar "panic") (ELit (LString "arrayLength: not an Array"))))

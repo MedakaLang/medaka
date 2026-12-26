@@ -2299,7 +2299,7 @@ emitAbortExtern loc e env name args = match emitArgs e env args
   [a, b] =>
     if name == "sliceError" then
       -- sliceError (lo, hiIncl) reuses the existing coded E-SLICE-OOB abort
-      -- (@mdk_slice_oob), which prints `slice [lo..hiIncl] out of bounds`.  Both
+      -- (@mdk_slice_oob), which prints `slice [lo..hi] out of bounds`.  Both
       -- args are RAW i64s there, so untag the tagged-Int operands first.
       let lo_raw = untagInt e a
       let hi_raw = untagInt e b

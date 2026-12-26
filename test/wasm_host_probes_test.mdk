@@ -212,7 +212,7 @@ main = println (factorial 25)
           "slice"
           """main = println [|1, 2|].[0..=intMaxBound]
 """
-          "\{dir}/slice.mdk:1:15: runtime error [E-SLICE-OOB]: slice [0..4611686018427387903] out of bounds\n",
+          "\{dir}/slice.mdk:1:15: runtime error [E-SLICE-OOB]: slice [0..4611686018427387904] out of bounds\n",
       ),
       (
         "sliceBetween reversed",
