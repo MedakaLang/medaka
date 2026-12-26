@@ -650,11 +650,11 @@ withEntryFile files entry check = withScratchDir
 says : List String -> Int -> String -> String -> <Exec, IO> Expectation
 says args wantCode out err = match boundedInTree 90 (medakaBin ()) args
   Err e => fail "could not spawn medaka \{join " " args}: \{e}"
-  Ok (code, gotOut, gotErr) => expectAll [
-    expectEqual wantCode code,
-    expectEqual out gotOut,
-    expectTextContainsAll [err] gotErr,
-  ]
+  Ok (code, gotOut, gotErr) =>
+    if code /= wantCode then
+      fail "exit \{code}, expected \{wantCode}: \{gotErr}"
+    else
+      expectAll [expectEqual out gotOut, expectTextContainsAll [err] gotErr]
 
 trueLabels : List String -> String
 trueLabels labels =
