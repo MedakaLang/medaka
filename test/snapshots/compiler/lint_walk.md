@@ -1,5 +1,5 @@
 # META
-source_lines=2065
+source_lines=2088
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -352,10 +352,14 @@ withSiblingReads reads ff = { ff | ffSiblingReads = reads }
 -- it.  A source that does not parse has nothing to fix.
 export
 fixPlaceOf : String -> String -> <IO> FixPlace
-fixPlaceOf path src = FixPlace {
-  fpLocalMods = match lintParseSource src
-    Ok (decls, _) => projectWildMods path decls
-    Err _ => [],
+fixPlaceOf path src =
+  fixPlaceFor path (resultOr [] (map fst (lintParseSource src)))
+
+-- `fixPlaceOf` a source whose declarations are [decls].
+export
+fixPlaceFor : String -> List Decl -> <IO> FixPlace
+fixPlaceFor path decls = FixPlace {
+  fpLocalMods = projectWildMods path decls,
   fpSiblingReads =
     siblingReadsOf (canonicalOrSelf path) (testSiblingSource path),
 }
@@ -1764,13 +1768,32 @@ lintSourceFindings : StdlibIndex ->
   <IO> Result ParseError (List Finding, Positions, List Decl)
 lintSourceFindings idx disable only deny path src = do
   (decls, pos) <- lintParseSource src
+  Ok (
+    lintParsedFindings idx disable only deny path src (decls, pos),
+    pos,
+    decls,
+  )
+
+-- `lintSourceFindings` of a source whose parse, `lintParseSource src`, is at hand.
+export
+lintParsedFindings : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  (List Decl, Positions) ->
+  <IO> List Finding
+lintParsedFindings idx disable only deny path src (decls, pos) =
   let facts = mkFileFactsAt path src decls pos
   let allFindings =
     applySuppressionsDirs
       (factDirectives facts)
       (lintProgramFacts idx (selectRules only disable) path facts pos decls)
-  let findings = applyFindingFilters disable only deny allFindings
-  Ok (demoteOverComments path src findings, pos, decls)
+  demoteOverComments
+    path
+    src
+    (applyFindingFilters disable only deny allFindings)
 
 -- `lintFileDiagTripleParsed`, dropping the parse — the shape every existing
 -- caller that does not need the project-rule tier's inputs still wants.
@@ -2148,7 +2171,9 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
 (DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))
-(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (arm (PCon "Err" PWild) () (EListLit)))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
+(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (EApp (EApp (EVar "fixPlaceFor") (EVar "path")) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "lintParseSource") (EVar "src"))))))
+(DTypeSig true "fixPlaceFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "FixPlace")))))
+(DFunDef false "fixPlaceFor" ((PVar "path") (PVar "decls")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
 (DTypeSig true "withFixPlace" (TyFun (TyCon "FixPlace") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withFixPlace" ((PVar "place") (PVar "ff")) (EApp (EApp (EVar "withSiblingReads") (EApp (EVar "memoReady") (EFieldAccess (EVar "place") "fpSiblingReads"))) (EApp (EApp (EVar "withLocalMods") (EFieldAccess (EVar "place") "fpLocalMods")) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))
@@ -2451,7 +2476,9 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "lintSourceTriple" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "lintSourceTriple" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintSourceFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "path") (EVar "src") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "Positions") (EListLit)) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "findings") (PVar "pos") (PVar "decls"))) () (ETuple (EVar "path") (EVar "src") (EApp (EApp (EVar "map") (EVar "findingToDiag")) (EVar "findings")) (EVar "pos") (EVar "decls")))))
 (DTypeSig true "lintSourceFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyTuple (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
-(DFunDef false "lintSourceFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "lintParseSource") (EVar "src"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "mkFileFactsAt") (EVar "path")) (EVar "src")) (EVar "decls")) (EVar "pos")) (ELet false (PVar "allFindings") (EApp (EApp (EVar "applySuppressionsDirs") (EApp (EVar "factDirectives") (EVar "facts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))) (ELet false (PVar "findings") (EApp (EApp (EApp (EApp (EVar "applyFindingFilters") (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "allFindings")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "demoteOverComments") (EVar "path")) (EVar "src")) (EVar "findings")) (EVar "pos") (EVar "decls")))))))))))
+(DFunDef false "lintSourceFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "lintParseSource") (EVar "src"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintParsedFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path")) (EVar "src")) (ETuple (EVar "decls") (EVar "pos"))) (EVar "pos") (EVar "decls"))))))))
+(DTypeSig true "lintParsedFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "lintParsedFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "mkFileFactsAt") (EVar "path")) (EVar "src")) (EVar "decls")) (EVar "pos"))) (DoLet false false (PVar "allFindings") (EApp (EApp (EVar "applySuppressionsDirs") (EApp (EVar "factDirectives") (EVar "facts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EVar "demoteOverComments") (EVar "path")) (EVar "src")) (EApp (EApp (EApp (EApp (EVar "applyFindingFilters") (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "allFindings"))))))
 (DTypeSig true "lintFileDiagTriple" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "lintFileDiagTriple" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path")) (EApp (EVar "dropParsedTriple") (EApp (EApp (EApp (EApp (EApp (EVar "lintFileDiagTripleParsed") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path"))))
 (DTypeSig false "dropParsedTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))
@@ -2598,7 +2625,9 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
 (DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))
-(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (arm (PCon "Err" PWild) () (EListLit)))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
+(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (EApp (EApp (EVar "fixPlaceFor") (EVar "path")) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "lintParseSource") (EVar "src"))))))
+(DTypeSig true "fixPlaceFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "FixPlace")))))
+(DFunDef false "fixPlaceFor" ((PVar "path") (PVar "decls")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
 (DTypeSig true "withFixPlace" (TyFun (TyCon "FixPlace") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withFixPlace" ((PVar "place") (PVar "ff")) (EApp (EApp (EVar "withSiblingReads") (EApp (EVar "memoReady") (EFieldAccess (EVar "place") "fpSiblingReads"))) (EApp (EApp (EVar "withLocalMods") (EFieldAccess (EVar "place") "fpLocalMods")) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))
@@ -2901,7 +2930,9 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "lintSourceTriple" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "lintSourceTriple" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintSourceFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "path") (EVar "src") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))) (EApp (EApp (EApp (EApp (EVar "Positions") (EListLit)) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "findings") (PVar "pos") (PVar "decls"))) () (ETuple (EVar "path") (EVar "src") (EApp (EApp (EMethodRef "map") (EVar "findingToDiag")) (EVar "findings")) (EVar "pos") (EVar "decls")))))
 (DTypeSig true "lintSourceFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyTuple (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
-(DFunDef false "lintSourceFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "lintParseSource") (EVar "src"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "mkFileFactsAt") (EVar "path")) (EVar "src")) (EVar "decls")) (EVar "pos")) (ELet false (PVar "allFindings") (EApp (EApp (EVar "applySuppressionsDirs") (EApp (EVar "factDirectives") (EVar "facts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))) (ELet false (PVar "findings") (EApp (EApp (EApp (EApp (EVar "applyFindingFilters") (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "allFindings")) (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "demoteOverComments") (EVar "path")) (EVar "src")) (EVar "findings")) (EVar "pos") (EVar "decls")))))))))))
+(DFunDef false "lintSourceFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "lintParseSource") (EVar "src"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintParsedFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path")) (EVar "src")) (ETuple (EVar "decls") (EVar "pos"))) (EVar "pos") (EVar "decls"))))))))
+(DTypeSig true "lintParsedFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "lintParsedFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "mkFileFactsAt") (EVar "path")) (EVar "src")) (EVar "decls")) (EVar "pos"))) (DoLet false false (PVar "allFindings") (EApp (EApp (EVar "applySuppressionsDirs") (EApp (EVar "factDirectives") (EVar "facts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EVar "demoteOverComments") (EVar "path")) (EVar "src")) (EApp (EApp (EApp (EApp (EVar "applyFindingFilters") (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "allFindings"))))))
 (DTypeSig true "lintFileDiagTriple" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "lintFileDiagTriple" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "path")) (EApp (EVar "dropParsedTriple") (EApp (EApp (EApp (EApp (EApp (EVar "lintFileDiagTripleParsed") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "path"))))
 (DTypeSig false "dropParsedTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))

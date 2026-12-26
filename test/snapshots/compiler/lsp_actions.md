@@ -1,5 +1,5 @@
 # META
-source_lines=235
+source_lines=233
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lsp_actions.mdk — the code actions of a document that parses: a
@@ -24,10 +24,11 @@ import tools.lint.{
   Finding,
   allProjectRules,
   allRules,
-  fixPlaceOf,
-  fixSource,
+  fixParsed,
+  fixPlaceFor,
   indexForRun,
-  lintSourceFindings,
+  lintParseSource,
+  lintParsedFindings,
   ruleMetaName,
   runParts,
   testSiblingSource,
@@ -193,20 +194,17 @@ lintText path text =
   let disabled = internalDisabledFor False path ++ projectRulesOff path
   match indexForRun False [] disabled [path]
     Err _ => noLint
-    Ok idx =>
-      let findings =
-        resultOr
-          []
-          (map
-            ((found, _, _) => found)
-            (lintSourceFindings idx disabled [] [] path text))
-      let place = fixPlaceOf path text
-      let fixed = match fixSource idx Safe [] disabled place path text
-        Ok run =>
-          let (out, _) = runParts run
-          if out == text then None else Some out
-        Err _ => None
-      LintResult { lrFindings = findings, lrFixed = fixed }
+    Ok idx => match lintParseSource text
+      Err _ => noLint
+      Ok (parsed@(decls, _)) =>
+        let findings = lintParsedFindings idx disabled [] [] path text parsed
+        let place = fixPlaceFor path decls
+        let fixed = match fixParsed idx Safe [] disabled place path text parsed
+          Ok run =>
+            let (out, _) = runParts run
+            if out == text then None else Some out
+          Err _ => None
+        LintResult { lrFindings = findings, lrFixed = fixed }
 
 -- The rules switched off for a file under no manifest: those that read the index of
 -- its project, which for such a file is every module below its directory, and that
@@ -249,7 +247,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "offsetToSourcePosition" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Finding" false) (mem "allProjectRules" false) (mem "allRules" false) (mem "fixPlaceOf" false) (mem "fixSource" false) (mem "indexForRun" false) (mem "lintSourceFindings" false) (mem "ruleMetaName" false) (mem "runParts" false) (mem "testSiblingSource" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Finding" false) (mem "allProjectRules" false) (mem "allRules" false) (mem "fixParsed" false) (mem "fixPlaceFor" false) (mem "indexForRun" false) (mem "lintParseSource" false) (mem "lintParsedFindings" false) (mem "ruleMetaName" false) (mem "runParts" false) (mem "testSiblingSource" false))))
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "internalDisabledFor" false))))
 (DUse false (UseAlias ("tools" "lint_core") "L"))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintStdlibDir" false))))
@@ -286,7 +284,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DTypeSig false "lintOf" (TyFun (TyApp (TyCon "Option") (TyCon "KeptLint")) (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "KeptLint"))))))
 (DFunDef false "lintOf" ((PVar "kept") (PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") PWild)) (PVar "path")) (EBlock (DoLet false false (PVar "sibling") (EApp (EVar "testSiblingSource") (EVar "path"))) (DoExpr (EMatch (EVar "kept") (arm (PCon "Some" (PVar "k")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "matchesSnapshot") (EFieldAccess (EVar "k") "klDocument")) (EVar "snapshot")) (EBinOp "==" (EFieldAccess (EVar "k") "klSibling") (EVar "sibling"))))) (EVar "k")) (arm PWild () (ERecordCreate "KeptLint" ((fa "klDocument" (EApp (EVar "snapshotId") (EVar "snapshot"))) (fa "klSibling" (EVar "sibling")) (fa "klResult" (EApp (EApp (EVar "lintText") (EVar "path")) (EVar "text"))))))))))
 (DTypeSig false "lintText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "LintResult")))))
-(DFunDef false "lintText" ((PVar "path") (PVar "text")) (EBlock (DoLet false false (PVar "disabled") (EBinOp "++" (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "path")) (EApp (EVar "projectRulesOff") (EVar "path")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EListLit)) (EVar "disabled")) (EListLit (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "findings") (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "found") PWild PWild)) (EVar "found"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintSourceFindings") (EVar "idx")) (EVar "disabled")) (EListLit)) (EListLit)) (EVar "path")) (EVar "text"))))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceOf") (EVar "path")) (EVar "text"))) (DoLet false false (PVar "fixed") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixSource") (EVar "idx")) (EVar "Safe")) (EListLit)) (EVar "disabled")) (EVar "place")) (EVar "path")) (EVar "text")) (arm (PCon "Ok" (PVar "run")) () (EBlock (DoLet false false (PTuple (PVar "out") PWild) (EApp (EVar "runParts") (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EVar "out") (EVar "text")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))) (arm (PCon "Err" PWild) () (EVar "None")))) (DoExpr (ERecordCreate "LintResult" ((fa "lrFindings" (EVar "findings")) (fa "lrFixed" (EVar "fixed")))))))))))
+(DFunDef false "lintText" ((PVar "path") (PVar "text")) (EBlock (DoLet false false (PVar "disabled") (EBinOp "++" (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "path")) (EApp (EVar "projectRulesOff") (EVar "path")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EListLit)) (EVar "disabled")) (EListLit (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PVar "idx")) () (EMatch (EApp (EVar "lintParseSource") (EVar "text")) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PAs "parsed" (PTuple (PVar "decls") PWild))) () (EBlock (DoLet false false (PVar "findings") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintParsedFindings") (EVar "idx")) (EVar "disabled")) (EListLit)) (EListLit)) (EVar "path")) (EVar "text")) (EVar "parsed"))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceFor") (EVar "path")) (EVar "decls"))) (DoLet false false (PVar "fixed") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixParsed") (EVar "idx")) (EVar "Safe")) (EListLit)) (EVar "disabled")) (EVar "place")) (EVar "path")) (EVar "text")) (EVar "parsed")) (arm (PCon "Ok" (PVar "run")) () (EBlock (DoLet false false (PTuple (PVar "out") PWild) (EApp (EVar "runParts") (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EVar "out") (EVar "text")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))) (arm (PCon "Err" PWild) () (EVar "None")))) (DoExpr (ERecordCreate "LintResult" ((fa "lrFindings" (EVar "findings")) (fa "lrFixed" (EVar "fixed")))))))))))))
 (DTypeSig false "projectRulesOff" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "projectRulesOff" ((PVar "path")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EVar "path")))) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "meta"))) (EVar "allRules")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "meta"))) (EVar "allProjectRules"))) (EApp (EVar "filter") (EVar "L.needsProjectIndex"))) (EApp (EVar "map") (EVar "ruleMetaName"))))))
 (DTypeSig false "fixAllAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Json")))))))
@@ -303,7 +301,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "offsetToSourcePosition" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Finding" false) (mem "allProjectRules" false) (mem "allRules" false) (mem "fixPlaceOf" false) (mem "fixSource" false) (mem "indexForRun" false) (mem "lintSourceFindings" false) (mem "ruleMetaName" false) (mem "runParts" false) (mem "testSiblingSource" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Finding" false) (mem "allProjectRules" false) (mem "allRules" false) (mem "fixParsed" false) (mem "fixPlaceFor" false) (mem "indexForRun" false) (mem "lintParseSource" false) (mem "lintParsedFindings" false) (mem "ruleMetaName" false) (mem "runParts" false) (mem "testSiblingSource" false))))
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "internalDisabledFor" false))))
 (DUse false (UseAlias ("tools" "lint_core") "L"))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintStdlibDir" false))))
@@ -340,7 +338,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DTypeSig false "lintOf" (TyFun (TyApp (TyCon "Option") (TyCon "KeptLint")) (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "KeptLint"))))))
 (DFunDef false "lintOf" ((PVar "kept") (PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") PWild)) (PVar "path")) (EBlock (DoLet false false (PVar "sibling") (EApp (EVar "testSiblingSource") (EVar "path"))) (DoExpr (EMatch (EVar "kept") (arm (PCon "Some" (PVar "k")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "matchesSnapshot") (EFieldAccess (EVar "k") "klDocument")) (EVar "snapshot")) (EBinOp "==" (EFieldAccess (EVar "k") "klSibling") (EVar "sibling"))))) (EVar "k")) (arm PWild () (ERecordCreate "KeptLint" ((fa "klDocument" (EApp (EVar "snapshotId") (EVar "snapshot"))) (fa "klSibling" (EVar "sibling")) (fa "klResult" (EApp (EApp (EVar "lintText") (EVar "path")) (EVar "text"))))))))))
 (DTypeSig false "lintText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "LintResult")))))
-(DFunDef false "lintText" ((PVar "path") (PVar "text")) (EBlock (DoLet false false (PVar "disabled") (EBinOp "++" (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "path")) (EApp (EVar "projectRulesOff") (EVar "path")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EListLit)) (EVar "disabled")) (EListLit (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "findings") (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "found") PWild PWild)) (EVar "found"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintSourceFindings") (EVar "idx")) (EVar "disabled")) (EListLit)) (EListLit)) (EVar "path")) (EVar "text"))))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceOf") (EVar "path")) (EVar "text"))) (DoLet false false (PVar "fixed") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixSource") (EVar "idx")) (EVar "Safe")) (EListLit)) (EVar "disabled")) (EVar "place")) (EVar "path")) (EVar "text")) (arm (PCon "Ok" (PVar "run")) () (EBlock (DoLet false false (PTuple (PVar "out") PWild) (EApp (EVar "runParts") (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EVar "out") (EVar "text")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))) (arm (PCon "Err" PWild) () (EVar "None")))) (DoExpr (ERecordCreate "LintResult" ((fa "lrFindings" (EVar "findings")) (fa "lrFixed" (EVar "fixed")))))))))))
+(DFunDef false "lintText" ((PVar "path") (PVar "text")) (EBlock (DoLet false false (PVar "disabled") (EBinOp "++" (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "path")) (EApp (EVar "projectRulesOff") (EVar "path")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EListLit)) (EVar "disabled")) (EListLit (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PVar "idx")) () (EMatch (EApp (EVar "lintParseSource") (EVar "text")) (arm (PCon "Err" PWild) () (EVar "noLint")) (arm (PCon "Ok" (PAs "parsed" (PTuple (PVar "decls") PWild))) () (EBlock (DoLet false false (PVar "findings") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintParsedFindings") (EVar "idx")) (EVar "disabled")) (EListLit)) (EListLit)) (EVar "path")) (EVar "text")) (EVar "parsed"))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceFor") (EVar "path")) (EVar "decls"))) (DoLet false false (PVar "fixed") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixParsed") (EVar "idx")) (EVar "Safe")) (EListLit)) (EVar "disabled")) (EVar "place")) (EVar "path")) (EVar "text")) (EVar "parsed")) (arm (PCon "Ok" (PVar "run")) () (EBlock (DoLet false false (PTuple (PVar "out") PWild) (EApp (EVar "runParts") (EVar "run"))) (DoExpr (EIf (EBinOp "==" (EVar "out") (EVar "text")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))) (arm (PCon "Err" PWild) () (EVar "None")))) (DoExpr (ERecordCreate "LintResult" ((fa "lrFindings" (EVar "findings")) (fa "lrFixed" (EVar "fixed")))))))))))))
 (DTypeSig false "projectRulesOff" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "projectRulesOff" ((PVar "path")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EVar "path")))) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "meta"))) (EVar "allRules")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "meta"))) (EVar "allProjectRules"))) (EApp (EMethodRef "filter") (EVar "L.needsProjectIndex"))) (EApp (EMethodRef "map") (EVar "ruleMetaName"))))))
 (DTypeSig false "fixAllAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Json")))))))

@@ -348,10 +348,14 @@ withSiblingReads reads ff = { ff | ffSiblingReads = reads }
 -- it.  A source that does not parse has nothing to fix.
 export
 fixPlaceOf : String -> String -> <IO> FixPlace
-fixPlaceOf path src = FixPlace {
-  fpLocalMods = match lintParseSource src
-    Ok (decls, _) => projectWildMods path decls
-    Err _ => [],
+fixPlaceOf path src =
+  fixPlaceFor path (resultOr [] (map fst (lintParseSource src)))
+
+-- `fixPlaceOf` a source whose declarations are [decls].
+export
+fixPlaceFor : String -> List Decl -> <IO> FixPlace
+fixPlaceFor path decls = FixPlace {
+  fpLocalMods = projectWildMods path decls,
   fpSiblingReads =
     siblingReadsOf (canonicalOrSelf path) (testSiblingSource path),
 }
@@ -1760,13 +1764,32 @@ lintSourceFindings : StdlibIndex ->
   <IO> Result ParseError (List Finding, Positions, List Decl)
 lintSourceFindings idx disable only deny path src = do
   (decls, pos) <- lintParseSource src
+  Ok (
+    lintParsedFindings idx disable only deny path src (decls, pos),
+    pos,
+    decls,
+  )
+
+-- `lintSourceFindings` of a source whose parse, `lintParseSource src`, is at hand.
+export
+lintParsedFindings : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  (List Decl, Positions) ->
+  <IO> List Finding
+lintParsedFindings idx disable only deny path src (decls, pos) =
   let facts = mkFileFactsAt path src decls pos
   let allFindings =
     applySuppressionsDirs
       (factDirectives facts)
       (lintProgramFacts idx (selectRules only disable) path facts pos decls)
-  let findings = applyFindingFilters disable only deny allFindings
-  Ok (demoteOverComments path src findings, pos, decls)
+  demoteOverComments
+    path
+    src
+    (applyFindingFilters disable only deny allFindings)
 
 -- `lintFileDiagTripleParsed`, dropping the parse — the shape every existing
 -- caller that does not need the project-rule tier's inputs still wants.
