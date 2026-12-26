@@ -1,5 +1,5 @@
 # META
-source_lines=4330
+source_lines=4333
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -47,6 +47,7 @@ import frontend.parser.{
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarStamped, checkDerives}
+import frontend.resolve_repeats.{foldRepeats}
 import frontend.resolve.{
   ResError(..),
   ResolvedModule,
@@ -279,9 +280,9 @@ export
 hintResErrors : (List String -> <e> List (String, List String)) ->
   List ResError ->
   <e> List ResError
-hintResErrors exportsFor errs = match hintableUnboundNames errs
+hintResErrors exportsFor errs = foldRepeats (match hintableUnboundNames errs
   [] => errs
-  names => withStdlibExports (exportsFor names) errs
+  names => withStdlibExports (exportsFor names) errs)
 
 export
 noStdlibExports : List String -> List (String, List String)
@@ -694,10 +695,12 @@ hintResErrorPairs : (List String -> <e> List (String, List String)) ->
   <e> List (String, List ResError)
 hintResErrorPairs exportsFor pairs =
   match hintableUnboundNames (flatMap snd pairs)
-    [] => pairs
+    [] => map ((file, errs) => (file, foldRepeats errs)) pairs
     names =>
       let exports = exportsFor names
-      map ((file, errs) => (file, withStdlibExports exports errs)) pairs
+      map
+        ((file, errs) => (file, foldRepeats (withStdlibExports exports errs)))
+        pairs
 
 export
 ppResolveErrorsByFile : List (String, List ResError) -> <IO> String
@@ -4344,6 +4347,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "checkDerives" false))))
+(DUse false (UseGroup ("frontend" "resolve_repeats") ((mem "foldRepeats" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "fileDriveName" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "spellImports" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
@@ -4382,7 +4386,7 @@ withModulesHelp _ _ d = d
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "err")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "err"))) (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "e"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")))))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "hintResErrors" ((PVar "exportsFor") (PVar "errs")) (EMatch (EApp (EVar "hintableUnboundNames") (EVar "errs")) (arm (PList) () (EVar "errs")) (arm (PVar "names") () (EApp (EApp (EVar "withStdlibExports") (EApp (EVar "exportsFor") (EVar "names"))) (EVar "errs")))))
+(DFunDef false "hintResErrors" ((PVar "exportsFor") (PVar "errs")) (EApp (EVar "foldRepeats") (EMatch (EApp (EVar "hintableUnboundNames") (EVar "errs")) (arm (PList) () (EVar "errs")) (arm (PVar "names") () (EApp (EApp (EVar "withStdlibExports") (EApp (EVar "exportsFor") (EVar "names"))) (EVar "errs"))))))
 (DTypeSig true "noStdlibExports" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "noStdlibExports" (PWild) (EListLit))
 (DTypeSig true "stdlibExportsReader" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -4455,7 +4459,7 @@ withModulesHelp _ _ d = d
 (DTypeSig false "srcLinesCached" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "SrcLines"))) (TyEffect ("IO") None (TyTuple (TyCon "SrcLines") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "SrcLines"))))))))
 (DFunDef false "srcLinesCached" ((PVar "file") (PVar "cache")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "file")) (EVar "cache")) (arm (PCon "Some" (PVar "ls")) () (ETuple (EVar "ls") (EVar "cache"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "ls") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (ETuple (EVar "ls") (EBinOp "::" (ETuple (EVar "file") (EVar "ls")) (EVar "cache"))))))))
 (DTypeSig true "hintResErrorPairs" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "hintResErrorPairs" ((PVar "exportsFor") (PVar "pairs")) (EMatch (EApp (EVar "hintableUnboundNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "pairs"))) (arm (PList) () (EVar "pairs")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "exports") (EApp (EVar "exportsFor") (EVar "names"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EApp (EVar "withStdlibExports") (EVar "exports")) (EVar "errs"))))) (EVar "pairs")))))))
+(DFunDef false "hintResErrorPairs" ((PVar "exportsFor") (PVar "pairs")) (EMatch (EApp (EVar "hintableUnboundNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "pairs"))) (arm (PList) () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EVar "foldRepeats") (EVar "errs"))))) (EVar "pairs"))) (arm (PVar "names") () (EBlock (DoLet false false (PVar "exports") (EApp (EVar "exportsFor") (EVar "names"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EVar "foldRepeats") (EApp (EApp (EVar "withStdlibExports") (EVar "exports")) (EVar "errs")))))) (EVar "pairs")))))))
 (DTypeSig true "ppResolveErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ppResolveErrorsByFile" ((PVar "pairs")) (EApp (EVar "ppDiagBuckets") (EApp (EApp (EVar "map") (EVar "resolveBucket")) (EVar "pairs"))))
 (DTypeSig true "ppDiagBuckets" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "String"))))
@@ -5097,6 +5101,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "checkDerives" false))))
+(DUse false (UseGroup ("frontend" "resolve_repeats") ((mem "foldRepeats" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "fileDriveName" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "spellImports" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
@@ -5135,7 +5140,7 @@ withModulesHelp _ _ d = d
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "err")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "err"))) (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "e"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")))))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "hintResErrors" ((PVar "exportsFor") (PVar "errs")) (EMatch (EApp (EVar "hintableUnboundNames") (EVar "errs")) (arm (PList) () (EVar "errs")) (arm (PVar "names") () (EApp (EApp (EVar "withStdlibExports") (EApp (EVar "exportsFor") (EVar "names"))) (EVar "errs")))))
+(DFunDef false "hintResErrors" ((PVar "exportsFor") (PVar "errs")) (EApp (EVar "foldRepeats") (EMatch (EApp (EVar "hintableUnboundNames") (EVar "errs")) (arm (PList) () (EVar "errs")) (arm (PVar "names") () (EApp (EApp (EVar "withStdlibExports") (EApp (EVar "exportsFor") (EVar "names"))) (EVar "errs"))))))
 (DTypeSig true "noStdlibExports" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "noStdlibExports" (PWild) (EListLit))
 (DTypeSig true "stdlibExportsReader" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -5208,7 +5213,7 @@ withModulesHelp _ _ d = d
 (DTypeSig false "srcLinesCached" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "SrcLines"))) (TyEffect ("IO") None (TyTuple (TyCon "SrcLines") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "SrcLines"))))))))
 (DFunDef false "srcLinesCached" ((PVar "file") (PVar "cache")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "file")) (EVar "cache")) (arm (PCon "Some" (PVar "ls")) () (ETuple (EVar "ls") (EVar "cache"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "ls") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (ETuple (EVar "ls") (EBinOp "::" (ETuple (EVar "file") (EVar "ls")) (EVar "cache"))))))))
 (DTypeSig true "hintResErrorPairs" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "hintResErrorPairs" ((PVar "exportsFor") (PVar "pairs")) (EMatch (EApp (EVar "hintableUnboundNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "pairs"))) (arm (PList) () (EVar "pairs")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "exports") (EApp (EVar "exportsFor") (EVar "names"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EApp (EVar "withStdlibExports") (EVar "exports")) (EVar "errs"))))) (EVar "pairs")))))))
+(DFunDef false "hintResErrorPairs" ((PVar "exportsFor") (PVar "pairs")) (EMatch (EApp (EVar "hintableUnboundNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "pairs"))) (arm (PList) () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EVar "foldRepeats") (EVar "errs"))))) (EVar "pairs"))) (arm (PVar "names") () (EBlock (DoLet false false (PVar "exports") (EApp (EVar "exportsFor") (EVar "names"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EVar "foldRepeats") (EApp (EApp (EVar "withStdlibExports") (EVar "exports")) (EVar "errs")))))) (EVar "pairs")))))))
 (DTypeSig true "ppResolveErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ppResolveErrorsByFile" ((PVar "pairs")) (EApp (EVar "ppDiagBuckets") (EApp (EApp (EMethodRef "map") (EVar "resolveBucket")) (EVar "pairs"))))
 (DTypeSig true "ppDiagBuckets" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "String"))))

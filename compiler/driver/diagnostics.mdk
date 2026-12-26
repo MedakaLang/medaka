@@ -43,6 +43,7 @@ import frontend.parser.{
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarStamped, checkDerives}
+import frontend.resolve_repeats.{foldRepeats}
 import frontend.resolve.{
   ResError(..),
   ResolvedModule,
@@ -275,9 +276,9 @@ export
 hintResErrors : (List String -> <e> List (String, List String)) ->
   List ResError ->
   <e> List ResError
-hintResErrors exportsFor errs = match hintableUnboundNames errs
+hintResErrors exportsFor errs = foldRepeats (match hintableUnboundNames errs
   [] => errs
-  names => withStdlibExports (exportsFor names) errs
+  names => withStdlibExports (exportsFor names) errs)
 
 export
 noStdlibExports : List String -> List (String, List String)
@@ -690,10 +691,12 @@ hintResErrorPairs : (List String -> <e> List (String, List String)) ->
   <e> List (String, List ResError)
 hintResErrorPairs exportsFor pairs =
   match hintableUnboundNames (flatMap snd pairs)
-    [] => pairs
+    [] => map ((file, errs) => (file, foldRepeats errs)) pairs
     names =>
       let exports = exportsFor names
-      map ((file, errs) => (file, withStdlibExports exports errs)) pairs
+      map
+        ((file, errs) => (file, foldRepeats (withStdlibExports exports errs)))
+        pairs
 
 export
 ppResolveErrorsByFile : List (String, List ResError) -> <IO> String

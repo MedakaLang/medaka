@@ -1,5 +1,5 @@
 # META
-source_lines=706
+source_lines=697
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -348,67 +348,58 @@ minI : Int -> Int -> Int
 -- lint-disable-next-line rule-if-max-min
 minI a b = if a <= b then a else b
 
--- Levenshtein edit distance between two strings (unit insert/delete/substitute
--- cost).  Classic two-row dynamic-programming over the target chars — O(|a|·|b|)
--- time, O(|b|) space.  Used by resolve.mdk to suggest a near "did you mean"
--- name for an unbound reference.
+-- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
+-- left out or replaced, or two neighbours in the other order.
+-- PERF: past the letters two names share, a slip is tried in each of the three ways,
+-- so the work is the names' length times a power of [limit], which is small.
 export
-editDistance : String -> String -> Int
-editDistance a b =
-  let bs = arrCharList (stringToChars b) 0
-  editLastInt
-    (editLoop (arrCharList (stringToChars a) 0) bs 1 (editInitRow 0 bs))
+typoWithin : Int -> String -> String -> Option Int
+typoWithin limit a b =
+  let xs = stringToChars a
+  let ys = stringToChars b
+  let slips = if swapsNeighbours xs ys then 1 else editsUpTo limit xs ys
+  if slips <= limit then Some slips else None
 
--- The distance a misspelling is judged by: two neighbouring letters written in
--- the other order are one slip, which `editDistance` counts as two.
-export
-typoDistance : String -> String -> Int
-typoDistance a b =
-  if swapsNeighbours
-    (arrCharList (stringToChars a) 0)
-    (arrCharList (stringToChars b) 0) then
-    1
-  else
-    editDistance a b
+-- Whether [xs] and [ys] differ by one exchange of neighbouring letters.
+swapsNeighbours : Array Char -> Array Char -> Bool
+swapsNeighbours xs ys =
+  let i = commonEnd xs 0 ys 0
+  arrayLength xs == arrayLength ys
+    && i + 1 < arrayLength xs
+    && arrayGetUnsafe i xs == arrayGetUnsafe (i + 1) ys
+    && arrayGetUnsafe (i + 1) xs == arrayGetUnsafe i ys
+    && commonEnd xs (i + 2) ys (i + 2) == arrayLength xs
 
-swapsNeighbours : List Char -> List Char -> Bool
-swapsNeighbours (x :: xs) (y :: ys)
-  | x == y = swapsNeighbours xs ys
-  | otherwise = match (xs, ys)
-    (x2 :: xs2, y2 :: ys2) => x == y2 && x2 == y && xs2 == ys2
-    _ => False
-swapsNeighbours _ _ = False
+-- The first index of [xs] at or after [i] whose letter is not the one of [ys] as far
+-- after [j], or that is past either's end.
+commonEnd : Array Char -> Int -> Array Char -> Int -> Int
+commonEnd xs i ys j = go i
+  where
+    shift = j - i
+    go k
+      | k < arrayLength xs
+        && k + shift < arrayLength ys
+        && arrayGetUnsafe k xs == arrayGetUnsafe (k + shift) ys = go (k + 1)
+      | otherwise = k
 
--- stringToChars yields an Array Char; the DP below walks lists, so materialize
-arrCharList : Array Char -> Int -> List Char
-arrCharList cs i
-  | i >= arrayLength cs = []
-  | otherwise = arrayGetUnsafe i cs :: arrCharList cs (i + 1)
-
--- prev-row seed: [0, 1, 2, …, |bs|]
-editInitRow : Int -> List Char -> List Int
-editInitRow k [] = [k]
-editInitRow k (_ :: cs) = k :: editInitRow (k + 1) cs
-
--- fold each source char over the previous row, producing the next row
-editLoop : List Char -> List Char -> Int -> List Int -> List Int
-editLoop [] _ _ prev = prev
-editLoop (ac :: acs) bs i (p0 :: prest) =
-  editLoop acs bs (i + 1) (i :: editRow ac bs i p0 prest)
-editLoop (_ :: _) _ _ [] = []
-
--- build one new row: `left` = newRow[j-1], `diag` = prev[j-1], the rest of prev = prev[j..]
-editRow : Char -> List Char -> Int -> Int -> List Int -> List Int
-editRow ac (bc :: bcs) left diag (pj :: pjs) =
-  let cost = if ac == bc then 0 else 1
-  let v = minI (minI (left + 1) (pj + 1)) (diag + cost)
-  v :: editRow ac bcs v pj pjs
-editRow _ _ _ _ _ = []
-
-editLastInt : List Int -> Int
-editLastInt [] = 0
-editLastInt [x] = x
-editLastInt (_ :: xs) = editLastInt xs
+-- The Levenshtein distance of [xs] and [ys], or [limit] + 1 when it is more than [limit].
+editsUpTo : Int -> Array Char -> Array Char -> Int
+editsUpTo limit xs ys = go limit 0 0
+  where
+    go left i0 j0 =
+      let i = commonEnd xs i0 ys j0
+      let j = j0 + (i - i0)
+      let restX = arrayLength xs - i
+      let restY = arrayLength ys - j
+      if restX == 0 || restY == 0 then
+        minI (maxI restX restY) (left + 1)
+      else if left == 0 then
+        1
+      else
+        1
+          + minI
+            (go (left - 1) (i + 1) (j + 1))
+            (minI (go (left - 1) (i + 1) j) (go (left - 1) i (j + 1)))
 
 -- prefix/suffix tests: (prefix/suffix, string) argument order.  `startsWith`
 -- delegates to stdlib `string.startsWith` (aliased `stdStartsWith` to avoid
@@ -810,29 +801,14 @@ envOr name dflt = match getEnv name
 (DFunDef false "maxI" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "minI" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
-(DTypeSig true "editDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "editDistance" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "editLastInt") (EApp (EApp (EApp (EApp (EVar "editLoop") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EVar "bs")) (ELit (LInt 1))) (EApp (EApp (EVar "editInitRow") (ELit (LInt 0))) (EVar "bs")))))))
-(DTypeSig true "typoDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "typoDistance" ((PVar "a") (PVar "b")) (EIf (EApp (EApp (EVar "swapsNeighbours") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (ELit (LInt 1)) (EApp (EApp (EVar "editDistance") (EVar "a")) (EVar "b"))))
-(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
-(DFunDef false "swapsNeighbours" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (EIf (EVar "otherwise") (EMatch (ETuple (EVar "xs") (EVar "ys")) (arm (PTuple (PCons (PVar "x2") (PVar "xs2")) (PCons (PVar "y2") (PVar "ys2"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y2")) (EBinOp "==" (EVar "x2") (EVar "y"))) (EBinOp "==" (EVar "xs2") (EVar "ys2")))) (arm PWild () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "swapsNeighbours" (PWild PWild) (EVar "False"))
-(DTypeSig false "arrCharList" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))))
-(DFunDef false "arrCharList" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EVar "arrCharList") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "editInitRow" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "editInitRow" ((PVar "k") (PList)) (EListLit (EVar "k")))
-(DFunDef false "editInitRow" ((PVar "k") (PCons PWild (PVar "cs"))) (EBinOp "::" (EVar "k") (EApp (EApp (EVar "editInitRow") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "cs"))))
-(DTypeSig false "editLoop" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "editLoop" ((PList) PWild PWild (PVar "prev")) (EVar "prev"))
-(DFunDef false "editLoop" ((PCons (PVar "ac") (PVar "acs")) (PVar "bs") (PVar "i") (PCons (PVar "p0") (PVar "prest"))) (EApp (EApp (EApp (EApp (EVar "editLoop") (EVar "acs")) (EVar "bs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "editRow") (EVar "ac")) (EVar "bs")) (EVar "i")) (EVar "p0")) (EVar "prest")))))
-(DFunDef false "editLoop" ((PCons PWild PWild) PWild PWild (PList)) (EListLit))
-(DTypeSig false "editRow" (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "editRow" ((PVar "ac") (PCons (PVar "bc") (PVar "bcs")) (PVar "left") (PVar "diag") (PCons (PVar "pj") (PVar "pjs"))) (EBlock (DoLet false false (PVar "cost") (EIf (EBinOp "==" (EVar "ac") (EVar "bc")) (ELit (LInt 0)) (ELit (LInt 1)))) (DoLet false false (PVar "v") (EApp (EApp (EVar "minI") (EApp (EApp (EVar "minI") (EBinOp "+" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "pj") (ELit (LInt 1))))) (EBinOp "+" (EVar "diag") (EVar "cost")))) (DoExpr (EBinOp "::" (EVar "v") (EApp (EApp (EApp (EApp (EApp (EVar "editRow") (EVar "ac")) (EVar "bcs")) (EVar "v")) (EVar "pj")) (EVar "pjs"))))))
-(DFunDef false "editRow" (PWild PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "editLastInt" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
-(DFunDef false "editLastInt" ((PList)) (ELit (LInt 0)))
-(DFunDef false "editLastInt" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "editLastInt" ((PCons PWild (PVar "xs"))) (EApp (EVar "editLastInt") (EVar "xs")))
+(DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
+(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))
+(DFunDef false "swapsNeighbours" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (ELit (LInt 0))) (EVar "ys")) (ELit (LInt 0)))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "xs")) (EApp (EVar "arrayLength") (EVar "ys"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "xs")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ys")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys")))) (EBinOp "==" (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "ys")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EApp (EVar "arrayLength") (EVar "xs")))))))
+(DTypeSig false "commonEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "commonEnd" ((PVar "xs") (PVar "i") (PVar "ys") (PVar "j")) (ELetGroup ((lgb "shift" (clause () (EBinOp "-" (EVar "j") (EVar "i")))) (lgb "go" (clause ((PVar "k")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "k") (EApp (EVar "arrayLength") (EVar "xs"))) (EBinOp "<" (EBinOp "+" (EVar "k") (EVar "shift")) (EApp (EVar "arrayLength") (EVar "ys")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "k") (EVar "shift"))) (EVar "ys")))) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "k") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i"))))
+(DTypeSig false "editsUpTo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Int")))))
+(DFunDef false "editsUpTo" ((PVar "limit") (PVar "xs") (PVar "ys")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "i0") (PVar "j0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (EVar "i0")) (EVar "ys")) (EVar "j0"))) (DoLet false false (PVar "j") (EBinOp "+" (EVar "j0") (EBinOp "-" (EVar "i") (EVar "i0")))) (DoLet false false (PVar "restX") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (EVar "i"))) (DoLet false false (PVar "restY") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "ys")) (EVar "j"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "restX") (ELit (LInt 0))) (EBinOp "==" (EVar "restY") (ELit (LInt 0)))) (EApp (EApp (EVar "minI") (EApp (EApp (EVar "maxI") (EVar "restX")) (EVar "restY"))) (EBinOp "+" (EVar "left") (ELit (LInt 1)))) (EIf (EBinOp "==" (EVar "left") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "minI") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EApp (EApp (EVar "minI") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "j"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "i")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "limit")) (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "startsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "startsWith" ((PVar "pre") (PVar "s")) (EApp (EApp (EVar "stdStartsWith") (EVar "pre")) (EVar "s")))
 (DTypeSig true "gitAsksOnly" (TyApp (TyCon "List") (TyCon "String")))
@@ -1012,29 +988,14 @@ envOr name dflt = match getEnv name
 (DFunDef false "maxI" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "minI" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
-(DTypeSig true "editDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "editDistance" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "editLastInt") (EApp (EApp (EApp (EApp (EVar "editLoop") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EVar "bs")) (ELit (LInt 1))) (EApp (EApp (EVar "editInitRow") (ELit (LInt 0))) (EVar "bs")))))))
-(DTypeSig true "typoDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "typoDistance" ((PVar "a") (PVar "b")) (EIf (EApp (EApp (EVar "swapsNeighbours") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (ELit (LInt 1)) (EApp (EApp (EVar "editDistance") (EVar "a")) (EVar "b"))))
-(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
-(DFunDef false "swapsNeighbours" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (EIf (EVar "otherwise") (EMatch (ETuple (EVar "xs") (EVar "ys")) (arm (PTuple (PCons (PVar "x2") (PVar "xs2")) (PCons (PVar "y2") (PVar "ys2"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y2")) (EBinOp "==" (EVar "x2") (EVar "y"))) (EBinOp "==" (EVar "xs2") (EVar "ys2")))) (arm PWild () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "swapsNeighbours" (PWild PWild) (EVar "False"))
-(DTypeSig false "arrCharList" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))))
-(DFunDef false "arrCharList" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EVar "arrCharList") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "editInitRow" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "editInitRow" ((PVar "k") (PList)) (EListLit (EVar "k")))
-(DFunDef false "editInitRow" ((PVar "k") (PCons PWild (PVar "cs"))) (EBinOp "::" (EVar "k") (EApp (EApp (EVar "editInitRow") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "cs"))))
-(DTypeSig false "editLoop" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "editLoop" ((PList) PWild PWild (PVar "prev")) (EVar "prev"))
-(DFunDef false "editLoop" ((PCons (PVar "ac") (PVar "acs")) (PVar "bs") (PVar "i") (PCons (PVar "p0") (PVar "prest"))) (EApp (EApp (EApp (EApp (EVar "editLoop") (EVar "acs")) (EVar "bs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "editRow") (EVar "ac")) (EVar "bs")) (EVar "i")) (EVar "p0")) (EVar "prest")))))
-(DFunDef false "editLoop" ((PCons PWild PWild) PWild PWild (PList)) (EListLit))
-(DTypeSig false "editRow" (TyFun (TyCon "Char") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "editRow" ((PVar "ac") (PCons (PVar "bc") (PVar "bcs")) (PVar "left") (PVar "diag") (PCons (PVar "pj") (PVar "pjs"))) (EBlock (DoLet false false (PVar "cost") (EIf (EBinOp "==" (EVar "ac") (EVar "bc")) (ELit (LInt 0)) (ELit (LInt 1)))) (DoLet false false (PVar "v") (EApp (EApp (EVar "minI") (EApp (EApp (EVar "minI") (EBinOp "+" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "pj") (ELit (LInt 1))))) (EBinOp "+" (EVar "diag") (EVar "cost")))) (DoExpr (EBinOp "::" (EVar "v") (EApp (EApp (EApp (EApp (EApp (EVar "editRow") (EVar "ac")) (EVar "bcs")) (EVar "v")) (EVar "pj")) (EVar "pjs"))))))
-(DFunDef false "editRow" (PWild PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "editLastInt" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
-(DFunDef false "editLastInt" ((PList)) (ELit (LInt 0)))
-(DFunDef false "editLastInt" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "editLastInt" ((PCons PWild (PVar "xs"))) (EApp (EVar "editLastInt") (EVar "xs")))
+(DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
+(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))
+(DFunDef false "swapsNeighbours" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (ELit (LInt 0))) (EVar "ys")) (ELit (LInt 0)))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "xs")) (EApp (EVar "arrayLength") (EVar "ys"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "xs")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ys")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys")))) (EBinOp "==" (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "ys")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EApp (EVar "arrayLength") (EVar "xs")))))))
+(DTypeSig false "commonEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "commonEnd" ((PVar "xs") (PVar "i") (PVar "ys") (PVar "j")) (ELetGroup ((lgb "shift" (clause () (EBinOp "-" (EVar "j") (EVar "i")))) (lgb "go" (clause ((PVar "k")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "k") (EApp (EVar "arrayLength") (EVar "xs"))) (EBinOp "<" (EBinOp "+" (EVar "k") (EVar "shift")) (EApp (EVar "arrayLength") (EVar "ys")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "k") (EVar "shift"))) (EVar "ys")))) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "k") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i"))))
+(DTypeSig false "editsUpTo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Int")))))
+(DFunDef false "editsUpTo" ((PVar "limit") (PVar "xs") (PVar "ys")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "i0") (PVar "j0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "commonEnd") (EVar "xs")) (EVar "i0")) (EVar "ys")) (EVar "j0"))) (DoLet false false (PVar "j") (EBinOp "+" (EVar "j0") (EBinOp "-" (EVar "i") (EVar "i0")))) (DoLet false false (PVar "restX") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (EVar "i"))) (DoLet false false (PVar "restY") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "ys")) (EVar "j"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "restX") (ELit (LInt 0))) (EBinOp "==" (EVar "restY") (ELit (LInt 0)))) (EApp (EApp (EVar "minI") (EApp (EApp (EVar "maxI") (EVar "restX")) (EVar "restY"))) (EBinOp "+" (EVar "left") (ELit (LInt 1)))) (EIf (EBinOp "==" (EVar "left") (ELit (LInt 0))) (ELit (LInt 1)) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "minI") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EApp (EApp (EVar "minI") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "j"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "i")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "limit")) (ELit (LInt 0))) (ELit (LInt 0)))))
 (DTypeSig true "startsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "startsWith" ((PVar "pre") (PVar "s")) (EApp (EApp (EVar "stdStartsWith") (EVar "pre")) (EVar "s")))
 (DTypeSig true "gitAsksOnly" (TyApp (TyCon "List") (TyCon "String")))
