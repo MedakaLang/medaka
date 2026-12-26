@@ -191,11 +191,12 @@ import types.tc_solve_check.{
   declaredPredicateSlots,
   liveCallObls,
   numConstrainedIds,
+  settleLocalBoundary,
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{
-  closeLocalBoundary,
+  finishValueEffectsKeeping,
   beginEffectSummaryScope,
   collectProducedSummary,
   freshEffectSummary,
@@ -858,7 +859,10 @@ blockRecLet env x xloc bid e =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let (t1, residuals) = inferRecursiveValue env x e lscope oblN0 callN0
+  let (t1, residuals) = inferRecursiveValue env x e
+  closeLocalScope env.teDyn.dcModule lscope
+  exitLevel env.teDyn.dcModule ()
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -887,12 +891,9 @@ blockLet env (PVar x xloc bid) e =
   let t = infer env e
   closeLocalScope env.teDyn.dcModule lscope
   let residuals =
-    closeLocalBoundary
-      env.teDyn
-      NumBoundaryOwnedMember
-      [(isNonexpansive env e, t)]
-      oblN0
-      callN0
+    finishValueEffectsKeeping env.teDyn [(isNonexpansive env e, t)]
+  exitLevel env.teDyn.dcModule ()
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t] oblN0 callN0
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
@@ -2769,7 +2770,10 @@ inferRecLet outer want x xloc bid e1 e2 =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let (t1, residuals) = inferRecursiveValue env x e1 lscope oblN0 callN0
+  let (t1, residuals) = inferRecursiveValue env x e1
+  closeLocalScope env.teDyn.dcModule lscope
+  exitLevel env.teDyn.dcModule ()
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -2795,16 +2799,12 @@ inferRecLet outer want x xloc bid e1 e2 =
 -- Recursive local bindings are strict. Their initializer is charged here;
 -- recursive occurrences read only the value, never a lazy forcing descriptor.
 -- A recursive local is a function, so it generalizes, and its scope keeps
--- residuals over its own quantified authorities.  Closes the binding's level with its
--- lexical scope [lscope] and its goals, those since the two marks.
+-- residuals over its own quantified authorities.
 inferRecursiveValue : TcEnv ->
   String ->
   Expr ->
-  Option ScopeId ->
-  Int ->
-  Int ->
   (Mono, Map Int (List AuthResidual))
-inferRecursiveValue env name expr lscope oblN0 callN0 =
+inferRecursiveValue env name expr =
   beginEffectSummaryScope env.teDyn.dcModule ()
   let arity = sourceBindingArity expr
   let owned =
@@ -2824,14 +2824,7 @@ inferRecursiveValue env name expr lscope oblN0 callN0 =
   else
     bodyRowAt arity actual)
   checkRecursiveValue env.teDyn owned
-  closeLocalScope env.teDyn.dcModule lscope
-  let residuals =
-    closeLocalBoundary
-      env.teDyn
-      NumBoundaryOwnedMember
-      [(True, owned.bsValue)]
-      oblN0
-      callN0
+  let residuals = finishValueEffectsKeeping env.teDyn [(True, owned.bsValue)]
   performEffect
     env.teDyn.dcModule
     env.teDyn.dcModule.mcCells.curEffect
@@ -2923,16 +2916,14 @@ inferLetSimple outer want pat e1 e2 =
     _ => None
   let t1 = infer env e1
   closeLocalScope env.teDyn.dcModule lscope
+  let residuals = finishValueEffectsKeeping env.teDyn [
+    (patIsVar pat && isNonexpansive env e1, t1),
+  ]
+  exitLevel env.teDyn.dcModule ()
   -- PLAN.md #11 / D4: ground an ambiguous Num-only var owned by this inner let
   -- before it generalizes, so `let z = 2 in y + z` (y:Float) is a clean type
   -- error and never leaks an unbound Num var.  Scoped to this binding's new obligations.
-  let residuals =
-    closeLocalBoundary
-      env.teDyn
-      NumBoundaryOwnedMember
-      [(patIsVar pat && isNonexpansive env e1, t1)]
-      oblN0
-      callN0
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   inferLetBody
     env
     want
@@ -3601,6 +3592,11 @@ processLetGroup env binds =
     binds
   let lscopes = inferLetBinds env2 (zipL binds summaries)
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
+  let residuals =
+    finishValueEffectsKeeping
+      env.teDyn
+      (map (letBindGeneralizes env) (zipL binds summaries))
+  exitLevel env.teDyn.dcModule ()
   -- DICT-SEMANTICS 6.3 D3 at a where block: hand the Num vars owned by this
   -- just-exited component that no arrow of a member's type mentions to the
   -- enclosing boundary, which determines before it defaults.  One a member
@@ -3609,13 +3605,8 @@ processLetGroup env binds =
   -- the enclosing binding's boundary decides what its uses leave ambiguous.  One a
   -- member value holds (`scale = 100`) stays one shared type.
   -- Scoped to this group's newly added obligations.
-  let residuals =
-    closeLocalBoundary
-      env.teDyn
-      NumBoundaryOwnedGroup
-      (map (letBindGeneralizes env) (zipL binds summaries))
-      oblN0
-      callN0
+  let memberMonos = map (p => schemeMono (snd p)) placeholders
+  settleLocalBoundary env.teDyn NumBoundaryOwnedGroup memberMonos oblN0 callN0
   let genv =
     generalizeGroup
       env

@@ -73,11 +73,8 @@ import types.tc_mono.{
   headTySpineNode,
   isBareTyvarMono,
   matchEqMono,
-  matchEqOpenMono,
   matchTyMono,
   matchTyMonos,
-  matchTyMonosOpen,
-  matchTyMonosShape,
   mergeSubstPreferConcrete,
   evidenceHolds,
   monoHasAuthority,
@@ -226,7 +223,6 @@ newWalkMemo _ = WalkMemo {
   wmSolved = Ref omEmpty,
   wmFollowed = Ref omEmpty,
   wmStopped = Ref False,
-  wmNames = Ref omEmpty,
 }
 
 -- A walk whose seed is the goal [iface] [args].
@@ -1312,7 +1308,6 @@ rowFollowUps sx row goals =
 
 -- Each debt not yet paid that names an authority the open scopes can still
 -- solve, as obligations of the innermost one.
-export
 wantQualifierDebts : SiteCtx -> List QualifierDebt -> Unit
 wantQualifierDebts sx debts =
   let mctx = mctxAt sx.sxSite sx.sxModule
@@ -1417,17 +1412,14 @@ augmentWithParams headSub implTys paramMonos
 -- of the goal's free variables.  A variable a closed binder declared
 -- (`declaredSigVarIds`) is a constant here, not one of the goal's free variables: a
 -- repeated head variable never equates it with another type (DICT-SEMANTICS §3).
--- [equal] compares two types under that substitution.
-matchEqPairs : ModuleCtx ->
-  (Ref (List (Int, Mono)) -> Mono -> Mono -> Bool) ->
-  List (Mono, Mono) ->
-  Bool
-matchEqPairs _mctx _ [] = True
-matchEqPairs mctx equal pairs0 =
+matchEqPairs : ModuleCtx -> List (Mono, Mono) -> Bool
+matchEqPairs _mctx [] = True
+matchEqPairs mctx pairs0 =
   let pairs =
     rigidSigPairs mctx.mcGraph mctx.mcCells.declaredSigVarIds.value pairs0
   let subst = Ref []
-  cohOverlapGo subst pairs && allList (p => equal subst (fst p) (snd p)) pairs
+  cohOverlapGo subst pairs
+    && allList (p => matchEqMono subst (fst p) (snd p)) pairs
 
 -- Each head position matched on its own, its bindings in position order.
 export
@@ -1436,7 +1428,7 @@ positionBindings : List Ty ->
   List (String, Mono) ->
   Option (List (String, Mono))
 positionBindings [] [] acc = Some acc
-positionBindings (p :: ps) (c :: cs) acc = match matchTyMonosOpen [p] [c]
+positionBindings (p :: ps) (c :: cs) acc = match matchTyMono p c
   None => None
   -- Bound: one step per head position of one instance, so a handful of bindings.
   -- lint-disable-next-line rule-accumulator-append
@@ -2331,7 +2323,7 @@ goalReach args cands =
 
 stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
 stableMinimum args rows row =
-  rowHeadCanMatch args row
+  rowHeadMatches args row
     && allList (other => tySubsumesV (ieRowTys other) (ieRowTys row)) rows
 
 -- A candidate does not count when its first head unifies with the goal only by
@@ -2378,18 +2370,6 @@ export
 rowHeadMatches : List Mono -> ImplRow -> Bool
 rowHeadMatches args row = isSome (matchTyMonos (ieRowTys row) args)
 
--- `rowHeadMatches` for a goal whose rows and authorities may still be variables, two of
--- which can come to be one where the head repeats a variable (EFFECTS-SEMANTICS §6.9).
--- What is selected by it is held to its head once they are solved.
-export
-rowHeadCanMatch : List Mono -> ImplRow -> Bool
-rowHeadCanMatch args row = isSome (matchTyMonosOpen (ieRowTys row) args)
-
--- `rowHeadMatches` with rows and authorities left out.
-export
-rowHeadMatchesShape : List Mono -> ImplRow -> Bool
-rowHeadMatchesShape args row = isSome (matchTyMonosShape (ieRowTys row) args)
-
 -- Whether [row]'s head matches [args] once the types a repeated head variable stands
 -- at are made equal (`matchEqPairs`), so `Get (Box a) a` accepts `Get (Box t) Int` by
 -- `t = Int`, never `Get (Box Float) Int`.  Only improvement may ask this of a goal
@@ -2398,23 +2378,8 @@ rowHeadMatchesShape args row = isSome (matchTyMonosShape (ieRowTys row) args)
 export
 rowHeadMatchesByBinding : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowHeadMatchesByBinding mctx args row =
-  headMatchesEquating mctx matchEqMono args row
-
--- The same before the boundary's rows and authorities are solved: one that is still a
--- variable can come to be the other type's (EFFECTS-SEMANTICS §6.9).
-export
-rowHeadImproves : ModuleCtx -> List Mono -> ImplRow -> Bool
-rowHeadImproves mctx args row =
-  headMatchesEquating mctx matchEqOpenMono args row
-
-headMatchesEquating : ModuleCtx ->
-  (Ref (List (Int, Mono)) -> Mono -> Mono -> Bool) ->
-  List Mono ->
-  ImplRow ->
-  Bool
-headMatchesEquating mctx equal args row =
   match positionBindings (ieRowTys row) args []
-    Some binds => matchEqPairs mctx equal (repeatedBindings binds [])
+    Some binds => matchEqPairs mctx (repeatedBindings binds [])
     None => False
 
 -- What the instance heads that unify with the goal decide (`goalReach`), with the
@@ -2594,29 +2559,21 @@ heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
       Some ([], [])
     ReadsHead => map (subst => (subst, reqs)) (matchTyMonos tys args)
 
--- Whether the instance selection finds for [args] writes another effect row or another
--- qualifier than they do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).
--- Asked where the rows and qualifiers of [args] are written ones, as an impl
--- declaration's are.
+-- Whether the instance selection finds for [args] writes another effect row than they
+-- do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).  Asked where the rows
+-- of [args] are written ones, as an impl declaration's are.
 export
-selectedHeadDiffers : SiteCtx -> IfaceRef -> List Mono -> Bool
-selectedHeadDiffers sx iface args =
+selectedHeadRowsDiffer : SiteCtx -> IfaceRef -> List Mono -> Bool
+selectedHeadRowsDiffer sx iface args =
   match (ieSelectRowByIface
     sx
     sx.sxModule.mcCells.bodyImplEnvRef.value
     iface
     args)
-    Some (ImplRow _ _ _ itys _ _ _) =>
-      isSome (matchTyMonos itys args) && not (headHoldsAt sx.sxModule itys args)
+    Some (ImplRow _ _ _ itys _ _ _) => match headScopeAt sx.sxModule itys args
+      HeadRowsDiffer => True
+      HeadHolds _ | HeadShapeDiffers => False
     None => False
-
--- Whether an instance of the head [tys] holds at [args], rows and qualifiers included.
-export
-headHoldsAt : ModuleCtx -> List Ty -> List Mono -> Bool
-headHoldsAt mctx tys args = match headScopeAt mctx tys args
-  HeadHolds subst =>
-    allList qualifierDebtHolds (headQualifierDebts mctx tys subst args)
-  HeadRowsDiffer | HeadShapeDiffers => False
 
 firstReqMatch : HeadUse ->
   SiteCtx ->

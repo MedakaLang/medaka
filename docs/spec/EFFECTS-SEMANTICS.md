@@ -1960,43 +1960,6 @@ a `requires` clause that names it poses its goal at that row. The rule reads
 the same in both directions: a method that returns a value of the head's type
 returns it at the head's rows.
 
-A row of the goal that is still unsolved is solved from its evidence, as an
-unsolved type variable is. Selection compares no rows, so a goal can take its
-one instance, or the one given that states it, while a row of its type is a
-variable of the boundary that closes. That row then takes the value the
-evidence has at its position: the row the head writes, the goal's own row at
-the other place where the head repeats a variable, or the given's. The same
-holds of an unsolved authority. So under `impl Conv k a a`, a result of
-`conv [] loud` that nothing annotates has the row of `loud`, and calling it
-performs `<Stdout>`. The rule changes no row that is something already:
-
-- A closed row, a row or authority a signature declares, and one a scheme
-  quantifies stay as they are and must equal the evidence's. A mismatch is the
-  error above, and it refuses a use rather than converting it.
-- A row of an enclosing binder is solved at that binder's close. A goal that is
-  still to be decided there leaves its open rows to it.
-- A row the callers of a member choose, one in an argument position of its type
-  or one in the type of a goal the member's scheme keeps, is not taken from what
-  one head writes, and neither is a row that must cover it. Two rows of one goal
-  that a repeated head variable makes one type are still equated.
-- A row that must cover a label its evidence lacks is not solved, and the use is
-  refused by the instance.
-
-The step stands at each boundary (a top-level group, a local binding, a method
-body, a module's end) after its goals have their types
-([DICT-SEMANTICS](DICT-SEMANTICS.md) §3) and before the boundary's rows take
-their least solution, in which a row nothing constrains is `<>`. The other order
-would read an undecided row as `<>` and refuse a goal its instance answers. What
-the instance requires, and its superinterfaces, are goals at the solved rows and
-are solved in turn. Every hold below reads the rows after both steps, so a row
-two goals share has one value, and the goal whose evidence has another is
-refused.
-
-An instance provides its superinterfaces at its own head's rows. Where the
-instance selected for a superinterface holds only at other rows or authorities,
-the `impl` is refused at its declaration, used or not
-([DICT-SEMANTICS](DICT-SEMANTICS.md) §3, W-super).
-
 A context a scheme carries is part of the scheme, so a use instantiates it
 with the type: the goal `h inc` poses from `h : Runner (a -> <b> c) => …` is
 at this use's `a`, `b` and `c`, rows and authorities as well as types. The

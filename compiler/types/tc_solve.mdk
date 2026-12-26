@@ -155,7 +155,7 @@ import types.tc_solve_givens.{
   slotStates,
 }
 import types.tc_solve_entail.{
-  selectedHeadDiffers,
+  selectedHeadRowsDiffer,
   determinedGoalInstance,
   directSuperGoals,
   enteredGoalKey,
@@ -172,8 +172,8 @@ import types.tc_solve_entail.{
   reqWalkStart,
   routeOfD,
   rowCountsFor,
-  rowHeadCanMatch,
-  rowHeadImproves,
+  rowHeadMatches,
+  rowHeadMatchesByBinding,
   rowRouteKey,
   selectedCallSupers,
   selectedRowReqMatch,
@@ -1012,7 +1012,6 @@ rigidHeadInstanceContext sx headIds iface args =
       (rigidArgs sx headIds args))
 
 -- [args] with the head variables [headIds] held rigid.
-export
 rigidArgs : SiteCtx -> OrdMap Unit -> List Mono -> List Mono
 rigidArgs sx headIds args =
   let cells = sigCellsOf headIds (flatMap monoVarCells args)
@@ -1024,12 +1023,12 @@ rigidArgs sx headIds args =
 -- why none does.
 public export data DeclaredHeadInstance =
   | DeclaredContext (List (IfaceRef, List Mono))
-  | DeclaredHeadDiffers
+  | DeclaredRowsDiffer
   | DeclaredNoMatch
 
 -- `rigidHeadInstanceContext` for the goals of an impl declaration, whose rows are all
--- written: an instance whose head writes another row or qualifier than the goal does not
--- answer it, and neither does any other (`selectedHeadDiffers`).
+-- written: an instance whose head writes another row than the goal does not answer it,
+-- and neither does any other (`selectedHeadRowsDiffer`).
 export
 declaredHeadInstance : SiteCtx ->
   OrdMap Unit ->
@@ -1037,8 +1036,8 @@ declaredHeadInstance : SiteCtx ->
   List Mono ->
   DeclaredHeadInstance
 declaredHeadInstance sx headIds iface args
-  | selectedHeadDiffers sx iface (rigidArgs sx headIds args) =
-    DeclaredHeadDiffers
+  | selectedHeadRowsDiffer sx iface (rigidArgs sx headIds args) =
+    DeclaredRowsDiffer
   | otherwise = match rigidHeadInstanceContext sx headIds iface args
     Some context => DeclaredContext context
     None => DeclaredNoMatch
@@ -1392,7 +1391,7 @@ methodReturnPrerequisitesMatch (left :: ls) (right :: rs) =
 methodReturnPrerequisitesMatch _ _ = False
 
 -- Impl-based improvement (DICT-SEMANTICS §3 "Improvement by the one matching
--- instance"): when a head (`rowHeadImproves`) accepts a goal by binding
+-- instance"): when a head (`rowHeadMatchesByBinding`) accepts a goal by binding
 -- the goal's own free variables through a repeated head variable, and that
 -- instance is the only one of the interface whose head unifies with the goal,
 -- the binding is committed, so selection sees the goal the instance determined.
@@ -1603,7 +1602,6 @@ determineGoal mctx held window o args =
 
 -- [rigidIds] plus each variable of [args] a closed binder declared: determination
 -- commits a binding, and a declared variable is rigid in every matcher that does.
-export
 withDeclaredVars : ModuleCtx -> OrdMap Unit -> List Mono -> OrdMap Unit
 withDeclaredVars mctx rigidIds args =
   let declared = mctx.mcCells.declaredSigVarIds.value
@@ -1718,7 +1716,7 @@ siblingsStayReachable mctx rigidIds windows bound subst =
   -- whatever they become, and the goal's types are not walked.
   let reachable s =
     let args = uOblArgs mctx.mcGraph s
-    anyList (rowHeadCanMatch args) (goalRows mctx s.pred.iface args)
+    anyList (rowHeadMatches args) (goalRows mctx s.pred.iface args)
       || stillReachable s (map (cohApply scratch) args)
   let staysReachable window =
     allList
@@ -1762,17 +1760,7 @@ givenReachable : ModuleCtx ->
   ScopeId ->
   Bool
 givenReachable mctx rigidIds iface args scope =
-  isNonEmptyL (reachableGivens mctx rigidIds iface args scope)
-
-export
-reachableGivens : ModuleCtx ->
-  OrdMap Unit ->
-  IfaceRef ->
-  List Mono ->
-  ScopeId ->
-  List (List Mono)
-reachableGivens mctx rigidIds iface args scope =
-  filterList
+  anyList
     (vector =>
       vectorUnifies mctx (withVarsOf vector rigidIds) args vector (Ref []))
     (ifaceVectorsAt mctx iface args scope)
@@ -2060,7 +2048,7 @@ siblingStaysSatisfiable mctx scratch bound s =
     not (monoVectorClosed after)
       || anyList
         (row =>
-          listLen (ieRowTys row) > listLen after || rowHeadCanMatch after row)
+          listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
         (improvementPool mctx s.pred.iface after)
 
 -- Whether a goal over the variables [ids] is a closed local binding's: one of them is
@@ -2085,7 +2073,7 @@ improveGoal dyn constantIds rigidIds o args
   | posedByLocalUses dyn.dcModule.mcGraph (flatMap monoUnboundIds args) = ()
   | otherwise =
     let rows = improvementPool dyn.dcModule o.pred.iface args
-    match filterList (rowHeadImproves dyn.dcModule args) rows
+    match filterList (rowHeadMatchesByBinding dyn.dcModule args) rows
       [row] => match repeatedGoalPairs (ieRowTys row) args
         [] => ()
         pairs =>

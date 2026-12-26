@@ -170,7 +170,7 @@ slotConstraintsOf : Ty -> List Constraint
 takesEvidence : Expr -> Bool
 tyVarArgNames : List Ty -> List String
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono
-unifiedRowReqs : ModuleCtx -> ReqWalk -> Map String Unit -> List Mono -> ImplRow -> Option (List (String, Mono), List Int, List Require)
+unifiedRowReqs : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (String, Mono), List Int, List Require)
 valueObstacle : TcEnv -> GoalMarks -> (Unit -> Bool) -> Mono -> List Expr -> Option Obstacle
 vecOblKey : VecObl -> String
 vecOblOfPred : ModuleCtx -> Bool -> List Int -> (IfaceRef, List Mono, Option Loc) -> List VecObl

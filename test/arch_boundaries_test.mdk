@@ -824,9 +824,6 @@ test "arch_boundaries: types.tc_solve closure matches its golden" =
 test "arch_boundaries: types.tc_solve_check closure matches its golden" =
   closurePin "types.tc_solve_check"
 
-test "arch_boundaries: types.tc_goal_rows closure matches its golden" =
-  closurePin "types.tc_goal_rows"
-
 test "arch_boundaries: types.tc_shadow closure matches its golden" =
   closurePin "types.tc_shadow"
 
@@ -1668,7 +1665,6 @@ typecheckFamily = [
   "types.tc_solve_entail",
   "types.tc_solve",
   "types.tc_solve_check",
-  "types.tc_goal_rows",
   "types.tc_shadow",
   "types.tc_grants",
   "types.tc_effects",

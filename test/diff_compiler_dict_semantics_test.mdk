@@ -7334,82 +7334,6 @@ table = [
     pinned = "70605\n",
     codes = [],
   },
-  Row {
-    entry = "super-instance-repeated-head-rows-rejected.mdk",
-    label =
-      "§3 W-super with EFFECTS §6.9: an instance whose head repeats a variable gives no superinterface at two types that differ in a row, closed or a variable of the impl's head (#6022)",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    codes = [Present "T-MISSING-SUPER-IMPL"],
-  },
-  Row {
-    entry = "super-instance-repeated-head-rows.mdk",
-    label =
-      "the control for the row above: one type in both positions. `through` gives back `seven`.",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    codes = [],
-  },
-  Row {
-    entry = "super-instance-context-authority-rejected.mdk",
-    label =
-      "§3 W-super: the context of the superinterface's instance is judged at the authorities it writes (#6022)",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    codes = [Present "T-NO-IMPL"],
-  },
-  Row {
-    entry = "requires-tree-open-variable.mdk",
-    label =
-      "§3: a goal of a tree of `requires` is judged once though 2^24 paths reach it, a variable under a constructor of each head included (#6032). The chain fixes the open variable, and `R24`'s instance answers 24.",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "24\n",
-    codes = [],
-  },
-  Row {
-    entry = "undetermined-default-row-ambiguous.mdk",
-    label =
-      "§3: two instances answer the goal, one at a row nothing fixes; the least solution of a row chooses no instance",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE"],
-  },
-  Row {
-    entry = "undetermined-default-row-annotated.mdk",
-    label =
-      "the control for the row above: the key is written, and the first instance gives back `quiet`, 7.",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "7\n",
-    codes = [],
-  },
-  Row {
-    entry = "determine-given-shape-open-rejected.mdk",
-    label = "§3: a given of the goal's shape fixes no type of it (#6024)",
-    expCheck = "REJECT",
-    expRun = "REJECT",
-    expBuild = "REJECT",
-    mode = NoValue,
-    pinned = "",
-    codes = [Present "T-NO-IMPL"],
-  },
 ]
 
 {- | How many rows `table` owes.
@@ -7421,7 +7345,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 661
+tableRows = 654
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

@@ -882,7 +882,7 @@ rendering; normative text in [Effects semantics](../docs/spec/EFFECTS-SEMANTICS.
    unsolved is `T-EXPORT-UNSOLVED-AUTHORITY` at the binding, and the
    obligations over it are not reported again (`failureMentions`). Every local binding route (`blockLet`,
    `blockRecLet`, `inferLetSimple`, `inferRecLet`, `processLetGroup`) keeps
-   residuals the same way (`closeLocalBoundary`).
+   residuals the same way (`finishValueEffectsKeeping`).
 3. **Owing.** `forceInstantiation` re-emits each residual through
    `wantAuthorityFrom`, which records the binding's name (`awResidualOf`,
    `esfResidualOf`), so a failure reads "'subIn' needs … to lie within … here".

@@ -50,7 +50,6 @@ SRCS = [
     f"{ROOT}/compiler/types/tc_solve_entail.mdk",
     f"{ROOT}/compiler/types/tc_solve.mdk",
     f"{ROOT}/compiler/types/tc_solve_check.mdk",
-    f"{ROOT}/compiler/types/tc_goal_rows.mdk",
     f"{ROOT}/compiler/types/tc_shadow.mdk",
     f"{ROOT}/compiler/types/tc_grants.mdk",
     f"{ROOT}/compiler/types/tc_effects.mdk",

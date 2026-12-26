@@ -55,7 +55,6 @@ types.tc_decls_variance
 types.tc_diag
 types.tc_diag_text
 types.tc_env
-types.tc_goal_rows
 types.tc_grants
 types.tc_mono
 types.tc_scope

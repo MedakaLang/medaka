@@ -1032,7 +1032,7 @@ cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
 # The predicate-slot pins read typecheck.mdk, the declaration layer and the solver layer together: rows of the
 # former single file that moved to tc_decls or a tc_solve_* module stay pinned by the same text.
 predicate_slot_rows_src="$RESULTS/predicate_slot_rows.mdk"
-predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_goal_rows.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
+predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
 cat $predicate_slot_row_files > "$predicate_slot_rows_src"
 # The method-return trace publisher lives in tc_solve_test.mdk; its rows are sliced like the layer's but stay out of the concatenated source above.
 predicate_slot_row_files="$predicate_slot_row_files $ROOT/compiler/types/tc_solve_test.mdk"
@@ -1506,22 +1506,17 @@ fi
 # its caller (`inferClosedBody`) has exited the body's level, so
 # its owner is the level just exited.  So is the owner of the variables that a recursive
 # group's awaited members leave open, settled when the group has ended.
-# Every local binding form closes through `closeLocalBoundary`, which exits its level and
-# settles its goals with `settleLocalBoundary`, before the goals' rows are solved and again
-# after; the form says only what becomes of its numeric variables.  A recursive one closes
-# in `inferRecursiveValue`.
-local_boundaries='inferRecursiveValue sourceBindingArity NumBoundaryOwnedMember
+# Every local binding form settles through `settleLocalBoundary`, called once its level
+# is exited, and says only what becomes of its numeric variables.
+local_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
+inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup'
 printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
-  require_typecheck_arm_flat "$reader" "$next" "closeLocalBoundary env.teDyn $disposition"
+  require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'
+  require_typecheck_arm_flat "$reader" "$next" "settleLocalBoundary env.teDyn $disposition"
 done || exit 1
-for reader in blockRecLet inferRecLet; do
-  require_typecheck_arm_flat "$reader" genLocalBinding 'inferRecursiveValue env x '
-done || exit 1
-require_typecheck_arm_flat closeLocalBoundary localRole 'exitLevel mctx () let settle = settleLocalBoundary dyn disposition members oblN0 callN0'
-require_typecheck_arm_flat closeLocalBoundary localRole 'settle () enterLevel mctx () let residuals = closeValueScope dyn generalizing exitLevel mctx ()'
 
 numeric_boundaries='settleLocalBoundary connectedTiedIds disposition
 processSCC sccSchemes NumBoundaryOwnedScc

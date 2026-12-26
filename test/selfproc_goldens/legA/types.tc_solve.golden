@@ -122,7 +122,6 @@ prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
 pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Option Loc -> Mono -> Unit
-reachableGivens : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 recDictAppEntry : Obligation -> List RecDictApp
 refileDeterminedRows : ModuleCtx -> Unit -> Unit
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit

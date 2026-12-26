@@ -2662,7 +2662,7 @@ fi
 #       (c) flat-super-absent      — the FLAT arm, one file, super missing.
 #       (d) same-spelled-super     — 🎯 THE NEAREST MISS.  `subm` also imports (bare)
 #           an unrelated module whose own `Sup` has `impl Sup W`.  It shares the
-#           spelling only; it must STILL reject, because `superRowHolds`
+#           spelling only; it must STILL reject, because `implRowMatchesSuper`
 #           decides on the identity key (`ifaceTabKey ir.irOrigin ir.irName`).
 mkdir -p "$TMP/sa3"
 cat > "$TMP/sa3/wty.mdk" <<'EOF'

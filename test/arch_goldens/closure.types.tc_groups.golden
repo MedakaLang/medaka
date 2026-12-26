@@ -57,7 +57,6 @@ types.tc_diag
 types.tc_diag_text
 types.tc_effects
 types.tc_env
-types.tc_goal_rows
 types.tc_grants
 types.tc_init
 types.tc_mono
