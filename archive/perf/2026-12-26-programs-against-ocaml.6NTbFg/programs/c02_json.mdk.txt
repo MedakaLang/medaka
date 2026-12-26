@@ -1,0 +1,16 @@
+import json
+import json.{Json(..)}
+import string
+
+nodes : Json -> Int
+nodes j = match j
+  JArray xs => fold (n x => n + nodes x) 1 xs
+  JObject kvs => fold (n ((_, x)) => n + nodes x) 1 kvs
+  _ => 1
+
+main : <Stdin, Stdout> Unit
+main = match Json.parse (readAll ())
+  Err e => println "error \{e}"
+  Ok j =>
+    println "\{nodes j}"
+    println (Json.render j)

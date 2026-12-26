@@ -112,6 +112,7 @@ import types.route_key.{ifaceWordOf}
 import types.tc_unify.{
   escapedVariables,
   freeGenVars,
+  poisonVars,
   generalizeBindingDeclared,
   lowerAuthLevels,
   monoUnboundVarLevels,
@@ -203,6 +204,7 @@ import types.superclass.{SuperNode(..)}
 import support.util.{
   allList,
   anyList,
+  contains,
   dedup,
   dedupBy,
   filterList,
@@ -2183,28 +2185,68 @@ checkSigEscaped env grouped member =
 -- collapse to the SAME TVar or become a concrete type, the body is not universal.
 -- Recursive calls instantiate the written contract, so silently narrowing its
 -- definition can also change dictionary arity underneath those calls.
+--
+-- Returns the members it rejected.
 export
 checkSigsTooGeneral : ModuleCtx ->
   List (String, Ty, List (String, Mono)) ->
-  Unit
-checkSigsTooGeneral _mctx [] = ()
-checkSigsTooGeneral mctx ((m, ty, tvs) :: rest) =
-  checkSigTooGeneral mctx m ty tvs
-  checkSigsTooGeneral mctx rest
+  List String
+checkSigsTooGeneral mctx sigTvMaps =
+  flatMap
+    ((m, ty, tvs) => if signatureTooGeneral mctx m ty tvs then [m] else [])
+    sigTvMaps
 
-checkSigTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Unit
-checkSigTooGeneral mctx name ty tvs =
-  let tvarIds = sigTvarIds (map snd tvs)
-  match groundedSignatureVariable tvs
-    Some (vname, actual) =>
-      pushTypeErrorOnceAt
-        mctx
-        TTypeTooGeneral
-        (firstTyLoc ty)
-        (groundedSigVarMsg vname name (ppTypeHere mctx actual))
-    None =>
-      if hasDupI tvarIds then
-        pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
+-- Whether the body of [name] fixes what its signature leaves to a caller, reported.
+-- The type a variable was fixed to is explained by the report, and with it every goal
+-- over what that type leaves open.
+signatureTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Bool
+signatureTooGeneral mctx name ty tvs = match groundedSignatureVariable tvs
+  Some (vname, actual) =>
+    pushTypeErrorOnceAt
+      mctx
+      TTypeTooGeneral
+      (firstTyLoc ty)
+      (groundedSigVarMsg vname name (ppTypeHere mctx actual))
+    poisonVars mctx (monoUnboundIds actual)
+    True
+  None =>
+    let collapsed = hasDupI (sigTvarIds (map snd tvs))
+    if collapsed then
+      pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
+    collapsed
+
+-- The signatures of [sigTvMaps] whose variables the bodies left variables: only over
+-- those does a goal ask for something the signature could give.
+export
+standingSignatures : List (String, Ty, List (String, Mono)) ->
+  List (String, Ty, List (String, Mono))
+standingSignatures =
+  filterList ((_, _, tvs) => isNone (groundedSignatureVariable tvs))
+
+-- [schemes] with each member of [rejected] at the scheme its signature states: the
+-- mistake is in its body, so a use that agrees with the signature is no second one.
+-- Every member named there has its report, without which a use would be accepted at a
+-- type the body does not have.
+export
+publishContracts : List String ->
+  List ScopedMember ->
+  List (String, Scheme) ->
+  List (String, Scheme)
+publishContracts [] _ schemes = schemes
+publishContracts rejected members schemes =
+  let stated = flatMap contractRow members
+  let publish (m, scheme) = (
+    m,
+    if contains m rejected then
+      optionOr scheme (lookupAssoc m stated)
+    else
+      scheme,
+  )
+  map publish schemes
+
+contractRow : ScopedMember -> List (String, Scheme)
+contractRow member =
+  map (scheme => (member.smName, scheme)) (toList (contractSchemeOf member))
 
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
 groundedSignatureVariable [] = None

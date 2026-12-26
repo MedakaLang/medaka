@@ -213,6 +213,9 @@ the `[`, or after its `!` or `^`, is listed rather than closing the
 class, and a `[` that no `]` closes is matched as written. There are no
 braces or escapes.
 
+The cost is at most the product of the lengths of the pattern and the path,
+however many wildcards the pattern holds.
+
 ```medaka
 > matchGlob "*.mdk" "a.mdk"
 True

@@ -1,0 +1,22 @@
+import hash_map
+import list
+import string
+import string.{words}
+
+count : List String -> HashMap.HashMap String Int
+count ws =
+  let m = HashMap.new ()
+  let rec go xs = match xs
+    [] => ()
+    w :: rest =>
+      HashMap.insertWithInPlace (+) w 1 m
+      go rest
+  go ws
+  m
+
+main : <Stdin, Stdout> Unit
+main =
+  let m = count (words (readAll ()))
+  println "\{HashMap.size m} distinct"
+  let top = HashMap.entries m |> List.sortOn (((w, n)) => (negate n, w)) |> List.take 10
+  println (String.join "\n" (map (((w, n)) => "\{w} \{n}") top))

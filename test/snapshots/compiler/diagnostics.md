@@ -1,5 +1,5 @@
 # META
-source_lines=4325
+source_lines=4330
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -3842,7 +3842,7 @@ cjFoldIntoFile path extra triples0 = go triples0
 -- wrappers).  Returns its param list + body so callers can inspect arity and
 -- locate the body's first ELoc span.
 export
-findMainFunDef : List Decl -> Option (List Pat, Expr)
+findMainFunDef : List Decl -> Option (List Pat, Expr, Loc)
 -- This is the canonical copy; the twin is entries/playground_main.mdk's, which
 -- keeps its own so the playground entry's module graph stays small enough to
 -- compile to wasm (that file's header states the constraint and suppresses the
@@ -3850,7 +3850,7 @@ findMainFunDef : List Decl -> Option (List Pat, Expr)
 -- lint-disable-next-line rule-duplicate-body
 findMainFunDef [] = None
 findMainFunDef ((DAttrib _ d) :: rest) = findMainFunDef (d :: rest)
-findMainFunDef ((DFunDef _ "main" ps body _ _) :: _) = Some (ps, body)
+findMainFunDef ((DFunDef _ "main" ps body site _) :: _) = Some (ps, body, site)
 findMainFunDef (_ :: rest) = findMainFunDef rest
 
 -- Best-effort location: the first ELoc span walking the outermost expr spine
@@ -3872,6 +3872,11 @@ mainBodyLoc (EIndex a _) = mainBodyLoc a
 mainBodyLoc (ESlice a _ _ _) = mainBodyLoc a
 mainBodyLoc _ = None
 
+-- Where `main` is reported: at its body, or at its name when the body has no span of
+-- its own, as a block or a `match` has none.
+mainLoc : Expr -> Loc -> Loc
+mainLoc body site = optionOr site (mainBodyLoc body)
+
 export
 mainArityMsg : String
 mainArityMsg =
@@ -3886,8 +3891,8 @@ mainMissingMsg = "no `main` in this file; add `main = ...`"
 export
 mainArityWarning : List Decl -> Option Diag
 mainArityWarning decls = match findMainFunDef decls
-  Some (_ :: _, body) =>
-    Some (mkDiag SevWarning WMainShape mainArityMsg (mainBodyLoc body))
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevWarning WMainShape mainArityMsg (Some (mainLoc body site)))
   _ => None
 
 -- `check`'s main-shape report for the entry module.  The three leading
@@ -3909,9 +3914,9 @@ mainShapeWarnings _ _ _ entryDecls = match mainArityWarning entryDecls
 export
 mainEntryError : List Decl -> Option Diag
 mainEntryError decls = match findMainFunDef decls
-  Some (_ :: _, body) =>
-    Some (mkDiag SevError WMainShape mainArityMsg (mainBodyLoc body))
-  Some ([], _) => None
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevError WMainShape mainArityMsg (Some (mainLoc body site)))
+  Some ([], _, _) => None
   None => Some (missingMainDiag decls)
 
 -- The program's `main` is the entry file's own top-level binding, so a `main`
@@ -4979,10 +4984,10 @@ withModulesHelp _ _ d = d
 (DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
 (DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
-(DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
+(DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))))
 (DFunDef false "findMainFunDef" ((PList)) (EVar "None"))
 (DFunDef false "findMainFunDef" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "findMainFunDef") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "findMainFunDef" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PVar "ps") (PVar "body") PWild PWild) PWild)) (EApp (EVar "Some") (ETuple (EVar "ps") (EVar "body"))))
+(DFunDef false "findMainFunDef" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PVar "ps") (PVar "body") (PVar "site") PWild) PWild)) (EApp (EVar "Some") (ETuple (EVar "ps") (EVar "body") (EVar "site"))))
 (DFunDef false "findMainFunDef" ((PCons PWild (PVar "rest"))) (EApp (EVar "findMainFunDef") (EVar "rest")))
 (DTypeSig true "mainBodyLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "mainBodyLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
@@ -4993,16 +4998,18 @@ withModulesHelp _ _ d = d
 (DFunDef false "mainBodyLoc" ((PCon "EIndex" (PVar "a") PWild)) (EApp (EVar "mainBodyLoc") (EVar "a")))
 (DFunDef false "mainBodyLoc" ((PCon "ESlice" (PVar "a") PWild PWild PWild)) (EApp (EVar "mainBodyLoc") (EVar "a")))
 (DFunDef false "mainBodyLoc" (PWild) (EVar "None"))
+(DTypeSig false "mainLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "mainLoc" ((PVar "body") (PVar "site")) (EApp (EApp (EVar "optionOr") (EVar "site")) (EApp (EVar "mainBodyLoc") (EVar "body"))))
 (DTypeSig true "mainArityMsg" (TyCon "String"))
 (DFunDef false "mainArityMsg" () (ELit (LString "`main` must be a value, not a function; write `main = ...`, not `main () = ...`")))
 (DTypeSig true "mainMissingMsg" (TyCon "String"))
 (DFunDef false "mainMissingMsg" () (ELit (LString "no `main` in this file; add `main = ...`")))
 (DTypeSig true "mainArityWarning" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Diag"))))
-(DFunDef false "mainArityWarning" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "mainBodyLoc") (EVar "body"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "mainArityWarning" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body") (PVar "site"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "Some") (EApp (EApp (EVar "mainLoc") (EVar "body")) (EVar "site")))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "mainShapeWarnings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "mainShapeWarnings" (PWild PWild PWild (PVar "entryDecls")) (EMatch (EApp (EVar "mainArityWarning") (EVar "entryDecls")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "mainEntryError" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Diag"))))
-(DFunDef false "mainEntryError" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "mainBodyLoc") (EVar "body"))))) (arm (PCon "Some" (PTuple (PList) PWild)) () (EVar "None")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "missingMainDiag") (EVar "decls"))))))
+(DFunDef false "mainEntryError" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body") (PVar "site"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "Some") (EApp (EApp (EVar "mainLoc") (EVar "body")) (EVar "site")))))) (arm (PCon "Some" (PTuple (PList) PWild PWild)) () (EVar "None")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "missingMainDiag") (EVar "decls"))))))
 (DTypeSig true "missingMainDiag" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Diag")))
 (DFunDef false "missingMainDiag" ((PVar "decls")) (EMatch (EApp (EVar "importedMainMember") (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "m"))) () (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainMissing")) (EApp (EApp (EVar "mainImportedMsg") (EVar "modName")) (EVar "m"))) (EApp (EVar "Some") (EApp (EVar "useMemberLoc") (EVar "m"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainMissing")) (EVar "mainMissingMsg")) (EVar "None")))))
 (DTypeSig false "mainImportedMsg" (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "String"))))
@@ -5730,10 +5737,10 @@ withModulesHelp _ _ d = d
 (DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
 (DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
-(DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
+(DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc")))))
 (DFunDef false "findMainFunDef" ((PList)) (EVar "None"))
 (DFunDef false "findMainFunDef" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "findMainFunDef") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "findMainFunDef" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PVar "ps") (PVar "body") PWild PWild) PWild)) (EApp (EVar "Some") (ETuple (EVar "ps") (EVar "body"))))
+(DFunDef false "findMainFunDef" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PVar "ps") (PVar "body") (PVar "site") PWild) PWild)) (EApp (EVar "Some") (ETuple (EVar "ps") (EVar "body") (EVar "site"))))
 (DFunDef false "findMainFunDef" ((PCons PWild (PVar "rest"))) (EApp (EVar "findMainFunDef") (EVar "rest")))
 (DTypeSig true "mainBodyLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "mainBodyLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
@@ -5744,16 +5751,18 @@ withModulesHelp _ _ d = d
 (DFunDef false "mainBodyLoc" ((PCon "EIndex" (PVar "a") PWild)) (EApp (EVar "mainBodyLoc") (EVar "a")))
 (DFunDef false "mainBodyLoc" ((PCon "ESlice" (PVar "a") PWild PWild PWild)) (EApp (EVar "mainBodyLoc") (EVar "a")))
 (DFunDef false "mainBodyLoc" (PWild) (EVar "None"))
+(DTypeSig false "mainLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "mainLoc" ((PVar "body") (PVar "site")) (EApp (EApp (EVar "optionOr") (EVar "site")) (EApp (EVar "mainBodyLoc") (EVar "body"))))
 (DTypeSig true "mainArityMsg" (TyCon "String"))
 (DFunDef false "mainArityMsg" () (ELit (LString "`main` must be a value, not a function; write `main = ...`, not `main () = ...`")))
 (DTypeSig true "mainMissingMsg" (TyCon "String"))
 (DFunDef false "mainMissingMsg" () (ELit (LString "no `main` in this file; add `main = ...`")))
 (DTypeSig true "mainArityWarning" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Diag"))))
-(DFunDef false "mainArityWarning" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "mainBodyLoc") (EVar "body"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "mainArityWarning" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body") (PVar "site"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "Some") (EApp (EApp (EVar "mainLoc") (EVar "body")) (EVar "site")))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "mainShapeWarnings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "mainShapeWarnings" (PWild PWild PWild (PVar "entryDecls")) (EMatch (EApp (EVar "mainArityWarning") (EVar "entryDecls")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "mainEntryError" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Diag"))))
-(DFunDef false "mainEntryError" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "mainBodyLoc") (EVar "body"))))) (arm (PCon "Some" (PTuple (PList) PWild)) () (EVar "None")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "missingMainDiag") (EVar "decls"))))))
+(DFunDef false "mainEntryError" ((PVar "decls")) (EMatch (EApp (EVar "findMainFunDef") (EVar "decls")) (arm (PCon "Some" (PTuple (PCons PWild PWild) (PVar "body") (PVar "site"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainShape")) (EVar "mainArityMsg")) (EApp (EVar "Some") (EApp (EApp (EVar "mainLoc") (EVar "body")) (EVar "site")))))) (arm (PCon "Some" (PTuple (PList) PWild PWild)) () (EVar "None")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EVar "missingMainDiag") (EVar "decls"))))))
 (DTypeSig true "missingMainDiag" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Diag")))
 (DFunDef false "missingMainDiag" ((PVar "decls")) (EMatch (EApp (EVar "importedMainMember") (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "m"))) () (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainMissing")) (EApp (EApp (EVar "mainImportedMsg") (EVar "modName")) (EVar "m"))) (EApp (EVar "Some") (EApp (EVar "useMemberLoc") (EVar "m"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "WMainMissing")) (EVar "mainMissingMsg")) (EVar "None")))))
 (DTypeSig false "mainImportedMsg" (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "String"))))

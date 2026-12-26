@@ -245,6 +245,7 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> R
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 memberAfter : String -> String -> Option String
+memberClauseErrors : String -> List (Int, Option Loc) -> List ResError
 memberGuesses : String -> List String
 memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds

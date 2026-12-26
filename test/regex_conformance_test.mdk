@@ -220,6 +220,7 @@ splitRows : List SplitRow
 splitRows = [
   -- Go splitTests, verbatim for n = -1.
   ("", "", []),
+  (",", "", [""]),
   ("", "foo", ["f", "o", "o"]),
   ("o", "foo", ["f", "", ""]),
   ("o+", "foo", ["f", ""]),

@@ -1,0 +1,23 @@
+module M = Map.Make (Int)
+type ('s, 'a) state = State of ('s -> 'a * 's) [@@unboxed]
+let run (State f) s = f s
+let map f (State g) = State (fun s -> let (a, s2) = g s in (f a, s2))
+let pure a = State (fun s -> (a, s))
+let (let*) (State g) k = State (fun s -> let (a, s2) = g s in run (k a) s2)
+let get = State (fun s -> (s, s))
+let put s = State (fun _ -> ((), s))
+let modify f = State (fun s -> ((), f s))
+type env = { next : int; seen : int M.t; steps : int }
+let fresh = let* e = State (fun s -> (s, s)) in let* () = put { e with next = e.next + 1 } in pure e.next
+let label k = let* () = modify (fun e -> { e with steps = e.steps + 1 }) in let* e = State (fun s -> (s, s)) in
+  match M.find_opt k e.seen with Some n -> pure n | None ->
+    let* n = fresh in let* () = modify (fun e -> { e with seen = M.add k n e.seen }) in pure n
+type tree = Leaf of int | Fork of tree * tree
+let rec build d s = if d = 0 then Leaf (s * 7919 mod 1009) else let l = build (d-1) (2*s) in Fork (l, build (d-1) (2*s+1))
+let rec relabel = function Leaf k -> map (fun n -> Leaf n) (label k)
+  | Fork (l, r) -> let* l2 = relabel l in let* r2 = relabel r in pure (Fork (l2, r2))
+let rec total = function Leaf n -> n | Fork (l, r) -> total l + total r
+let rec counter n = if n = 0 then pure () else let* x = get in let* () = put ((x*31 + n) mod 1000003) in counter (n-1)
+let () = let (t, e) = run (relabel (build 19 1)) { next = 0; seen = M.empty; steps = 0 } in
+  Printf.printf "%d %d %d\n" (total t) e.next e.steps;
+  Printf.printf "%d\n" (snd (run (counter 3000000) 1))

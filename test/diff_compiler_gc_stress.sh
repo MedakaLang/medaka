@@ -147,7 +147,9 @@ row submission_typed "$ROOT/test/process_runtime_fixtures/submission_typed.mdk" 
 # the golden, or a heap that ever exceeds <max KiB>.  The stale_words row keeps
 # little live, and its heap stays near 2 MiB; an mdk_alloc_fields that leaves a
 # cell slot's unowned last word unwritten lets stale pointers retain old trees,
-# and the heap passes 24 MiB.
+# and the heap passes 24 MiB.  GC_FREE_SPACE_DIVISOR=1 keeps the runtime's
+# divisor and drops its 32 MiB floor under the allocation between two
+# collections, which would hide both sizes.
 heap_row() {
   name="$1"; src="$2"; golden="$3"; max="$4"
   checked=$((checked + 1))
@@ -156,7 +158,7 @@ heap_row() {
   if [ "$rc" -ne 0 ]; then
     fail=$((fail + 1)); echo "FAIL $name: build rc=$rc: $(tail -1 "$WORK/$name.build")"; return
   fi
-  run_t 120 env GC_PRINT_STATS=1 "$WORK/$name" >"$WORK/$name.out" 2>"$WORK/$name.err"
+  run_t 120 env GC_PRINT_STATS=1 GC_FREE_SPACE_DIVISOR=1 "$WORK/$name" >"$WORK/$name.out" 2>"$WORK/$name.err"
   rc=$?
   heap=$(sed -n 's/.*, heap \([0-9][0-9]*\) KiB.*/\1/p' "$WORK/$name.err" | sort -n | tail -1)
   if [ "$rc" -ne 0 ]; then

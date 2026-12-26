@@ -80,8 +80,12 @@ decodeString s
 
 The string whose UTF-8 bytes are written in a hex string.
 
+Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
 ```medaka
 > decodeString "48656c6c6f"
 Ok "Hello"
+> decodeString "fffe"
+Err "hex.decode: the bytes are not UTF-8 text"
 ```
 

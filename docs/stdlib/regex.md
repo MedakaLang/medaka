@@ -459,7 +459,8 @@ The subject cut at every match, with the matches dropped.
 
 A leading or trailing separator leaves an empty piece, as `string.split`
 does, so joining the pieces back with a literal separator recovers the
-subject. A subject with no match is returned whole.
+subject. A subject with no match is returned whole. The empty pattern cuts
+between every two characters, so it gives no piece for an empty subject.
 
 ```medaka
 > split (compileOrPanic ",\\s*") "a, b,c"

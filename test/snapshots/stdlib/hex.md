@@ -1,5 +1,5 @@
 # META
-source_lines=153
+source_lines=159
 stages=DESUGAR,MARK
 # SOURCE
 {- | Hexadecimal encoding and decoding.
@@ -18,11 +18,11 @@ stages=DESUGAR,MARK
 
 import array.{fromList, get as arrGet}
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
+  Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
   lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
-import string.{fromUtf8, toChars}
+import string.{toChars}
 import char as Char
 
 -- In-bounds indexing via the safe `Array.get`, panicking on a miss.  Every
@@ -136,11 +136,17 @@ decode s =
 
 {- | The string whose UTF-8 bytes are written in a hex string.
 
+   Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
    > decodeString "48656c6c6f"
-   Ok "Hello" -}
+   Ok "Hello"
+   > decodeString "fffe"
+   Err "hex.decode: the bytes are not UTF-8 text" -}
 export
 decodeString : String -> Result String String
-decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
+decodeString s = do
+  bytes <- decode s
+  okOr "hex.decode: the bytes are not UTF-8 text" (decodeUtf8 bytes)
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 
@@ -156,10 +162,11 @@ prop "hex encode length is 2x byte length" (xs : List Int) =
   let b = toBytes xs
   stringLength (encode b) == 2 * byteLength b
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrGet"))))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "decodeUtf8" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseAlias ("char") "Char"))
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "hex: index out of bounds"))) (EApp (EApp (EVar "arrGet") (EVar "i")) (EVar "arr"))))
@@ -176,16 +183,17 @@ prop "hex encode length is 2x byte length" (xs : List Int) =
 (DTypeSig true "decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decode" ((PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EApp (EVar "isOdd") (EVar "n")) (EApp (EVar "Err") (ELit (LString "hex.decode: odd-length input"))) (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EVar "decodeGo") (EVar "chars")) (ELit (LInt 0))) (EVar "n")) (EListLit)))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
+(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decode") (EVar "s"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "okOr") (ELit (LString "hex.decode: the bytes are not UTF-8 text"))) (EApp (EVar "decodeUtf8") (EVar "bytes"))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 255))))) (EVar "xs")))))
 (DProp false "hex round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "hex encode length is 2x byte length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "byteLength") (EVar "b")))))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrGet"))))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "decodeUtf8" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseAlias ("char") "Char"))
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "hex: index out of bounds"))) (EApp (EApp (EVar "arrGet") (EVar "i")) (EVar "arr"))))
@@ -202,7 +210,7 @@ prop "hex encode length is 2x byte length" (xs : List Int) =
 (DTypeSig true "decode" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decode" ((PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EApp (EVar "isOdd") (EVar "n")) (EApp (EVar "Err") (ELit (LString "hex.decode: odd-length input"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EVar "decodeGo") (EVar "chars")) (ELit (LInt 0))) (EVar "n")) (EListLit)))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
+(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decode") (EVar "s"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "okOr") (ELit (LString "hex.decode: the bytes are not UTF-8 text"))) (EApp (EVar "decodeUtf8") (EVar "bytes"))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 255))))) (EVar "xs")))))
 (DProp false "hex round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))

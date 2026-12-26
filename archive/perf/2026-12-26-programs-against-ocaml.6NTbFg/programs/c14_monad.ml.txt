@@ -1,0 +1,23 @@
+module IM = Map.Make (Int)
+module type APP = sig type 'a t val map : ('a -> 'b) -> 'a t -> 'b t val pure : 'a -> 'a t val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val ask : unit -> int t val tell : int -> unit t val fail : string -> 'a t end
+module App = struct type 'a t = int -> int -> ('a * int, string) result
+  let map f g = fun r w -> match g r w with Ok (a, w2) -> Ok (f a, w2) | Error e -> Error e
+  let pure a = fun _ w -> Ok (a, w)
+  let bind g k = fun r w -> match g r w with Ok (a, w2) -> k a r w2 | Error e -> Error e
+  let ask () = fun r w -> Ok (r, w) let tell n = fun _ w -> Ok ((), w + n) let fail e = fun _ _ -> Error e end
+module type STORE = sig type t val load : int -> t -> int option val save : int -> int -> t -> t val blank : t end
+module MapStore = struct type t = int IM.t let load k m = IM.find_opt k m let save k v m = IM.add k v m let blank = IM.empty end
+module Make (A : APP) (S : STORE) = struct
+  let (let*) = A.bind
+  let rec collatz n s = match S.load n s with Some k -> A.pure (k, s) | None when n = 1 -> A.pure (0, s)
+    | None -> let* limit = A.ask () in let* () = if n > limit then A.fail ("too big: " ^ string_of_int n) else A.pure () in
+      let* () = A.tell 1 in let* (k, s2) = collatz (if n mod 2 = 0 then n/2 else 3*n+1) s in A.pure (k+1, S.save n (k+1) s2)
+  let rec longest i n best s = if i > n then A.pure best else let* (k, s2) = collatz i s in
+    longest (i+1) n (if k > fst best then (k, i) else best) s2
+  let rec map_m f = function [] -> A.pure [] | x :: xs -> let* y = f x in let* ys = map_m f xs in A.pure (y :: ys)
+  let squares n = let* xs = map_m (fun i -> let* () = A.tell i in let* r = A.ask () in A.pure (i*i mod (r+1))) (List.init n (fun i -> i+1)) in
+    A.pure (List.fold_left (+) 0 xs) end
+module P = Make (App) (MapStore)
+let () = (match P.longest 1 60000 (0,0) MapStore.blank 100000000000 0 with Ok ((k,i),w) -> Printf.printf "%d %d %d\n" k i w | Error e -> print_endline e);
+  match P.squares 400000 97 0 with Ok (s,w) -> Printf.printf "%d %d\n" s w | Error e -> print_endline e

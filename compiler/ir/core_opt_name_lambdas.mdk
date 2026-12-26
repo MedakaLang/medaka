@@ -1,0 +1,154 @@
+import frontend.ast.{Pat(..), noBinderId}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram,
+  CStmt(..),
+  leadingDictParams,
+}
+import ir.core_opt_held.{assigns}
+import ir.core_walk.{
+  bindPats, foldExpr, freeNames, mapBodies, patBinders, rewriteExpr
+}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
+-- Core IR rewrite of a function a block binds into a local function group.
+--
+-- `let f x y = e` in a block, `let rec` or not, reaches Core as a recursive `let`
+-- of `x => y => e`, one lambda a parameter.  A `where` function is a `CLetGroup`
+-- of one clause that takes every parameter, and the passes on local functions
+-- (`core_opt_local_functions`, `core_opt_static_args`, `core_opt_lift`) read only
+-- that.  Here the first becomes the second, so the two spellings of one function
+-- compile alike.
+--
+-- A lambda directly under another gives its parameters to the function while the
+-- function takes fewer than some use passes it, or while a use names it without
+-- applying it.  Building a closure runs nothing, so no one can tell the two
+-- apart.  A function whose every use stops short of the inner lambda keeps it: a
+-- closure is cheaper to call than a partial application.
+--
+-- A lambda with a parameter that can miss is left alone, since a missed lambda
+-- parameter and a missed clause are reported at different places, and so is a
+-- `let` that no statement follows.
+--
+-- A non-recursive `let` of a lambda is taken when the lambda is read more than
+-- once and applied: `core_opt_simplify` puts one read once at its read.
+--
+-- Each group holds the statements after it, and the passes on groups read a
+-- group's body once a group, so a block that binds more than `maxNamed` lambdas
+-- is left alone, and so is every `let … in` of a definition that binds more than
+-- that many with one: each holds the next in its body, directly or as a step of a
+-- `do`.
+
+-- The most lambdas a block, or a definition's `let … in`s, may bind for the pass
+-- to name them.
+maxNamed : Int
+maxNamed = 64
+
+-- How a name is used in a body: the reads of it, those that apply it, and the
+-- most arguments one of them passes.
+data Uses = Uses { reads : Int, applied : Int, most : Int }
+
+-- [prog] with each such function a group.  [canMiss] tells a pattern that a value
+-- of its type may fail to match.
+export
+nameLocalLambdas : (Pat -> Bool) -> CProgram -> CProgram
+nameLocalLambdas canMiss = mapBodies (_ body =>
+  let inLets = foldExpr (n e => if letsLambda e then n + 1 else n) 0 body
+  if inLets > 0
+    || foldExpr (found e => found || blockLetsLambda e) False body then
+    let uses = foldExpr noteUses omEmpty body
+    rewriteExpr (nameLambda canMiss (inLets <= maxNamed) uses) body
+  else
+    body)
+
+letsLambda : CExpr -> Bool
+letsLambda (CLet _ (PVar _ _ _) (CLam _ _) _) = True
+letsLambda _ = False
+
+blockLetsLambda : CExpr -> Bool
+blockLetsLambda (CBlock stmts) = any isLambdaLet stmts
+blockLetsLambda _ = False
+
+isLambdaLet : CStmt -> Bool
+isLambdaLet (CSLet _ (PVar _ _ _) (CLam _ _)) = True
+isLambdaLet _ = False
+
+noteUses : OrdMap Uses -> CExpr -> OrdMap Uses
+noteUses acc e = match e
+  CVar x _ => note x (u => { u | reads = u.reads + 1 })
+  CDict x _ => note x (u => { u | reads = u.reads + 1 })
+  CApp (CVar x _ | CDict x _) args _ => note x (u => { u |
+    applied = u.applied + 1,
+    most = max u.most (length args),
+  })
+  _ => acc
+  where
+    note x change =
+      omInsert
+        x
+        (change
+          (optionOr Uses { reads = 0, applied = 0, most = 0 } (omLookup x acc)))
+        acc
+
+-- [e] with the functions it binds named, those of a `let … in` only when
+-- [namesLets].
+nameLambda : (Pat -> Bool) -> Bool -> OrdMap Uses -> CExpr -> CExpr
+nameLambda canMiss namesLets uses e = match e
+  CLet isRec pat rhs body if namesLets =>
+    optionOr e (map (b => CLetGroup [b] body) (functionOf isRec pat rhs))
+  CBlock stmts if namesBlock stmts => CBlock (nameStmts stmts)
+  _ => e
+  where
+    nameStmts stmts = match stmts
+      (s@(CSLet isRec pat rhs)) :: rest@(_ :: _) =>
+        let rest2 = nameStmts rest
+        match functionOf isRec pat rhs
+          Some b => [CSExpr (CLetGroup [b] (blockOf rest2))]
+          None => s :: rest2
+      s :: rest => s :: nameStmts rest
+      [] => []
+    -- The function a `let` binds, when it is one this pass takes.
+    functionOf isRec (PVar name site _) (lam@(CLam pats body)) =
+      let used =
+        optionOr Uses { reads = 0, applied = 0, most = 0 } (omLookup name uses)
+      let wanted = if used.reads > used.applied then None else Some used.most
+      let (params, inner) = takeParams wanted pats body
+      if length pats > leadingDictParams pats
+        && not (any canMiss params)
+        && (isRec
+          || used.reads > 1
+            && used.applied > 0
+            && not (elem name (freeNames [] lam))) then
+        Some (CBind name [CClause params inner] site noBinderId)
+      else
+        None
+    functionOf _ _ _ = None
+
+namesBlock : List CStmt -> Bool
+namesBlock stmts =
+  let lambdas = count isLambdaLet stmts
+  lambdas > 0 && lambdas <= maxNamed && not (any assigns stmts)
+
+blockOf : List CStmt -> CExpr
+blockOf [CSExpr e] = e
+blockOf stmts = CBlock stmts
+
+-- [pats] with the parameters of the lambdas directly under them that a use
+-- passing [wanted] arguments reaches, every one for `None`, and the body left.  A
+-- parameter that rebinds an earlier one ends them.
+takeParams : Option Int -> List Pat -> CExpr -> (List Pat, CExpr)
+takeParams wanted pats body = match body
+  CLam more inner if short
+    && not (any (rebinds (bindPats pats omEmpty)) more) =>
+    -- Bound: one step per directly nested lambda literal.
+    -- lint-disable-next-line rule-accumulator-append
+    takeParams wanted (pats ++ more) inner
+  _ => (pats, body)
+  where
+    short = match wanted
+      Some n => length pats - leadingDictParams pats < n
+      None => True
+
+rebinds : OrdMap Unit -> Pat -> Bool
+rebinds bound pat = any (x => omHasKey x bound) (patBinders pat)

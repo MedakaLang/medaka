@@ -700,3 +700,18 @@ test "lexSource holds the tokens, starts and spans of tokenizeWithOffsetPairs" =
             ),
         ))
       lexedSamples)
+
+test "a letter directly after a number is one error over both" =
+  let glued src = filterMap gluedOf (tokenize src)
+  expectAll [
+    expectEqual [("1", "a")] (glued "x = f 1a"),
+    expectEqual [("0", "xZZ")] (glued "x = 0xZZ"),
+    expectEqual [("0b1", "2")] (glued "x = 0b12"),
+    expectEqual [("1.5", "f")] (glued "x = 1.5f"),
+    expectEqual [("2e3", "s")] (glued "x = 2e3s"),
+    expectEqual [] (glued "x = [1_000, 0xD_EAD, 1.5e3] ++ [1..3]"),
+  ]
+
+gluedOf : Token -> Option (String, String)
+gluedOf (TLexError (GluedNumber number rest)) = Some (number, rest)
+gluedOf _ = None

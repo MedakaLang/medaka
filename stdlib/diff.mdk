@@ -64,7 +64,12 @@ shortestWithin bound a b =
   let pre = commonPrefix xs ys (min n m)
   let suf = commonSuffix xs ys n m (min n m - pre)
   let middle = Frame xs ys pre pre (n - pre - suf) (m - pre - suf)
-  keepsBetween xs 0 pre (solve bound middle (keepsBetween xs (n - suf) n []))
+  editsBetween
+    Keep
+    xs
+    0
+    pre
+    (solve bound middle (editsBetween Keep xs (n - suf) n []))
 
 commonPrefix : Eq a => Array a -> Array a -> Int -> Int
 commonPrefix xs ys limit = go 0
@@ -92,14 +97,17 @@ data Frame a = Frame (Array a) (Array a) Int Int Int Int
 -- are solved the same way. Each half needs fewer edits than the whole, at
 -- most half of them rounded up, so the nesting is logarithmic in the edits.
 solve : Eq a => Int -> Frame a -> List (Edit a) -> List (Edit a)
-solve bound (fr@(Frame xs ys xlo ylo n m)) acc = match forward fr bound
-  Some (d, snaps) => backtrack fr d snaps acc
-  None =>
-    let (x0, y0, x1, y1) = middleSnake fr
-    let right = Frame xs ys (xlo + x1) (ylo + y1) (n - x1) (m - y1)
-    let left = Frame xs ys xlo ylo x0 y0
-    let after = solve bound right acc
-    solve bound left (keepsBetween xs (xlo + x0) (xlo + x1) after)
+solve bound (fr@(Frame xs ys xlo ylo n m)) acc
+  | n == 0 = editsBetween Insert ys ylo (ylo + m) acc
+  | m == 0 = editsBetween Delete xs xlo (xlo + n) acc
+  | otherwise = match forward fr bound
+    Some (d, snaps) => backtrack fr d snaps acc
+    None =>
+      let (x0, y0, x1, y1) = middleSnake fr
+      let right = Frame xs ys (xlo + x1) (ylo + y1) (n - x1) (m - y1)
+      let left = Frame xs ys xlo ylo x0 y0
+      let after = solve bound right acc
+      solve bound left (editsBetween Keep xs (xlo + x0) (xlo + x1) after)
 
 -- Within each run of changes, moves the deletions ahead of the insertions.
 deletesFirst : List (Edit a) -> List (Edit a)
@@ -202,18 +210,23 @@ backtrack (Frame xs ys xlo ylo n m) d0 hist0 acc0 = go n m d0 hist0 acc0
           prevY
           (d - 1)
           rest
-          (edit :: keepsBetween xs (xlo + midX) (xlo + x) acc)
-    go x _ _ _ acc = keepsBetween xs xlo (xlo + x) acc
+          (edit :: editsBetween Keep xs (xlo + midX) (xlo + x) acc)
+    go x _ _ _ acc = editsBetween Keep xs xlo (xlo + x) acc
 
 -- Prepends `Keep xs[i]` for each `i` in `[lo, hi)`.
-keepsBetween : Array a -> Int -> Int -> List (Edit a) -> List (Edit a)
-keepsBetween xs lo hi0 acc0 = go hi0 acc0
+editsBetween : (a -> Edit a) ->
+  Array a ->
+  Int ->
+  Int ->
+  List (Edit a) ->
+  List (Edit a)
+editsBetween edit xs lo hi0 acc0 = go hi0 acc0
   where
     go hi acc =
       if hi <= lo then
         acc
       else
-        go (hi - 1) (Keep (arrayGetUnsafe (hi - 1) xs) :: acc)
+        go (hi - 1) (edit (arrayGetUnsafe (hi - 1) xs) :: acc)
 
 -- The last run of matching elements on a shortest path through the frame,
 -- as its start and its end: `(x0, y0, x1, y1)`. A forward search from the

@@ -3838,7 +3838,7 @@ cjFoldIntoFile path extra triples0 = go triples0
 -- wrappers).  Returns its param list + body so callers can inspect arity and
 -- locate the body's first ELoc span.
 export
-findMainFunDef : List Decl -> Option (List Pat, Expr)
+findMainFunDef : List Decl -> Option (List Pat, Expr, Loc)
 -- This is the canonical copy; the twin is entries/playground_main.mdk's, which
 -- keeps its own so the playground entry's module graph stays small enough to
 -- compile to wasm (that file's header states the constraint and suppresses the
@@ -3846,7 +3846,7 @@ findMainFunDef : List Decl -> Option (List Pat, Expr)
 -- lint-disable-next-line rule-duplicate-body
 findMainFunDef [] = None
 findMainFunDef ((DAttrib _ d) :: rest) = findMainFunDef (d :: rest)
-findMainFunDef ((DFunDef _ "main" ps body _ _) :: _) = Some (ps, body)
+findMainFunDef ((DFunDef _ "main" ps body site _) :: _) = Some (ps, body, site)
 findMainFunDef (_ :: rest) = findMainFunDef rest
 
 -- Best-effort location: the first ELoc span walking the outermost expr spine
@@ -3868,6 +3868,11 @@ mainBodyLoc (EIndex a _) = mainBodyLoc a
 mainBodyLoc (ESlice a _ _ _) = mainBodyLoc a
 mainBodyLoc _ = None
 
+-- Where `main` is reported: at its body, or at its name when the body has no span of
+-- its own, as a block or a `match` has none.
+mainLoc : Expr -> Loc -> Loc
+mainLoc body site = optionOr site (mainBodyLoc body)
+
 export
 mainArityMsg : String
 mainArityMsg =
@@ -3882,8 +3887,8 @@ mainMissingMsg = "no `main` in this file; add `main = ...`"
 export
 mainArityWarning : List Decl -> Option Diag
 mainArityWarning decls = match findMainFunDef decls
-  Some (_ :: _, body) =>
-    Some (mkDiag SevWarning WMainShape mainArityMsg (mainBodyLoc body))
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevWarning WMainShape mainArityMsg (Some (mainLoc body site)))
   _ => None
 
 -- `check`'s main-shape report for the entry module.  The three leading
@@ -3905,9 +3910,9 @@ mainShapeWarnings _ _ _ entryDecls = match mainArityWarning entryDecls
 export
 mainEntryError : List Decl -> Option Diag
 mainEntryError decls = match findMainFunDef decls
-  Some (_ :: _, body) =>
-    Some (mkDiag SevError WMainShape mainArityMsg (mainBodyLoc body))
-  Some ([], _) => None
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevError WMainShape mainArityMsg (Some (mainLoc body site)))
+  Some ([], _, _) => None
   None => Some (missingMainDiag decls)
 
 -- The program's `main` is the entry file's own top-level binding, so a `main`

@@ -150,8 +150,12 @@ decodeString s
 
 The string whose UTF-8 bytes are written in standard base64.
 
+Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
 ```medaka
 > decodeString "Zm9v"
 Ok "foo"
+> decodeString "//4="
+Err "base64.decode: the bytes are not UTF-8 text"
 ```
 

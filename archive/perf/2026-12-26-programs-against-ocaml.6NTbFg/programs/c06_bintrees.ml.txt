@@ -1,0 +1,8 @@
+type tree = Leaf | Node of tree * tree
+let rec make d = if d = 0 then Node (Leaf, Leaf) else Node (make (d-1), make (d-1))
+let rec check = function Leaf -> 0 | Node (l, r) -> 1 + check l + check r
+let rec trees n d acc = if n = 0 then acc else trees (n-1) d (acc + check (make d))
+let () = let top = 18 in let long = make top in
+  Printf.printf "stretch %d\n" (check (make (top+1)));
+  List.iter (fun d -> Printf.printf "depth %d: %d\n" d (trees (1 lsl (top-d+4)) d 0)) [4;8;12;16];
+  Printf.printf "long %d\n" (check long)

@@ -1,0 +1,14 @@
+let () = Random.init 7
+let out f k = let c = open_out f in k c; close_out c
+let vocab = Array.init 60000 (fun i -> let b = Buffer.create 8 in let x = ref (i * 7919 + 13) in
+  for _ = 0 to 2 + i mod 7 do Buffer.add_char b (Char.chr (97 + !x mod 26)); x := !x / 26 + 17 * i + 3 done; if i mod 50 = 0 then Buffer.add_string b "é"; Buffer.contents b)
+let word () = let u = Random.float 1.0 in vocab.(int_of_float (u *. u *. u *. 59999.0))
+let () =
+  out "c01_words/in" (fun c -> let n = ref 0 in while !n < 50_000_000 do let w = word () in output_string c w;
+    output_char c (if Random.int 12 = 0 then '\n' else ' '); n := !n + String.length w + 1 done);
+  out "c02_json/in" (fun c -> output_string c "[";
+    for i = 0 to 110_000 do if i > 0 then output_string c ",\n ";
+      Printf.fprintf c "{\"id\": %d, \"name\": \"%s %s\", \"score\": %d.%d, \"active\": %b, \"tags\": [\"%s\", \"%s\"], \"address\": {\"street\": \"%s \\\"%s\\\"\\n%d\", \"zip\": null, \"pos\": [%d, -%d]}}"
+        i (word ()) (word ()) (Random.int 1000) (1 + Random.int 9) (i mod 3 = 0) (word ()) (word ()) (word ()) (word ()) i (Random.int 9000) (1+Random.int 9000) done; output_string c "]\n");
+  out "c03_csv/in" (fun c -> for i = 0 to 160_000 do
+      Printf.fprintf c "%d,%s,\"%s, %s \"\"%s\"\"\",%d.%02d,%s %s,%d\n" i (word ()) (word ()) (word ()) (word ()) (Random.int 9999) (Random.int 100) (word ()) (word ()) (Random.int 1000000) done)

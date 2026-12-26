@@ -87,6 +87,8 @@ fromAstTypeVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> Lis
 headKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 headParamKinds : KindScope -> TyConOrigin -> String -> List String -> List (String, Kind)
 ifaceArityError : KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Option KindError
+ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
+implHeadStands : KindScope -> Decl -> Bool
 implOwnerOf : GraphCtx -> String -> ImplOwner
 isEPName : EffParamTy -> Bool
 isEPProduct : EffParamTy -> Bool

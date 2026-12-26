@@ -171,8 +171,8 @@ import types.tc_unify.{
   settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
-  checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
-  checkEffectParams, checkExternAliases
+  checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
+  checkDeclAuthorityUses, checkEffectParams, checkExternAliases
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
@@ -182,10 +182,11 @@ import types.tc_infer.{
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
-  isLetrecGroup, isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
-  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
-  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
+  publishContracts, standingSignatures, declRefNames, depGraphMap,
+  groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
+  memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
+  quantifiableAuthorities, registerSchemeObligations, quantifyGoalVars,
+  sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1027,7 +1028,11 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- compiler/TYPECHECK-TARGET-ARCHITECTURE.md § "SA-10a. Landing log" (#2546, ARCH Q3a).
 
   enterPass "inferUserImplBodies"
-  inferUserImplBodies tailEnv (fst classEnvHere) (snd classEnvHere) progOut
+  inferUserImplBodies
+    tailEnv
+    (fst classEnvHere)
+    (snd classEnvHere)
+    (filterList (implHeadStands kinds) progOut)
   enterPass "inferDefaultBodies"
   inferDefaultBodies tailEnv progOut
   enterPass "inferPropBodies"
@@ -1109,7 +1114,11 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- interface's row turns every live rejection here into a silent accept: `declEnvsRef` must
   -- hold the graph envelope of this run before the first module is checked.
   enterPass "checkImplCompletenessMap"
-  checkImplCompletenessMap mctx (fst classEnvHere) (snd classEnvHere) prog
+  checkImplCompletenessMap
+    mctx
+    (fst classEnvHere)
+    (snd classEnvHere)
+    (filterList (implHeadStands kinds) prog)
   -- (#5 / BREAK #2) obligation channels.  FLAT runs both channels + setNumlitFloatsGo
   -- here so the per-module pass can
   -- stamp the Float-typed int literals, and a Flat consumer that read them unstamped
@@ -1995,7 +2004,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   settlePatLitsDeclared
     env.teDyn
     (flatMap ((_, _, tvs) => map snd tvs) sigTvMaps)
-  checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
+  let rejected = checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
@@ -2057,10 +2066,11 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
+  let standing = standingSignatures sigTvMaps
   let writtenContext = WrittenContext {
     wcBinder = DeclaredBySignature,
-    wcVarMaps = sigTvMaps,
-    wcVars = protectedSigIds,
+    wcVarMaps = standing,
+    wcVars = sccProtectedSignatureIds standing,
     wcRigid = protectedSigIds,
     -- An unsigned member poses its goals over a signed one's variables outside
     -- that signature's scope, and it is the signature that must give them.
@@ -2079,6 +2089,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   checkSigsFixedByExpansive env2 verdicts sigTvMaps
   let typeSchemes =
     sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
+      |> publishContracts rejected scopedMembers
   -- A signed member's context is the one it declares.
   let schemes =
     if anyList (member => member.smSigned.value) scopedMembers then

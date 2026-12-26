@@ -28,6 +28,7 @@ import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_local_functions.{settleLocalFunctions}
 import ir.core_opt_num_sites.{siteGenericInt}
+import ir.core_opt_name_lambdas.{nameLocalLambdas}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
@@ -1829,6 +1830,14 @@ emitPassesWith specialize =
       namedPass
         "refold-lets"
         (_ p => refoldProgram (patCanMiss (planConstructors p)) p),
+      -- before every pass on local functions, which reads a let-group
+      namedPass
+        "name-local-lambdas"
+        (c p =>
+          typedOnly
+            c.pcLowering
+            (nameLocalLambdas (patCanMiss (planConstructors p)))
+            p),
       -- before every pass that reads how many arguments a binding takes
       namedPass "take-lambda-params" (_ p => takeLambdaParams p),
       namedPass

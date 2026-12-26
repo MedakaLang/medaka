@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=364
 stages=DESUGAR,MARK
 # SOURCE
 {- | Base64 encoding and decoding, per RFC 4648.
@@ -26,12 +26,12 @@ stages=DESUGAR,MARK
 import array.{get}
 import bytes as B
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
+  Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
 import int.{floorMod}
 import string as S
-import string.{fromUtf8, toChars}
+import string.{toChars}
 import u8 as U8
 
 -- In-bounds indexing via the safe `bytes.get`, panicking on a miss.  Every
@@ -337,11 +337,17 @@ decodeUrlSafeUnpadded s =
 
 {- | The string whose UTF-8 bytes are written in standard base64.
 
+   Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
    > decodeString "Zm9v"
-   Ok "foo" -}
+   Ok "foo"
+   > decodeString "//4="
+   Err "base64.decode: the bytes are not UTF-8 text" -}
 export
 decodeString : String -> Result String String
-decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
+decodeString s = do
+  bytes <- decode s
+  okOr "base64.decode: the bytes are not UTF-8 text" (decodeUtf8 bytes)
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 
@@ -361,13 +367,14 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
   let b = toBytes xs
   stringLength (encode b) % 4 == 0
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "decodeUtf8" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "byteAt" (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int"))))
 (DFunDef false "byteAt" ((PVar "i") (PVar "bs")) (EMatch (EApp (EApp (EVar "B.get") (EVar "i")) (EVar "bs")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "U8.toInt") (EVar "b"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "base64: index out of bounds"))))))
@@ -412,20 +419,21 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig true "decodeUrlSafeUnpadded" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decodeUrlSafeUnpadded" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "s")) (EApp (EVar "Err") (ELit (LString "base64.decode: padding not allowed in unpadded input"))) (EIf (EBinOp "==" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "base64.decode: impossible unpadded length"))) (EApp (EApp (EVar "decodeWith") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EVar "n") (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "="))))) (EVar "True")))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
+(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decode") (EVar "s"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "okOr") (ELit (LString "base64.decode: the bytes are not UTF-8 text"))) (EApp (EVar "decodeUtf8") (EVar "bytes"))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base64 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 url-safe round-trip: decodeUrlSafe (encodeUrlSafe b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decodeUrlSafe") (EApp (EVar "encodeUrlSafe") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
 (DProp false "base64 encoded length is a multiple of 4" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EBinOp "%" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (ELit (LInt 4))) (ELit (LInt 0))))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false))))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "decodeUtf8" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "toChars" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "byteAt" (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyCon "Int"))))
 (DFunDef false "byteAt" ((PVar "i") (PVar "bs")) (EMatch (EApp (EApp (EVar "B.get") (EVar "i")) (EVar "bs")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "U8.toInt") (EVar "b"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "base64: index out of bounds"))))))
@@ -470,7 +478,7 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig true "decodeUrlSafeUnpadded" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bytes"))))
 (DFunDef false "decodeUrlSafeUnpadded" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "s")) (EApp (EVar "Err") (ELit (LString "base64.decode: padding not allowed in unpadded input"))) (EIf (EBinOp "==" (EBinOp "%" (EVar "n") (ELit (LInt 4))) (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "base64.decode: impossible unpadded length"))) (EApp (EApp (EVar "decodeWith") (EBinOp "++" (EVar "s") (EApp (EApp (EVar "S.repeat") (EBinOp "%" (EBinOp "-" (ELit (LInt 4)) (EBinOp "%" (EVar "n") (ELit (LInt 4)))) (ELit (LInt 4)))) (ELit (LString "="))))) (EVar "True")))))))
 (DTypeSig true "decodeString" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "bs")) (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "bs"))))) (EApp (EVar "decode") (EVar "s"))))
+(DFunDef false "decodeString" ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decode") (EVar "s"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "okOr") (ELit (LString "base64.decode: the bytes are not UTF-8 text"))) (EApp (EVar "decodeUtf8") (EVar "bytes"))))))
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "floorMod") (EVar "b")) (ELit (LInt 256))))) (EVar "xs")))))
 (DProp false "base64 round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))

@@ -44,6 +44,7 @@ test "the established frontend code roster is assigned by kinds" =
         (FloatOverflow, LFloatOverflow),
         (MalformedRadix "0x_FF" "0x" "FF", LMalformedRadix),
         (MalformedFloat "5." "5.0" False, LMalformedFloat),
+        (GluedNumber "1" "a", LGluedNumber),
         (UnexpectedEnd, PUnexpectedEof),
         (BadNeq, PBadNeq),
         (RawStringAfterDot, PRawStringAfterDot),

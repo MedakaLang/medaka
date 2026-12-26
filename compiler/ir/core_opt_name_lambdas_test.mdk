@@ -1,0 +1,165 @@
+import frontend.ast.{Pat(..)}
+import ir.core_opt_name_lambdas.{nameLocalLambdas}
+import ir.core_opt_unfold_test.{passCaseWith}
+import string.{concat, contains, join}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+-- Sibling test module for `compiler/ir/core_opt_name_lambdas.mdk`
+-- ([P-TEST-SIBLING]).  A source program is lowered over this prelude and its
+-- binding `f` read before and after the pass, with the interpreter's answer on
+-- each.
+
+prelude : String
+prelude =
+  """
+export applyTo : (Int -> Int) -> Int -> Int
+applyTo g x = g x
+export data Pair = Pair Int Int
+"""
+
+nameCase : String -> (String, String, String, String)
+nameCase =
+  passCaseWith prelude (_ _ p => p) (_ _ p => nameLocalLambdas mayMiss p) "f"
+
+-- A literal pattern stands for every pattern that can miss.
+mayMiss : Pat -> Bool
+mayMiss (PLit _) = True
+mayMiss _ = False
+
+-- `f` binds a lambda before the pass and a function of [params] after it, and
+-- the program answers [out] both times.
+expectNamed : String -> String -> String -> Expectation
+expectNamed params out src =
+  let (before, after, outBefore, outAfter) = nameCase src
+  expectAll [
+    expectFalse (contains "CLetGroup" before),
+    expectTrue (contains "CLetGroup" after),
+    expectTrue (contains "(CClause (\{params}) " after),
+    expectEqual out outBefore,
+    expectEqual out outAfter,
+  ]
+
+expectUntouched : String -> String -> Expectation
+expectUntouched out src =
+  let (before, after, outBefore, outAfter) = nameCase src
+  expectAll [
+    expectEqual before after,
+    expectEqual out outBefore,
+    expectEqual out outAfter,
+  ]
+
+test "a recursive block function takes every parameter its calls pass" =
+  expectNamed
+    "(PVar \"i\") (PVar \"acc\")"
+    "10"
+    """
+f : Int -> Int
+f n =
+  let rec go i acc = if i > n then acc else go (i + 1) (acc + i)
+  go 0 0
+main = f 4
+"""
+
+test "a block function that does not call itself is named too" =
+  expectNamed
+    "(PVar \"a\") (PVar \"b\")"
+    "17"
+    """
+f : Int -> Int
+f n =
+  let step a b = a * n + b
+  step (step 1 2) 3
+main = f 3 - 1
+"""
+
+-- Every use passes one argument, so the function keeps returning the closure.
+test "a parameter no use reaches stays in its lambda" =
+  expectNamed
+    "(PVar \"a\")"
+    "33"
+    """
+f : Int -> Int
+f n =
+  let add a = b => a + b + n
+  applyTo (add 1) 10 + applyTo (add 2) 10
+main = f 5
+"""
+
+test "a function passed as a value takes every parameter" =
+  expectNamed
+    "(PVar \"a\") (PVar \"b\")"
+    "12"
+    """
+g : (Int -> Int -> Int) -> Int
+g h = h 3 4
+f : Int -> Int
+f n =
+  let add a b = a + b + n
+  g add
+main = f 5
+"""
+
+test "a later statement sees the function under a rebound name" =
+  expectNamed
+    "(PVar \"x\")"
+    "13"
+    """
+f : Int -> Int
+f n =
+  let bump x = x + n
+  let n = bump (bump 3)
+  n
+main = f 5
+"""
+
+test "a lambda whose parameter can miss is left alone" =
+  expectUntouched
+    "7"
+    """
+f : Int -> Int
+f n =
+  let only = 0 => n
+  only 0
+main = f 7
+"""
+
+test "a plain let is left alone" =
+  expectUntouched
+    "8"
+    """
+f : Int -> Int
+f n =
+  let m = n + 1
+  m
+main = f 7
+"""
+
+-- A block that binds [count] functions and applies each twice.
+manyFunctions : Int -> String
+manyFunctions count =
+  let binds = map (i => "  let g\{i} x = x + d\n") [1..=count]
+  let uses = map (i => "g\{i} 1 + g\{i} 2") [1..=count]
+  "f : Int -> Int\nf d =\n\{concat binds}  \{join " + " uses}\nmain = f 1\n"
+
+-- The same functions, each bound by a `let … in` around the next.
+manyInLets : Int -> String
+manyInLets count =
+  let binds = map (i => "let g\{i} x = x + d in ") [1..=count]
+  let uses = map (i => "g\{i} 1 + g\{i} 2") [1..=count]
+  "f : Int -> Int\nf d = \{concat binds}\{join " + " uses}\nmain = f 1\n"
+
+test "a definition whose `let … in`s bind more than the limit is left alone" =
+  let (_, named, _, answer) = nameCase (manyInLets 64)
+  expectAll [
+    expectTrue (contains "CLetGroup" named),
+    expectEqual "320" answer,
+    expectUntouched "325" (manyInLets 65),
+  ]
+
+-- Each function answers 2 and 3 for the arguments 1 and 2.
+test "a block that binds more functions than the limit is left alone" =
+  let (_, named, _, answer) = nameCase (manyFunctions 64)
+  expectAll [
+    expectTrue (contains "CLetGroup" named),
+    expectEqual "320" answer,
+    expectUntouched "325" (manyFunctions 65),
+  ]

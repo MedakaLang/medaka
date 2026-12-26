@@ -464,6 +464,10 @@ long long mdk_static_cell_bytes(const void *address) {
  * explicit GC_INITIAL_HEAP_SIZE in the environment wins. */
 __attribute__((weak)) const long long mdk_gc_initial_heap_bytes = 0;
 
+/* The floor `mdk_gc_init` puts under the allocation between two collections,
+ * which is about what it can add to a program's peak memory. */
+#define MDK_GC_MIN_ALLOC ((size_t)32 << 20)
+
 /* Collector settings for one binary, run at the end of mdk_gc_init, after GC_INIT
  * and before the first allocation. runtime/medaka_gc_headroom.c overrides it for
  * ./medaka and ./medaka_emitter; every other link keeps this no-op. The override, not this file, calls
@@ -827,8 +831,15 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
    * ~4200 cells/run plus every cons/closure/ADT).  The default free-space
    * divisor (3) collects aggressively to keep RSS low; we trade some memory
    * for fewer collection pauses by letting the heap grow further between GCs.
-   * Env var GC_FREE_SPACE_DIVISOR still overrides this if set. */
-  if (!getenv("GC_FREE_SPACE_DIVISOR")) GC_set_free_space_divisor(1);
+   * libgc's rule alone also collects a program with a few live megabytes
+   * every few megabytes it allocates, hence the floor.
+   * Env var GC_FREE_SPACE_DIVISOR, when set, replaces both. */
+  if (!getenv("GC_FREE_SPACE_DIVISOR")) {
+    GC_set_free_space_divisor(1);
+#if GC_VERSION_MAJOR > 8 || (GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR >= 2)
+    if (GC_get_min_bytes_allocd() < MDK_GC_MIN_ALLOC) GC_set_min_bytes_allocd(MDK_GC_MIN_ALLOC);
+#endif
+  }
   mdk_gc_configure();
   /* Opened here, so a program that performs nothing still writes the log's
    * first line and a missing log means the run never started. */

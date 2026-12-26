@@ -26,6 +26,7 @@ checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List (DiagCode, S
 clauseBodyLoc : Expr -> Option Loc
 clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
 clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
+clauseLoc : (List Pat, Expr) -> Option Loc
 clausePats : (List Pat, Expr) -> List Pat
 collectArmBinds : Arm -> List LetBind
 collectLetBindInner : LetBind -> List LetBind

@@ -1,0 +1,8 @@
+let a i j = 1.0 /. float_of_int ((i + j) * (i + j + 1) / 2 + i + 1)
+let mul_with f v = let n = Array.length v in
+  let rec go i j acc = if j = n then acc else go i (j+1) (acc +. f i j *. v.(j)) in
+  Array.init n (fun i -> go i 0 0.0)
+let at_av v = mul_with (fun i j -> a j i) (mul_with a v)
+let rec rounds k u = let v = at_av u in if k = 1 then (u, v) else rounds (k-1) (at_av v)
+let dot u v = Array.fold_left (+.) 0.0 (Array.map2 ( *. ) u v)
+let () = let (u, v) = rounds 10 (Array.make 2000 1.0) in Printf.printf "%.17g\n" (sqrt (dot u v /. dot v v))

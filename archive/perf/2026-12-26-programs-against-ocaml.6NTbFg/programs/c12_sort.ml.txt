@@ -1,0 +1,11 @@
+type person = { name : string; age : int; id : int }
+let lcg s = (s * 1103515245 + 12345) mod 2147483648
+let rec people n s acc = if n = 0 then acc else let s2 = lcg s in
+  people (n-1) (lcg s2) ({ name = "p" ^ string_of_int (s / 65536 mod 5000); age = s2 / 65536 mod 90; id = n } :: acc)
+let by a b = match Int.compare a.age b.age with 0 -> String.compare a.name b.name | o -> o
+let digest l = List.fold_left (fun h p -> (h*31 + p.id) mod 1000000007) 7 l
+let () = let ps = people 1000000 1 [] in
+  Printf.printf "%d\n" (digest (List.stable_sort by ps));
+  let k = List.map (fun p -> ((p.name, -p.age), p)) ps in
+  let c ((a,x),_) ((b,y),_) = match String.compare a b with 0 -> Int.compare x y | o -> o in
+  Printf.printf "%d\n" (digest (List.map snd (List.stable_sort c k)))

@@ -1534,7 +1534,7 @@ test "a wrapped signature line indented less than the first names the indentatio
 test "an annotated lambda parameter without parentheses names the spelling" = expectAll
   [
     expectEqual
-      "error: unexpected `(`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      "error: unexpected `=>`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
       (parseStatus "f xs = filter (c : Int => any (y => y == c) xs) xs\n"),
     expectEqual
       "error: unexpected `+`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"

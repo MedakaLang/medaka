@@ -496,9 +496,37 @@ radixTok ctx src _len pos e k depth id
 
 scanNumber : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 scanNumber ctx src len pos depth id
-  | isRadixPrefix src len pos = scanRadix ctx src len pos depth id
+  | isRadixPrefix src len pos && not (isGlued src len (numberEnd src len pos)) =
+    scanRadix ctx src len pos depth id
   | isMalformedRadixPrefix src len pos = malformedRadixTok ctx src len pos
+  | isGlued src len (numberEnd src len pos) =
+    gluedNumberTok ctx src len pos (numberEnd src len pos)
   | otherwise = numFinish ctx src len pos (digitsEnd src len pos) depth id
+
+-- The position after the number that begins at [pos], in any of its forms.
+numberEnd : Array Char -> Int -> Int -> Int
+numberEnd src len pos
+  | isRadixPrefix src len pos = radixEnd src len (pos + 2) (at src (pos + 1))
+  | otherwise =
+    let whole = digitsEnd src len pos
+    expEnd src len (if isFloatAt src len whole then
+      digitsEnd src len (whole + 1)
+    else
+      whole)
+
+-- Does a letter follow a number that ends at [e] with nothing between?
+-- `1a` would otherwise be the two arguments `1` and `a`.
+isGlued : Array Char -> Int -> Int -> Bool
+isGlued src len e = e < len && isAlnum (at src e)
+
+gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
+gluedNumberTok ctx src len pos e =
+  let end = identEnd src len e
+  lexErrorTok
+    ctx
+    pos
+    end
+    (GluedNumber (copyCharRange src pos e) (copyCharRange src e end))
 
 -- `0x`/`0b`/`0o` immediately followed by the digit separator `_` (#677):
 -- `isRadixPrefix` already requires a VALID digit right after the prefix, so
@@ -727,7 +755,7 @@ singleDedent s = match dedentSegments [s]
 scanChar : ScanCursor -> Array Char -> Int -> Int -> LexFrame -> RawTok
 scanChar ctx src pos depth frame = match readCharacter src pos
   Err (LexError kind start end) => lexErrorTok ctx start end kind
-  Ok (s, next) => emitOne ctx (RTok (TChar s) (pos + 1) next) next depth frame
+  Ok (s, next) => emitOne ctx (RTok (TChar s) pos next) next depth frame
 
 -- A `b'` at a token start commits to a byte literal only when a backslash
 -- follows (an escape) or one character, optionally with combining marks,
@@ -1081,11 +1109,14 @@ handleNewline ctx src len pos depth id =
   let (indent, np) = consumeNl src len pos 0
   afterNl ctx src len np depth id indent pos
 
+-- The indentation of the next line that holds something, and where it starts.  The
+-- end of the source is in column 0 whatever spaces lead to it: a last line of spaces
+-- alone is blank, and opens no block.
 consumeNl : Array Char -> Int -> Int -> Int -> (Int, Int)
 consumeNl src len p0 indent0 = go p0 indent0
   where
     go p indent
-      | p >= len = (indent, p)
+      | p >= len = (0, p)
       | isCR (at src p) && p + 1 < len && isNL (at src (p + 1)) = go (p + 2) 0
       | isNL (at src p) = go (p + 1) 0
       | isCR (at src p) = go (p + 1) 0

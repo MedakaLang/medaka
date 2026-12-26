@@ -1,5 +1,5 @@
 # META
-source_lines=2644
+source_lines=2686
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -116,6 +116,7 @@ import types.route_key.{ifaceWordOf}
 import types.tc_unify.{
   escapedVariables,
   freeGenVars,
+  poisonVars,
   generalizeBindingDeclared,
   lowerAuthLevels,
   monoUnboundVarLevels,
@@ -207,6 +208,7 @@ import types.superclass.{SuperNode(..)}
 import support.util.{
   allList,
   anyList,
+  contains,
   dedup,
   dedupBy,
   filterList,
@@ -2187,28 +2189,68 @@ checkSigEscaped env grouped member =
 -- collapse to the SAME TVar or become a concrete type, the body is not universal.
 -- Recursive calls instantiate the written contract, so silently narrowing its
 -- definition can also change dictionary arity underneath those calls.
+--
+-- Returns the members it rejected.
 export
 checkSigsTooGeneral : ModuleCtx ->
   List (String, Ty, List (String, Mono)) ->
-  Unit
-checkSigsTooGeneral _mctx [] = ()
-checkSigsTooGeneral mctx ((m, ty, tvs) :: rest) =
-  checkSigTooGeneral mctx m ty tvs
-  checkSigsTooGeneral mctx rest
+  List String
+checkSigsTooGeneral mctx sigTvMaps =
+  flatMap
+    ((m, ty, tvs) => if signatureTooGeneral mctx m ty tvs then [m] else [])
+    sigTvMaps
 
-checkSigTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Unit
-checkSigTooGeneral mctx name ty tvs =
-  let tvarIds = sigTvarIds (map snd tvs)
-  match groundedSignatureVariable tvs
-    Some (vname, actual) =>
-      pushTypeErrorOnceAt
-        mctx
-        TTypeTooGeneral
-        (firstTyLoc ty)
-        (groundedSigVarMsg vname name (ppTypeHere mctx actual))
-    None =>
-      if hasDupI tvarIds then
-        pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
+-- Whether the body of [name] fixes what its signature leaves to a caller, reported.
+-- The type a variable was fixed to is explained by the report, and with it every goal
+-- over what that type leaves open.
+signatureTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Bool
+signatureTooGeneral mctx name ty tvs = match groundedSignatureVariable tvs
+  Some (vname, actual) =>
+    pushTypeErrorOnceAt
+      mctx
+      TTypeTooGeneral
+      (firstTyLoc ty)
+      (groundedSigVarMsg vname name (ppTypeHere mctx actual))
+    poisonVars mctx (monoUnboundIds actual)
+    True
+  None =>
+    let collapsed = hasDupI (sigTvarIds (map snd tvs))
+    if collapsed then
+      pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
+    collapsed
+
+-- The signatures of [sigTvMaps] whose variables the bodies left variables: only over
+-- those does a goal ask for something the signature could give.
+export
+standingSignatures : List (String, Ty, List (String, Mono)) ->
+  List (String, Ty, List (String, Mono))
+standingSignatures =
+  filterList ((_, _, tvs) => isNone (groundedSignatureVariable tvs))
+
+-- [schemes] with each member of [rejected] at the scheme its signature states: the
+-- mistake is in its body, so a use that agrees with the signature is no second one.
+-- Every member named there has its report, without which a use would be accepted at a
+-- type the body does not have.
+export
+publishContracts : List String ->
+  List ScopedMember ->
+  List (String, Scheme) ->
+  List (String, Scheme)
+publishContracts [] _ schemes = schemes
+publishContracts rejected members schemes =
+  let stated = flatMap contractRow members
+  let publish (m, scheme) = (
+    m,
+    if contains m rejected then
+      optionOr scheme (lookupAssoc m stated)
+    else
+      scheme,
+  )
+  map publish schemes
+
+contractRow : ScopedMember -> List (String, Scheme)
+contractRow member =
+  map (scheme => (member.smName, scheme)) (toList (contractSchemeOf member))
 
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
 groundedSignatureVariable [] = None
@@ -2657,7 +2699,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "foldFunClauses" false) (mem "funClausePair" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
@@ -2678,7 +2720,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -3126,11 +3168,17 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "escapedSigVariables" ((PVar "env") (PVar "member")) (EApp (EApp (EVar "escapedVariables") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredVars") "value")))
 (DTypeSig false "checkSigEscaped" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "ScopedMember") (TyCon "Unit")))))
 (DFunDef false "checkSigEscaped" ((PVar "env") (PVar "grouped") (PVar "member")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EMatch (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")) (arm (PList) () (ELit LUnit)) (arm (PVar "escaped") ((GBool (EApp (EApp (EApp (EVar "memberIsValue") (EVar "env")) (EVar "grouped")) (EVar "member")))) (EApp (EApp (EVar "each") (ELam ((PVar "ty")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EVar "escapedSigVarsMsg") (EFieldAccess (EVar "member") "smName")) (EVar "escaped"))))) (EApp (EApp (EVar "declaredTypeOf") (EVar "mctx")) (EFieldAccess (EVar "member") "smName")))) (arm PWild () (ELit LUnit))))))
-(DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
-(DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))
-(DTypeSig false "checkSigTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit"))))))
-(DFunDef false "checkSigTooGeneral" ((PVar "mctx") (PVar "name") (PVar "ty") (PVar "tvs")) (EBlock (DoLet false false (PVar "tvarIds") (EApp (EVar "sigTvarIds") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "tvs")))) (DoExpr (EMatch (EApp (EVar "groundedSignatureVariable") (EVar "tvs")) (arm (PCon "Some" (PTuple (PVar "vname") (PVar "actual"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "groundedSigVarMsg") (EVar "vname")) (EVar "name")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "actual"))))) (arm (PCon "None") () (EIf (EApp (EVar "hasDupI") (EVar "tvarIds")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EApp (EVar "sigTooGeneralMsg") (EVar "name")) (EVar "ty"))) (ELit LUnit)))))))
+(DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PVar "sigTvMaps")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "m") (PVar "ty") (PVar "tvs"))) (EIf (EApp (EApp (EApp (EApp (EVar "signatureTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs")) (EListLit (EVar "m")) (EListLit)))) (EVar "sigTvMaps")))
+(DTypeSig false "signatureTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Bool"))))))
+(DFunDef false "signatureTooGeneral" ((PVar "mctx") (PVar "name") (PVar "ty") (PVar "tvs")) (EMatch (EApp (EVar "groundedSignatureVariable") (EVar "tvs")) (arm (PCon "Some" (PTuple (PVar "vname") (PVar "actual"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "groundedSigVarMsg") (EVar "vname")) (EVar "name")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "actual"))))) (DoExpr (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EApp (EVar "monoUnboundIds") (EVar "actual")))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "collapsed") (EApp (EVar "hasDupI") (EApp (EVar "sigTvarIds") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "tvs"))))) (DoExpr (EIf (EVar "collapsed") (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EApp (EVar "sigTooGeneralMsg") (EVar "name")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EVar "collapsed"))))))
+(DTypeSig true "standingSignatures" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
+(DFunDef false "standingSignatures" () (EApp (EVar "filterList") (ELam ((PTuple PWild PWild (PVar "tvs"))) (EApp (EVar "isNone") (EApp (EVar "groundedSignatureVariable") (EVar "tvs"))))))
+(DTypeSig true "publishContracts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "publishContracts" ((PList) PWild (PVar "schemes")) (EVar "schemes"))
+(DFunDef false "publishContracts" ((PVar "rejected") (PVar "members") (PVar "schemes")) (EBlock (DoLet false false (PVar "stated") (EApp (EApp (EVar "flatMap") (EVar "contractRow")) (EVar "members"))) (DoLet false true (PVar "publish") (ELam ((PTuple (PVar "m") (PVar "scheme"))) (ETuple (EVar "m") (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "rejected")) (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EVar "stated"))) (EVar "scheme"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "publish")) (EVar "schemes")))))
+(DTypeSig false "contractRow" (TyFun (TyCon "ScopedMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
+(DFunDef false "contractRow" ((PVar "member")) (EApp (EApp (EVar "map") (ELam ((PVar "scheme")) (ETuple (EFieldAccess (EVar "member") "smName") (EVar "scheme")))) (EApp (EVar "toList") (EApp (EVar "contractSchemeOf") (EVar "member")))))
 (DTypeSig false "groundedSignatureVariable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Mono")))))
 (DFunDef false "groundedSignatureVariable" ((PList)) (EVar "None"))
 (DFunDef false "groundedSignatureVariable" ((PCons (PTuple (PVar "name") (PVar "mono")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" PWild) () (EApp (EVar "groundedSignatureVariable") (EVar "rest"))) (arm (PVar "actual") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "actual"))))))
@@ -3208,7 +3256,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "foldFunClauses" false) (mem "funClausePair" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
@@ -3229,7 +3277,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -3677,11 +3725,17 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "escapedSigVariables" ((PVar "env") (PVar "member")) (EApp (EApp (EVar "escapedVariables") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredVars") "value")))
 (DTypeSig false "checkSigEscaped" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "ScopedMember") (TyCon "Unit")))))
 (DFunDef false "checkSigEscaped" ((PVar "env") (PVar "grouped") (PVar "member")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EMatch (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")) (arm (PList) () (ELit LUnit)) (arm (PVar "escaped") ((GBool (EApp (EApp (EApp (EVar "memberIsValue") (EVar "env")) (EVar "grouped")) (EVar "member")))) (EApp (EApp (EDictApp "each") (ELam ((PVar "ty")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EVar "escapedSigVarsMsg") (EFieldAccess (EVar "member") "smName")) (EVar "escaped"))))) (EApp (EApp (EVar "declaredTypeOf") (EVar "mctx")) (EFieldAccess (EVar "member") "smName")))) (arm PWild () (ELit LUnit))))))
-(DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
-(DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))
-(DTypeSig false "checkSigTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit"))))))
-(DFunDef false "checkSigTooGeneral" ((PVar "mctx") (PVar "name") (PVar "ty") (PVar "tvs")) (EBlock (DoLet false false (PVar "tvarIds") (EApp (EVar "sigTvarIds") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "tvs")))) (DoExpr (EMatch (EApp (EVar "groundedSignatureVariable") (EVar "tvs")) (arm (PCon "Some" (PTuple (PVar "vname") (PVar "actual"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "groundedSigVarMsg") (EVar "vname")) (EVar "name")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "actual"))))) (arm (PCon "None") () (EIf (EApp (EVar "hasDupI") (EVar "tvarIds")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EApp (EVar "sigTooGeneralMsg") (EVar "name")) (EVar "ty"))) (ELit LUnit)))))))
+(DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PVar "sigTvMaps")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "m") (PVar "ty") (PVar "tvs"))) (EIf (EApp (EApp (EApp (EApp (EVar "signatureTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs")) (EListLit (EVar "m")) (EListLit)))) (EVar "sigTvMaps")))
+(DTypeSig false "signatureTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Bool"))))))
+(DFunDef false "signatureTooGeneral" ((PVar "mctx") (PVar "name") (PVar "ty") (PVar "tvs")) (EMatch (EApp (EVar "groundedSignatureVariable") (EVar "tvs")) (arm (PCon "Some" (PTuple (PVar "vname") (PVar "actual"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "groundedSigVarMsg") (EVar "vname")) (EVar "name")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "actual"))))) (DoExpr (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EApp (EVar "monoUnboundIds") (EVar "actual")))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "collapsed") (EApp (EVar "hasDupI") (EApp (EVar "sigTvarIds") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "tvs"))))) (DoExpr (EIf (EVar "collapsed") (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EApp (EVar "sigTooGeneralMsg") (EVar "name")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EVar "collapsed"))))))
+(DTypeSig true "standingSignatures" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
+(DFunDef false "standingSignatures" () (EApp (EVar "filterList") (ELam ((PTuple PWild PWild (PVar "tvs"))) (EApp (EVar "isNone") (EApp (EVar "groundedSignatureVariable") (EVar "tvs"))))))
+(DTypeSig true "publishContracts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "publishContracts" ((PList) PWild (PVar "schemes")) (EVar "schemes"))
+(DFunDef false "publishContracts" ((PVar "rejected") (PVar "members") (PVar "schemes")) (EBlock (DoLet false false (PVar "stated") (EApp (EApp (EDictApp "flatMap") (EVar "contractRow")) (EVar "members"))) (DoLet false true (PVar "publish") (ELam ((PTuple (PVar "m") (PVar "scheme"))) (ETuple (EVar "m") (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "rejected")) (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EVar "stated"))) (EVar "scheme"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "publish")) (EVar "schemes")))))
+(DTypeSig false "contractRow" (TyFun (TyCon "ScopedMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
+(DFunDef false "contractRow" ((PVar "member")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "scheme")) (ETuple (EFieldAccess (EVar "member") "smName") (EVar "scheme")))) (EApp (EMethodRef "toList") (EApp (EVar "contractSchemeOf") (EVar "member")))))
 (DTypeSig false "groundedSignatureVariable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Mono")))))
 (DFunDef false "groundedSignatureVariable" ((PList)) (EVar "None"))
 (DFunDef false "groundedSignatureVariable" ((PCons (PTuple (PVar "name") (PVar "mono")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" PWild) () (EApp (EVar "groundedSignatureVariable") (EVar "rest"))) (arm (PVar "actual") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "actual"))))))

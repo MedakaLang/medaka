@@ -1,0 +1,82 @@
+import list
+import map.{Map}
+import map
+
+data State s (e : Effect) a = State (s -> <e> (a, s))
+
+runState : State s e a -> s -> <e> (a, s)
+runState (State f) s = f s
+
+impl DeferredMappable (State s) where
+  deferMap f (State g) = State (s =>
+    let (a, s2) = g s
+    (f a, s2))
+
+impl DeferredApplicative (State s) where
+  deferPure a = State (s => (a, s))
+  deferAp (State f) (State g) = State (s =>
+    let (h, s2) = f s
+    let (a, s3) = g s2
+    (h a, s3))
+
+impl DeferredThenable (State s) where
+  deferThen (State g) k = State (s =>
+    let (a, s2) = g s
+    runState (k a) s2)
+
+get : State s e s
+get = State (s => (s, s))
+
+put : s -> State s e Unit
+put s = State (_ => ((), s))
+
+modify : (s -> s) -> State s e Unit
+modify f = State (s => ((), f s))
+
+data Env = { next : Int, seen : Map Int Int, steps : Int }
+
+fresh : Unit -> State Env e Int
+fresh () = defer
+  e <- get
+  put { e | next = e.next + 1 }
+  deferPure e.next
+
+label : Int -> State Env e Int
+label k = defer
+  modify (e => { e | steps = e.steps + 1 })
+  e <- get
+  match Map.get k e.seen
+    Some n => deferPure n
+    None => defer
+      n <- fresh ()
+      modify (e => { e | seen = Map.insert k n e.seen })
+      deferPure n
+
+data Tree = Leaf Int | Fork Tree Tree
+
+build : Int -> Int -> Tree
+build d s = if d == 0 then Leaf (s * 7919 % 1009) else Fork (build (d - 1) (2 * s)) (build (d - 1) (2 * s + 1))
+
+relabel : Tree -> State Env e Tree
+relabel t = match t
+  Leaf k => deferMap Leaf (label k)
+  Fork l r => defer
+    l2 <- relabel l
+    r2 <- relabel r
+    deferPure (Fork l2 r2)
+
+total : Tree -> Int
+total (Leaf n) = n
+total (Fork l r) = total l + total r
+
+counter : Int -> State Int e Unit
+counter n = if n == 0 then deferPure () else defer
+  x <- get
+  put ((x * 31 + n) % 1000003)
+  counter (n - 1)
+
+main : <Stdout> Unit
+main =
+  let (t, e) = runState (relabel (build 19 1)) (Env { next = 0, seen = Map.empty, steps = 0 })
+  println "\{total t} \{e.next} \{e.steps}"
+  println (snd (runState (counter 3000000) 1))
