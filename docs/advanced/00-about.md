@@ -88,3 +88,6 @@ capability manifest a host can read.
    the diagnostics, and the known gaps.
 8. [What the Check Guarantees](effects-8-threat-model.md). What is checked before
    a program runs and while it runs, what that rests on, and where it stops.
+9. [The Kernel Backstop on Linux](effects-9-kernel-backstop.md). What the kernel
+   holds a started program to under `run --policy` and in a built binary. A
+   second line, outside what the check guarantees.

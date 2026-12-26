@@ -2319,7 +2319,7 @@ The profile also admits a temporary directory made new for the run, which
 run ends; the run's own calls are still judged against the policy's bounds.
 `--no-confine` leaves the kernel out, and a kernel without Landlock or
 seccomp filters, or with Landlock older than Linux 6.2, refuses the run, as
-does a run that valgrind makes. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+does a run that valgrind makes. [Effects IX](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)
 lists what the profile admits.
 
 A binary `medaka build` makes for a native target carries the manifest of its

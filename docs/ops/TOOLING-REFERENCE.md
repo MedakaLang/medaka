@@ -104,7 +104,7 @@ build that emits the object and the build that links it, or for neither.
 
 A binary `medaka build` makes carries the manifest of its `main` and, on Linux,
 gives it to the kernel before `main` runs
-([What the kernel holds](../advanced/effects-8-threat-model.md#what-the-kernel-holds)).
+([What the kernel holds](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)).
 `medaka build --no-confine` makes one that does not. `MEDAKA_CONFINE=off` in a
 binary's environment runs it once without the kernel's part, and
 `MEDAKA_CONFINE=require` makes it refuse to run where the kernel cannot hold

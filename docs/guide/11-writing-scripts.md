@@ -357,7 +357,7 @@ for the run: `TMPDIR` names it, and it is removed shortly after the run ends.
 `--no-confine` runs the script without the kernel's part. A script you
 `medaka build` is held the same way with no policy file: the binary gives the
 kernel what its own `main` performs.
-[What the Check Guarantees](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+[The Kernel Backstop on Linux](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)
 says exactly what the kernel admits.
 
 

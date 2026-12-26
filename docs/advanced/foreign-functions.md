@@ -263,7 +263,7 @@ that adds an `FFI` label with the care you would give any native code.
 On Linux a built binary puts one limit under the foreign code. When it starts
 it gives the kernel the row of its `main`, and the kernel holds the whole
 process to the files, programs and network use that row names
-([What the kernel holds](effects-8-threat-model.md#what-the-kernel-holds)).
+([What the kernel holds](effects-9-kernel-backstop.md#what-the-kernel-holds)).
 So a C function that opens a file fails unless `main`'s row has a `FileRead`
 or `FileWrite` that covers it:
 
