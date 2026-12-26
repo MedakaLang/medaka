@@ -1,0 +1,26 @@
+#!/bin/sh
+# heads.sh ARM: a copy of the compiler's sources checked from its driver's entry into an empty store,
+# checked again, then with a comment appended to one module at a time, then with an error in the
+# parser, then restored; and a check of one mid-graph module as the entry, as the edit hook runs it.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; P=$S/imp/hproj.$A; F=$P/compiler/driver/medaka_cli.mdk
+run() {
+  perf stat -x, -e instructions:u,task-clock -o /dev/shm/hd.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/hstore.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $3 > $S/imp/hd.$A.out 2>&1
+  rc=$?
+  grep -v '^\[stage\]' $S/imp/hd.$A.out | sed "s#$P#P#g" > "$S/imp/hd.$A.$2.said"
+  printf '%-44s rc=%s %7s G %6s s checked=%s heads=%s\n' "$1" "$rc" "$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' /dev/shm/hd.$$)" "$(awk -F, '/task-clock/{printf "%.2f", $1/1e3}' /dev/shm/hd.$$)" "$(awk '$2=="typecheck.module"{print $3}' $S/imp/hd.$A.out)" "$(awk '$2=="modstore.heads.served"{print $3}' $S/imp/hd.$A.out)"
+}
+rm -rf $S/imp/hstore.$A $P; mkdir -p $P; cp -r $S/lh/compiler $P/compiler
+run "store empty" cold $F; run "warm" warm $F
+for m in frontend/parser frontend/ast types/repr tools/fmt; do
+  n=$(echo $m | tr '/' '_')
+  printf '\n-- a comment\n' >> $P/compiler/$m.mdk; run "comment in $m" c.$n $F
+done
+cp $P/compiler/frontend/parser.mdk $S/imp/hkeep.$A.mdk
+printf '\nbrokenProbe : Int -> Int\nbrokenProbe n = "x"\n' >> $P/compiler/frontend/parser.mdk; run "error in a private body of frontend/parser" err $F
+cp $S/imp/hkeep.$A.mdk $P/compiler/frontend/parser.mdk; run "restored" ok $F
+for m in types/tc_infer frontend/parser tools/fmt; do
+  n=$(echo $m | tr '/' '_')
+  run "entry $m, warm" e.$n $P/compiler/$m.mdk
+  printf '\n-- another comment\n' >> $P/compiler/$m.mdk; run "entry $m, edited" ee.$n $P/compiler/$m.mdk
+done
