@@ -1,5 +1,5 @@
 # META
-source_lines=4130
+source_lines=4141
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -683,10 +683,13 @@ compileTreeG : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
 compileTreeG _ _ [] = CTFail (NoArm noDeclLoc)
 compileTreeG spare guards (row :: rest) =
   if !spare < 0 then
-    CTFail (NoArm noDeclLoc)
+    givenUp
   else
     spare := !spare - 1
     compileRows spare guards row rest (row :: rest)
+
+givenUp : CTree
+givenUp = CTFail (NoArm noDeclLoc)
 
 compileRows : Ref Int ->
   OrdMap Unit ->
@@ -724,19 +727,25 @@ buildConSwitch spare guards rows =
     (map (conBranch spare guards buckets wilds) (distinctConHeads rows))
     (compileTreeG spare guards (defaultMatrix rows))
 
+-- Every wildcard row is in every branch, so a tree that is given up makes no more
+-- branches: their rows alone would be quadratic in the arms.
 conBranch : Ref Int ->
   OrdMap Unit ->
   OrdMap (List (Int, (List Pat, Int))) ->
   List (Int, (List Pat, Int)) ->
   (String, Int) ->
   CTBranch
-conBranch spare guards buckets wilds (c, a) =
-  CTBranch
-    (decodeHead c a)
-    (compileTreeG
-      spare
-      guards
-      (mergeByOrd (reverseL (bucketRows c buckets)) (map (padWildRow a) wilds)))
+conBranch spare guards buckets wilds (c, a)
+  | !spare < 0 = CTBranch (decodeHead c a) givenUp
+  | otherwise =
+    CTBranch
+      (decodeHead c a)
+      (compileTreeG
+        spare
+        guards
+        (mergeByOrd
+          (reverseL (bucketRows c buckets))
+          (map (padWildRow a) wilds)))
 
 buildLitSwitch : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
 buildLitSwitch spare guards rows =
@@ -754,13 +763,15 @@ litBranch : Ref Int ->
   List (Int, (List Pat, Int)) ->
   Lit ->
   CTBranch
-litBranch spare guards buckets wilds l =
-  CTBranch
-    (HLit l)
-    (compileTreeG
-      spare
-      guards
-      (mergeByOrd (reverseL (bucketRows (litKey l) buckets)) wilds))
+litBranch spare guards buckets wilds l
+  | !spare < 0 = CTBranch (HLit l) givenUp
+  | otherwise =
+    CTBranch
+      (HLit l)
+      (compileTreeG
+        spare
+        guards
+        (mergeByOrd (reverseL (bucketRows (litKey l) buckets)) wilds))
 
 -- map a canonical constructor name + arity to the runtime head the evaluator
 -- tests with (the synthetic list/tuple/unit names canonPat introduced map back
@@ -4338,7 +4349,9 @@ nodeTag _ = "?"
 (DFunDef false "guardSet" ((PVar "i") (PCons (PCon "False") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "guardSet") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "compileTreeG" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "compileTreeG" (PWild PWild (PList)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))))
-(DFunDef false "compileTreeG" ((PVar "spare") (PVar "guards") (PCons (PVar "row") (PVar "rest"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "spare")) (EBinOp "-" (EUnOp "!" (EVar "spare")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "compileRows") (EVar "spare")) (EVar "guards")) (EVar "row")) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "rest")))))))
+(DFunDef false "compileTreeG" ((PVar "spare") (PVar "guards") (PCons (PVar "row") (PVar "rest"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EVar "givenUp") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "spare")) (EBinOp "-" (EUnOp "!" (EVar "spare")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "compileRows") (EVar "spare")) (EVar "guards")) (EVar "row")) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "rest")))))))
+(DTypeSig false "givenUp" (TyCon "CTree"))
+(DFunDef false "givenUp" () (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))))
 (DTypeSig false "compileRows" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))))
 (DFunDef false "compileRows" ((PVar "spare") (PVar "guards") (PTuple (PVar "pats") (PVar "i")) (PVar "rest") (PVar "rows")) (EIf (EApp (EVar "allWild") (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "leafOrGuard") (EVar "spare")) (EVar "guards")) (EVar "i")) (EVar "rest")) (EIf (EApp (EApp (EVar "anyList") (EVar "rowHasCon")) (EVar "rows")) (EApp (EApp (EApp (EVar "buildConSwitch") (EVar "spare")) (EVar "guards")) (EVar "rows")) (EIf (EApp (EApp (EVar "anyList") (EVar "rowHasLit")) (EVar "rows")) (EApp (EApp (EApp (EVar "buildLitSwitch") (EVar "spare")) (EVar "guards")) (EVar "rows")) (EIf (EVar "otherwise") (EApp (EVar "CTDrop") (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "map") (EVar "dropHead")) (EVar "rows")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "leafOrGuard" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree"))))))
@@ -4346,11 +4359,11 @@ nodeTag _ = "?"
 (DTypeSig false "buildConSwitch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "buildConSwitch" ((PVar "spare") (PVar "guards") (PVar "rows")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EApp (EVar "conBuckets") (ELit (LInt 0))) (EVar "rows")) (EVar "omEmpty"))) (DoLet false false (PVar "wilds") (EApp (EApp (EVar "wildTailRows") (ELit (LInt 0))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "conBranch") (EVar "spare")) (EVar "guards")) (EVar "buckets")) (EVar "wilds"))) (EApp (EVar "distinctConHeads") (EVar "rows")))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EVar "defaultMatrix") (EVar "rows")))))))
 (DTypeSig false "conBranch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))) (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "CTBranch")))))))
-(DFunDef false "conBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PTuple (PVar "c") (PVar "a"))) (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EVar "c")) (EVar "buckets")))) (EApp (EApp (EVar "map") (EApp (EVar "padWildRow") (EVar "a"))) (EVar "wilds"))))))
+(DFunDef false "conBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PTuple (PVar "c") (PVar "a"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EVar "givenUp")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EVar "c")) (EVar "buckets")))) (EApp (EApp (EVar "map") (EApp (EVar "padWildRow") (EVar "a"))) (EVar "wilds"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "buildLitSwitch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "buildLitSwitch" ((PVar "spare") (PVar "guards") (PVar "rows")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EApp (EVar "litBuckets") (ELit (LInt 0))) (EVar "rows")) (EVar "omEmpty"))) (DoLet false false (PVar "wilds") (EApp (EApp (EVar "wildTailRows") (ELit (LInt 0))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "litBranch") (EVar "spare")) (EVar "guards")) (EVar "buckets")) (EVar "wilds"))) (EApp (EVar "distinctLits") (EVar "rows")))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EVar "defaultMatrix") (EVar "rows")))))))
 (DTypeSig false "litBranch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))) (TyFun (TyCon "Lit") (TyCon "CTBranch")))))))
-(DFunDef false "litBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PVar "l")) (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EApp (EVar "litKey") (EVar "l"))) (EVar "buckets")))) (EVar "wilds")))))
+(DFunDef false "litBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PVar "l")) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EVar "givenUp")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EApp (EVar "litKey") (EVar "l"))) (EVar "buckets")))) (EVar "wilds")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "decodeHead" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "CHead"))))
 (DFunDef false "decodeHead" ((PLit (LString "__cons__")) PWild) (EVar "HCons"))
 (DFunDef false "decodeHead" ((PLit (LString "__nil__")) PWild) (EVar "HNil"))
@@ -5507,7 +5520,9 @@ nodeTag _ = "?"
 (DFunDef false "guardSet" ((PVar "i") (PCons (PCon "False") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "guardSet") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "acc")))
 (DTypeSig false "compileTreeG" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "compileTreeG" (PWild PWild (PList)) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))))
-(DFunDef false "compileTreeG" ((PVar "spare") (PVar "guards") (PCons (PVar "row") (PVar "rest"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "spare")) (EBinOp "-" (EUnOp "!" (EVar "spare")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "compileRows") (EVar "spare")) (EVar "guards")) (EVar "row")) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "rest")))))))
+(DFunDef false "compileTreeG" ((PVar "spare") (PVar "guards") (PCons (PVar "row") (PVar "rest"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EVar "givenUp") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "spare")) (EBinOp "-" (EUnOp "!" (EVar "spare")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "compileRows") (EVar "spare")) (EVar "guards")) (EVar "row")) (EVar "rest")) (EBinOp "::" (EVar "row") (EVar "rest")))))))
+(DTypeSig false "givenUp" (TyCon "CTree"))
+(DFunDef false "givenUp" () (EApp (EVar "CTFail") (EApp (EVar "NoArm") (EVar "noDeclLoc"))))
 (DTypeSig false "compileRows" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))))
 (DFunDef false "compileRows" ((PVar "spare") (PVar "guards") (PTuple (PVar "pats") (PVar "i")) (PVar "rest") (PVar "rows")) (EIf (EApp (EVar "allWild") (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "leafOrGuard") (EVar "spare")) (EVar "guards")) (EVar "i")) (EVar "rest")) (EIf (EApp (EApp (EVar "anyList") (EVar "rowHasCon")) (EVar "rows")) (EApp (EApp (EApp (EVar "buildConSwitch") (EVar "spare")) (EVar "guards")) (EVar "rows")) (EIf (EApp (EApp (EVar "anyList") (EVar "rowHasLit")) (EVar "rows")) (EApp (EApp (EApp (EVar "buildLitSwitch") (EVar "spare")) (EVar "guards")) (EVar "rows")) (EIf (EVar "otherwise") (EApp (EVar "CTDrop") (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EMethodRef "map") (EVar "dropHead")) (EVar "rows")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "leafOrGuard" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree"))))))
@@ -5515,11 +5530,11 @@ nodeTag _ = "?"
 (DTypeSig false "buildConSwitch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "buildConSwitch" ((PVar "spare") (PVar "guards") (PVar "rows")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EApp (EVar "conBuckets") (ELit (LInt 0))) (EVar "rows")) (EVar "omEmpty"))) (DoLet false false (PVar "wilds") (EApp (EApp (EVar "wildTailRows") (ELit (LInt 0))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "conBranch") (EVar "spare")) (EVar "guards")) (EVar "buckets")) (EVar "wilds"))) (EApp (EVar "distinctConHeads") (EVar "rows")))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EVar "defaultMatrix") (EVar "rows")))))))
 (DTypeSig false "conBranch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))) (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "CTBranch")))))))
-(DFunDef false "conBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PTuple (PVar "c") (PVar "a"))) (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EVar "c")) (EVar "buckets")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "padWildRow") (EVar "a"))) (EVar "wilds"))))))
+(DFunDef false "conBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PTuple (PVar "c") (PVar "a"))) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EVar "givenUp")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CTBranch") (EApp (EApp (EVar "decodeHead") (EVar "c")) (EVar "a"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EVar "c")) (EVar "buckets")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "padWildRow") (EVar "a"))) (EVar "wilds"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "buildLitSwitch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
 (DFunDef false "buildLitSwitch" ((PVar "spare") (PVar "guards") (PVar "rows")) (EBlock (DoLet false false (PVar "buckets") (EApp (EApp (EApp (EVar "litBuckets") (ELit (LInt 0))) (EVar "rows")) (EVar "omEmpty"))) (DoLet false false (PVar "wilds") (EApp (EApp (EVar "wildTailRows") (ELit (LInt 0))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "litBranch") (EVar "spare")) (EVar "guards")) (EVar "buckets")) (EVar "wilds"))) (EApp (EVar "distinctLits") (EVar "rows")))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EVar "defaultMatrix") (EVar "rows")))))))
 (DTypeSig false "litBranch" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))) (TyFun (TyCon "Lit") (TyCon "CTBranch")))))))
-(DFunDef false "litBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PVar "l")) (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EApp (EVar "litKey") (EVar "l"))) (EVar "buckets")))) (EVar "wilds")))))
+(DFunDef false "litBranch" ((PVar "spare") (PVar "guards") (PVar "buckets") (PVar "wilds") (PVar "l")) (EIf (EBinOp "<" (EUnOp "!" (EVar "spare")) (ELit (LInt 0))) (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EVar "givenUp")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CTBranch") (EApp (EVar "HLit") (EVar "l"))) (EApp (EApp (EApp (EVar "compileTreeG") (EVar "spare")) (EVar "guards")) (EApp (EApp (EVar "mergeByOrd") (EApp (EVar "reverseL") (EApp (EApp (EVar "bucketRows") (EApp (EVar "litKey") (EVar "l"))) (EVar "buckets")))) (EVar "wilds")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "decodeHead" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "CHead"))))
 (DFunDef false "decodeHead" ((PLit (LString "__cons__")) PWild) (EVar "HCons"))
 (DFunDef false "decodeHead" ((PLit (LString "__nil__")) PWild) (EVar "HNil"))

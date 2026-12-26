@@ -33,6 +33,14 @@ def identities(actual, expected, message):
 
 UNEXECUTED = ['endpoint directions/types/flags/shared identities/distinct stderr rejection matrix', 'pathname swaps, fd replacement/reuse, same-checked-fd use and open/stat failure controls', 'no destructive open before validation under injected failures', 'prior/in-flight buffered output and resolver admission/history synchronization', 'release/reacquisition and error-retained ownership', 'resolver/NSS pre-libc exclusion, HOSTALIASES error paths and disabling controls', 'legacy/raw/buffered/automatic/abort/stash/flush output including #4865 actual primitive', 'legacy launch interlocks and disabling controls', 'fresh-stdio child parent-fd reopen with identity/dumpability controls', 'compiled lease byte transport with acknowledged staggered producer/consumer overlap', 'scheduler-safe backpressure with status/control progress', 'Deadline/CancelToken termination and committed write prefixes without replay', 'directory-fsync compatibility policy (owner-only disposition remains rejection)', 'supervisor toolchain selection under a complete enforced lease']
 
+# The grader's own copy of the runtime's opening calls: the probe that rewrote them
+# does not vouch for its own list.
+OPEN_SITES = {'mdk_performed_on': ['open'], 'mdk_confine_rule': ['open'], 'mdk_confine_temp_empty': ['openat'],
+              'mdk_confine_temp_make': ['open', 'openat'], 'mdk_temp_file': ['open'], 'mdk_open_held': ['open', 'open'],
+              'mdk_entry_hold': ['open'], 'mdk_object_hold': ['open'], 'mdk_create_private_entry': ['openat'],
+              'mdk_set_file_mode': ['openat'], 'mdk_read_temp': ['fopen'], 'mdk_unit_try': ['open', 'open'],
+              'mdk_file_open_stream': ['open']}
+
 
 def qualification(summary, observed):
     require(summary == observed, 'summary qualification mismatch')
@@ -55,8 +63,7 @@ def grade(rows, pins, patches, out, root):
         require(name in patches, 'transformation pins')
         require(digest(out / name) == item['sha256'] and digest(out / (name + '.patch')) == item['patch_sha256'], 'transformation bytes')
         if name == 'stdio_lease_runtime.c':
-            require((item['open_replacements'], item['fopen_replacements'], item['tmpfile_replacements']) == (10, 8, 1),
-                    'content descriptor inventory')
+            require(item['open_sites'] == OPEN_SITES and item['spool_replacements'] == 1, 'content descriptor inventory')
     require(len(by_name['experimental_transformation']['files']) == len(patches), 'transformation count')
     for r in cases:
         if r['name'].startswith(('alias_', 'caller_null_')):

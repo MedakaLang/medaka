@@ -223,40 +223,44 @@ boundedTree within arms = within (treeBound arms) arms
 
 -- [arms] over a scrutinee that may be read more than once, where one tree takes too
 -- many nodes.  An arm is not parted from the candidates that name it, so a single
--- arm keeps its tree whatever it takes.
+-- arm keeps its tree whatever it takes.  A part is looked for from its first arm on,
+-- and no step reads the arms after it, so the work grows with the arms.
 cutDecision : (Int -> List CArm -> Option CTree) ->
   (List CArm -> CTree) ->
   CExpr ->
   List CArm ->
   CExpr
-cutDecision within whole known = go
+cutDecision within whole known = go 0
   where
-    go arms = match boundedTree within arms
-      Some tree => CDecision known arms tree
-      None =>
-        let bodies = listLen (filter carmOwnsBody arms)
-        if bodies < 2 then
-          CDecision known arms (whole arms)
-        else
-          let (first, rest) = longestBounded within arms (bodies / 2)
-          let rest2 = map (rebaseAlt (listLen first)) rest
-          let part = first ++ [CArm PWild [] (go rest2)]
+    -- [arms] are what is left once [dropped] arms are in earlier parts.
+    go dropped arms =
+      let (first, rest) = longestBounded within dropped arms
+      match rest
+        [] => CDecision known first (whole first)
+        _ =>
+          let after = go (dropped + listLen first) rest
+          let part = first ++ [CArm PWild [] after]
           CDecision known part (whole part)
 
--- [arms] cut after as many of their bodies, the count given or a half of it or a
--- half of that, as have a tree in bounds; after one when none does.
+-- [arms] cut after as many of their bodies as have a tree in bounds, tried in
+-- powers of two, and after one when that has none.  The first part names its arms
+-- by their place in it.
 longestBounded : (Int -> List CArm -> Option CTree) ->
-  List CArm ->
   Int ->
+  List CArm ->
   (List CArm, List CArm)
-longestBounded within arms = go
+longestBounded within dropped arms = grow (cutAfter 1) 2
   where
-    go count =
+    cutAfter count =
       let (first, rest) = splitBodies count arms
-      if count <= 1 || isSome (boundedTree within first) then
-        (first, rest)
+      (map (rebaseAlt dropped) first, rest)
+    grow (held@(_, [])) _ = held
+    grow held count =
+      let longer = cutAfter count
+      if isSome (boundedTree within (fst longer)) then
+        grow longer (count * 2)
       else
-        go (count / 2)
+        held
 
 -- [arms] cut before the body after the first [count].
 splitBodies : Int -> List CArm -> (List CArm, List CArm)
