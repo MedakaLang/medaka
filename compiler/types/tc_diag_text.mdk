@@ -381,7 +381,20 @@ implKindMismatchMsg : String ->
   List Kind ->
   String
 implKindMismatchMsg iface ctor nApplied want got =
-  "instance head has the wrong kind for interface `\{iface}`: its type parameter is graded, kind `\{renderKindArrow want}`, but \{implHeadKindClause ctor nApplied got}; \{implKindMismatchFix iface ctor nApplied}"
+  "instance head has the wrong kind for interface `\{iface}`: its type parameter \{indexedKindClause want}, but \{implHeadKindClause ctor nApplied got}; \{implKindMismatchFix iface ctor nApplied want}"
+
+-- What an interface's parameter of the slot kinds [want] is: graded where a slot is
+-- an effect row, and otherwise indexed by the authorities its kind names.
+indexedKindClause : List Kind -> String
+indexedKindClause want
+  | takesRow want = "is graded, kind `\{renderKindArrow want}`"
+  | otherwise = "has kind `\{renderKindArrow want}`"
+
+takesRow : List Kind -> Bool
+takesRow want = any isRow want
+  where
+    isRow KRow = True
+    isRow (KType | KAuth _ _ | KArrow _ _) = False
 
 -- The "but …" clause: an UNAPPLIED head states its own kind; a partially applied one
 -- (`impl I (Async e)` — the fixed-row shape a graded interface forbids) must say so,
@@ -400,8 +413,12 @@ implHeadKindClause ctor nApplied got
 -- wrote `impl GThenable Box` to "write `impl GThenable Box`" is a tautology — that
 -- advice is only useful when the head was APPLIED, where dropping the argument is
 -- literally the fix.
-implKindMismatchFix : String -> String -> Int -> String
-implKindMismatchFix iface ctor nApplied
+implKindMismatchFix : String -> String -> Int -> List Kind -> String
+implKindMismatchFix iface ctor nApplied want
+  | nApplied > 0 && not (takesRow want) =
+    "an instance covers every index, so write `impl \{iface} \{ppConName ctor}` with no arguments"
+  | not (takesRow want) =
+    "use a type whose parameters have the interface's kinds as the head"
   | nApplied > 0 =
     "a graded interface binds the whole row-indexed family, so write `impl \{iface} \{ppConName ctor}` with no arguments"
   | otherwise =
@@ -413,7 +430,7 @@ implKindMismatchFix iface ctor nApplied
 export
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 implTupleHeadKindMsg iface n want =
-  "instance head `\{ppConName (tupleHeadTagTc n)}` has the wrong kind for interface `\{iface}`: its type parameter is graded, kind `\{renderKindArrow want}`, but a tuple is kind `Type`; implement a non-graded interface for it, or use a row-indexed data type as the head"
+  "instance head `\{ppConName (tupleHeadTagTc n)}` has the wrong kind for interface `\{iface}`: its type parameter \{indexedKindClause want}, but a tuple is kind `Type`; \{if takesRow want then "implement a non-graded interface for it, or use a row-indexed data type as the head" else "use a type whose parameters have the interface's kinds as the head"}"
 
 export
 binderDomainTypeMsg : String -> String -> String
@@ -1692,9 +1709,16 @@ defaultSubject : String -> String -> String
 defaultSubject iface mname = "default body of `\{mname}` in `\{iface}`"
 
 export
-narrowsImplHeadMsg : String -> List String -> String -> String
-narrowsImplHeadMsg subject narrowed head =
-  "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
+-- Of the variables a body narrows, the types' names come first, then the rows'.
+narrowsImplHeadMsg : String -> (List String, List String) -> String -> String
+narrowsImplHeadMsg subject (types, rows) head =
+  let narrowed = types ++ rows
+  let (kind, instance) = match (types, rows)
+    (_, []) => ("type ", "type")
+    ([], _) => ("effect ", "effect row")
+    _ => ("", "type and effect row")
+  let place = if listLen narrowed == 1 then "its" else "their"
+  "\{subject} fixes the instance-head \{kind}\{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every \{instance} in \{place} place; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
 
 export
 indexEagerMsg : String -> String -> String

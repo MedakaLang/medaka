@@ -126,12 +126,13 @@ implHeadKindClause : String -> Int -> List Kind -> String
 implHeadLabel : String -> KeyEntry -> String
 implHeadQualifierMsg : String -> String
 implHeadText : String -> Int -> String
-implKindMismatchFix : String -> String -> Int -> String
+implKindMismatchFix : String -> String -> Int -> List Kind -> String
 implKindMismatchMsg : String -> String -> Int -> List Kind -> List Kind -> String
 implSubject : String -> String -> String
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
+indexedKindClause : List Kind -> String
 instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
@@ -166,7 +167,7 @@ nameNotAuthorityMsg : String -> String
 namePatternRefusal : Authority -> Authority -> Option Param
 namePatternRefusalMsg : String -> String -> Param -> String
 namedParameters : Option (List String) -> String
-narrowsImplHeadMsg : String -> List String -> String -> String
+narrowsImplHeadMsg : String -> (List String, List String) -> String -> String
 nestedBinderMsg : String -> String
 noImplAdvice : String -> Option String -> String -> Int -> List String -> String
 noImplFoundMsg : String -> List Mono -> String
@@ -243,6 +244,7 @@ stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 storedFunctionHelp : String -> String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
+takesRow : List Kind -> Bool
 tcDiagGoalKey : (String, TcDiag) -> String
 thenableArgHint : String -> String
 thenableArgMsg : Option String -> String -> String

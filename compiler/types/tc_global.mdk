@@ -127,7 +127,6 @@ import types.tc_env.{
   moduleReaches,
   appliedKinds,
   tabNameLookup,
-  anyKRow,
   builtinIfaceRef,
   ceLookupAt,
   ceMethodTyAt,
@@ -141,6 +140,7 @@ import types.tc_env.{
   ceSlotKindsAt,
   kindOfParams,
   declGradedScope,
+  kindIsIndex,
   extendVars,
   ieRowIface,
   ieRowInst,
@@ -336,7 +336,7 @@ import map as IdMap
 -- complaint: the impl would be ACCEPTED and its grade would mean nothing — every
 -- index a caller reads off the result would be a fabrication.
 --
--- Only interfaces that actually HAVE a graded slot are JUDGED — the `anyKRow want`
+-- Only interfaces that actually have an index slot are judged: the `kindIsIndex`
 -- guard below is what does that, not the table: every slot of every interface is
 -- recorded (it always was, and `ceRowParamKinds` keeps doing so), and an all-`KType`
 -- row falls into the same `_ => ()` arm an outright miss does.  Runs on BOTH whole-program
@@ -448,7 +448,8 @@ checkGradedImplTys mctx ce cur o iface i0 xs0 = go i0 xs0
     go _ [] = ()
     go i (t :: rest) =
       match ceSlotKindsAt (regKeyOfTab (ifaceTabKey o iface)) cur i ce
-        Some want if anyKRow want => checkGradedImplHead mctx iface t want
+        Some want if anyList kindIsIndex want =>
+          checkGradedImplHead mctx iface t want
         _ => ()
       go (i + 1) rest
 
@@ -2232,6 +2233,9 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- unify, so no unify-level failure signal could answer it.
   let pins = PinWatch {
     pwVars = Ref (namedTypeRoots headBefore ++ typeVarNames inst.mbiSurvivors),
+    pwRows = match kind
+      ImplBody site => site.ibHeadSig.svRows
+      DefaultBody => [],
     pwPins = Ref [],
   }
   let bodyEnv = { env | teDyn = { env.teDyn | dcPins = Some pins } }
@@ -2550,7 +2554,9 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
       mctx
       (removeAllS
         ifaceParams
-        (removeAllS (rowArgNamesIn mctx gscope mty) (dedup (tyVarNames mty))))
+        (removeAllS
+          (rowArgNamesIn mctx gscope mty ++ map fst auths)
+          (dedup (tyVarNames mty))))
   -- #782/#784: build the method type's effect table the way sigToSchemeTvs does,
   -- so a free return-position effect var (`speak : a -> <e> String`) becomes a
   -- FRESH OPEN effvar that the impl body's actual effect instantiates (effect
@@ -2559,7 +2565,7 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
   -- spurious T-EFFECT-LEAK against a bound the method never declared.  A CONCRETE
   -- (`<Stdout>`) or PURE (`<>`) declared row still yields a closed row, so a genuine
   -- impl-body effect leak past a non-var bound is still enforced (#782).
-  let effMap = sigVarsForWith mctx mty rows auths
+  let effMap = sigVarsForWith mctx gscope mty rows auths
   let mtvs = baseMap ++ extraMap
   let (written, scope) = recoveredScope mctx mtvs mty
   let expected = fromAstTypeE mctx effMap scope written
@@ -2612,6 +2618,7 @@ instantiateSigVars sigVars subst = SigVars {
         Some (AVar cell) => Some (fst b, cell)
         _ => None)
       sigVars.svAuths,
+  svKinds = sigVars.svKinds,
 }
 
 -- A default body has no instance head: the head-disjointness and head-row alias
@@ -2998,7 +3005,9 @@ checkImplHeadRigidity mctx subject iface site before pins loc =
         (pinnedAt narrowed pins loc)
         (narrowsImplHeadMsg
           subject
-          narrowed
+          (partition
+            (name => contains name (map snd (namedTypeRoots before)))
+            narrowed)
           (narrowedImplHead (writtenIfaceHere mctx iface).wiName site))
 
 -- A method variable an older binding now holds (`escapedVariables`): each use

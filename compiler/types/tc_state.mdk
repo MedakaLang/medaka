@@ -1139,7 +1139,7 @@ carryModuleCtx gctx m =
 
 export
 emptySigVars : SigVars
-emptySigVars = SigVars { svRows = [], svAuths = [] }
+emptySigVars = SigVars { svRows = [], svAuths = [], svKinds = [] }
 
 freshLocalAbsState : Unit -> LocalAbsState
 freshLocalAbsState _ = LocalAbsState {

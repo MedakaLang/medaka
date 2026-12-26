@@ -1,0 +1,16 @@
+-- The authority of the argument reaches the caller's row through the method, so a
+-- caller bounded to another directory is refused.
+import fs
+
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+interface Op (f : Authority FileRead -> Type -> Type) where
+  load : f p Int -> <FileRead p> String
+
+impl Op Dir where
+  load (Dir s _) = resultOr "none" (readFile s)
+
+outside : Unit -> <FileRead "a/*"> String
+outside () = load (Dir "b/x" 1)
+
+main = println 1

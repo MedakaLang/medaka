@@ -1,0 +1,35 @@
+-- An instance of an interface over an authority-indexed constructor has a head of the
+-- interface's kind: an effect row, an ordinary type, another label's authority and a
+-- pattern-ranging authority are four other kinds.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+data Plain b a = Plain b a
+
+data Host (p : Authority Net) a = Host (String @p) a
+
+data Under (p : Authority FileRead*) a = Under (String @p) a
+
+interface Op (f : Authority FileRead -> Type -> Type) where
+  keep : f p Int -> f p Int
+
+impl Op Later where
+  keep x = x
+
+impl Op Plain where
+  keep x = x
+
+impl Op Host where
+  keep x = x
+
+impl Op Under where
+  keep x = x
+
+impl Op (Dir p) where
+  keep x = x
+
+impl Op (Int, Int) where
+  keep x = x
+
+main = println 1

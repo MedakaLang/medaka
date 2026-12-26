@@ -1143,7 +1143,7 @@ carryModuleCtx gctx m =
 
 export
 emptySigVars : SigVars
-emptySigVars = SigVars { svRows = [], svAuths = [] }
+emptySigVars = SigVars { svRows = [], svAuths = [], svKinds = [] }
 
 freshLocalAbsState : Unit -> LocalAbsState
 freshLocalAbsState _ = LocalAbsState {
@@ -1390,7 +1390,7 @@ mintGraphCtx inputs =
 (DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
-(DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
+(DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)) (fa "svKinds" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
 (DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LString "")) (EVar "omEmpty")))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
@@ -1559,7 +1559,7 @@ mintGraphCtx inputs =
 (DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
-(DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
+(DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)) (fa "svKinds" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
 (DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LString "")) (EVar "omEmpty")))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
