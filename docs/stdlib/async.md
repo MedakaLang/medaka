@@ -9,14 +9,17 @@ performs when it does. Build one in a `defer` block, which sequences
 `deferPure` makes the step that produces a value and does nothing else:
 it ends a `defer` block where `pure` ends a `do` block.
 
-Tasks change over only where one of them yields or parks, so the code
-between two such points runs without interruption. `sleep` parks a task
-for a duration, `spawn` and `spawnTask` start a child task, `await` waits
-for a spawned task's value, and `concurrent` runs a list of tasks and
-collects their results in input order. `concurrentAtMost` does the same
-with a limit on how many of the tasks run at once. A `Semaphore` made
-with `newSemaphore` limits the same way for tasks that wait for each
-other: each takes a permit with `withPermit` only around its own work.
+Another task may run between any two steps of a `defer` block, not only
+where a task yields or parks, and never inside a step. To read a `Ref` and
+write it back with no other task in between, do both in one step.
+
+`sleep` parks a task for a duration, `spawn` and `spawnTask` start a
+child task, `await` waits for a spawned task's value, and `concurrent`
+runs a list of tasks and collects their results in input order.
+`concurrentAtMost` does the same with a limit on how many of the tasks
+run at once. A `Semaphore` made with `newSemaphore` limits the same way
+for tasks that wait for each other: each takes a permit with
+`withPermit` only around its own work.
 
 `run` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A

@@ -445,8 +445,8 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 
 -- ── where another task may run ─────────────────────────────────────────────
 
-test "a read and a write in two steps may have another task between them, in one step not" =
-  let twoSteps =
+test "a read and a write in separate steps may have another task between them, in one step not" =
+  let manySteps =
     cell => defer
       before <- liftIO (_ => !cell)
       liftIO (_ => cell := before + 1)
@@ -456,4 +456,4 @@ test "a read and a write in two steps may have another task between them, in one
       let cell = Ref 0
       let _ = run (concurrent [bump cell, bump cell])
       !cell
-  expectEqual (1, 2) (after twoSteps, after oneStep)
+  expectEqual (1, 2) (after manySteps, after oneStep)
