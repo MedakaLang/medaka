@@ -476,7 +476,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/prelude_write_test.mdk compiler/driver/emitter_stamp_test.mdk
+	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/prelude_write_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk

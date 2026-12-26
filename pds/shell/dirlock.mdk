@@ -103,23 +103,24 @@ claimAttempts : Int
 claimAttempts = 4
 
 -- | The lock directory beneath a data directory. `dir`, here and below, is
--- the data directory's root path, with its trailing separator.
+-- the data directory's root path, with no separator at its end.
 export
 dataLockPath : (dir : String @FileWrite*) -> String @dir
-dataLockPath dir = "\{dir}.lock"
+dataLockPath dir = "\{dir}/.lock"
 
 generationPrefix : String
 generationPrefix = "gen."
 
 -- One generation of the lock: the name exactly one process ever creates.
 generationPath : (dir : String @FileWrite*) -> Int -> String @dir
-generationPath dir n = "\{dir}.lock/\{generationPrefix}\{intToString n}"
+generationPath dir n = "\{dir}/.lock/\{generationPrefix}\{intToString n}"
 
 ownerName : String
 ownerName = "owner"
 
 ownerPath : (dir : String @FileWrite*) -> Int -> String @dir
-ownerPath dir n = "\{dir}.lock/\{generationPrefix}\{intToString n}/\{ownerName}"
+ownerPath dir n =
+  "\{dir}/.lock/\{generationPrefix}\{intToString n}/\{ownerName}"
 
 -- The heartbeat is written and NOT `fsync`ed, unlike every other write this
 -- server makes. It is liveness and not durability: a beat that survived a
@@ -382,40 +383,40 @@ requireDataLock lock = match holdDataLock lock
 
 heldMessage : (dir : String @FileRead*) -> Int -> <Clock, FileRead dir> String
 heldMessage dir n =
-  "data directory \{dir} is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowEpochMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
+  "data directory \{dir}/ is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowEpochMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
 
 cannotCreateMessage : String -> String -> String
 cannotCreateMessage dir message =
-  "data directory \{dir}: cannot create the lock directory \{dataLockPath dir} (\{message}); check that \{dir} exists and that this account can write to it, then start again"
+  "data directory \{dir}/: cannot create the lock directory \{dataLockPath dir} (\{message}); check that \{dir}/ exists and that this account can write to it, then start again"
 
 foreignLockMessage : String -> String
 foreignLockMessage dir =
-  "data directory \{dir}: \{dataLockPath dir} is not a directory, so it cannot hold this directory's lock — a backup, an editor or an rsync put it there, since no server ever writes anything but a directory at that path. Remove it, or pass --force-lock to have this run remove it."
+  "data directory \{dir}/: \{dataLockPath dir} is not a directory, so it cannot hold this directory's lock — a backup, an editor or an rsync put it there, since no server ever writes anything but a directory at that path. Remove it, or pass --force-lock to have this run remove it."
 
 cannotRemoveMessage : String -> String -> String
 cannotRemoveMessage dir message =
-  "data directory \{dir}: --force-lock cannot remove \{dataLockPath dir} (\{message}); remove it by hand with every server over \{dir} stopped, then start again"
+  "data directory \{dir}/: --force-lock cannot remove \{dataLockPath dir} (\{message}); remove it by hand with every server over \{dir}/ stopped, then start again"
 
 cannotClaimMessage : String -> Int -> String -> String
 cannotClaimMessage dir n message =
-  "data directory \{dir}: cannot create \{generationPath dir n} (\{message}); check that this account can write to \{dataLockPath dir}, then start again"
+  "data directory \{dir}/: cannot create \{generationPath dir n} (\{message}); check that this account can write to \{dataLockPath dir}, then start again"
 
 beatFailedMessage : String -> Int -> String -> String
 beatFailedMessage dir n message =
-  "data directory \{dir}: cannot write the lock heartbeat \{ownerPath dir n} (\{message}); check free space and permissions under \{dir}"
+  "data directory \{dir}/: cannot write the lock heartbeat \{ownerPath dir n} (\{message}); check free space and permissions under \{dir}/"
 
 unreadableMessage : String -> String -> String
 unreadableMessage dir message =
-  "data directory \{dir}: cannot read the lock directory \{dataLockPath dir} (\{message}); check its permissions, or remove it with every server over \{dir} stopped"
+  "data directory \{dir}/: cannot read the lock directory \{dataLockPath dir} (\{message}); check its permissions, or remove it with every server over \{dir}/ stopped"
 
 contendedMessage : String -> String
 contendedMessage dir =
-  "data directory \{dir}: \{intToString claimAttempts} attempts to take \{dataLockPath dir} each lost the race to another server starting at the same moment. Start this one again once the others have settled."
+  "data directory \{dir}/: \{intToString claimAttempts} attempts to take \{dataLockPath dir} each lost the race to another server starting at the same moment. Start this one again once the others have settled."
 
 supersededMessage : String -> Int -> Int -> String
 supersededMessage dir mine held =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another server reclaimed it while this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat. This process must not write anything further beneath \{dir}; the server holding \{generationPath dir held} owns it."
+  "data directory \{dir}/: this process held \{generationPath dir mine}, and \{generationPath dir held} now holds the directory — another server reclaimed it while this one went longer than \{intToString (lockStaleAfterMillis / 1000)}s without a heartbeat. This process must not write anything further beneath \{dir}/; the server holding \{generationPath dir held} owns it."
 
 vanishedMessage : String -> Int -> String
 vanishedMessage dir mine =
-  "data directory \{dir}: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this server. This process must not write anything further beneath \{dir}; stop it and start one server over \{dir}."
+  "data directory \{dir}/: this process held \{generationPath dir mine}, and \{dataLockPath dir} now records no holder at all — something removed it from under this server. This process must not write anything further beneath \{dir}/; stop it and start one server over \{dir}/."

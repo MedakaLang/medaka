@@ -163,7 +163,7 @@ blockFileWrite : DataDir d ->
   List (Cid, Bytes) ->
   <FileRead d, FileWrite d> Result String Unit
 blockFileWrite (DataDir root) rows = do
-  let dir = "\{root}blocks"
+  let dir = "\{root}/blocks"
   () <- ensureDirIn root dir
   () <- ensureDirIn dir "\{dir}/\{stagingName}"
   shards <- writeRows dir rows []
@@ -264,7 +264,7 @@ readShards dir (shard :: rest) acc =
 export
 blockFileRead : DataDir d -> <FileRead d> Result String (List (Cid, Bytes))
 blockFileRead (DataDir root) =
-  let dir = "\{root}blocks"
+  let dir = "\{root}/blocks"
   match listDir dir
     Err message => Err "blockfile: unreadable block directory: \{message}"
     Ok shards => readShards dir shards []
@@ -300,7 +300,7 @@ export
 blockFileSweepStaging : DataDir d ->
   <FileRead d, FileWrite d> Result String Unit
 blockFileSweepStaging (DataDir root) =
-  let staging = "\{root}blocks/\{stagingName}"
+  let staging = "\{root}/blocks/\{stagingName}"
   if not (fileExists staging) then
     Ok ()
   else match listDir staging

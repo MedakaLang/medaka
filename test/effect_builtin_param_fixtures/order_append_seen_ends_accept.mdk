@@ -28,7 +28,7 @@ below d name =
   rf ((d ++ sub) ++ ("/" ++ name))
 
 chosen : (d : String @FileRead*) -> Bool -> <FileRead d, Stdout> Unit
-chosen d c = rf (d ++ (if c then "/a" else "/b"))
+chosen d c = rf (d ++ "/" ++ (if c then "a" else "b/"))
 
 fixed : String -> <FileRead "a/b/*", Stdout> Unit
 fixed name = rf ("a/" ++ ("b/" ++ name))
