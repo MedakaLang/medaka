@@ -1,5 +1,5 @@
 # META
-source_lines=2195
+source_lines=2197
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -833,8 +833,6 @@ pathRefusalText ClimbsOut =
   "a `..` after a named directory is not resolved, because the directory can be a symlink"
 pathRefusalText (FinalDots dots) =
   "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
-pathRefusalText NoSeparator =
-  "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
@@ -1978,14 +1976,18 @@ ordinalWord i = "\{intToString (i + 1)}th"
 -- not source — `renderConstraintCtx` is the surface that owes parens unconditionally.
 -- A goal that is one open variable has no impl only when the interface has none, and a
 -- letter for it would read as a type the program names.  An impl is chosen by a type's
--- shape, so the types print without their qualifiers.
+-- shape, so the types print without their qualifiers, except where two arguments differ
+-- in nothing else: a head that writes one type for both is refused for that difference.
 export
 noImplFoundMsg : String -> List Mono -> String
 noImplFoundMsg iface [arg]
   | isUnboundTvar arg = "no impl of \{iface} for any type"
   | otherwise = "no impl of \{iface} for \{ppMonosShared [unqualified arg]}"
 noImplFoundMsg iface args =
-  "no impl of \{iface} for \{ppPredArgsShared (map unqualified args)}"
+  let plain = map unqualified args
+  let distinct ts = listLen (dedup (map ppMono ts))
+  let shown = if distinct plain == distinct args then plain else args
+  "no impl of \{iface} for \{ppPredArgsShared shown}"
 
 -- Roadmap #18a: only a DERIVABLE interface may be suggested via `deriving`.  A
 -- `deriving <iface>` for anything outside that set is silently DROPPED by desugar's
@@ -2413,7 +2415,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
-(DFunDef false "pathRefusalText" ((PCon "NoSeparator")) (ELit (LString "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it")))
 (DTypeSig false "sharesLabelSpelling" (TyFun (TyCon "Atom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
 (DFunDef false "sharesLabelSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EVar "atomLabel") (EVar "b"))) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "a")) (EApp (EVar "atomKey") (EVar "b")))))
 (DTypeSig false "labelOriginPhrase" (TyFun (TyCon "Atom") (TyCon "String")))
@@ -2789,7 +2790,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "ordinalWord" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString "th"))))
 (DTypeSig true "noImplFoundMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PList (PVar "arg"))) (EIf (EApp (EVar "isUnboundTvar") (EVar "arg")) (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for any type"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppMonosShared") (EListLit (EApp (EVar "unqualified") (EVar "arg")))))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EApp (EApp (EVar "map") (EVar "unqualified")) (EVar "args"))))) (ELit (LString ""))))
+(DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EVar "map") (EVar "unqualified")) (EVar "args"))) (DoLet false true (PVar "distinct") (ELam ((PVar "ts")) (EApp (EVar "listLen") (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "ppMono")) (EVar "ts")))))) (DoLet false false (PVar "shown") (EIf (EBinOp "==" (EApp (EVar "distinct") (EVar "plain")) (EApp (EVar "distinct") (EVar "args"))) (EVar "plain") (EVar "args"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "shown")))) (ELit (LString ""))))))
 (DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "needed") (PVar "n") (PVar "applied") (PVar "homes")) (ELetGroup ((lgb "place" (clause () (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " or "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "homes"))))) (ELit (LString "")))))) (lgb "written" (clause () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving (")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EVar "needed") (arm (PCon "Some" (PVar "line")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` and "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "written"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "otherIfaceNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -3071,7 +3072,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
-(DFunDef false "pathRefusalText" ((PCon "NoSeparator")) (ELit (LString "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it")))
 (DTypeSig false "sharesLabelSpelling" (TyFun (TyCon "Atom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
 (DFunDef false "sharesLabelSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EVar "atomLabel") (EVar "b"))) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "a")) (EApp (EVar "atomKey") (EVar "b")))))
 (DTypeSig false "labelOriginPhrase" (TyFun (TyCon "Atom") (TyCon "String")))
@@ -3447,7 +3447,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "ordinalWord" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString "th"))))
 (DTypeSig true "noImplFoundMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
 (DFunDef false "noImplFoundMsg" ((PVar "iface") (PList (PVar "arg"))) (EIf (EApp (EVar "isUnboundTvar") (EVar "arg")) (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for any type"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppMonosShared") (EListLit (EApp (EVar "unqualified") (EVar "arg")))))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EApp (EApp (EMethodRef "map") (EVar "unqualified")) (EVar "args"))))) (ELit (LString ""))))
+(DFunDef false "noImplFoundMsg" ((PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EMethodRef "map") (EVar "unqualified")) (EVar "args"))) (DoLet false true (PVar "distinct") (ELam ((PVar "ts")) (EApp (EVar "listLen") (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "ppMono")) (EVar "ts")))))) (DoLet false false (PVar "shown") (EIf (EBinOp "==" (EApp (EVar "distinct") (EVar "plain")) (EApp (EVar "distinct") (EVar "args"))) (EVar "plain") (EVar "args"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "shown")))) (ELit (LString ""))))))
 (DTypeSig true "noImplAdvice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "noImplAdvice" ((PVar "iface") (PVar "needed") (PVar "n") (PVar "applied") (PVar "homes")) (ELetGroup ((lgb "place" (clause () (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " or "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "homes"))))) (ELit (LString "")))))) (lgb "written" (clause () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "implHeadText") (EVar "n")) (EVar "applied")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))))) (EIf (EApp (EVar "derivableIface") (EVar "iface")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `deriving (")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ")` to `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` or "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EVar "needed") (arm (PCon "Some" (PVar "line")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "` and "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "written"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "otherIfaceNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyCon "String")))))

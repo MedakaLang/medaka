@@ -589,16 +589,21 @@ with the kind `Process` takes:
 ### Turn JSON into a report
 
 `json.parseLines` reads JSON Lines: one result per non-blank line, so a malformed
-line is an `Err` for that line and the rest still parse. `json.atPath` follows a
-list of keys and indexes into a value, each written as a string (`["rows", "0",
-"name"]`), and its `Err` says which step failed.
+line is an `Err` for that line and the rest still parse. `json.decoder` turns a
+value into a record: a decoder is a `defer` block that reads one field a line and
+ends in `deferPure`, and `decode` runs it. Its `Err` is a `DecodeError` that
+prints as the path and the reason, `$["ms"]: expected number, found string`.
+For one value out of a document, `json.atPath` follows a list of keys and indexes,
+each written as a string (`["rows", "0", "name"]`), and its `Err` says which step
+failed.
 `math` has `mean`, `median`, `stdev` and `percentile`, and `float.roundInt` rounds a
 float to an `Int`. `json.pretty n` prints a value over several lines, indented `n` spaces,
 and `csv.render` writes rows of fields as CSV, quoting where it must:
 
 ```medaka
 import csv as C
-import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
+import json.{Json(..), atPath, jObject, parseLines, pretty}
+import json.decoder as D
 import list.{partitionResults}
 import map.{entries, groupOn}
 import math.{mean, median, percentile}
@@ -617,25 +622,12 @@ log =
 
 data Req = { path : String, ms : Float, status : Int }
 
-text : String -> Json -> Result String String
-text key j = match atPath [key] j
-  Ok (JString s) => Ok s
-  Ok _ => Err "\{key}: not a string"
-  Err e => Err e
-
-number : String -> Json -> Result String Float
-number key j = match atPath [key] j
-  Err e => Err e
-  Ok v => match asNumber v
-    Some x => Ok x
-    None => Err "\{key}: not a number"
-
-request : Json -> Result String Req
-request j = do
-  path <- text "path" j
-  ms <- number "ms" j
-  status <- number "status" j
-  pure Req { path = path, ms = ms, status = roundInt status }
+request : D.Decoder Req
+request = defer
+  path <- D.field "path" D.string
+  ms <- D.field "ms" D.number
+  status <- D.field "status" D.int
+  deferPure Req { path = path, ms = ms, status = status }
 
 whole : Option Float -> Json
 whole x = JInt (roundInt (optionOr 0.0 x))
@@ -647,7 +639,7 @@ pathRow (path, rs) =
 
 main =
   let (bad, parsed) = partitionResults (parseLines (dedent log))
-  let (unusable, reqs) = partitionResults (map request parsed)
+  let (unusable, reqs) = partitionResults (map (D.decode request) parsed)
   let times = map (r => r.ms) reqs
   let byStatus = entries (groupOn (r => r.status) reqs)
   let stats = jObject [
@@ -695,6 +687,12 @@ path,count,mean_ms
 
 To read a whole JSON document, use `json.parse` in place of `parseLines`. To write
 JSON Lines, `json.renderLines` is the other half of `parseLines`.
+
+A decoder reads into a document as far as it needs: `D.field "rows" (D.list
+request)` is the list of records under `rows`, `D.members D.int` is an object's
+keys with their values, where Python has `.items()`, and `D.optionalField` and
+`D.nullable` read what may be absent or `null`. A script that cannot go on without
+its input ends on the error: `resultOrPanic "rows" (D.decode rows doc)`.
 
 A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
 elements as a list: `names (JArray items) = map name (toList items)`. An array

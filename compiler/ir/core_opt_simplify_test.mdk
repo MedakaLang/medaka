@@ -359,7 +359,8 @@ simplified e = sexpOf (simplifyExpr testFacts omEmpty e)
 
 -- Facts over a program that declares `Some`, `None`, `Pair` and `Lo`/`Mid`/`Hi`.
 testFacts : SimplifyFacts
-testFacts = SimplifyFacts None testCtors omEmpty (newStore testCtors)
+testFacts =
+  SimplifyFacts None testCtors omEmpty (newStore testCtors (_ => False))
 
 testCtors : ConstructorFacts
 testCtors =

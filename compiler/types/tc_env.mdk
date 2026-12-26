@@ -44,6 +44,7 @@ import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
 import types.tc_types.{
+  AliasTable(..),
   CeRow(..),
   ClassEnv(..),
   DeclEnvAcc(..),
@@ -94,6 +95,7 @@ import frontend.visibility.{
   nsInterfaces,
   nsTypes,
 }
+import support.name_index.{niLookup}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -224,38 +226,6 @@ graphAmbigValues gctx mid =
   match omLookup mid gctx.declEnvsRef.value.deAmbigValues
     None => []
     Some rows => rows
-
--- Module id → every module id it reaches through `DUse` edges, seeded EMPTY so a
--- module is reachable from itself only through a genuine cycle (the property the
--- per-target `fst p /= mid` guard above relied on the old path-pruned DFS for).
---
-export
-importerReachIndex : List (String, List Decl) -> OrdMap (OrdMap Unit)
-importerReachIndex mods =
-  importerReachGo (importerEdgeIndex mods omEmpty) mods omEmpty
-
-importerReachGo : OrdMap (List String) ->
-  List (String, List Decl) ->
-  OrdMap (OrdMap Unit) ->
-  OrdMap (OrdMap Unit)
-importerReachGo _ [] acc = acc
-importerReachGo edges ((mid, _) :: rest) acc =
-  importerReachGo
-    edges
-    rest
-    (omInsert mid (declEnvImportClosure edges acc mid omEmpty) acc)
-
--- Module id → the ids its `DUse` decls name, mirroring the oracle's path→module-id
--- mapping (`useModuleId`).  FIRST row wins and an absent id yields `[]` — the two
--- properties of the `lookupAssoc` scan this replaces.
-importerEdgeIndex : List (String, List Decl) ->
-  OrdMap (List String) ->
-  OrdMap (List String)
-importerEdgeIndex [] acc = acc
-importerEdgeIndex ((mid, prog) :: rest) acc
-  | omHasKey mid acc = importerEdgeIndex rest acc
-  | otherwise =
-    importerEdgeIndex rest (omInsert mid (flatMap useModuleId prog) acc)
 
 -- ── RefinementDomain interface (design §2.1): dtop/dsub/djoin/dmeet/drender ──
 -- Stage 1: only ⊤ params (PUnit / PPrefix None) ever occur; the STRUCTURE is
@@ -882,9 +852,16 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- finalize step, and a second maintainer of the order.  The cost is per-BUCKET, not per-population — this is not
 -- `ieRows`' `++ [r]` — and it is measured, not asserted (B-2.1-a3).
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
-ieFileRowByHead (r@(ImplRow _ _ _ tys _ _ _)) env = ImplEnv { env |
-  ieByHead = mregAppendK (headBucketKey (univReceiverTag tys)) r env.ieByHead,
-}
+ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
+  let key = headBucketKey (univReceiverTag tys)
+  ImplEnv { env |
+    ieByHead = mregAppendK key r env.ieByHead,
+    ieRequiringByHead =
+      if implRowHasReqs reqs then
+        mregAppendK key r env.ieRequiringByHead
+      else
+        env.ieRequiringByHead,
+  }
 
 -- THE `IE` HEAD-bucket read accessor.  Goal side and impl side project through the SAME `headBucketKey`,
 -- so a lookup cannot silently miss the bucket its rows were filed under (which is
@@ -947,21 +924,23 @@ ieSpelledHeadRows name None env =
 -- that position (`openMalformedHead`).
 export
 markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
-markMalformedHeads aliases env = ImplEnv { env |
-  ieMalformedHeads =
-    isNonEmptyL aliases
-      && anyList
-        (row => anyList (tyHoldsAlias aliases) (ieRowTys row))
-        env.ieRows,
-}
+markMalformedHeads aliases env =
+  let byName = tabNameIndex aliases
+  ImplEnv { env |
+    ieMalformedHeads =
+      isNonEmptyL aliases
+        && anyList
+          (row => anyList (tyHoldsAlias byName) (ieRowTys row))
+          env.ieRows,
+  }
 
-tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
+tyHoldsAlias : OrdMap (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyHoldsAlias aliases ty =
   snd
     (mapTyFull
       (t => match t
         TyCon { tyConName = n, tyConOrigin = o } =>
-          (t, isSome (lookupTab (tyTabKey o n) aliases))
+          (t, isSome (tabNameLookup aliases (tyTabKey o n)))
         _ => (t, False))
       ty)
 
@@ -1331,20 +1310,23 @@ export
 classEnvFinish : ClassEnv -> ClassEnv
 classEnvFinish env = ClassEnv { env | ceRows = reverseL env.ceRows }
 
--- [known] is the kind table the heads outside each module answer from.
+-- [known] is the kind table the heads outside each module answer from, and
+-- [knownIndex] its name index (`tabNameIndex`): extended by a module's own heads, it
+-- need not be rebuilt over every head before it.
 export
 buildClassEnvGo : GraphCtx ->
   List (TabKey, List Kind) ->
+  OrdMap (List (TabKey, List Kind)) ->
   List DeclEnvModule ->
   ClassEnv ->
   ClassEnv
-buildClassEnvGo gctx known xs0 env0 = go xs0 env0
+buildClassEnvGo gctx known knownIndex xs0 env0 = go xs0 env0
   where
     go [] env = env
     go (m :: rest) env =
       let rows = match classEnvDeclFacts m.demDecls
         [] => []
-        facts => classEnvModuleRows gctx known m env facts
+        facts => classEnvModuleRows gctx known knownIndex m env facts
       go rest (ceAddRows rows env)
 
 -- One module's interface rows, each built against the rows before it.  A
@@ -1354,12 +1336,14 @@ buildClassEnvGo gctx known xs0 env0 = go xs0 env0
 -- round's until no kind changes.
 classEnvModuleRows : GraphCtx ->
   List (TabKey, List Kind) ->
+  OrdMap (List (TabKey, List Kind)) ->
   DeclEnvModule ->
   ClassEnv ->
   List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
   List CeRow
-classEnvModuleRows gctx known m env facts =
-  let heads = headKindsIn (tabNameIndex (ownKindEntries gctx known m ++ known))
+classEnvModuleRows gctx known knownIndex m env facts =
+  let heads =
+    headKindsIn (tabNameIndexOnto (ownKindEntries gctx known m) knownIndex)
   let readsIn =
     ce => KindReads {
       krSlots = heads,
@@ -2024,7 +2008,7 @@ envAlphaLets env = env.teAlphaLets
 export
 originMethodName : ModuleCtx -> String -> String
 originMethodName mctx name =
-  optionOr name (omLookup name mctx.mcCells.aliasMethodOriginsRef.value)
+  optionOr name (niLookup name mctx.mcCells.aliasMethodOriginsRef.value)
 
 -- One `methodIfaceHere`, not two.  Leg 1 (this reader) and Leg 3
 -- (`ieImplExistsForHead`) both need "which declaration does this module admit for
@@ -2658,6 +2642,23 @@ tabNameLookup : OrdMap (List (TabKey, v)) -> TabKey -> Option v
 tabNameLookup index key =
   lookupTab key (optionOr [] (omLookup (tabKeyName key) index))
 
+export
+aliasTable : List (TabKey, (List String, Ty)) -> AliasTable
+aliasTable rows = AliasTable { atRows = rows, atByName = tabNameIndex rows }
+
+-- [table] with [row] in front, which hides an earlier row of its key.
+export
+aliasTableWith : (TabKey, (List String, Ty)) -> AliasTable -> AliasTable
+aliasTableWith row table = AliasTable {
+  atRows = row :: table.atRows,
+  atByName = tabNameIndexOnto [row] table.atByName,
+}
+
+-- The parameters and right-hand side of the alias [key] names, if it names one.
+export
+aliasRow : AliasTable -> TabKey -> Option (List String, Ty)
+aliasRow table key = tabNameLookup table.atByName key
+
 -- The declared kinds of the data type [key] where it is written applied to
 -- [args], no more of them than it has parameters.  A partial application
 -- (`Lz <Stdout>` where a `Type -> Type` is wanted) has its arguments read at
@@ -3093,7 +3094,7 @@ ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces
 --     (`headTabEq`), i.e. the head tycon spelling, as a head-tycon name
 --     compare always did.  A structural
 --     `HeadKey` compare here would re-open #1111 — see `headTabIs`'s note.
---   • The `requires`-only filter is kept (`implRowHasReqs`).  `ImplBuckets` was
+--   • The `requires`-only filter is kept (`ieRequiringByHead`).  `ImplBuckets` was
 --     built by the entry builder, whose `match reqs [] => []` arm drops every impl with
 --     no context, so the predecessor could only ever answer True for a
 --     `requires`-carrying impl.  Dropping that filter is a SECOND, independent
@@ -3107,16 +3108,24 @@ export
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAt env method hd =
   -- goal-side key projected ONCE, here — see `headTabOf` (Medaka is strict).
-  ieDefinesReqMethodAtGo (ieHeadRows hd env) method (headTabOf hd)
+  ieDefinesReqMethodAtGo
+    env.ieScope
+    (mregLookupK (headBucketKey hd) env.ieRequiringByHead)
+    method
+    (headTabOf hd)
 
-ieDefinesReqMethodAtGo : List ImplRow -> String -> Option TabKey -> Bool
-ieDefinesReqMethodAtGo xs0 method goal = go xs0
+ieDefinesReqMethodAtGo : ImplScope ->
+  List ImplRow ->
+  String ->
+  Option TabKey ->
+  Bool
+ieDefinesReqMethodAtGo scope xs0 method goal = go xs0
   where
     go [] = False
-    go ((ImplRow _ _ _ tys reqs ms _) :: rest)
-      | implRowHasReqs reqs
+    go ((ImplRow ord _ _ tys _ ms _) :: rest)
+      | contains method ms
         && headTabEq (univReceiverTag tys) goal
-        && contains method ms = True
+        && ieInScope scope ord = True
       | otherwise = go rest
 
 -- Whether an impl carries a context: the `match reqs [] => []` test, as a predicate over an `IE` row.
@@ -3496,8 +3505,14 @@ ieCandidatesForMethod : GraphCtx ->
   Option (List IfaceRef) ->
   List Mono ->
   List KeyEntry
-ieCandidatesForMethod gctx env hd name admitted goals = candidatesUnder hd (h =>
-  ieEntriesForMethod gctx (ieHeadRows h env) name admitted goals)
+ieCandidatesForMethod gctx env hd name admitted goals =
+  -- One admitted interface has its own rows at the head: a head such as `Int` has an
+  -- impl of every interface the graph gives it.
+  let rowsAt h = match admitted
+    Some [iface] => ieIfaceHeadRows env h iface
+    _ => ieHeadRows h env
+  candidatesUnder hd (h =>
+    ieEntriesForMethod gctx (rowsAt h) name admitted goals)
 
 -- The inverse of `keyEntryOfRow`, and it is EXACT rather than heuristic: the
 -- winner's `idx` IS its row's `instRefSeq`, a whole-graph counter unique within one

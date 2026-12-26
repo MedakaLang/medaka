@@ -1,5 +1,5 @@
 # META
-source_lines=6978
+source_lines=7009
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -96,6 +96,10 @@ import frontend.ast.{
   effParamNames,
   implIfaceLoc,
 }
+import hash_map as HM
+import support.name_index.{
+  NameSet, nsEmpty, nsFromNames, nsHas, nsSize, nsNames
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -106,7 +110,6 @@ import support.ordmap.{
   omFromPairs,
   omKeys,
   omSize,
-  omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
 import list.{findMap, groupBy, replicate, zip}
@@ -661,7 +664,7 @@ resErrorLoc (DuplicateReexport _ _ _ l) = l
 -- ── The name environment ──────────────────────────────────────────────────
 -- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
 -- every non-local variable/constructor/type reference in the program, so they
--- are OrdMap-backed sets (String -> Unit, O(log n) `omHasKey`) rather than
+-- are hash sets (`NameSet`, built once per `Env`) rather than
 -- `List String` (an O(n) `contains` there made resolve O(refs × decls) —
 -- see issue #78). The remaining fields are only ever iterated, never
 -- membership-tested, so they stay plain lists.
@@ -671,33 +674,33 @@ resErrorLoc (DuplicateReexport _ _ _ l) = l
 -- every module instead of copying the module's names into it.
 -- `fieldOwnersIdx` maps a field name to its owners in registration order, each
 -- the declaring constructor's name and module (`""` for this module), built once
--- (`buildFieldOwnerIndex`) so that `ownersOf` is an O(log fields) probe per field
+-- (`buildFieldOwnerIndex`) so that `ownersOf` is one hash probe per field
 -- mention (#984); `ifaceMethods` is (iface, methods).
 public export data Env = Env {
-  values : OrdMap Unit,
-  types : OrdMap Unit,
-  ctors : OrdMap Unit,
-  preludeValues : OrdMap Unit,  -- the prelude's layer of `values`, shared by every module
-  preludeTypes : OrdMap Unit,  -- the prelude's layer of `types`
-  preludeCtors : OrdMap Unit,  -- the prelude's layer of `ctors`
-  fieldOwnersIdx : OrdMap (List (String, String)),
+  values : NameSet,
+  types : NameSet,
+  ctors : NameSet,
+  preludeValues : NameSet,  -- the prelude's layer of `values`, shared by every module
+  preludeTypes : NameSet,  -- the prelude's layer of `types`
+  preludeCtors : NameSet,  -- the prelude's layer of `ctors`
+  fieldOwnersIdx : HM.HashMap String (List (String, String)),
   interfaces : List String,
   ifaceMethods : List (String, List String),
   effects : List String,
-  imported : OrdMap Unit,
+  imported : NameSet,
   importedModuleValues : List (String, List String),
   aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
-  refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
-  internalGuard : OrdMap Unit,
+  refusedCtors : NameSet,  -- `refusedAbstractCtors`
+  internalGuard : NameSet,
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
   sugCtorsMemo : Ref (Option (List SugCand)),
-  localValues : OrdMap Unit,  -- this file's own top-level value names only — never
+  localValues : NameSet,  -- this file's own top-level value names only — never
   -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
 }  -- imported module (needs a selective import, not a typo fix; audit #5).
 -- (modId, expValues) pairs for every non-`core` module this file `import`s
@@ -808,49 +811,45 @@ openGuard = InternalGuard TrustNoProject []
 -- `extern` a module declares under a primitive's spelling is not one.
 guardedPrimitive : Env -> String -> Option String
 guardedPrimitive env n
-  | omSize env.internalGuard == 0 = None
+  | nsSize env.internalGuard == 0 = None
   | otherwise = match occurrenceBinding env.bareScope n
     Some (Bound _ i) =>
       let (Ident _ _ name) = i
-      let guarded =
-        identModule i == "runtime" && omHasKey name env.internalGuard
+      let guarded = identModule i == "runtime" && nsHas name env.internalGuard
       if guarded then Some name else None
     _ => None
 
--- Build the field-name -> owners index from the flat (field, owner) multimap.
--- Owners are PREPENDED per bucket (O(1)) then every bucket is reversed once
--- (`omMapValues reverseL`), so `ownersOf` yields owners in registration order.
--- Built ONCE per `Env`; #984.
+-- Build the field-name -> owners index from the flat (field, owner) multimap,
+-- each bucket in registration order: the rows are walked last first and each
+-- owner prepended.  Built once per `Env` and only read afterwards.
 buildFieldOwnerIndex : List (String, (String, String)) ->
-  OrdMap (List (String, String))
-buildFieldOwnerIndex pairs = fieldOwnerIndexOver omEmpty pairs
-
--- The index of the rows [base] was built from followed by [pairs], [base] being
--- an `indexOwners` result (each bucket latest first).
-fieldOwnerIndexOver : OrdMap (List (String, String)) ->
-  List (String, (String, String)) ->
-  OrdMap (List (String, String))
-fieldOwnerIndexOver base pairs = omMapValues reverseL (indexOwners pairs base)
+  HM.HashMap String (List (String, String))
+buildFieldOwnerIndex pairs =
+  let table = HM.new ()
+  indexOwners (reverseL pairs) table
+  table
 
 indexOwners : List (String, (String, String)) ->
-  OrdMap (List (String, String)) ->
-  OrdMap (List (String, String))
-indexOwners [] m = m
-indexOwners ((f, owner) :: rest) m = match omLookup f m
-  Some os => indexOwners rest (omInsert f (owner :: os) m)
-  None => indexOwners rest (omInsert f [owner] m)
+  HM.HashMap String (List (String, String)) ->
+  Unit
+indexOwners [] _ = ()
+indexOwners ((f, owner) :: rest) table =
+  HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table
+  indexOwners rest table
 
 -- the owners registered for a field name in the field-owner multimap.
--- O(log fields) index probe (see `buildFieldOwnerIndex`), NOT the per-mention
+-- One index probe (see `buildFieldOwnerIndex`), NOT the per-mention
 -- O(fields) scan (#984).  `opBump` makes this probe VISIBLE to the
 -- perf gate's op-count arm (#884): the widerecords shape's resolve-op grade now
 -- covers `ownersOf` — one counted op per field mention, so the FIXED path reads
 -- LINEAR, while a regression that scans (or returns a superlinear owners list)
 -- lifts the resolve-op ratio superlinear and the gate goes red (#880).
-ownersOf : String -> OrdMap (List (String, String)) -> List (String, String)
+ownersOf : String ->
+  HM.HashMap String (List (String, String)) ->
+  List (String, String)
 ownersOf field idx =
   opBump ()
-  match omLookup field idx
+  match HM.get field idx
     Some owners => owners
     None => []
 
@@ -1140,7 +1139,7 @@ ctorOccurrenceErrs env n cur
 -- `use` once, E0603).
 refusedCtorOccurrence : Env -> String -> Bool
 refusedCtorOccurrence env n =
-  omHasKey n env.refusedCtors
+  nsHas n env.refusedCtors
     && not (hasValue env n || hasCtor env n)
     && isNone (namespaceBinding env.bareScope NsCtor n)
 
@@ -1317,7 +1316,7 @@ recFieldSub cur env (RecPatField _ _ _ (Some p)) = checkPat cur env p
 -- call, for one — scans it to completion (never matching) before falling
 -- through to env.values.  As a bare `List String` (an O(scope) `contains`) that
 -- made resolve O(references × scope-size): the residual quadratic,
--- the peer of the env.values→OrdMap fix above.  So `Scope` carries BOTH:
+-- the peer of testing `env.values` by a set.  So `Scope` carries BOTH:
 --   * `names` — the binding-order list (duplicates and all), consumed ONLY by
 --     suggestName's did-you-mean, which tries local names first.  Preserved
 --     verbatim so suggestions stay byte-identical.
@@ -1859,7 +1858,7 @@ unboundCtorErrs env n cur
     aliasAbstractCtorErrs env n cur
   | otherwise = match typeOnlyCtorErrs env n cur
     [] if spellingNs n == NsCtor
-      && omHasKey n env.imported
+      && nsHas n env.imported
       && not (hasValue env n || hasCtor env n)
       && not bound => typeSpelledCtorErrs env n cur
     errs => errs
@@ -1900,24 +1899,24 @@ lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
 
 moduleBindsValue : Env -> String -> Bool
-moduleBindsValue env n =
-  hasValue env n || hasCtor env n || omHasKey n env.imported
+moduleBindsValue env n = hasValue env n || hasCtor env n || nsHas n env.imported
 
 -- Whether [n] is in the scope's values, types or constructors: the module's
 -- own layer, then the prelude's.
 hasValue : Env -> String -> Bool
-hasValue env n = omHasKey n env.values || omHasKey n env.preludeValues
+hasValue env n = nsHas n env.values || nsHas n env.preludeValues
 
 hasType : Env -> String -> Bool
-hasType env n = omHasKey n env.types || omHasKey n env.preludeTypes
+hasType env n = nsHas n env.types || nsHas n env.preludeTypes
 
 hasCtor : Env -> String -> Bool
-hasCtor env n = omHasKey n env.ctors || omHasKey n env.preludeCtors
+hasCtor env n = nsHas n env.ctors || nsHas n env.preludeCtors
 
 -- The names of a module layer over a prelude layer, as the one sorted key list
 -- a merged map would give.
-layerKeys : OrdMap Unit -> OrdMap Unit -> List String
-layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
+layerKeys : NameSet -> NameSet -> List String
+layerKeys own prelude =
+  omKeys (omFromNames (nsNames own) (omFromNames (nsNames prelude) omEmpty))
 
 -- True when `n` resolves to a binding that belongs to the file doing the
 -- lookup itself — a local scope binder (lambda/let/pattern), or this file's
@@ -1926,7 +1925,7 @@ layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
 -- elsewhere" claim honest: a bare name that only resolves THIS way is not
 -- "elsewhere" at all.
 localBinding : Env -> Scope -> String -> Bool
-localBinding env scope n = scopeMem n scope || omHasKey n env.localValues
+localBinding env scope n = scopeMem n scope || nsHas n env.localValues
 
 -- Added to the import answer for a name that another language also gives to a
 -- prelude value: the modules that export the name may not hold the function
@@ -2067,7 +2066,7 @@ modulesExportingType : Env -> String -> List String
 modulesExportingType env n =
   filter
     (mid => match env.exportsOf mid
-      Some exp => omHasKey n exp.typeSet
+      Some exp => nsHas n exp.typeSet
       None => False)
     (map fst env.importedModuleValues)
 
@@ -2097,8 +2096,8 @@ suggestCtorFuzzy env n
   | otherwise = bestOfPool (sugQueryOf n) (sugCtorPool env)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
--- Rebuilding `omKeys env.values ++ omKeys env.ctors ++
--- omKeys env.imported` and running the O(len²) allocating Levenshtein DP against
+-- Rebuilding `nsNames env.values ++ nsNames env.ctors ++
+-- nsNames env.imported` and running the O(len²) allocating Levenshtein DP against
 -- EVERY key of it, once per unbound name, is O(unbound × in-scope) on the
 -- diagnostics path the LSP recomputes on every keystroke (#1016: 19.3 s to
 -- check a file with 1000 typos that takes 0.81 s once they are defined).
@@ -2172,7 +2171,7 @@ data SugCand = SugCand String Int Int Int Int Bool
 sugPoolOf : List String -> List SugCand
 sugPoolOf ns = map sugCandOf ns
 
--- The two pools, ON DEMAND.  Both are a pure function of membership maps the
+-- The two pools, ON DEMAND.  Both are a pure function of membership sets the
 -- `Env` already carries, so the memo cell stores no inputs: a miss derives the
 -- names and stores the pool, a hit returns it, and the derivation is reached
 -- only from the unbound-name / unknown-type error paths.  A module that
@@ -2182,7 +2181,7 @@ sugPoolOf ns = map sugCandOf ns
 --
 -- The cell is a field rather than a process-global `Ref` like
 -- `preludeScopeMemoRef` because the multi-module path holds one `Env` per
--- module live at once, each with its own merged maps.  Nothing updates an
+-- module live at once, each with its own merged sets.  Nothing updates an
 -- `Env` after construction — `Env {` appears at exactly the two builders and
 -- there is no `Env { env | … }` anywhere — so a stored pool cannot go stale.
 sugValuePool : Env -> List SugCand
@@ -2194,7 +2193,7 @@ sugValuePool env = match !env.sugValuesMemo
       (sugPoolOf
         (layerKeys env.values env.preludeValues
           ++ layerKeys env.ctors env.preludeCtors
-          ++ omKeys env.imported))
+          ++ nsNames env.imported))
 
 sugTypePool : Env -> List SugCand
 sugTypePool env = match !env.sugTypesMemo
@@ -2704,12 +2703,11 @@ checkVariantUpdate cur env scope name fs = match recCreateHead cur env name fs
     head ++ flatMap (checkFieldAssign cur env scope) fs
 
 -- Whether any field is registered to [owner]. Read on the error path only:
--- it visits every field name.
-ownsAField : (String, String) -> OrdMap (List (String, String)) -> Bool
-ownsAField owner idx =
-  anyList
-    (field => anyList (== owner) (optionOr [] (omLookup field idx)))
-    (omKeys idx)
+-- it visits every bucket, and the answer does not depend on their order.
+ownsAField : (String, String) ->
+  HM.HashMap String (List (String, String)) ->
+  Bool
+ownsAField owner idx = anyList (anyList (== owner)) (HM.values idx)
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
@@ -3202,24 +3200,19 @@ buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) 
   let imported =
     importedNames prog ++ whenL seed (coreAliasImports coreExp prog)
   let valuesM =
-    omFromNames
-      (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
-      omEmpty
+    nsFromNames (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
   let typesM =
-    omFromNames
-      (primitiveTypes ++ pTypes ++ dataRecordNames prog ++ imported)
-      omEmpty
-  let ctorsM =
-    omFromNames (primitiveConstructors ++ pCtors ++ ctorNames prog) omEmpty
-  let importedM = omFromNames imported omEmpty
-  let ownM = omFromNames ownValues omEmpty
+    nsFromNames (primitiveTypes ++ pTypes ++ dataRecordNames prog ++ imported)
+  let ctorsM = nsFromNames (primitiveConstructors ++ pCtors ++ ctorNames prog)
+  let importedM = nsFromNames imported
+  let ownM = nsFromNames ownValues
   Env {
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    preludeValues = omEmpty,
-    preludeTypes = omEmpty,
-    preludeCtors = omEmpty,
+    preludeValues = nsEmpty,
+    preludeTypes = nsEmpty,
+    preludeCtors = nsEmpty,
     fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
     ifaceMethods = pIfaces ++ unionSameName uIfaces,
@@ -3231,8 +3224,8 @@ buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) 
     exportsOf = mid => if mid == "core" then Some coreExp else None,
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
-    refusedCtors = omEmpty,
-    internalGuard = omFromNames guardedNames omEmpty,
+    refusedCtors = nsEmpty,
+    internalGuard = nsFromNames guardedNames,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -3515,17 +3508,22 @@ declClauseArityErrors _ = []
 
 implArityErrors : List ImplMethod -> List ResError
 implArityErrors ms =
+  let arities = implClauseArities ms
   flatMap
-    (n => clauseArityErrors n (implClauseArities n ms))
+    (n => clauseArityErrors n (optionOr [] (omLookup n arities)))
     (dedup (map implMethodName ms))
 
-implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
-implClauseArities n ms = filterMap (implClauseArity n) ms
-
-implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
-implClauseArity n (ImplMethod m ps body)
-  | m == n = Some (listLen ps, firstExprLoc body)
-  | otherwise = None
+-- Each method's clauses in source order.
+implClauseArities : List ImplMethod -> OrdMap (List (Int, Option Loc))
+implClauseArities ms =
+  fold
+    (acc (ImplMethod m ps body) =>
+      omInsert
+        m
+        ((listLen ps, firstExprLoc body) :: optionOr [] (omLookup m acc))
+        acc)
+    omEmpty
+    (reverseL ms)
 
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceDefaultArityErrors (IfaceMethod n _ (Some (MethodDefault cs)) mloc) =
@@ -4498,7 +4496,7 @@ expandMemberErrs : (String -> Option ModuleExports) ->
 expandMemberErrs declarer exp (UseMember name False loc _)
   -- a type / interface / effect-label import; see expandMemberNames
   | bindsNonCtorExport exp name = []
-  | omHasKey name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
+  | nsHas name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
   | otherwise = match newtypeTypeOfCtor name exp
     Some tyName => [NewtypeCtorNotExported tyName exp.modId (Some loc)]
     None => match lookupAssoc name exp.expAbstractCtors
@@ -4861,7 +4859,7 @@ withResErrorLoc _ e = e
 -- binds it by.
 ownedFieldOwners : ModuleExports -> List (String, (String, String))
 ownedFieldOwners exp =
-  filterList ((_, (owner, _)) => omHasKey owner exp.ownerSet) exp.expFieldOwners
+  filterList ((_, (owner, _)) => nsHas owner exp.ownerSet) exp.expFieldOwners
 
 -- iface-method memberships for imported interfaces (so an `impl` of an imported
 -- interface validates against its real method set — Phase 130).
@@ -4952,8 +4950,8 @@ oneImportEffects known path =
 -- a hit pins that reading for the process lifetime.  (The stronger of the two
 -- readings: "holds no `Ref`" alone is not enough.)
 --
--- The three maps are `OrdMap Unit` MEMBERSHIP sets, so testing two layers in turn
--- answers what one merged map would: a name is in the union exactly when it is
+-- The three are `NameSet` MEMBERSHIP sets, so testing two layers in turn
+-- answers what one merged set would: a name is in the union exactly when it is
 -- in either layer, and a duplicate key is unobservable when every value is `()`.
 -- That argument covers membership sets ONLY and does not extend to a
 -- value-carrying map.
@@ -4961,12 +4959,12 @@ oneImportEffects known path =
 -- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
 -- prelude's names plus the module's plus its imports'), not from the prelude's.
 data PreludeScope = PreludeScope {
-  psValuesM : OrdMap Unit,
-  psTypesM : OrdMap Unit,
-  psCtorsM : OrdMap Unit,
-  psExternsM : OrdMap Unit,
-  -- `indexOwners` of core's field owners: every module's index starts from it.
-  psFieldOwners : OrdMap (List (String, String)),
+  psValuesM : NameSet,
+  psTypesM : NameSet,
+  psCtorsM : NameSet,
+  psExternsM : NameSet,
+  -- core's field owner rows, which every module's index starts with.
+  psFieldOwners : List (String, (String, String)),
   psCoreExports : ModuleExports,
   psNames : PreludeNames,
 }
@@ -4979,12 +4977,11 @@ preludeScopeOf runtimeDecls preludeDecls =
   let coreExp = coreExports preludeDecls
   let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
-    psValuesM = omFromNames coreExp.expValues externsM,
-    psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
-    psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
-    psExternsM = externsM,
-    psFieldOwners =
-      indexOwners (ownedBy "core" (exportsIn nsFieldOwners coreExp)) omEmpty,
+    psValuesM = nsFromNames (externNames runtimeDecls ++ coreExp.expValues),
+    psTypesM = nsFromNames (primitiveTypes ++ coreExp.expTypes),
+    psCtorsM = nsFromNames (primitiveConstructors ++ coreExp.expCtors),
+    psExternsM = nsFromNames (externNames runtimeDecls),
+    psFieldOwners = ownedBy "core" (exportsIn nsFieldOwners coreExp),
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM builtinNames coreExp,
   }
@@ -5036,26 +5033,24 @@ buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
   let impIfaceMethods = importedIfaceMethods known prog
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
-  let valuesM = omFromNames (ownValues ++ adds.iaValues) omEmpty
-  let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
+  let valuesM = nsFromNames (ownValues ++ adds.iaValues)
+  let ctorsM = nsFromNames (ctorNames prog ++ adds.iaCtors)
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreExports prog)
-  let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
-  let typesM =
-    omFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased) omEmpty
-  let ownM = omFromNames ownValues omEmpty
+  let importedM = nsFromNames (adds.iaImported ++ coreAliased)
+  let typesM = nsFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased)
+  let ownM = nsFromNames ownValues
   Env {
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
     preludeValues = if seed then ps.psValuesM else ps.psExternsM,
-    preludeTypes =
-      if seed then ps.psTypesM else omFromNames primitiveTypes omEmpty,
+    preludeTypes = if seed then ps.psTypesM else nsFromNames primitiveTypes,
     preludeCtors =
-      if seed then ps.psCtorsM else omFromNames primitiveConstructors omEmpty,
+      if seed then ps.psCtorsM else nsFromNames primitiveConstructors,
     fieldOwnersIdx =
-      fieldOwnerIndexOver (if seed then ps.psFieldOwners else omEmpty) owners,
+      buildFieldOwnerIndex ((if seed then ps.psFieldOwners else []) ++ owners),
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ unionSameName uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,
@@ -5066,8 +5061,8 @@ buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
     exportsOf = surfaceOfModule ps known,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
-    refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
-    internalGuard = omFromNames guardedNames omEmpty,
+    refusedCtors = nsFromNames (refusedAbstractCtors known prog),
+    internalGuard = nsFromNames guardedNames,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -5505,20 +5500,28 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph = resolveGraphWithCheckedLibraries []
+resolveGraph = resolveGraphWithCheckedLibraries [] []
 
 -- A verified interface records a successful check of the module and its
 -- import closure. Resolve still builds its live scope and checks its imports.
+-- [libraries] are stdlib modules served from the files beside their sources,
+-- [stored] modules a check's store serves under the answer their check had to
+-- whether they may name an internal extern (`BodyChecks`).
 export
 resolveGraphWithCheckedLibraries : List String ->
+  List String ->
   ResolveWalk ->
   List (String, List Decl) ->
   ResolvedProgram
-resolveGraphWithCheckedLibraries libraries walk mods =
-  let checked = omFromNames libraries omEmpty
+resolveGraphWithCheckedLibraries libraries stored walk mods =
+  let checked =
+    omFromPairs
+      (map (mid => (mid, LibraryFile)) libraries
+        ++ map (mid => (mid, StoredCheck)) stored)
+      omEmpty
   assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
 
-resolveGraphFrom : OrdMap Unit ->
+resolveGraphFrom : OrdMap BodyChecks ->
   ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
@@ -5528,8 +5531,12 @@ resolveGraphFrom checked walk known0 mods = go known0 mods
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let verified = omHasKey mid checked && isNonEmptyL rest
-      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
+      let bodies =
+        if isNonEmptyL rest then
+          optionOr ReadBodies (omLookup mid checked)
+        else
+          ReadBodies
+      let m = resolveModuleBodies bodies walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -5553,13 +5560,37 @@ resolveGraphModule : Bool ->
   String ->
   List Decl ->
   ResolvedModule
-resolveGraphModule checked walk subject known mid written =
+resolveGraphModule checked =
+  resolveModuleBodies (if checked then LibraryFile else ReadBodies)
+
+-- What stands for the checks of a module's bodies: resolve reads them; or the
+-- file beside a stdlib module's source, which records a check of it as a
+-- module that may name an internal extern, so it stands only for a module that
+-- may; or a check's store, which names a module so only when it holds, under
+-- the module's key and this answer, that resolve read them and gave no error
+-- (`driver.module_store.bodiesPath`).  A test
+-- sibling's bodies are read in every case: they see its subject's private
+-- names, which no file of the sibling's records.
+data BodyChecks = ReadBodies | LibraryFile | StoredCheck
+
+resolveModuleBodies : BodyChecks ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveModuleBodies bodies walk subject known mid written =
   let prog =
     punImportedRecords (importedRecordCtors known subject written) written
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+  let filed = match bodies
+    ReadBodies => False
+    LibraryFile => trusted
+    StoredCheck => True
   let (exp, errs, scope) =
     resolveModuleUnder
-      (checked && trusted && isNone subject)
+      (filed && isNone subject)
       (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey
@@ -6988,7 +7019,9 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
+(DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseGroup ("support" "name_index") ((mem "NameSet" false) (mem "nsEmpty" false) (mem "nsFromNames" false) (mem "nsHas" false) (mem "nsSize" false) (mem "nsNames" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "replicate" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
@@ -7110,7 +7143,7 @@ stampOneModule mid answer prog =
 (DFunDef false "resErrorLoc" ((PCon "DuplicateMethodValue" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "ImportOwnName" PWild (PVar "l") PWild)) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "DuplicateReexport" PWild PWild PWild (PVar "l"))) (EVar "l"))
-(DData Public "Env" () ((variant "Env" (ConNamed (field "values" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ctors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeTypes" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fieldOwnersIdx" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "interfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ifaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "effects" (TyApp (TyCon "List") (TyCon "String"))) (field "imported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "importedModuleValues" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "aliasModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "bareScope" (TyCon "NameScope")) (field "exportsOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports")))) (field "aliasAbstractCtor" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "typeOnlyCtorTable" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "refusedCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "internalGuard" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "internalClass" (TyCon "TrustClass")) (field "sugValuesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugTypesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugCtorsMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "localValues" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "Env" () ((variant "Env" (ConNamed (field "values" (TyCon "NameSet")) (field "types" (TyCon "NameSet")) (field "ctors" (TyCon "NameSet")) (field "preludeValues" (TyCon "NameSet")) (field "preludeTypes" (TyCon "NameSet")) (field "preludeCtors" (TyCon "NameSet")) (field "fieldOwnersIdx" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "interfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ifaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "effects" (TyApp (TyCon "List") (TyCon "String"))) (field "imported" (TyCon "NameSet")) (field "importedModuleValues" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "aliasModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "bareScope" (TyCon "NameScope")) (field "exportsOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports")))) (field "aliasAbstractCtor" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "typeOnlyCtorTable" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "refusedCtors" (TyCon "NameSet")) (field "internalGuard" (TyCon "NameSet")) (field "internalClass" (TyCon "TrustClass")) (field "sugValuesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugTypesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugCtorsMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "localValues" (TyCon "NameSet"))))) ())
 (DTypeSig true "internalExterns" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw")) (ELit (LString "isTerminalFd")) (ELit (LString "terminalWidthFd")) (ELit (LString "terminalHeightFd"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -7130,16 +7163,14 @@ stampOneModule mid answer prog =
 (DTypeSig true "openGuard" (TyCon "InternalGuard"))
 (DFunDef false "openGuard" () (EApp (EApp (EVar "InternalGuard") (EVar "TrustNoProject")) (EListLit)))
 (DTypeSig false "guardedPrimitive" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EApp (EApp (EVar "fieldOwnerIndexOver") (EVar "omEmpty")) (EVar "pairs")))
-(DTypeSig false "fieldOwnerIndexOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "fieldOwnerIndexOver" ((PVar "base") (PVar "pairs")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "indexOwners") (EVar "pairs")) (EVar "base"))))
-(DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "indexOwners" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "m")) (arm (PCon "Some" (PVar "os")) () (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EBinOp "::" (EVar "owner") (EVar "os"))) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EListLit (EVar "owner"))) (EVar "m"))))))
-(DTypeSig false "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
+(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "nsSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "nsHas") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "indexOwners") (EApp (EVar "reverseL") (EVar "pairs"))) (EVar "table"))) (DoExpr (EVar "table"))))
+(DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Unit"))))
+(DFunDef false "indexOwners" ((PList) PWild) (ELit LUnit))
+(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "table")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table"))) (DoExpr (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EVar "table")))))
+(DTypeSig false "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "HM.get") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
 (DTypeSig false "patsBindings" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patsBindings" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")))
 (DTypeSig false "patGroupDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -7204,7 +7235,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ctorOccurrenceErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "ctorOccurrenceErrs" ((PVar "env") (PVar "n") (PVar "cur")) (EIf (EApp (EApp (EVar "refusedCtorOccurrence") (EVar "env")) (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "unboundCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) () (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EApp (EApp (EApp (EVar "unknownCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "refusedCtorOccurrence" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "refusedCtorOccurrence" ((PVar "env") (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "refusedCtors")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))
+(DFunDef false "refusedCtorOccurrence" ((PVar "env") (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "refusedCtors")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))
 (DTypeSig false "unknownCtorErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownCtorErrors" ((PVar "env") (PVar "n") (PVar "cur")) (EMatch (EApp (EApp (EVar "ctorHomes") (EVar "env")) (EVar "n")) (arm (PList) ((GBool (EApp (EApp (EVar "importsNewtypeCtor") (EVar "env")) (EVar "n")))) (EListLit (EApp (EApp (EVar "NewtypeCtorUnbound") (EVar "n")) (EVar "cur")))) (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "cur")) (EApp (EApp (EVar "suggestCtor") (EVar "env")) (EVar "n"))) (EVar "AtConstructor")))) (arm (PVar "homes") () (EListLit (EApp (EApp (EApp (EVar "CtorTypeNotImported") (EVar "n")) (EVar "homes")) (EVar "cur"))))))
 (DTypeSig false "ctorHomes" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -7398,7 +7429,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "splitDotted" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "splitDotted" ((PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "bare")) () (ETuple (EVar "a") (EVar "bare"))) (arm PWild () (ETuple (ELit (LString "")) (EVar "n")))))
 (DTypeSig false "unboundCtorErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "unboundCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EVar "not") (EVar "bound"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "not") (EVar "bound"))))) (EApp (EApp (EApp (EVar "typeSpelledCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur"))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "unboundCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EVar "not") (EVar "bound"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "imported"))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "not") (EVar "bound"))))) (EApp (EApp (EApp (EVar "typeSpelledCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur"))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "typeSpelledCtorErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "typeSpelledCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "t" (clause () (EApp (EVar "dottedBare") (EVar "n")))) (lgb "decls" (clause () (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EMatch (EApp (EApp (EApp (EVar "typeDeclOf") (EFieldAccess (EVar "env") "exportsOf")) (EVar "exp")) (EVar "t")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EApp (EVar "bindingImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsType")) (EVar "n"))))) (lgb "withCtor" (clause () (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "declaresCtor") (EVar "env")) (EVar "t"))) (EVar "decls"))))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "snd") (EVar "d")) (EVar "DeclNewtype")))) (EVar "decls")) (EListLit (EApp (EApp (EVar "NewtypeCtorUnbound") (EVar "n")) (EVar "cur"))) (EMatch (EVar "withCtor") (arm (PCons (PTuple (PVar "d") (PCon "DeclAbstractData")) PWild) () (EListLit (EApp (EApp (EApp (EVar "AbstractCtorUnbound") (EVar "n")) (EVar "d")) (EVar "cur")))) (arm (PVar "$guard$miss") () (EMatch (EVar "withCtor") (arm (PCons (PTuple (PVar "d") (PCon "DeclData")) PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "TypeOnlyCtor") (EVar "n")) (EVar "t")) (EVar "d")) (EVar "cur")))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EListLit (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "cur")) (EApp (EApp (EVar "suggestCtor") (EVar "env")) (EVar "n"))) (EVar "AtConstructor"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "declaresCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TypeDeclKind")) (TyCon "Bool")))))
@@ -7406,17 +7437,17 @@ stampOneModule mid answer prog =
 (DTypeSig false "lookupValue" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))))
 (DTypeSig false "moduleBindsValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
+(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
 (DTypeSig false "hasValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeValues"))))
+(DFunDef false "hasValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeValues"))))
 (DTypeSig false "hasType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasType" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "types")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeTypes"))))
+(DFunDef false "hasType" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "types")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeTypes"))))
 (DTypeSig false "hasCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasCtor" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeCtors"))))
-(DTypeSig false "layerKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "own"))) (EVar "prelude"))))
+(DFunDef false "hasCtor" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeCtors"))))
+(DTypeSig false "layerKeys" (TyFun (TyCon "NameSet") (TyFun (TyCon "NameSet") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "nsNames") (EVar "own"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "nsNames") (EVar "prelude"))) (EVar "omEmpty")))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
+(DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
 (DTypeSig false "preludeNameNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeNameNote" ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; or write `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`, the prelude's name for what other languages call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -7445,7 +7476,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "interfaceMeant" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "interfaceMeant" ((PVar "env") (PVar "n")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "named")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EVar "Some") (EVar "named")) (EVar "None")))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "modulesExportingType" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "mid")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "exp") "typeSet"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "env") "importedModuleValues"))))
+(DFunDef false "modulesExportingType" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "mid")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "exp") "typeSet"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "env") "importedModuleValues"))))
 (DTypeSig false "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestType" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellTypeAliases") (EVar "foreignTypeAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestTypeFuzzy") (EVar "env")) (EVar "n")))))
 (DTypeSig false "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -7458,7 +7489,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "sugPoolOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "SugCand"))))
 (DFunDef false "sugPoolOf" ((PVar "ns")) (EApp (EApp (EVar "map") (EVar "sugCandOf")) (EVar "ns")))
 (DTypeSig false "sugValuePool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
-(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "env") "imported"))))))))
+(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))))))))
 (DTypeSig false "sugTypePool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
 (DFunDef false "sugTypePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugTypesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugTypesMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "types")) (EFieldAccess (EVar "env") "preludeTypes")))))))
 (DTypeSig false "sugCtorPool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
@@ -7571,8 +7602,8 @@ stampOneModule mid answer prog =
 (DFunDef false "checkRecordCreate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "name") (PVar "fs")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "recCreateHead") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fs")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))
 (DTypeSig false "checkVariantUpdate" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkVariantUpdate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "name") (PVar "fs")) (EMatch (EApp (EApp (EApp (EApp (EVar "recCreateHead") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fs")) (arm (PList) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))) (arm (PVar "errs") () (EBlock (DoLet false false (PVar "head") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (EApp (EVar "not") (EApp (EApp (EVar "ownsAField") (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name"))) (EFieldAccess (EVar "env") "fieldOwnersIdx")))) (EListLit (EApp (EApp (EVar "UpdateOfPositionalCtor") (EVar "name")) (EVar "cur"))) (EVar "errs"))) (DoExpr (EBinOp "++" (EVar "head") (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))))))
-(DTypeSig false "ownsAField" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Bool"))))
-(DFunDef false "ownsAField" ((PVar "owner") (PVar "idx")) (EApp (EApp (EVar "anyList") (ELam ((PVar "field")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "owner")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "field")) (EVar "idx")))))) (EApp (EVar "omKeys") (EVar "idx"))))
+(DTypeSig false "ownsAField" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Bool"))))
+(DFunDef false "ownsAField" ((PVar "owner") (PVar "idx")) (EApp (EApp (EVar "anyList") (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "owner"))))) (EApp (EVar "HM.values") (EVar "idx"))))
 (DTypeSig false "recCreateHead" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "recCreateHead" ((PVar "cur") (PVar "env") (PVar "name") (PVar "fs")) (EMatch (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur")) (arm (PList) () (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "fa")) (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "owner")) (EApp (EVar "assignedField") (EVar "fa"))))) (EVar "fs"))))) (arm (PVar "errs") () (EVar "errs"))))
 (DTypeSig false "assignedField" (TyFun (TyCon "FieldAssign") (TyCon "String")))
@@ -7737,7 +7768,7 @@ stampOneModule mid answer prog =
 (DFunDef false "lastOf" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "lastOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastOf") (EVar "rest")))
 (DTypeSig false "buildEnv" (TyFun (TyCon "String") (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "InternalGuard") (TyCon "Env"))))))))
-(DFunDef false "buildEnv" ((PVar "modId") (PVar "scope") (PVar "runtimeDecls") (PVar "coreExp") (PVar "prog") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pTypes") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expTypes"))) (DoLet false false (PVar "pCtors") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expCtors"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expIfaceMethods"))) (DoLet false false (PVar "pValues") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expValues"))) (DoLet false false (PVar "pFieldOwners") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EVar "pFieldOwners")) (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EVar "importedNames") (EVar "prog")) (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EVar "coreExp")) (EVar "prog"))))) (DoLet false false (PVar "valuesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EVar "pValues")) (EVar "ownValues")) (EVar "imported"))) (EVar "omEmpty"))) (DoLet false false (PVar "typesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "primitiveTypes") (EVar "pTypes")) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EVar "imported"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorsM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EVar "primitiveConstructors") (EVar "pCtors")) (EApp (EVar "ctorNames") (EVar "prog")))) (EVar "omEmpty"))) (DoLet false false (PVar "importedM") (EApp (EApp (EVar "omFromNames") (EVar "imported")) (EVar "omEmpty"))) (DoLet false false (PVar "ownM") (EApp (EApp (EVar "omFromNames") (EVar "ownValues")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EVar "omEmpty")) (fa "preludeTypes" (EVar "omEmpty")) (fa "preludeCtors" (EVar "omEmpty")) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EVar "owners"))) (fa "interfaces" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "uIfaces")))) (fa "ifaceMethods" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces")))) (fa "effects" (EApp (EVar "effectNames") (EVar "prog"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EListLit)) (fa "aliasModules" (EApp (EApp (EVar "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExp")) (EVar "None")))) (fa "aliasAbstractCtor" (EListLit)) (fa "typeOnlyCtorTable" (EListLit)) (fa "refusedCtors" (EVar "omEmpty")) (fa "internalGuard" (EApp (EApp (EVar "omFromNames") (EVar "guardedNames")) (EVar "omEmpty"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
+(DFunDef false "buildEnv" ((PVar "modId") (PVar "scope") (PVar "runtimeDecls") (PVar "coreExp") (PVar "prog") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pTypes") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expTypes"))) (DoLet false false (PVar "pCtors") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expCtors"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expIfaceMethods"))) (DoLet false false (PVar "pValues") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expValues"))) (DoLet false false (PVar "pFieldOwners") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EVar "pFieldOwners")) (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EVar "importedNames") (EVar "prog")) (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EVar "coreExp")) (EVar "prog"))))) (DoLet false false (PVar "valuesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EVar "pValues")) (EVar "ownValues")) (EVar "imported")))) (DoLet false false (PVar "typesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "primitiveTypes") (EVar "pTypes")) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EVar "imported")))) (DoLet false false (PVar "ctorsM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EVar "primitiveConstructors") (EVar "pCtors")) (EApp (EVar "ctorNames") (EVar "prog"))))) (DoLet false false (PVar "importedM") (EApp (EVar "nsFromNames") (EVar "imported"))) (DoLet false false (PVar "ownM") (EApp (EVar "nsFromNames") (EVar "ownValues"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EVar "nsEmpty")) (fa "preludeTypes" (EVar "nsEmpty")) (fa "preludeCtors" (EVar "nsEmpty")) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EVar "owners"))) (fa "interfaces" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "uIfaces")))) (fa "ifaceMethods" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces")))) (fa "effects" (EApp (EVar "effectNames") (EVar "prog"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EListLit)) (fa "aliasModules" (EApp (EApp (EVar "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExp")) (EVar "None")))) (fa "aliasAbstractCtor" (EListLit)) (fa "typeOnlyCtorTable" (EListLit)) (fa "refusedCtors" (EVar "nsEmpty")) (fa "internalGuard" (EApp (EVar "nsFromNames") (EVar "guardedNames"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
 (DTypeSig false "whenL" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "whenL" ((PCon "True") (PVar "xs")) (EVar "xs"))
 (DFunDef false "whenL" ((PCon "False") PWild) (EListLit))
@@ -7822,11 +7853,9 @@ stampOneModule mid answer prog =
 (DFunDef false "declClauseArityErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EVar "ifaceDefaultArityErrors")) (EVar "methods")))
 (DFunDef false "declClauseArityErrors" (PWild) (EListLit))
 (DTypeSig false "implArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "implArityErrors" ((PVar "ms")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "implClauseArities") (EVar "n")) (EVar "ms"))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "ms")))))
-(DTypeSig false "implClauseArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArities" ((PVar "n") (PVar "ms")) (EApp (EApp (EVar "filterMap") (EApp (EVar "implClauseArity") (EVar "n"))) (EVar "ms")))
-(DTypeSig false "implClauseArity" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArity" ((PVar "n") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "implArityErrors" ((PVar "ms")) (EBlock (DoLet false false (PVar "arities") (EApp (EVar "implClauseArities") (EVar "ms"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "arities")))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "ms")))))))
+(DTypeSig false "implClauseArities" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "implClauseArities" ((PVar "ms")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "ms"))))
 (DTypeSig false "ifaceDefaultArityErrors" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "ifaceDefaultArityErrors" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "funClauseArity") (EVar "mloc"))) (EVar "cs"))))
 (DFunDef false "ifaceDefaultArityErrors" (PWild) (EListLit))
@@ -8180,7 +8209,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EApp (EVar "Some") (EVar "loc"))))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "exp") "ctorSet")) (EListLit (EApp (EApp (EApp (EApp (EVar "bareCtorImport") (EVar "declarer")) (EVar "exp")) (EVar "name")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractCtorImport") (EVar "name")) (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit) (EIf (EApp (EApp (EVar "nsHas") (EVar "name")) (EFieldAccess (EVar "exp") "ctorSet")) (EListLit (EApp (EApp (EApp (EApp (EVar "bareCtorImport") (EVar "declarer")) (EVar "exp")) (EVar "name")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractCtorImport") (EVar "name")) (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EApp (EApp (EVar "isLabelOnly") (EVar "name")) (EVar "exp")) (EListLit (EApp (EApp (EApp (EVar "EffectLabelNoMembers") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")) (arm (PCon "None") ((GBool (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expTypes")))) (EMatch (EApp (EApp (EApp (EVar "typeDeclOf") (EVar "declarer")) (EVar "exp")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "d") (PCon "DeclNewtype"))) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "name")) (EVar "d")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "Some" (PTuple (PVar "d") (PCon "DeclData"))) ((GBool (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EVar "hiddenCtors") (EVar "declarer")) (EVar "exp")) (EVar "name"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "SettledConstructors") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EVar "d")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PVar "via") () (EListLit (EApp (EApp (EApp (EApp (EVar "NoExportedConstructors") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))) (EVar "via")))))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "bareCtorImport" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError"))))))
 (DFunDef false "bareCtorImport" ((PVar "declarer") (PVar "exp") (PVar "name") (PVar "loc")) (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EApp (EApp (EVar "BareCtorImport") (EVar "name")) (EVar "t")) (EVar "None")) (EVar "loc"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "ctorHomesOn") (EVar "declarer")) (EVar "exp")) (EVar "name")) (arm (PCons (PTuple (PVar "d") (PVar "t")) PWild) () (EApp (EApp (EApp (EApp (EVar "BareCtorImport") (EVar "name")) (EVar "t")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "exp") "modId") (EVar "d")))) (EVar "loc"))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EVar "None")))))))
@@ -8248,7 +8277,7 @@ stampOneModule mid answer prog =
 (DFunDef false "withResErrorLoc" ((PVar "loc") (PCon "NoExportedConstructors" (PVar "n") (PVar "m") (PCon "None") (PVar "d"))) (EApp (EApp (EApp (EApp (EVar "NoExportedConstructors") (EVar "n")) (EVar "m")) (EApp (EVar "Some") (EVar "loc"))) (EVar "d")))
 (DFunDef false "withResErrorLoc" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "ownedFieldOwners" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ownedFieldOwners" ((PVar "exp")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PTuple (PVar "owner") PWild))) (EApp (EApp (EVar "omHasKey") (EVar "owner")) (EFieldAccess (EVar "exp") "ownerSet")))) (EFieldAccess (EVar "exp") "expFieldOwners")))
+(DFunDef false "ownedFieldOwners" ((PVar "exp")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PTuple (PVar "owner") PWild))) (EApp (EApp (EVar "nsHas") (EVar "owner")) (EFieldAccess (EVar "exp") "ownerSet")))) (EFieldAccess (EVar "exp") "expFieldOwners")))
 (DTypeSig false "importedIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importedIfaceMethods" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "oneImportIfaceMethods") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -8263,18 +8292,18 @@ stampOneModule mid answer prog =
 (DFunDef false "importedEffects" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "oneImportEffects") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "oneImportEffects" ((PVar "known") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EFieldAccess (EVar "exp") "expEffects")))))))
-(DData Private "PreludeScope" () ((variant "PreludeScope" (ConNamed (field "psValuesM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psTypesM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psCtorsM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psExternsM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psFieldOwners" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "psCoreExports" (TyCon "ModuleExports")) (field "psNames" (TyCon "PreludeNames"))))) ())
+(DData Private "PreludeScope" () ((variant "PreludeScope" (ConNamed (field "psValuesM" (TyCon "NameSet")) (field "psTypesM" (TyCon "NameSet")) (field "psCtorsM" (TyCon "NameSet")) (field "psExternsM" (TyCon "NameSet")) (field "psFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "psCoreExports" (TyCon "ModuleExports")) (field "psNames" (TyCon "PreludeNames"))))) ())
 (DTypeSig false "preludeScopeMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeMemoRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "preludeScopeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope"))))
-(DFunDef false "preludeScopeOf" ((PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "coreExp") (EApp (EVar "coreExports") (EVar "preludeDecls"))) (DoLet false false (PVar "externsM") (EApp (EApp (EVar "omFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "PreludeScope" ((fa "psValuesM" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "coreExp") "expValues")) (EVar "externsM"))) (fa "psTypesM" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "primitiveTypes") (EFieldAccess (EVar "coreExp") "expTypes"))) (EVar "omEmpty"))) (fa "psCtorsM" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "primitiveConstructors") (EFieldAccess (EVar "coreExp") "expCtors"))) (EVar "omEmpty"))) (fa "psExternsM" (EVar "externsM")) (fa "psFieldOwners" (EApp (EApp (EVar "indexOwners") (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (EVar "omEmpty"))) (fa "psCoreExports" (EVar "coreExp")) (fa "psNames" (EApp (EApp (EApp (EVar "preludeNamesOf") (EVar "externsM")) (EVar "builtinNames")) (EVar "coreExp"))))))))
+(DFunDef false "preludeScopeOf" ((PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "coreExp") (EApp (EVar "coreExports") (EVar "preludeDecls"))) (DoLet false false (PVar "externsM") (EApp (EApp (EVar "omFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "PreludeScope" ((fa "psValuesM" (EApp (EVar "nsFromNames") (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EFieldAccess (EVar "coreExp") "expValues")))) (fa "psTypesM" (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "primitiveTypes") (EFieldAccess (EVar "coreExp") "expTypes")))) (fa "psCtorsM" (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "primitiveConstructors") (EFieldAccess (EVar "coreExp") "expCtors")))) (fa "psExternsM" (EApp (EVar "nsFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls")))) (fa "psFieldOwners" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (fa "psCoreExports" (EVar "coreExp")) (fa "psNames" (EApp (EApp (EApp (EVar "preludeNamesOf") (EVar "externsM")) (EVar "builtinNames")) (EVar "coreExp"))))))))
 (DTypeSig false "preludeScopeFor" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeFor" ((PCon "None") (PVar "runtimeDecls") (PVar "preludeDecls")) (EApp (EApp (EVar "preludeScopeOf") (EVar "runtimeDecls")) (EVar "preludeDecls")))
 (DFunDef false "preludeScopeFor" ((PCon "Some" (PVar "k")) (PVar "runtimeDecls") (PVar "preludeDecls")) (EMatch (EUnOp "!" (EVar "preludeScopeMemoRef")) (arm (PCon "Some" (PVar "entry")) () (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "k")) (EApp (EVar "snd") (EVar "entry")) (EApp (EApp (EApp (EVar "preludeScopeStore") (EVar "k")) (EVar "runtimeDecls")) (EVar "preludeDecls")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "preludeScopeStore") (EVar "k")) (EVar "runtimeDecls")) (EVar "preludeDecls")))))
 (DTypeSig false "preludeScopeStore" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeStore" ((PVar "k") (PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "ps") (EApp (EApp (EVar "preludeScopeOf") (EVar "runtimeDecls")) (EVar "preludeDecls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "preludeScopeMemoRef")) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ps"))))) (DoExpr (EVar "ps"))))
 (DTypeSig false "buildEnvMM" (TyFun (TyCon "String") (TyFun (TyCon "NameScope") (TyFun (TyCon "PreludeScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ImportAdds") (TyFun (TyCon "InternalGuard") (TyCon "Env")))))))))
-(DFunDef false "buildEnvMM" ((PVar "modId") (PVar "scope") (PVar "ps") (PVar "known") (PVar "prog") (PVar "adds") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EFieldAccess (EVar "ps") "psCoreExports") "expIfaceMethods"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))) (EFieldAccess (EVar "adds") "iaFieldOwners"))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "baseIfaces") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "uIfaces"))) (EFieldAccess (EVar "adds") "iaIfaces"))) (DoLet false false (PVar "impIfaceMethods") (EApp (EApp (EVar "importedIfaceMethods") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impEffects") (EApp (EApp (EVar "importedEffects") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impModValues") (EApp (EApp (EVar "importedModuleValueSets") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "valuesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "ownValues") (EFieldAccess (EVar "adds") "iaValues"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorsM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "ctorNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaCtors"))) (EVar "omEmpty"))) (DoLet false false (PVar "coreAliased") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EFieldAccess (EVar "ps") "psCoreExports")) (EVar "prog")))) (DoLet false false (PVar "importedM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EFieldAccess (EVar "adds") "iaImported") (EVar "coreAliased"))) (EVar "omEmpty"))) (DoLet false false (PVar "typesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "dataRecordNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaTypes")) (EVar "coreAliased"))) (EVar "omEmpty"))) (DoLet false false (PVar "ownM") (EApp (EApp (EVar "omFromNames") (EVar "ownValues")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psValuesM") (EFieldAccess (EVar "ps") "psExternsM"))) (fa "preludeTypes" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psTypesM") (EApp (EApp (EVar "omFromNames") (EVar "primitiveTypes")) (EVar "omEmpty")))) (fa "preludeCtors" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psCtorsM") (EApp (EApp (EVar "omFromNames") (EVar "primitiveConstructors")) (EVar "omEmpty")))) (fa "fieldOwnersIdx" (EApp (EApp (EVar "fieldOwnerIndexOver") (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psFieldOwners") (EVar "omEmpty"))) (EVar "owners"))) (fa "interfaces" (EVar "baseIfaces")) (fa "ifaceMethods" (EBinOp "++" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces"))) (EVar "impIfaceMethods"))) (fa "effects" (EBinOp "++" (EApp (EVar "effectNames") (EVar "prog")) (EVar "impEffects"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EVar "impModValues")) (fa "aliasModules" (EApp (EApp (EVar "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (EApp (EApp (EVar "surfaceOfModule") (EVar "ps")) (EVar "known"))) (fa "aliasAbstractCtor" (EApp (EApp (EVar "aliasAbstractCtors") (EVar "known")) (EVar "prog"))) (fa "typeOnlyCtorTable" (EApp (EApp (EVar "typeOnlyCtorRows") (EVar "known")) (EVar "prog"))) (fa "refusedCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "refusedAbstractCtors") (EVar "known")) (EVar "prog"))) (EVar "omEmpty"))) (fa "internalGuard" (EApp (EApp (EVar "omFromNames") (EVar "guardedNames")) (EVar "omEmpty"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
+(DFunDef false "buildEnvMM" ((PVar "modId") (PVar "scope") (PVar "ps") (PVar "known") (PVar "prog") (PVar "adds") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EFieldAccess (EVar "ps") "psCoreExports") "expIfaceMethods"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))) (EFieldAccess (EVar "adds") "iaFieldOwners"))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "baseIfaces") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "uIfaces"))) (EFieldAccess (EVar "adds") "iaIfaces"))) (DoLet false false (PVar "impIfaceMethods") (EApp (EApp (EVar "importedIfaceMethods") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impEffects") (EApp (EApp (EVar "importedEffects") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impModValues") (EApp (EApp (EVar "importedModuleValueSets") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "valuesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "ownValues") (EFieldAccess (EVar "adds") "iaValues")))) (DoLet false false (PVar "ctorsM") (EApp (EVar "nsFromNames") (EBinOp "++" (EApp (EVar "ctorNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaCtors")))) (DoLet false false (PVar "coreAliased") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EFieldAccess (EVar "ps") "psCoreExports")) (EVar "prog")))) (DoLet false false (PVar "importedM") (EApp (EVar "nsFromNames") (EBinOp "++" (EFieldAccess (EVar "adds") "iaImported") (EVar "coreAliased")))) (DoLet false false (PVar "typesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "dataRecordNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaTypes")) (EVar "coreAliased")))) (DoLet false false (PVar "ownM") (EApp (EVar "nsFromNames") (EVar "ownValues"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psValuesM") (EFieldAccess (EVar "ps") "psExternsM"))) (fa "preludeTypes" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psTypesM") (EApp (EVar "nsFromNames") (EVar "primitiveTypes")))) (fa "preludeCtors" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psCtorsM") (EApp (EVar "nsFromNames") (EVar "primitiveConstructors")))) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EBinOp "++" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psFieldOwners") (EListLit)) (EVar "owners")))) (fa "interfaces" (EVar "baseIfaces")) (fa "ifaceMethods" (EBinOp "++" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces"))) (EVar "impIfaceMethods"))) (fa "effects" (EBinOp "++" (EApp (EVar "effectNames") (EVar "prog")) (EVar "impEffects"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EVar "impModValues")) (fa "aliasModules" (EApp (EApp (EVar "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (EApp (EApp (EVar "surfaceOfModule") (EVar "ps")) (EVar "known"))) (fa "aliasAbstractCtor" (EApp (EApp (EVar "aliasAbstractCtors") (EVar "known")) (EVar "prog"))) (fa "typeOnlyCtorTable" (EApp (EApp (EVar "typeOnlyCtorRows") (EVar "known")) (EVar "prog"))) (fa "refusedCtors" (EApp (EVar "nsFromNames") (EApp (EApp (EVar "refusedAbstractCtors") (EVar "known")) (EVar "prog")))) (fa "internalGuard" (EApp (EVar "nsFromNames") (EVar "guardedNames"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
 (DTypeSig false "surfaceOfModule" (TyFun (TyCon "PreludeScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))))
 (DFunDef false "surfaceOfModule" ((PVar "ps") (PVar "known") (PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EFieldAccess (EVar "ps") "psCoreExports")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "importOwnNameErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8358,15 +8387,18 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "name")))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
-(DFunDef false "resolveGraph" () (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)))
-(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram")))))
-(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromNames") (EVar "libraries")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
-(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
-(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "verified") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "checked")) (EApp (EVar "isNonEmptyL") (EVar "rest")))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "verified")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveGraph" () (EApp (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)) (EListLit)))
+(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))))
+(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "stored") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "LibraryFile")))) (EVar "libraries")) (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "StoredCheck")))) (EVar "stored")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BodyChecks")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "bodies") (EIf (EApp (EVar "isNonEmptyL") (EVar "rest")) (EApp (EApp (EVar "optionOr") (EVar "ReadBodies")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "checked"))) (EVar "ReadBodies"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleBodies") (EVar "bodies")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" () (EApp (EVar "resolveGraphModule") (EVar "False")))
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
-(DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
+(DFunDef false "resolveGraphModule" ((PVar "checked")) (EApp (EVar "resolveModuleBodies") (EIf (EVar "checked") (EVar "LibraryFile") (EVar "ReadBodies"))))
+(DData Private "BodyChecks" () ((variant "ReadBodies" (ConPos)) (variant "LibraryFile" (ConPos)) (variant "StoredCheck" (ConPos))) ())
+(DTypeSig false "resolveModuleBodies" (TyFun (TyCon "BodyChecks") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
+(DFunDef false "resolveModuleBodies" ((PVar "bodies") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "filed") (EMatch (EVar "bodies") (arm (PCon "ReadBodies") () (EVar "False")) (arm (PCon "LibraryFile") () (EVar "trusted")) (arm (PCon "StoredCheck") () (EVar "True")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EVar "filed") (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
 (DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -8753,7 +8785,9 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
+(DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseGroup ("support" "name_index") ((mem "NameSet" false) (mem "nsEmpty" false) (mem "nsFromNames" false) (mem "nsHas" false) (mem "nsSize" false) (mem "nsNames" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "replicate" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
@@ -8875,7 +8909,7 @@ stampOneModule mid answer prog =
 (DFunDef false "resErrorLoc" ((PCon "DuplicateMethodValue" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "ImportOwnName" PWild (PVar "l") PWild)) (EVar "l"))
 (DFunDef false "resErrorLoc" ((PCon "DuplicateReexport" PWild PWild PWild (PVar "l"))) (EVar "l"))
-(DData Public "Env" () ((variant "Env" (ConNamed (field "values" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ctors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeTypes" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "preludeCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fieldOwnersIdx" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "interfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ifaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "effects" (TyApp (TyCon "List") (TyCon "String"))) (field "imported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "importedModuleValues" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "aliasModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "bareScope" (TyCon "NameScope")) (field "exportsOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports")))) (field "aliasAbstractCtor" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "typeOnlyCtorTable" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "refusedCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "internalGuard" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "internalClass" (TyCon "TrustClass")) (field "sugValuesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugTypesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugCtorsMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "localValues" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "Env" () ((variant "Env" (ConNamed (field "values" (TyCon "NameSet")) (field "types" (TyCon "NameSet")) (field "ctors" (TyCon "NameSet")) (field "preludeValues" (TyCon "NameSet")) (field "preludeTypes" (TyCon "NameSet")) (field "preludeCtors" (TyCon "NameSet")) (field "fieldOwnersIdx" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "interfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ifaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "effects" (TyApp (TyCon "List") (TyCon "String"))) (field "imported" (TyCon "NameSet")) (field "importedModuleValues" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "aliasModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "bareScope" (TyCon "NameScope")) (field "exportsOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports")))) (field "aliasAbstractCtor" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "typeOnlyCtorTable" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "refusedCtors" (TyCon "NameSet")) (field "internalGuard" (TyCon "NameSet")) (field "internalClass" (TyCon "TrustClass")) (field "sugValuesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugTypesMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "sugCtorsMemo" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SugCand"))))) (field "localValues" (TyCon "NameSet"))))) ())
 (DTypeSig true "internalExterns" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw")) (ELit (LString "isTerminalFd")) (ELit (LString "terminalWidthFd")) (ELit (LString "terminalHeightFd"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -8895,16 +8929,14 @@ stampOneModule mid answer prog =
 (DTypeSig true "openGuard" (TyCon "InternalGuard"))
 (DFunDef false "openGuard" () (EApp (EApp (EVar "InternalGuard") (EVar "TrustNoProject")) (EListLit)))
 (DTypeSig false "guardedPrimitive" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EApp (EApp (EVar "fieldOwnerIndexOver") (EVar "omEmpty")) (EVar "pairs")))
-(DTypeSig false "fieldOwnerIndexOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "fieldOwnerIndexOver" ((PVar "base") (PVar "pairs")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "indexOwners") (EVar "pairs")) (EVar "base"))))
-(DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "indexOwners" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EVar "m")) (arm (PCon "Some" (PVar "os")) () (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EBinOp "::" (EVar "owner") (EVar "os"))) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EListLit (EVar "owner"))) (EVar "m"))))))
-(DTypeSig false "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
+(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "nsSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "nsHas") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "indexOwners") (EApp (EVar "reverseL") (EVar "pairs"))) (EVar "table"))) (DoExpr (EVar "table"))))
+(DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Unit"))))
+(DFunDef false "indexOwners" ((PList) PWild) (ELit LUnit))
+(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "table")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table"))) (DoExpr (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EVar "table")))))
+(DTypeSig false "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "HM.get") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
 (DTypeSig false "patsBindings" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patsBindings" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")))
 (DTypeSig false "patGroupDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -8969,7 +9001,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ctorOccurrenceErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "ctorOccurrenceErrs" ((PVar "env") (PVar "n") (PVar "cur")) (EIf (EApp (EApp (EVar "refusedCtorOccurrence") (EVar "env")) (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "unboundCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) () (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EApp (EApp (EApp (EVar "unknownCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "refusedCtorOccurrence" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "refusedCtorOccurrence" ((PVar "env") (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "refusedCtors")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))
+(DFunDef false "refusedCtorOccurrence" ((PVar "env") (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "refusedCtors")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))
 (DTypeSig false "unknownCtorErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownCtorErrors" ((PVar "env") (PVar "n") (PVar "cur")) (EMatch (EApp (EApp (EVar "ctorHomes") (EVar "env")) (EVar "n")) (arm (PList) ((GBool (EApp (EApp (EVar "importsNewtypeCtor") (EVar "env")) (EVar "n")))) (EListLit (EApp (EApp (EVar "NewtypeCtorUnbound") (EVar "n")) (EVar "cur")))) (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "cur")) (EApp (EApp (EVar "suggestCtor") (EVar "env")) (EVar "n"))) (EVar "AtConstructor")))) (arm (PVar "homes") () (EListLit (EApp (EApp (EApp (EVar "CtorTypeNotImported") (EVar "n")) (EVar "homes")) (EVar "cur"))))))
 (DTypeSig false "ctorHomes" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -9163,7 +9195,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "splitDotted" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "splitDotted" ((PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "bare")) () (ETuple (EVar "a") (EVar "bare"))) (arm PWild () (ETuple (ELit (LString "")) (EVar "n")))))
 (DTypeSig false "unboundCtorErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "unboundCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EVar "not") (EVar "bound"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "not") (EVar "bound"))))) (EApp (EApp (EApp (EVar "typeSpelledCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur"))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "unboundCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")))))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EVar "not") (EVar "bound"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (arm (PList) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "imported"))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))))) (EApp (EVar "not") (EVar "bound"))))) (EApp (EApp (EApp (EVar "typeSpelledCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur"))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "typeSpelledCtorErrs" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "typeSpelledCtorErrs" ((PVar "env") (PVar "n") (PVar "cur")) (ELetGroup ((lgb "t" (clause () (EApp (EVar "dottedBare") (EVar "n")))) (lgb "decls" (clause () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EMatch (EApp (EApp (EApp (EVar "typeDeclOf") (EFieldAccess (EVar "env") "exportsOf")) (EVar "exp")) (EVar "t")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EApp (EVar "bindingImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsType")) (EVar "n"))))) (lgb "withCtor" (clause () (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "declaresCtor") (EVar "env")) (EVar "t"))) (EVar "decls"))))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "snd") (EVar "d")) (EVar "DeclNewtype")))) (EVar "decls")) (EListLit (EApp (EApp (EVar "NewtypeCtorUnbound") (EVar "n")) (EVar "cur"))) (EMatch (EVar "withCtor") (arm (PCons (PTuple (PVar "d") (PCon "DeclAbstractData")) PWild) () (EListLit (EApp (EApp (EApp (EVar "AbstractCtorUnbound") (EVar "n")) (EVar "d")) (EVar "cur")))) (arm (PVar "$guard$miss") () (EMatch (EVar "withCtor") (arm (PCons (PTuple (PVar "d") (PCon "DeclData")) PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "TypeOnlyCtor") (EVar "n")) (EVar "t")) (EVar "d")) (EVar "cur")))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EListLit (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "cur")) (EApp (EApp (EVar "suggestCtor") (EVar "env")) (EVar "n"))) (EVar "AtConstructor"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
 (DTypeSig false "declaresCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TypeDeclKind")) (TyCon "Bool")))))
@@ -9171,17 +9203,17 @@ stampOneModule mid answer prog =
 (DTypeSig false "lookupValue" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))))
 (DTypeSig false "moduleBindsValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
+(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "hasValue") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "hasCtor") (EVar "env")) (EVar "n"))) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
 (DTypeSig false "hasValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeValues"))))
+(DFunDef false "hasValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeValues"))))
 (DTypeSig false "hasType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasType" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "types")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeTypes"))))
+(DFunDef false "hasType" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "types")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeTypes"))))
 (DTypeSig false "hasCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "hasCtor" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "preludeCtors"))))
-(DTypeSig false "layerKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "own"))) (EVar "prelude"))))
+(DFunDef false "hasCtor" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "preludeCtors"))))
+(DTypeSig false "layerKeys" (TyFun (TyCon "NameSet") (TyFun (TyCon "NameSet") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "nsNames") (EVar "own"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "nsNames") (EVar "prelude"))) (EVar "omEmpty")))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
+(DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
 (DTypeSig false "preludeNameNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeNameNote" ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; or write `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`, the prelude's name for what other languages call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -9210,7 +9242,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "interfaceMeant" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "interfaceMeant" ((PVar "env") (PVar "n")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "interfaceAliases")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "named")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EVar "Some") (EVar "named")) (EVar "None")))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "modulesExportingType" ((PVar "env") (PVar "n")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "mid")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "exp") "typeSet"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "env") "importedModuleValues"))))
+(DFunDef false "modulesExportingType" ((PVar "env") (PVar "n")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EMatch (EApp (EFieldAccess (EVar "env") "exportsOf") (EVar "mid")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "exp") "typeSet"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "env") "importedModuleValues"))))
 (DTypeSig false "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestType" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellTypeAliases") (EVar "foreignTypeAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestTypeFuzzy") (EVar "env")) (EVar "n")))))
 (DTypeSig false "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -9223,7 +9255,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "sugPoolOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "SugCand"))))
 (DFunDef false "sugPoolOf" ((PVar "ns")) (EApp (EApp (EMethodRef "map") (EVar "sugCandOf")) (EVar "ns")))
 (DTypeSig false "sugValuePool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
-(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "env") "imported"))))))))
+(DFunDef false "sugValuePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugValuesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugValuesMemo")) (EApp (EVar "sugPoolOf") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "values")) (EFieldAccess (EVar "env") "preludeValues")) (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "ctors")) (EFieldAccess (EVar "env") "preludeCtors"))) (EApp (EVar "nsNames") (EFieldAccess (EVar "env") "imported"))))))))
 (DTypeSig false "sugTypePool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
 (DFunDef false "sugTypePool" ((PVar "env")) (EMatch (EUnOp "!" (EFieldAccess (EVar "env") "sugTypesMemo")) (arm (PCon "Some" (PVar "pool")) () (EVar "pool")) (arm (PCon "None") () (EApp (EApp (EVar "storeSugPool") (EFieldAccess (EVar "env") "sugTypesMemo")) (EApp (EVar "sugPoolOf") (EApp (EApp (EVar "layerKeys") (EFieldAccess (EVar "env") "types")) (EFieldAccess (EVar "env") "preludeTypes")))))))
 (DTypeSig false "sugCtorPool" (TyFun (TyCon "Env") (TyApp (TyCon "List") (TyCon "SugCand"))))
@@ -9336,8 +9368,8 @@ stampOneModule mid answer prog =
 (DFunDef false "checkRecordCreate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "name") (PVar "fs")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "recCreateHead") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fs")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))
 (DTypeSig false "checkVariantUpdate" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkVariantUpdate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "name") (PVar "fs")) (EMatch (EApp (EApp (EApp (EApp (EVar "recCreateHead") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fs")) (arm (PList) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))) (arm (PVar "errs") () (EBlock (DoLet false false (PVar "head") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (EApp (EVar "not") (EApp (EApp (EVar "ownsAField") (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name"))) (EFieldAccess (EVar "env") "fieldOwnersIdx")))) (EListLit (EApp (EApp (EVar "UpdateOfPositionalCtor") (EVar "name")) (EVar "cur"))) (EVar "errs"))) (DoExpr (EBinOp "++" (EVar "head") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFieldAssign") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))))))
-(DTypeSig false "ownsAField" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Bool"))))
-(DFunDef false "ownsAField" ((PVar "owner") (PVar "idx")) (EApp (EApp (EVar "anyList") (ELam ((PVar "field")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "owner")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "field")) (EVar "idx")))))) (EApp (EVar "omKeys") (EVar "idx"))))
+(DTypeSig false "ownsAField" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Bool"))))
+(DFunDef false "ownsAField" ((PVar "owner") (PVar "idx")) (EApp (EApp (EVar "anyList") (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "owner"))))) (EApp (EVar "HM.values") (EVar "idx"))))
 (DTypeSig false "recCreateHead" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "recCreateHead" ((PVar "cur") (PVar "env") (PVar "name") (PVar "fs")) (EMatch (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur")) (arm (PList) () (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "fa")) (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "owner")) (EApp (EVar "assignedField") (EVar "fa"))))) (EVar "fs"))))) (arm (PVar "errs") () (EVar "errs"))))
 (DTypeSig false "assignedField" (TyFun (TyCon "FieldAssign") (TyCon "String")))
@@ -9502,7 +9534,7 @@ stampOneModule mid answer prog =
 (DFunDef false "lastOf" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "lastOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastOf") (EVar "rest")))
 (DTypeSig false "buildEnv" (TyFun (TyCon "String") (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "InternalGuard") (TyCon "Env"))))))))
-(DFunDef false "buildEnv" ((PVar "modId") (PVar "scope") (PVar "runtimeDecls") (PVar "coreExp") (PVar "prog") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pTypes") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expTypes"))) (DoLet false false (PVar "pCtors") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expCtors"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expIfaceMethods"))) (DoLet false false (PVar "pValues") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expValues"))) (DoLet false false (PVar "pFieldOwners") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EVar "pFieldOwners")) (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EVar "importedNames") (EVar "prog")) (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EVar "coreExp")) (EVar "prog"))))) (DoLet false false (PVar "valuesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EVar "pValues")) (EVar "ownValues")) (EVar "imported"))) (EVar "omEmpty"))) (DoLet false false (PVar "typesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "primitiveTypes") (EVar "pTypes")) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EVar "imported"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorsM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EVar "primitiveConstructors") (EVar "pCtors")) (EApp (EVar "ctorNames") (EVar "prog")))) (EVar "omEmpty"))) (DoLet false false (PVar "importedM") (EApp (EApp (EVar "omFromNames") (EVar "imported")) (EVar "omEmpty"))) (DoLet false false (PVar "ownM") (EApp (EApp (EVar "omFromNames") (EVar "ownValues")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EVar "omEmpty")) (fa "preludeTypes" (EVar "omEmpty")) (fa "preludeCtors" (EVar "omEmpty")) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EVar "owners"))) (fa "interfaces" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "uIfaces")))) (fa "ifaceMethods" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces")))) (fa "effects" (EApp (EVar "effectNames") (EVar "prog"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EListLit)) (fa "aliasModules" (EApp (EApp (EDictApp "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExp")) (EVar "None")))) (fa "aliasAbstractCtor" (EListLit)) (fa "typeOnlyCtorTable" (EListLit)) (fa "refusedCtors" (EVar "omEmpty")) (fa "internalGuard" (EApp (EApp (EVar "omFromNames") (EVar "guardedNames")) (EVar "omEmpty"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
+(DFunDef false "buildEnv" ((PVar "modId") (PVar "scope") (PVar "runtimeDecls") (PVar "coreExp") (PVar "prog") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pTypes") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expTypes"))) (DoLet false false (PVar "pCtors") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expCtors"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expIfaceMethods"))) (DoLet false false (PVar "pValues") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EVar "coreExp") "expValues"))) (DoLet false false (PVar "pFieldOwners") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EVar "pFieldOwners")) (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EVar "importedNames") (EVar "prog")) (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EVar "coreExp")) (EVar "prog"))))) (DoLet false false (PVar "valuesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EVar "pValues")) (EVar "ownValues")) (EVar "imported")))) (DoLet false false (PVar "typesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "primitiveTypes") (EVar "pTypes")) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EVar "imported")))) (DoLet false false (PVar "ctorsM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EVar "primitiveConstructors") (EVar "pCtors")) (EApp (EVar "ctorNames") (EVar "prog"))))) (DoLet false false (PVar "importedM") (EApp (EVar "nsFromNames") (EVar "imported"))) (DoLet false false (PVar "ownM") (EApp (EVar "nsFromNames") (EVar "ownValues"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EVar "nsEmpty")) (fa "preludeTypes" (EVar "nsEmpty")) (fa "preludeCtors" (EVar "nsEmpty")) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EVar "owners"))) (fa "interfaces" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "uIfaces")))) (fa "ifaceMethods" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces")))) (fa "effects" (EApp (EVar "effectNames") (EVar "prog"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EListLit)) (fa "aliasModules" (EApp (EApp (EDictApp "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExp")) (EVar "None")))) (fa "aliasAbstractCtor" (EListLit)) (fa "typeOnlyCtorTable" (EListLit)) (fa "refusedCtors" (EVar "nsEmpty")) (fa "internalGuard" (EApp (EVar "nsFromNames") (EVar "guardedNames"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
 (DTypeSig false "whenL" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "whenL" ((PCon "True") (PVar "xs")) (EVar "xs"))
 (DFunDef false "whenL" ((PCon "False") PWild) (EListLit))
@@ -9587,11 +9619,9 @@ stampOneModule mid answer prog =
 (DFunDef false "declClauseArityErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceDefaultArityErrors")) (EVar "methods")))
 (DFunDef false "declClauseArityErrors" (PWild) (EListLit))
 (DTypeSig false "implArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "implArityErrors" ((PVar "ms")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "implClauseArities") (EVar "n")) (EVar "ms"))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "ms")))))
-(DTypeSig false "implClauseArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArities" ((PVar "n") (PVar "ms")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "implClauseArity") (EVar "n"))) (EVar "ms")))
-(DTypeSig false "implClauseArity" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArity" ((PVar "n") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "implArityErrors" ((PVar "ms")) (EBlock (DoLet false false (PVar "arities") (EApp (EVar "implClauseArities") (EVar "ms"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "arities")))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "ms")))))))
+(DTypeSig false "implClauseArities" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "implClauseArities" ((PVar "ms")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "ms"))))
 (DTypeSig false "ifaceDefaultArityErrors" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "ifaceDefaultArityErrors" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "funClauseArity") (EVar "mloc"))) (EVar "cs"))))
 (DFunDef false "ifaceDefaultArityErrors" (PWild) (EListLit))
@@ -9945,7 +9975,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EApp (EVar "Some") (EVar "loc"))))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "exp") "ctorSet")) (EListLit (EApp (EApp (EApp (EApp (EVar "bareCtorImport") (EVar "declarer")) (EVar "exp")) (EVar "name")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractCtorImport") (EVar "name")) (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit) (EIf (EApp (EApp (EVar "nsHas") (EVar "name")) (EFieldAccess (EVar "exp") "ctorSet")) (EListLit (EApp (EApp (EApp (EApp (EVar "bareCtorImport") (EVar "declarer")) (EVar "exp")) (EVar "name")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" (PVar "tyName")) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractCtorImport") (EVar "name")) (EVar "tyName")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "expandMemberErrs" ((PVar "declarer") (PVar "exp") (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild)) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EApp (EApp (EVar "isLabelOnly") (EVar "name")) (EVar "exp")) (EListLit (EApp (EApp (EApp (EVar "EffectLabelNoMembers") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")) (arm (PCon "None") ((GBool (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expTypes")))) (EMatch (EApp (EApp (EApp (EVar "typeDeclOf") (EVar "declarer")) (EVar "exp")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "d") (PCon "DeclNewtype"))) () (EListLit (EApp (EApp (EApp (EVar "NewtypeCtorNotExported") (EVar "name")) (EVar "d")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PCon "Some" (PTuple (PVar "d") (PCon "DeclData"))) ((GBool (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EVar "hiddenCtors") (EVar "declarer")) (EVar "exp")) (EVar "name"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "SettledConstructors") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EVar "d")) (EApp (EVar "Some") (EVar "loc"))))) (arm (PVar "via") () (EListLit (EApp (EApp (EApp (EApp (EVar "NoExportedConstructors") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))) (EVar "via")))))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "bareCtorImport" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError"))))))
 (DFunDef false "bareCtorImport" ((PVar "declarer") (PVar "exp") (PVar "name") (PVar "loc")) (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EApp (EApp (EVar "BareCtorImport") (EVar "name")) (EVar "t")) (EVar "None")) (EVar "loc"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "ctorHomesOn") (EVar "declarer")) (EVar "exp")) (EVar "name")) (arm (PCons (PTuple (PVar "d") (PVar "t")) PWild) () (EApp (EApp (EApp (EApp (EVar "BareCtorImport") (EVar "name")) (EVar "t")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "exp") "modId") (EVar "d")))) (EVar "loc"))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "name")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EVar "None")))))))
@@ -10013,7 +10043,7 @@ stampOneModule mid answer prog =
 (DFunDef false "withResErrorLoc" ((PVar "loc") (PCon "NoExportedConstructors" (PVar "n") (PVar "m") (PCon "None") (PVar "d"))) (EApp (EApp (EApp (EApp (EVar "NoExportedConstructors") (EVar "n")) (EVar "m")) (EApp (EVar "Some") (EVar "loc"))) (EVar "d")))
 (DFunDef false "withResErrorLoc" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "ownedFieldOwners" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ownedFieldOwners" ((PVar "exp")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PTuple (PVar "owner") PWild))) (EApp (EApp (EVar "omHasKey") (EVar "owner")) (EFieldAccess (EVar "exp") "ownerSet")))) (EFieldAccess (EVar "exp") "expFieldOwners")))
+(DFunDef false "ownedFieldOwners" ((PVar "exp")) (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PTuple (PVar "owner") PWild))) (EApp (EApp (EVar "nsHas") (EVar "owner")) (EFieldAccess (EVar "exp") "ownerSet")))) (EFieldAccess (EVar "exp") "expFieldOwners")))
 (DTypeSig false "importedIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importedIfaceMethods" ((PVar "known") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "oneImportIfaceMethods") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -10028,18 +10058,18 @@ stampOneModule mid answer prog =
 (DFunDef false "importedEffects" ((PVar "known") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "oneImportEffects") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "oneImportEffects" ((PVar "known") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EFieldAccess (EVar "exp") "expEffects")))))))
-(DData Private "PreludeScope" () ((variant "PreludeScope" (ConNamed (field "psValuesM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psTypesM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psCtorsM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psExternsM" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "psFieldOwners" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "psCoreExports" (TyCon "ModuleExports")) (field "psNames" (TyCon "PreludeNames"))))) ())
+(DData Private "PreludeScope" () ((variant "PreludeScope" (ConNamed (field "psValuesM" (TyCon "NameSet")) (field "psTypesM" (TyCon "NameSet")) (field "psCtorsM" (TyCon "NameSet")) (field "psExternsM" (TyCon "NameSet")) (field "psFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "psCoreExports" (TyCon "ModuleExports")) (field "psNames" (TyCon "PreludeNames"))))) ())
 (DTypeSig false "preludeScopeMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeMemoRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "preludeScopeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope"))))
-(DFunDef false "preludeScopeOf" ((PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "coreExp") (EApp (EVar "coreExports") (EVar "preludeDecls"))) (DoLet false false (PVar "externsM") (EApp (EApp (EVar "omFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "PreludeScope" ((fa "psValuesM" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "coreExp") "expValues")) (EVar "externsM"))) (fa "psTypesM" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "primitiveTypes") (EFieldAccess (EVar "coreExp") "expTypes"))) (EVar "omEmpty"))) (fa "psCtorsM" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "primitiveConstructors") (EFieldAccess (EVar "coreExp") "expCtors"))) (EVar "omEmpty"))) (fa "psExternsM" (EVar "externsM")) (fa "psFieldOwners" (EApp (EApp (EVar "indexOwners") (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (EVar "omEmpty"))) (fa "psCoreExports" (EVar "coreExp")) (fa "psNames" (EApp (EApp (EApp (EVar "preludeNamesOf") (EVar "externsM")) (EVar "builtinNames")) (EVar "coreExp"))))))))
+(DFunDef false "preludeScopeOf" ((PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "coreExp") (EApp (EVar "coreExports") (EVar "preludeDecls"))) (DoLet false false (PVar "externsM") (EApp (EApp (EVar "omFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "PreludeScope" ((fa "psValuesM" (EApp (EVar "nsFromNames") (EBinOp "++" (EApp (EVar "externNames") (EVar "runtimeDecls")) (EFieldAccess (EVar "coreExp") "expValues")))) (fa "psTypesM" (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "primitiveTypes") (EFieldAccess (EVar "coreExp") "expTypes")))) (fa "psCtorsM" (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "primitiveConstructors") (EFieldAccess (EVar "coreExp") "expCtors")))) (fa "psExternsM" (EApp (EVar "nsFromNames") (EApp (EVar "externNames") (EVar "runtimeDecls")))) (fa "psFieldOwners" (EApp (EApp (EVar "ownedBy") (ELit (LString "core"))) (EApp (EApp (EVar "exportsIn") (EVar "nsFieldOwners")) (EVar "coreExp")))) (fa "psCoreExports" (EVar "coreExp")) (fa "psNames" (EApp (EApp (EApp (EVar "preludeNamesOf") (EVar "externsM")) (EVar "builtinNames")) (EVar "coreExp"))))))))
 (DTypeSig false "preludeScopeFor" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeFor" ((PCon "None") (PVar "runtimeDecls") (PVar "preludeDecls")) (EApp (EApp (EVar "preludeScopeOf") (EVar "runtimeDecls")) (EVar "preludeDecls")))
 (DFunDef false "preludeScopeFor" ((PCon "Some" (PVar "k")) (PVar "runtimeDecls") (PVar "preludeDecls")) (EMatch (EUnOp "!" (EVar "preludeScopeMemoRef")) (arm (PCon "Some" (PVar "entry")) () (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "k")) (EApp (EVar "snd") (EVar "entry")) (EApp (EApp (EApp (EVar "preludeScopeStore") (EVar "k")) (EVar "runtimeDecls")) (EVar "preludeDecls")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "preludeScopeStore") (EVar "k")) (EVar "runtimeDecls")) (EVar "preludeDecls")))))
 (DTypeSig false "preludeScopeStore" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeScope")))))
 (DFunDef false "preludeScopeStore" ((PVar "k") (PVar "runtimeDecls") (PVar "preludeDecls")) (EBlock (DoLet false false (PVar "ps") (EApp (EApp (EVar "preludeScopeOf") (EVar "runtimeDecls")) (EVar "preludeDecls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "preludeScopeMemoRef")) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "ps"))))) (DoExpr (EVar "ps"))))
 (DTypeSig false "buildEnvMM" (TyFun (TyCon "String") (TyFun (TyCon "NameScope") (TyFun (TyCon "PreludeScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ImportAdds") (TyFun (TyCon "InternalGuard") (TyCon "Env")))))))))
-(DFunDef false "buildEnvMM" ((PVar "modId") (PVar "scope") (PVar "ps") (PVar "known") (PVar "prog") (PVar "adds") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EFieldAccess (EVar "ps") "psCoreExports") "expIfaceMethods"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))) (EFieldAccess (EVar "adds") "iaFieldOwners"))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "baseIfaces") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "uIfaces"))) (EFieldAccess (EVar "adds") "iaIfaces"))) (DoLet false false (PVar "impIfaceMethods") (EApp (EApp (EVar "importedIfaceMethods") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impEffects") (EApp (EApp (EVar "importedEffects") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impModValues") (EApp (EApp (EVar "importedModuleValueSets") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "valuesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EVar "ownValues") (EFieldAccess (EVar "adds") "iaValues"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorsM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "ctorNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaCtors"))) (EVar "omEmpty"))) (DoLet false false (PVar "coreAliased") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EFieldAccess (EVar "ps") "psCoreExports")) (EVar "prog")))) (DoLet false false (PVar "importedM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EFieldAccess (EVar "adds") "iaImported") (EVar "coreAliased"))) (EVar "omEmpty"))) (DoLet false false (PVar "typesM") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "dataRecordNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaTypes")) (EVar "coreAliased"))) (EVar "omEmpty"))) (DoLet false false (PVar "ownM") (EApp (EApp (EVar "omFromNames") (EVar "ownValues")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psValuesM") (EFieldAccess (EVar "ps") "psExternsM"))) (fa "preludeTypes" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psTypesM") (EApp (EApp (EVar "omFromNames") (EVar "primitiveTypes")) (EVar "omEmpty")))) (fa "preludeCtors" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psCtorsM") (EApp (EApp (EVar "omFromNames") (EVar "primitiveConstructors")) (EVar "omEmpty")))) (fa "fieldOwnersIdx" (EApp (EApp (EVar "fieldOwnerIndexOver") (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psFieldOwners") (EVar "omEmpty"))) (EVar "owners"))) (fa "interfaces" (EVar "baseIfaces")) (fa "ifaceMethods" (EBinOp "++" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces"))) (EVar "impIfaceMethods"))) (fa "effects" (EBinOp "++" (EApp (EVar "effectNames") (EVar "prog")) (EVar "impEffects"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EVar "impModValues")) (fa "aliasModules" (EApp (EApp (EDictApp "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (EApp (EApp (EVar "surfaceOfModule") (EVar "ps")) (EVar "known"))) (fa "aliasAbstractCtor" (EApp (EApp (EVar "aliasAbstractCtors") (EVar "known")) (EVar "prog"))) (fa "typeOnlyCtorTable" (EApp (EApp (EVar "typeOnlyCtorRows") (EVar "known")) (EVar "prog"))) (fa "refusedCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "refusedAbstractCtors") (EVar "known")) (EVar "prog"))) (EVar "omEmpty"))) (fa "internalGuard" (EApp (EApp (EVar "omFromNames") (EVar "guardedNames")) (EVar "omEmpty"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
+(DFunDef false "buildEnvMM" ((PVar "modId") (PVar "scope") (PVar "ps") (PVar "known") (PVar "prog") (PVar "adds") (PCon "InternalGuard" (PVar "cls") (PVar "guardedNames"))) (EBlock (DoLet false false (PVar "seed") (EBinOp "/=" (EVar "modId") (EVar "preludeModuleId"))) (DoLet false false (PVar "pIfaces") (EApp (EApp (EVar "whenL") (EVar "seed")) (EFieldAccess (EFieldAccess (EVar "ps") "psCoreExports") "expIfaceMethods"))) (DoLet false false (PVar "uIfaces") (EApp (EVar "interfaceList") (EVar "prog"))) (DoLet false false (PVar "owners") (EBinOp "++" (EApp (EApp (EVar "ownedBy") (ELit (LString ""))) (EApp (EVar "fieldOwnersOf") (EVar "prog"))) (EFieldAccess (EVar "adds") "iaFieldOwners"))) (DoLet false false (PVar "ownValues") (EApp (EVar "userValueNames") (EVar "prog"))) (DoLet false false (PVar "baseIfaces") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pIfaces")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "uIfaces"))) (EFieldAccess (EVar "adds") "iaIfaces"))) (DoLet false false (PVar "impIfaceMethods") (EApp (EApp (EVar "importedIfaceMethods") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impEffects") (EApp (EApp (EVar "importedEffects") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "impModValues") (EApp (EApp (EVar "importedModuleValueSets") (EVar "known")) (EVar "prog"))) (DoLet false false (PVar "valuesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EVar "ownValues") (EFieldAccess (EVar "adds") "iaValues")))) (DoLet false false (PVar "ctorsM") (EApp (EVar "nsFromNames") (EBinOp "++" (EApp (EVar "ctorNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaCtors")))) (DoLet false false (PVar "coreAliased") (EApp (EApp (EVar "whenL") (EVar "seed")) (EApp (EApp (EVar "coreAliasImports") (EFieldAccess (EVar "ps") "psCoreExports")) (EVar "prog")))) (DoLet false false (PVar "importedM") (EApp (EVar "nsFromNames") (EBinOp "++" (EFieldAccess (EVar "adds") "iaImported") (EVar "coreAliased")))) (DoLet false false (PVar "typesM") (EApp (EVar "nsFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "dataRecordNames") (EVar "prog")) (EFieldAccess (EVar "adds") "iaTypes")) (EVar "coreAliased")))) (DoLet false false (PVar "ownM") (EApp (EVar "nsFromNames") (EVar "ownValues"))) (DoExpr (ERecordCreate "Env" ((fa "values" (EVar "valuesM")) (fa "types" (EVar "typesM")) (fa "ctors" (EVar "ctorsM")) (fa "preludeValues" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psValuesM") (EFieldAccess (EVar "ps") "psExternsM"))) (fa "preludeTypes" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psTypesM") (EApp (EVar "nsFromNames") (EVar "primitiveTypes")))) (fa "preludeCtors" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psCtorsM") (EApp (EVar "nsFromNames") (EVar "primitiveConstructors")))) (fa "fieldOwnersIdx" (EApp (EVar "buildFieldOwnerIndex") (EBinOp "++" (EIf (EVar "seed") (EFieldAccess (EVar "ps") "psFieldOwners") (EListLit)) (EVar "owners")))) (fa "interfaces" (EVar "baseIfaces")) (fa "ifaceMethods" (EBinOp "++" (EBinOp "++" (EVar "pIfaces") (EApp (EVar "unionSameName") (EVar "uIfaces"))) (EVar "impIfaceMethods"))) (fa "effects" (EBinOp "++" (EApp (EVar "effectNames") (EVar "prog")) (EVar "impEffects"))) (fa "imported" (EVar "importedM")) (fa "importedModuleValues" (EVar "impModValues")) (fa "aliasModules" (EApp (EApp (EDictApp "flatMap") (EVar "aliasModuleOf")) (EApp (EVar "usePathsOf") (EVar "prog")))) (fa "bareScope" (EVar "scope")) (fa "exportsOf" (EApp (EApp (EVar "surfaceOfModule") (EVar "ps")) (EVar "known"))) (fa "aliasAbstractCtor" (EApp (EApp (EVar "aliasAbstractCtors") (EVar "known")) (EVar "prog"))) (fa "typeOnlyCtorTable" (EApp (EApp (EVar "typeOnlyCtorRows") (EVar "known")) (EVar "prog"))) (fa "refusedCtors" (EApp (EVar "nsFromNames") (EApp (EApp (EVar "refusedAbstractCtors") (EVar "known")) (EVar "prog")))) (fa "internalGuard" (EApp (EVar "nsFromNames") (EVar "guardedNames"))) (fa "internalClass" (EVar "cls")) (fa "sugValuesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugTypesMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "sugCtorsMemo" (EApp (EVar "Ref") (EVar "None"))) (fa "localValues" (EVar "ownM")))))))
 (DTypeSig false "surfaceOfModule" (TyFun (TyCon "PreludeScope") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))))
 (DFunDef false "surfaceOfModule" ((PVar "ps") (PVar "known") (PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EApp (EVar "Some") (EFieldAccess (EVar "ps") "psCoreExports")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "importOwnNameErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -10123,15 +10153,18 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "name")))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
-(DFunDef false "resolveGraph" () (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)))
-(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram")))))
-(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromNames") (EVar "libraries")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
-(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
-(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "verified") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "checked")) (EApp (EVar "isNonEmptyL") (EVar "rest")))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "verified")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveGraph" () (EApp (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)) (EListLit)))
+(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))))
+(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "stored") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "LibraryFile")))) (EVar "libraries")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "StoredCheck")))) (EVar "stored")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BodyChecks")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "bodies") (EIf (EApp (EVar "isNonEmptyL") (EVar "rest")) (EApp (EApp (EVar "optionOr") (EVar "ReadBodies")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "checked"))) (EVar "ReadBodies"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleBodies") (EVar "bodies")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" () (EApp (EVar "resolveGraphModule") (EVar "False")))
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
-(DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
+(DFunDef false "resolveGraphModule" ((PVar "checked")) (EApp (EVar "resolveModuleBodies") (EIf (EVar "checked") (EVar "LibraryFile") (EVar "ReadBodies"))))
+(DData Private "BodyChecks" () ((variant "ReadBodies" (ConPos)) (variant "LibraryFile" (ConPos)) (variant "StoredCheck" (ConPos))) ())
+(DTypeSig false "resolveModuleBodies" (TyFun (TyCon "BodyChecks") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
+(DFunDef false "resolveModuleBodies" ((PVar "bodies") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "filed") (EMatch (EVar "bodies") (arm (PCon "ReadBodies") () (EVar "False")) (arm (PCon "LibraryFile") () (EVar "trusted")) (arm (PCon "StoredCheck") () (EVar "True")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EVar "filed") (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
 (DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

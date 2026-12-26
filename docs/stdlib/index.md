@@ -1071,6 +1071,7 @@ Composable decoders from JSON values to application types.
 - [`optionalField`](json.decoder.md#optionalfield): `String -> DecoderE e a -> DecoderE e (Option a)`
 - [`index`](json.decoder.md#index): `Int -> DecoderE e a -> DecoderE e a`
 - [`list`](json.decoder.md#list): `DecoderE e a -> DecoderE e (List a)`
+- [`members`](json.decoder.md#members): `DecoderE e a -> DecoderE e (List (String, a))`
 - [`oneOf`](json.decoder.md#oneof): `List (DecoderE e a) -> DecoderE e a`
 - [`failWith`](json.decoder.md#failwith): `String -> DecoderE e a`
 

@@ -4,19 +4,27 @@
    path segments. `optionalField` accepts an absent key; `nullable` accepts a
    JSON null. Either still rejects a value of the wrong type.
 
-   A decoder for a record can combine its fields with `deferMap` and
-   `deferAp`:
+   A decoder for a record is a `defer` block that reads its fields in turn:
 
    ```medaka
    data User = User { name : String, age : Int } deriving (Eq, Debug)
-   user = deferAp
-     (deferMap (name age => User { name = name, age = age }) (field "name" string))
-     (field "age" int)
+
+   user : Decoder User
+   user = defer
+     name <- field "name" string
+     age <- field "age" int
+     deferPure User { name = name, age = age }
    ```
+
+   `decode (list user) doc` is then `Ok` with the users or `Err` with a
+   `DecodeError`. The error has `Display`, so a script can end on it:
+   `resultOrPanic "users" (decode (list user) doc)` panics with the path and
+   the reason, `users: $[2]["age"]: expected integer, found string`.
 
    Each field lookup scans an object's members from the start. Array elements
    and composed decoders run from left to right and stop at the first error. -}
 
+import core.{Display}
 import json.{Json(..), get, render}
 import array.{setInPlace}
 import string.{join}
@@ -58,6 +66,10 @@ renderProblem (MissingIndex i) =
   "index " ++ intToString i ++ " is out of bounds"
 renderProblem (CustomFailure message) = message
 renderProblem NoAlternatives = "no alternatives"
+
+-- | The location and reason of a failed decode, as `errorMessage` renders them.
+export impl Display DecodeError where
+  display e = errorMessage e
 
 -- | A decoder indexed by the effects performed when it runs.
 public export data DecoderE (e : Effect) a =
@@ -228,17 +240,48 @@ list : DecoderE e a -> DecoderE e (List a)
 list decoder = DecoderE (j => decodeList decoder j)
 
 decodeList : DecoderE e a -> Json -> <e> Result DecodeError (List a)
-decodeList decoder (JArray items) = start ()
+decodeList decoder (JArray items) = decodeEach (arrayLength items) (i =>
+  prependPath (Index i) (decode decoder items[i]))
+decodeList _ j = expected "array" j
+
+-- | Decodes each member of a JSON object, in stored order, as its key and its
+-- decoded value.
+--
+-- > decode (members int) (JObject [|("a", JInt 1), ("b", JInt 2)|])
+-- Ok [("a", 1), ("b", 2)]
+export
+members : DecoderE e a -> DecoderE e (List (String, a))
+members decoder = DecoderE (j => decodeMembers decoder j)
+
+decodeMembers : DecoderE e a ->
+  Json ->
+  <e> Result DecodeError (List (String, a))
+decodeMembers decoder (JObject pairs) =
+  decodeEach (arrayLength pairs) (i => decodeMember decoder pairs[i])
+decodeMembers _ j = expected "object" j
+
+decodeMember : DecoderE e a ->
+  (String, Json) ->
+  <e> Result DecodeError (String, a)
+decodeMember decoder (key, item) =
+  map (a => (key, a)) (prependPath (Field key) (decode decoder item))
+
+-- `at 0` to `at (n - 1)`, run in that order, as a list, or the first error.
+-- The work is split by halves, so a long array is decoded at a bounded depth.
+decodeEach : Int ->
+  (Int -> <e> Result DecodeError a) ->
+  <e> Result DecodeError (List a)
+decodeEach n at = start ()
   where
     start _ =
-      if arrayLength items == 0 then
+      if n == 0 then
         Ok []
       else
-        onDecoded (prependPath (Index 0) (decode decoder items[0])) (first =>
-          let output = arrayMake (arrayLength items) first
-          finish output (fill output 1 (arrayLength items)))
+        onDecoded (at 0) (first =>
+          let output = arrayMake n first
+          finish output (fill output 1 n))
     finish _ (Err e) = Err e
-    finish output (Ok _) = Ok (build output 0 (arrayLength items) [])
+    finish output (Ok _) = Ok (build output 0 n [])
     fill output lo hi =
       if hi - lo <= 64 then
         fillChunk output lo hi
@@ -250,7 +293,7 @@ decodeList decoder (JArray items) = start ()
     fillChunk output i hi =
       if i >= hi then
         Ok ()
-      else match prependPath (Index i) (decode decoder items[i])
+      else match at i
         Err e => Err e
         Ok item =>
           setInPlace i item output
@@ -264,7 +307,6 @@ decodeList decoder (JArray items) = start ()
         build output lo mid right
     buildChunk output i lo tail =
       if i < lo then tail else buildChunk output (i - 1) lo (output[i] :: tail)
-decodeList _ j = expected "array" j
 
 -- | Tries each decoder until one succeeds. If all fail, returns the first error.
 export

@@ -45,8 +45,8 @@ types.private_mangle DUse	13
 types.private_mangle UseMember	8
 types.tc_decls DUse	5
 types.tc_decls UseMember	1
-types.tc_elab DUse	3
-types.tc_env DUse	8
+types.tc_elab DUse	2
+types.tc_env DUse	6
 types.tc_env UseMember	2
 types.tc_global DUse	1
 types.tc_init DUse	2

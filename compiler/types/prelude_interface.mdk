@@ -31,7 +31,8 @@ import types.publish.{
 import types.registry.{SpellingPop, spMap}
 import types.repr.{Mono, Scheme, IfaceRef, VecObl}
 import types.tc_types.{
-  GraphCtx(..), CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
+  emptyMethodRowUniverse, qualTableOf, qualRows, qualEmpty, GraphCtx(..),
+  CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
   PredicateSlotArgs(..), MethodPredicateSlot(..), CDeclaredPrefix,
   RecordInfo(..), ModuleBindings(..), InvocationView, PublishedInvocationView,
   funSlotRows, funSlotTableOf
@@ -132,14 +133,18 @@ freezeInterface cross run externs core standalone invocation = PreludeInterface 
   piFunPredicateSlots =
     mapSlots zonkSlot (funSlotRows cross.crossModuleFunPredicateSlotsRef.value),
   piFunPredicateSlotsQual =
-    mapSlots zonkSlot cross.crossModuleFunPredicateSlotsQualRef.value,
+    mapSlots
+      zonkSlot
+      (qualRows cross.crossModuleFunPredicateSlotsQualRef.value),
   piFunConstraintDeclared = cross.crossModuleFunConstraintDeclaredRef.value,
   piFunConstraintDeclaredQual =
-    cross.crossModuleFunConstraintDeclaredQualRef.value,
+    qualRows cross.crossModuleFunConstraintDeclaredQualRef.value,
   piMethodPredicateSlots =
     mapSlots zonkMethodSlot cross.crossModuleMethodPredicateSlotsRef.value,
   piMethodPredicateSlotsQual =
-    mapSlots zonkMethodSlot cross.crossModuleMethodPredicateSlotsQualRef.value,
+    mapSlots
+      zonkMethodSlot
+      (qualRows cross.crossModuleMethodPredicateSlotsQualRef.value),
   piCtorExistentials = run.ctorExistentialsRef.value,
   piAnyExistentials = run.anyExistentialsRef.value,
   piExternNames = externs,
@@ -191,6 +196,7 @@ thawInterface _ctx pi =
     mbStandaloneSchemes = standaloneRows pi.piStandaloneNames live,
   }
   let cross = CrossRun {
+    universeMethodRowsRef = Ref emptyMethodRowUniverse,
     universeMethodDispatchIdxByIdRef = Ref pi.piMethodDispatchIdx,
     universeDataCtors = Ref pi.piDataCtors,
     universeCtorPop = Ref (spMap thawScheme pi.piCtorPop),
@@ -199,16 +205,16 @@ thawInterface _ctx pi =
     crossModuleFunPredicateSlotsRef =
       Ref (funSlotTableOf (mapSlots zonkSlot pi.piFunPredicateSlots)),
     crossModuleFunPredicateSlotsQualRef =
-      Ref (mapSlots zonkSlot pi.piFunPredicateSlotsQual),
+      Ref (qualTableOf (mapSlots zonkSlot pi.piFunPredicateSlotsQual)),
     crossModuleFunConstraintDeclaredRef = Ref pi.piFunConstraintDeclared,
     crossModuleFunConstraintDeclaredQualRef =
-      Ref pi.piFunConstraintDeclaredQual,
+      Ref (qualTableOf pi.piFunConstraintDeclaredQual),
     crossModuleMethodPredicateSlotsRef =
       Ref (mapSlots zonkMethodSlot pi.piMethodPredicateSlots),
     crossModuleMethodPredicateSlotsQualRef =
-      Ref (mapSlots zonkMethodSlot pi.piMethodPredicateSlotsQual),
+      Ref (qualTableOf (mapSlots zonkMethodSlot pi.piMethodPredicateSlotsQual)),
     coreSchemeObligationsRef = Ref (contextsOf pi.piCore),
-    crossModuleSchemeOblsQualRef = Ref [],
+    crossModuleSchemeOblsQualRef = Ref qualEmpty,
     initOrdersRef = Ref [("core", pi.piInitOrder)],
     foreignSymbolsRef = Ref omEmpty,
   }

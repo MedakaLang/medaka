@@ -1431,7 +1431,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- restore of `GraphCtx.graphRun`, never before, which is what keeps a minted cell indexing
   -- the table it was minted into.  `markSetsOf` publishes the sets to
   -- `checkBodyImpl` and writes `argDispatchIdxByIdRef`.
-  -- The shared part of the mark set (`msMarkSharedNames`) and every
+  -- The shared part of the mark set (`msReturnMarks`) and every
   -- input that can become an `EMethodAt` are enumerated in `moduleMarkCtx`; the
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
@@ -1568,7 +1568,7 @@ cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- queued) and reads schemes off inference. A solve here would require the
   -- interface prefix and would re-solve the whole graph per hover.
   let (schemes, _, mctx) =
-    checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid [] prog
+    checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid None prog
   (schemes, publishOwn mctx schemes.mbSchemes, mctx)
 
 -- check every module in dependency order against a shared prelude + runtime.
@@ -1702,9 +1702,8 @@ graphModuleWorker : OrdMap Unit ->
   List Decl ->
   (ModuleBindings, DiagsPayload, ModuleCtx)
 graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
-  let implDecls = reverseL (prependInterfaces priorIfaces prog)
   let (schemes, marked, errs, warns, mctx) =
-    checkModuleFullDiags prev.mcGraph mid seed oracleAcc implDecls prog
+    checkModuleFullDiags prev.mcGraph mid seed oracleAcc priorIfaces prog
   let published = publishOwn mctx schemes.mbSchemes
   let tree = match sel
     GOutTrees =>

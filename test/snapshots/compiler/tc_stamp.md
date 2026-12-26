@@ -1,5 +1,5 @@
 # META
-source_lines=856
+source_lines=853
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -61,7 +61,7 @@ import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
   goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, siteEntry, uOblArgs
+  refileDeterminedRows, siteEntry, uOblArgs
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
@@ -308,17 +308,16 @@ export type InitStep = (EvId -> Option (List Route)) -> (List TcDiag, List (Stri
 -- fields, and its tables dropped (`moduleCtxFrom`).
 stampCtxOf : ModuleCtx ->
   String ->
-  List Decl ->
   Option InitStep ->
   List Obligation ->
   List (Mono, Ref (Option Float), Int, Ref Route) ->
   StampCtx
-stampCtxOf mctx mid implDecls init goals numlits =
+stampCtxOf mctx mid init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   StampCtx {
     scModule = mid,
     scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped dropped,
-    scRpNames = returnPosMethodNames implDecls,
+    scRpNames = mctx.mcGraph.crossRun.universeMethodRowsRef.value.mruReturnPos,
     scGoals = goals,
     scNumlits = numlits,
     scLiveLocs = mctx.mcCells.explainedSpans.value ++ liveLocsOf mctx goals,
@@ -369,14 +368,13 @@ isInterfaceDecl _ = False
 -- This module's windows, cut now — see `goalsOfKindIn`.  [mctx] is the record the
 -- module was checked in, and [init] the initialisation step the drain runs for it.
 export
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option InitStep -> Unit
-enqueueStampCtx mctx mid implDecls init =
+enqueueStampCtx : ModuleCtx -> String -> Option InitStep -> Unit
+enqueueStampCtx mctx mid init =
   let mk = currentModuleMarks mctx.mcGraph ()
   let ctx =
     stampCtxOf
       mctx
       mid
-      implDecls
       init
       (goalsSince mctx.mcGraph mk.mGoals)
       (numlitSince mctx.mcGraph mk.mNumlit)
@@ -392,10 +390,9 @@ stampNoting stamp resolve o =
 runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampStep _mctx ctx SSNumlitFloats = setNumlitFloatsGo ctx.scNumlits
 runStampStep stamp ctx SSReturnSites =
-  let rpNames = omFromNames ctx.scRpNames omEmpty
   stampEach
     stamp
-    (sx o => resolveSites sx rpNames (siteEntry o))
+    (sx o => resolveSites sx ctx.scRpNames (siteEntry o))
     GKReturnSite
     ctx
 runStampStep stamp ctx SSBinopSites =
@@ -878,7 +875,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
@@ -924,8 +921,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "numlitSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))))))
 (DFunDef false "numlitSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "numlitN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "numlitRefs") "value")))
 (DTypeAlias true "InitStep" () (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DTypeSig false "stampCtxOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "StampCtx"))))))))
-(DFunDef false "stampCtxOf" ((PVar "mctx") (PVar "mid") (PVar "implDecls") (PVar "init") (PVar "goals") (PVar "numlits")) (EBlock (DoLet false false (PVar "dropped") (EApp (EApp (EVar "blankModuleCtx") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (DoExpr (ERecordCreate "StampCtx" ((fa "scModule" (EVar "mid")) (fa "scModuleCtx" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "mctx")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped"))) (fa "scRpNames" (EApp (EVar "returnPosMethodNames") (EVar "implDecls"))) (fa "scGoals" (EVar "goals")) (fa "scNumlits" (EVar "numlits")) (fa "scLiveLocs" (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value") (EApp (EApp (EVar "liveLocsOf") (EVar "mctx")) (EVar "goals")))) (fa "scInit" (EVar "init")))))))
+(DTypeSig false "stampCtxOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "StampCtx")))))))
+(DFunDef false "stampCtxOf" ((PVar "mctx") (PVar "mid") (PVar "init") (PVar "goals") (PVar "numlits")) (EBlock (DoLet false false (PVar "dropped") (EApp (EApp (EVar "blankModuleCtx") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (DoExpr (ERecordCreate "StampCtx" ((fa "scModule" (EVar "mid")) (fa "scModuleCtx" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "mctx")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped"))) (fa "scRpNames" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value") "mruReturnPos")) (fa "scGoals" (EVar "goals")) (fa "scNumlits" (EVar "numlits")) (fa "scLiveLocs" (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value") (EApp (EApp (EVar "liveLocsOf") (EVar "mctx")) (EVar "goals")))) (fa "scInit" (EVar "init")))))))
 (DTypeSig false "liveLocsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "liveLocsOf" ((PVar "mctx") (PVar "goals")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "liveRoots") "value"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "roots")) (EApp (EVar "IdMap.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (EApp (EVar "not") (EApp (EApp (EVar "typeErrorsArmed") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)))) (EListLit) (EBlock (DoLet false false (PVar "live") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "i")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "acc")))) (EVar "Map.empty")) (EVar "roots"))) (DoLet false false (PVar "isLive") (ELam ((PVar "i")) (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EVar "live")) (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EVar "i"))))) (DoLet false false (PVar "mentions") (ELam ((PVar "ms")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "anyList") (EVar "isLive")) (EApp (EVar "monoUnboundIds") (EVar "m"))))) (EVar "ms")))) (DoExpr (EApp (EVar "spanKeys") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "oLoc"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "mentions") (EApp (EVar "goalMonos") (EVar "o"))))) (EVar "goals"))) (EApp (EApp (EVar "filterMap") (ELam ((PTuple PWild (PVar "m") (PVar "loc"))) (EIf (EApp (EVar "mentions") (EListLit (EVar "m"))) (EApp (EVar "Some") (EVar "loc")) (EVar "None")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls") "value"))))))))))
 (DTypeSig false "spanKeys" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "String"))))
@@ -938,13 +935,13 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))
 (DFunDef false "isInterfaceDecl" (PWild) (EVar "False"))
-(DTypeSig true "enqueueStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyCon "Unit"))))))
-(DFunDef false "enqueueStampCtx" ((PVar "mctx") (PVar "mid") (PVar "implDecls") (PVar "init")) (EBlock (DoLet false false (PVar "mk") (EApp (EApp (EVar "currentModuleMarks") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stampCtxOf") (EVar "mctx")) (EVar "mid")) (EVar "implDecls")) (EVar "init")) (EApp (EApp (EVar "goalsSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mGoals"))) (EApp (EApp (EVar "numlitSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mNumlit")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs")) (EBinOp "::" (EVar "ctx") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs") "value"))))))
+(DTypeSig true "enqueueStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyCon "Unit")))))
+(DFunDef false "enqueueStampCtx" ((PVar "mctx") (PVar "mid") (PVar "init")) (EBlock (DoLet false false (PVar "mk") (EApp (EApp (EVar "currentModuleMarks") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EVar "stampCtxOf") (EVar "mctx")) (EVar "mid")) (EVar "init")) (EApp (EApp (EVar "goalsSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mGoals"))) (EApp (EApp (EVar "numlitSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mNumlit")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs")) (EBinOp "::" (EVar "ctx") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs") "value"))))))
 (DTypeSig false "stampNoting" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))) (TyFun (TyCon "Obligation") (TyCon "Unit")))))
 (DFunDef false "stampNoting" ((PVar "stamp") (PVar "resolve") (PVar "o")) (EBlock (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EVar "innerNone"))) (DoExpr (EApp (EApp (EVar "resolve") (ERecordUpdate (EApp (EVar "siteFor") (EVar "stamp")) ((fa "sxInner" (EApp (EVar "Some") (EVar "acc")))))) (EVar "o"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "o") "oInner")) (EApp (EApp (EVar "innerOr") (EFieldAccess (EFieldAccess (EVar "o") "oInner") "value")) (EFieldAccess (EVar "acc") "value"))))))
 (DTypeSig false "runStampStep" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyFun (TyCon "StampStep") (TyCon "Unit")))))
 (DFunDef false "runStampStep" ((PVar "_mctx") (PVar "ctx") (PCon "SSNumlitFloats")) (EApp (EVar "setNumlitFloatsGo") (EFieldAccess (EVar "ctx") "scNumlits")))
-(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSReturnSites")) (EBlock (DoLet false false (PVar "rpNames") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scRpNames")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKReturnSite")) (EVar "ctx")))))
+(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSReturnSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EFieldAccess (EVar "ctx") "scRpNames")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKReturnSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSBinopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "True")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKBinopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSUnopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "False")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKUnopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArithSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam (PWild (PVar "o")) (EApp (EVar "resolveArithSites") (EApp (EVar "arithEntry") (EVar "o"))))) (EVar "GKArithSite")) (EVar "ctx")))
@@ -1049,7 +1046,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
@@ -1095,8 +1092,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "numlitSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))))))
 (DFunDef false "numlitSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "numlitN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "numlitRefs") "value")))
 (DTypeAlias true "InitStep" () (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DTypeSig false "stampCtxOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "StampCtx"))))))))
-(DFunDef false "stampCtxOf" ((PVar "mctx") (PVar "mid") (PVar "implDecls") (PVar "init") (PVar "goals") (PVar "numlits")) (EBlock (DoLet false false (PVar "dropped") (EApp (EApp (EVar "blankModuleCtx") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (DoExpr (ERecordCreate "StampCtx" ((fa "scModule" (EVar "mid")) (fa "scModuleCtx" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "mctx")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped"))) (fa "scRpNames" (EApp (EVar "returnPosMethodNames") (EVar "implDecls"))) (fa "scGoals" (EVar "goals")) (fa "scNumlits" (EVar "numlits")) (fa "scLiveLocs" (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value") (EApp (EApp (EVar "liveLocsOf") (EVar "mctx")) (EVar "goals")))) (fa "scInit" (EVar "init")))))))
+(DTypeSig false "stampCtxOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "StampCtx")))))))
+(DFunDef false "stampCtxOf" ((PVar "mctx") (PVar "mid") (PVar "init") (PVar "goals") (PVar "numlits")) (EBlock (DoLet false false (PVar "dropped") (EApp (EApp (EVar "blankModuleCtx") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))) (DoExpr (ERecordCreate "StampCtx" ((fa "scModule" (EVar "mid")) (fa "scModuleCtx" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "mctx")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped")) (EVar "dropped"))) (fa "scRpNames" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value") "mruReturnPos")) (fa "scGoals" (EVar "goals")) (fa "scNumlits" (EVar "numlits")) (fa "scLiveLocs" (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value") (EApp (EApp (EVar "liveLocsOf") (EVar "mctx")) (EVar "goals")))) (fa "scInit" (EVar "init")))))))
 (DTypeSig false "liveLocsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "liveLocsOf" ((PVar "mctx") (PVar "goals")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "liveRoots") "value"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "roots")) (EApp (EVar "IdMap.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (EApp (EVar "not") (EApp (EApp (EVar "typeErrorsArmed") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)))) (EListLit) (EBlock (DoLet false false (PVar "live") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "i")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "acc")))) (EVar "Map.empty")) (EVar "roots"))) (DoLet false false (PVar "isLive") (ELam ((PVar "i")) (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EVar "live")) (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EVar "i"))))) (DoLet false false (PVar "mentions") (ELam ((PVar "ms")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "anyList") (EVar "isLive")) (EApp (EVar "monoUnboundIds") (EVar "m"))))) (EVar "ms")))) (DoExpr (EApp (EVar "spanKeys") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "oLoc"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EVar "mentions") (EApp (EVar "goalMonos") (EVar "o"))))) (EVar "goals"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple PWild (PVar "m") (PVar "loc"))) (EIf (EApp (EVar "mentions") (EListLit (EVar "m"))) (EApp (EVar "Some") (EVar "loc")) (EVar "None")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls") "value"))))))))))
 (DTypeSig false "spanKeys" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1109,13 +1106,13 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))
 (DFunDef false "isInterfaceDecl" (PWild) (EVar "False"))
-(DTypeSig true "enqueueStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyCon "Unit"))))))
-(DFunDef false "enqueueStampCtx" ((PVar "mctx") (PVar "mid") (PVar "implDecls") (PVar "init")) (EBlock (DoLet false false (PVar "mk") (EApp (EApp (EVar "currentModuleMarks") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stampCtxOf") (EVar "mctx")) (EVar "mid")) (EVar "implDecls")) (EVar "init")) (EApp (EApp (EVar "goalsSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mGoals"))) (EApp (EApp (EVar "numlitSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mNumlit")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs")) (EBinOp "::" (EVar "ctx") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs") "value"))))))
+(DTypeSig true "enqueueStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "InitStep")) (TyCon "Unit")))))
+(DFunDef false "enqueueStampCtx" ((PVar "mctx") (PVar "mid") (PVar "init")) (EBlock (DoLet false false (PVar "mk") (EApp (EApp (EVar "currentModuleMarks") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EVar "stampCtxOf") (EVar "mctx")) (EVar "mid")) (EVar "init")) (EApp (EApp (EVar "goalsSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mGoals"))) (EApp (EApp (EVar "numlitSince") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "mk") "mNumlit")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs")) (EBinOp "::" (EVar "ctx") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "stampCtxs") "value"))))))
 (DTypeSig false "stampNoting" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))) (TyFun (TyCon "Obligation") (TyCon "Unit")))))
 (DFunDef false "stampNoting" ((PVar "stamp") (PVar "resolve") (PVar "o")) (EBlock (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EVar "innerNone"))) (DoExpr (EApp (EApp (EVar "resolve") (ERecordUpdate (EApp (EVar "siteFor") (EVar "stamp")) ((fa "sxInner" (EApp (EVar "Some") (EVar "acc")))))) (EVar "o"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "o") "oInner")) (EApp (EApp (EVar "innerOr") (EFieldAccess (EFieldAccess (EVar "o") "oInner") "value")) (EFieldAccess (EVar "acc") "value"))))))
 (DTypeSig false "runStampStep" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyFun (TyCon "StampStep") (TyCon "Unit")))))
 (DFunDef false "runStampStep" ((PVar "_mctx") (PVar "ctx") (PCon "SSNumlitFloats")) (EApp (EVar "setNumlitFloatsGo") (EFieldAccess (EVar "ctx") "scNumlits")))
-(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSReturnSites")) (EBlock (DoLet false false (PVar "rpNames") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scRpNames")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKReturnSite")) (EVar "ctx")))))
+(DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSReturnSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EFieldAccess (EVar "ctx") "scRpNames")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKReturnSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSBinopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "True")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKBinopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSUnopSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam ((PVar "sx") (PVar "o")) (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "False")) (EApp (EVar "siteEntry") (EVar "o"))))) (EVar "GKUnopSite")) (EVar "ctx")))
 (DFunDef false "runStampStep" ((PVar "stamp") (PVar "ctx") (PCon "SSArithSites")) (EApp (EApp (EApp (EApp (EVar "stampEach") (EVar "stamp")) (ELam (PWild (PVar "o")) (EApp (EVar "resolveArithSites") (EApp (EVar "arithEntry") (EVar "o"))))) (EVar "GKArithSite")) (EVar "ctx")))

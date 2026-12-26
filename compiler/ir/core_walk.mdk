@@ -334,6 +334,33 @@ freeNames params body =
     []
     body
 
+-- The names a binder at the root of [e] binds in the expressions it holds.
+export
+bindersAt : CExpr -> List String
+bindersAt (CLam pats _) = flatMap patBinders pats
+bindersAt (CLet _ pat _ _) = patBinders pat
+bindersAt (CLetGroup binds _) = bindNames binds ++ flatMap clauseBinders binds
+bindersAt (CMatch _ arms) = flatMap armBinders arms
+bindersAt (CDecision _ arms _) = flatMap armBinders arms
+bindersAt (CBlock stmts) = flatMap stmtBinders stmts
+bindersAt _ = []
+
+clauseBinders : CBind -> List String
+clauseBinders (CBind _ clauses _ _) =
+  flatMap ((CClause pats _) => flatMap patBinders pats) clauses
+
+-- The names an arm binds for the body it runs: its pattern's and its guards'.
+export
+armBinders : CArm -> List String
+armBinders (CArm pat guards _) = patBinders pat ++ flatMap guardBinders guards
+armBinders (CArmAlt pat guards _) =
+  patBinders pat ++ flatMap guardBinders guards
+
+export
+stmtBinders : CStmt -> List String
+stmtBinders (CSLet _ pat _) = patBinders pat
+stmtBinders _ = []
+
 -- The name a variable, method or constrained-function occurrence reads.
 export
 readName : CExpr -> Option String

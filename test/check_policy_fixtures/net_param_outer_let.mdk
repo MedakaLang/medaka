@@ -8,7 +8,7 @@
 -- and the inferred row carries <Net "idp.example.com/api">.
 --
 -- Intraprocedural ONLY: the let is in the SAME function body as the call.
--- `--allow 'Net=idp.example.com/*'` must ACCEPT.
+-- A policy file granting `Net = "idp.example.com/*"` must ACCEPT.
 effect Net Prefix
 
 extern netGet : (url : String) -> <FFI "c", Net url> String

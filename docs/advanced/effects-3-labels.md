@@ -229,6 +229,10 @@ The same holds for an entry that reaches a function the sample run does not
 provide, such as a foreign function of the module's own: the line names the
 function, and the exit code is 0.
 
+`--allow` names labels, each granted whole. A grant with a value is a line of a
+policy file, passed with `--policy`, as
+[chapter 4](effects-4-authority.md) shows.
+
 Together the two commands are the whole story of "effects as capabilities". The
 compiler computes what a module needs. The host decides what it is willing to
 give. Neither has to trust the other's prose.

@@ -63,7 +63,9 @@ import frontend.ast.{
   variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
-import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
+}
 import support.util.{reverseL}
 
 -- A violated scope invariant, with the span of the nearest enclosing `ELoc`
@@ -283,19 +285,23 @@ sharedFaults : List (String, BinderId) ->
   List RefFault
 sharedFaults [] _ acc = acc
 sharedFaults [_] _ acc = acc
-sharedFaults binders loc acc = sharedGo binders [] loc acc
+sharedFaults binders loc acc = sharedGo binders omEmpty loc acc
 
 sharedGo : List (String, BinderId) ->
-  List BinderId ->
+  OrdMap Unit ->
   Option Loc ->
   List RefFault ->
   List RefFault
 sharedGo [] _ _ acc = acc
 sharedGo ((n, b) :: rest) seen loc acc =
-  if any (== b) seen then
+  let key = binderKey b
+  if omHasKey key seen then
     sharedGo rest seen loc (SharedBinder n b loc :: acc)
   else
-    sharedGo rest (b :: seen) loc acc
+    sharedGo rest (omInsert key () seen) loc acc
+
+binderKey : BinderId -> String
+binderKey (BinderId m i) = "\{intToString i}@\{m}"
 
 -- Faults are consed onto [acc], so a caller reverses once at the end.
 walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault

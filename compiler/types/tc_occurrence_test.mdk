@@ -266,8 +266,8 @@ export
 marking : List String -> List String -> List String -> ModuleMarking
 marking rp an dicts = ModuleMarking {
   mmCtx = MarkCtx {
-    mcRp = omFromNames rp omEmpty,
-    mcAn = omFromNames an omEmpty,
+    mcRp = n => elem n rp,
+    mcAn = n => elem n an,
   },
   mmTop = omEmpty,
   mmDictSet = Ref (omFromNames dicts omEmpty),
@@ -1041,9 +1041,10 @@ methodReturnProbeSlotCase prev ownedRow foreignRow retainOwner =
   let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
   let mctx = carryModuleCtx gctx prev
   let _ = methodReturnProbeScope mctx "return-owner-slots"
-  setMethodPredicateSlots mctx.mcCells [
-    (methodSlotKey foreignRow.msrIface "make", foreignRow.msrMethodSlots),
-  ]
+  setMethodPredicateSlots
+    mctx.mcCells
+    [(methodSlotKey foreignRow.msrIface "make", foreignRow.msrMethodSlots)]
+    omEmpty
   methodReturnProbeSpelling mctx foreignRow
   let env =
     if retainOwner then

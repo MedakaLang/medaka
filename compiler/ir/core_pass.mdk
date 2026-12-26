@@ -2,7 +2,7 @@ import list.{reverse}
 import string.{join, split}
 import support.util.{filterList}
 import ir.core_ir.{CProgram}
-import ir.core_ir_sexp.{cprogramToSexp}
+import ir.core_ir_sexp.{cprogramToSexpWith, faithfulSexpMode}
 import ir.core_lint.{lintProgram}
 -- The runner for a declared list of Core IR passes.  A pass is a named
 -- `CProgram -> CProgram` step over a context `c` that the pass list's owner
@@ -169,10 +169,7 @@ runPasses config ctx passes start =
   let first = PassRun {
     program = start,
     dumps =
-      if elem "input" config.dumpAfter then
-        [("input", cprogramToSexp start)]
-      else
-        [],
+      if elem "input" config.dumpAfter then [("input", dumped start)] else [],
     faults = reverse (lintFaults config "input" start),
   }
   let stepped = fold (step config ctx) first passes
@@ -185,6 +182,10 @@ runPasses config ctx passes start =
     dumps = reverse stepped.dumps,
     faults = faults,
   }
+
+-- A dump of [prog], its dictionary routes with what each is built from.
+dumped : CProgram -> String
+dumped = cprogramToSexpWith faithfulSexpMode
 
 -- The faults of [prog] under the name [which], when every pass is checked.
 lintFaults : PassConfig -> String -> CProgram -> List PassFault
@@ -204,7 +205,7 @@ step config ctx acc pass =
   let next = pass.passRun ctx acc.program
   let dumps =
     if wantsDump config pass.passName then
-      (pass.passName, cprogramToSexp next) :: acc.dumps
+      (pass.passName, dumped next) :: acc.dumps
     else
       acc.dumps
   PassRun {

@@ -1,5 +1,5 @@
 # META
-source_lines=3426
+source_lines=3458
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -3033,22 +3033,54 @@ buildRefIndexProject : (String -> Option String) ->
   String ->
   <IO> RefIndex
 buildRefIndexProject read projectRoot runtimeSrc coreSrc =
-  buildRefIndexProjectWithParsed
-    read
+  buildRefIndexOver
     (_path src => parseWithPositionsOpt src)
     projectRoot
+    (projectSources read projectRoot)
     runtimeSrc
     coreSrc
 
+-- One file of a project: the module id and path it is indexed under, and its text, or
+-- `None` when it cannot be read.
+export data ProjectSource = ProjectSource {
+  psModule : String,
+  psPath : String,
+  psText : Option String,
+} deriving (Eq)
+
+{- | Every `.mdk` file under [projectRoot] with the text [read] or the disk has for it, in
+   path order: all that `buildRefIndexOver` reads of the project. -}
 export
-buildRefIndexProjectWithParsed : (String -> <FileRead> Option String) ->
-  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
+projectSources : (String -> <FileRead> Option String) ->
   String ->
+  <IO> List ProjectSource
+projectSources read projectRoot =
+  map
+    ((mid, path) => ProjectSource {
+      psModule = mid,
+      psPath = path,
+      psText = getSrc read path,
+    })
+    (midPathsOf projectRoot)
+
+{- | The index of the project at [projectRoot] whose files are [sources].  [parse] answers
+   the parse of a file's text. -}
+export
+buildRefIndexOver : (String -> String -> <FileRead> Option (List Decl, Positions)) ->
+  String ->
+  List ProjectSource ->
   String ->
   String ->
   <IO> RefIndex
-buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
-  let midPaths = midPathsOf projectRoot
+buildRefIndexOver parse projectRoot sources runtimeSrc coreSrc =
+  let midPaths = map (s => (s.psModule, s.psPath)) sources
+  let texts = hmNew ()
+  each
+    (source => match source.psText
+      Some text => hmSet source.psPath text texts
+      None => ())
+    sources
+  let read path = hmGet path texts
   let ctx =
     newCtx
       (siblingPairsOf
@@ -4076,9 +4108,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "topoOrderModules" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))))))
 (DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig true "buildRefIndexProject" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
-(DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexProjectWithParsed") (EVar "read")) (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EVar "runtimeSrc")) (EVar "coreSrc")))
-(DTypeSig true "buildRefIndexProjectWithParsed" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
-(DFunDef false "buildRefIndexProjectWithParsed" ((PVar "read") (PVar "parse") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "midPaths") (EApp (EVar "midPathsOf") (EVar "projectRoot"))) (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EListLit (EVar "projectRoot"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EVar "path") (EListLit)))) (EVar "midPaths"))))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoLet false false (PVar "mods") (EApp (EApp (EApp (EApp (EApp (EVar "topoOrderModules") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EListLit)) (EVar "midPaths"))) (DoExpr (EApp (EApp (EVar "processParsed") (EVar "ctx")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))
+(DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexOver") (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EApp (EApp (EVar "projectSources") (EVar "read")) (EVar "projectRoot"))) (EVar "runtimeSrc")) (EVar "coreSrc")))
+(DData Abstract "ProjectSource" () ((variant "ProjectSource" (ConNamed (field "psModule" (TyCon "String")) (field "psPath" (TyCon "String")) (field "psText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "ProjectSource")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ProjectSource" ((rf "psModule" (PVar "$der$a0")) (rf "psPath" (PVar "$der$a1")) (rf "psText" (PVar "$der$a2"))) false) (PRec "ProjectSource" ((rf "psModule" (PVar "$der$b0")) (rf "psPath" (PVar "$der$b1")) (rf "psText" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DTypeSig true "projectSources" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ProjectSource"))))))
+(DFunDef false "projectSources" ((PVar "read") (PVar "projectRoot")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ERecordCreate "ProjectSource" ((fa "psModule" (EVar "mid")) (fa "psPath" (EVar "path")) (fa "psText" (EApp (EApp (EVar "getSrc") (EVar "read")) (EVar "path"))))))) (EApp (EVar "midPathsOf") (EVar "projectRoot"))))
+(DTypeSig true "buildRefIndexOver" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectSource")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
+(DFunDef false "buildRefIndexOver" ((PVar "parse") (PVar "projectRoot") (PVar "sources") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "midPaths") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "psModule") (EFieldAccess (EVar "s") "psPath")))) (EVar "sources"))) (DoLet false false (PVar "texts") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "source")) (EMatch (EFieldAccess (EVar "source") "psText") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "source") "psPath")) (EVar "text")) (EVar "texts"))) (arm (PCon "None") () (ELit LUnit))))) (EVar "sources"))) (DoLet false true (PVar "read") (ELam ((PVar "path")) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "texts")))) (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EListLit (EVar "projectRoot"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EVar "path") (EListLit)))) (EVar "midPaths"))))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoLet false false (PVar "mods") (EApp (EApp (EApp (EApp (EApp (EVar "topoOrderModules") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EListLit)) (EVar "midPaths"))) (DoExpr (EApp (EApp (EVar "processParsed") (EVar "ctx")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))
 (DData Public "SymbolSources" () ((variant "SymbolSources" (ConNamed (field "siRead" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "siParse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))) (field "siExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))))) (field "siWalked" (TyFun (TyCon "Bool") (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Unit"))))) (field "siRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "siProject" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "siLibrary" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "siHeld" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Held"))))) (field "siKeep" (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyCon "Unit")))) (field "siReused" (TyFun (TyCon "String") (TyCon "Unit")))))) ())
 (DData Public "Indexed" () ((variant "Indexed" (ConNamed (field "ixImports" (TyApp (TyCon "List") (TyCon "String"))) (field "ixScope" (TyApp (TyCon "List") (TyCon "ScopeWrite"))) (field "ixReads" (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer"))))))) ())
 (DTypeSig false "distinctReads" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer"))) (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer")))))
@@ -4805,9 +4841,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "topoOrderModules" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))))))
 (DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig true "buildRefIndexProject" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
-(DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexProjectWithParsed") (EVar "read")) (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EVar "runtimeSrc")) (EVar "coreSrc")))
-(DTypeSig true "buildRefIndexProjectWithParsed" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
-(DFunDef false "buildRefIndexProjectWithParsed" ((PVar "read") (PVar "parse") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "midPaths") (EApp (EVar "midPathsOf") (EVar "projectRoot"))) (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EListLit (EVar "projectRoot"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EVar "path") (EListLit)))) (EVar "midPaths"))))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoLet false false (PVar "mods") (EApp (EApp (EApp (EApp (EApp (EVar "topoOrderModules") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EListLit)) (EVar "midPaths"))) (DoExpr (EApp (EApp (EVar "processParsed") (EVar "ctx")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))
+(DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexOver") (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EApp (EApp (EVar "projectSources") (EVar "read")) (EVar "projectRoot"))) (EVar "runtimeSrc")) (EVar "coreSrc")))
+(DData Abstract "ProjectSource" () ((variant "ProjectSource" (ConNamed (field "psModule" (TyCon "String")) (field "psPath" (TyCon "String")) (field "psText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "ProjectSource")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ProjectSource" ((rf "psModule" (PVar "$der$a0")) (rf "psPath" (PVar "$der$a1")) (rf "psText" (PVar "$der$a2"))) false) (PRec "ProjectSource" ((rf "psModule" (PVar "$der$b0")) (rf "psPath" (PVar "$der$b1")) (rf "psText" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DTypeSig true "projectSources" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ProjectSource"))))))
+(DFunDef false "projectSources" ((PVar "read") (PVar "projectRoot")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ERecordCreate "ProjectSource" ((fa "psModule" (EVar "mid")) (fa "psPath" (EVar "path")) (fa "psText" (EApp (EApp (EVar "getSrc") (EVar "read")) (EVar "path"))))))) (EApp (EVar "midPathsOf") (EVar "projectRoot"))))
+(DTypeSig true "buildRefIndexOver" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ProjectSource")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
+(DFunDef false "buildRefIndexOver" ((PVar "parse") (PVar "projectRoot") (PVar "sources") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "midPaths") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "psModule") (EFieldAccess (EVar "s") "psPath")))) (EVar "sources"))) (DoLet false false (PVar "texts") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "source")) (EMatch (EFieldAccess (EVar "source") "psText") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "source") "psPath")) (EVar "text")) (EVar "texts"))) (arm (PCon "None") () (ELit LUnit))))) (EVar "sources"))) (DoLet false true (PVar "read") (ELam ((PVar "path")) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "texts")))) (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EListLit (EVar "projectRoot"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EVar "path") (EListLit)))) (EVar "midPaths"))))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoLet false false (PVar "mods") (EApp (EApp (EApp (EApp (EApp (EVar "topoOrderModules") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EListLit)) (EVar "midPaths"))) (DoExpr (EApp (EApp (EVar "processParsed") (EVar "ctx")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))
 (DData Public "SymbolSources" () ((variant "SymbolSources" (ConNamed (field "siRead" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "siParse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))) (field "siExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))))) (field "siWalked" (TyFun (TyCon "Bool") (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Unit"))))) (field "siRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "siProject" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "siLibrary" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "siHeld" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Held"))))) (field "siKeep" (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyCon "Unit")))) (field "siReused" (TyFun (TyCon "String") (TyCon "Unit")))))) ())
 (DData Public "Indexed" () ((variant "Indexed" (ConNamed (field "ixImports" (TyApp (TyCon "List") (TyCon "String"))) (field "ixScope" (TyApp (TyCon "List") (TyCon "ScopeWrite"))) (field "ixReads" (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer"))))))) ())
 (DTypeSig false "distinctReads" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer"))) (TyApp (TyCon "List") (TyTuple (TyCon "ScopeRead") (TyCon "Answer")))))

@@ -1,6 +1,12 @@
 import support.util.{fallthroughName}
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectLessThan,
+  expectNotEqual,
+  expectTrue,
 }
 import string.{contains}
 import frontend.ast.{
@@ -439,7 +445,7 @@ amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 intFacts : SimplifyFacts
 intFacts =
   let ctors = planConstructors (CProgram [] [] [] [] [] noDeclFacts)
-  SimplifyFacts intRows ctors omEmpty (newStore ctors)
+  SimplifyFacts intRows ctors omEmpty (newStore ctors (_ => False))
 
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
@@ -1212,3 +1218,137 @@ test "the second round inlines a callee the first round shrank, unless jitted" =
     expectFalse (contains "big" (loweredUseBig False)),
     expectTrue (contains "big" (loweredUseBig True)),
   ]
+
+-- [steps] calls of [call] nested around `1`, the first innermost.
+nested : (Int -> String -> String) -> Int -> String
+nested call steps = fold (acc i => call i acc) "1" [1..=steps]
+
+-- Each `note` appends its number to a counter, in base 100.  A set-aside
+-- argument that ran twice, never or out of turn gives another count.
+largeArguments : String
+largeArguments =
+  """
+note : Ref Int -> Int -> Int -> Int
+note r d x =
+  r := (!r * 100 + d) % 1000003
+  x + d
+keep : Int -> Int -> Int
+keep a b = a
+swap : Int -> Int -> Int
+swap a b = b - a
+either : Int -> Int -> Int
+either a b = if a > b then a else a + b
+f : Int -> Int
+f n =
+  let r = Ref n
+  let u = either (keep (\{nested noteCall 8}) (note r 21 (\{nested noteCall 7}))) (swap (note r 22 (\{nested noteCall 6})) (\{nested noteCall 9}))
+  let g = (x => swap (\{nested noteCall 7}) (note r 23 x))
+  let v = g (keep (g 1) (g (\{nested noteCall 8})))
+  !r * 1000 + u * 10 + v
+main = f 0
+"""
+
+noteCall : Int -> String -> String
+noteCall i arg = "note r \{i} (\{arg})"
+
+-- `f`'s counter and results by the rules of the language: arguments left to
+-- right, each once, a lambda's body at its call.
+largeArgumentsOutcome : Int
+largeArgumentsOutcome =
+  let r = Ref 0
+  let note d =
+    r := (!r * 100 + d) % 1000003
+    d
+  let notes n = 1 + sum (map note [1..=n])
+  let a = notes 8
+  let b = notes 7
+  let _ = note 21
+  let c = notes 6 + note 22
+  let d = notes 9 - c
+  let u = if a > d then a else a + d
+  let g x =
+    let y = notes 7
+    x + note 23 - y
+  let g1 = g 1
+  let _ = g (notes 8)
+  let v = g g1
+  b * 0 + !r * 1000 + u * 10 + v
+
+test "a large argument is run once, in its turn, wherever it is bound" =
+  let outcome = debug largeArgumentsOutcome
+  let run pass =
+    let (_, after, outBefore, outAfter) = passCase pass "f" largeArguments
+    expectAll [
+      expectEqual outcome outBefore,
+      expectEqual outcome outAfter,
+      expectFalse (contains "$aside" after),
+      expectFalse (contains "$held" after),
+    ]
+  expectAll [
+    run inlineSmallCalls,
+    run (inlineCallsFor EverySmallCall),
+    run (inlineCallsFor ThroughWrappers),
+  ]
+
+-- `main = step (step (... 1))`, or a composition of [n] functions `step`.
+chainOf : (CExpr -> CExpr) -> CExpr -> Int -> CProgram
+chainOf link start n =
+  let step =
+    CBind
+      "step"
+      [
+        CClause
+          [PVar "x" noDeclLoc noBinderId]
+          (mkApp (CVar "g" AGlobal) [CVar "x" AGlobal, CVar "x" AGlobal]),
+      ]
+      noDeclLoc
+      noBinderId
+  let compose =
+    CBind
+      "compose"
+      [
+        CClause
+          [
+            PVar "f" noDeclLoc noBinderId,
+            PVar "g" noDeclLoc noBinderId,
+          ]
+          (CLam
+            [PVar "x" noDeclLoc noBinderId]
+            (mkApp (CVar "g" AGlobal) [
+              mkApp (CVar "f" AGlobal) [CVar "x" AGlobal],
+            ])),
+      ]
+      noDeclLoc
+      noBinderId
+  let body = fold (acc _ => link acc) start [1..=n]
+  CProgram
+    [step, compose, CBind "main" [CClause [] body] noDeclLoc noBinderId]
+    []
+    []
+    []
+    []
+    noDeclFacts
+
+stepChain : Int -> CProgram
+stepChain = chainOf (acc => mkApp (CVar "step" AGlobal) [acc]) (CLit (LInt 1))
+
+composeChain : Int -> CProgram
+composeChain =
+  chainOf
+    (acc => mkApp (CVar "compose" AGlobal) [acc, CVar "step" AGlobal])
+    (CVar "step" AGlobal)
+
+inliningAllocation : (Int -> CProgram) -> Int -> <IO> Float
+inliningAllocation chain n =
+  let prog = chain n
+  let before = allocBytes ()
+  let (CProgram binds _ _ _ _ _) = inlineCallsFor EverySmallCall [] None prog
+  let bytes = allocBytes () - before
+  if length binds == 3 then bytes else panic "a binding was lost"
+
+test "a chain of inlined calls costs work linear in its length" =
+  let linear chain =
+    expectLessThan
+      (inliningAllocation chain 200 * 6.0)
+      (inliningAllocation chain 800)
+  expectAll [linear stepChain, linear composeChain]

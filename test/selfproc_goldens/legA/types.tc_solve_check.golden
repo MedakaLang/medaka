@@ -29,7 +29,7 @@ cslotVecKey : (CSlot, List Mono) -> String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
-defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Mono -> Unit
+defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Mono -> Unit
 defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
 defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
@@ -38,6 +38,7 @@ defaultLiveNumRoots : ModuleCtx -> Unit
 directInferredPredOf : List Int -> (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
+fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 fixesDeclaredVariable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
 frozenAnnotationGoal : ModuleCtx -> WrittenContext -> UObligation -> Option (WrittenContext, UObligation)
@@ -51,11 +52,12 @@ goalPredsOver : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObl
 goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
-groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Unit
+groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Unit
 groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit
 guardsDefaulting : GraphCtx -> UObligation -> Bool
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
+handedOffVars : Map Int (List Int) -> Int -> Map Int (List PartialJoin) -> Map Int Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 holdAnsweredGoal : GoalWindow -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
@@ -69,7 +71,9 @@ idSetOf : List Int -> Map Int Unit -> Map Int Unit
 implRowId : ImplRow -> Int
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
+isUnboundVar : Int -> Mono -> Bool
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
+joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
@@ -83,8 +87,10 @@ methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -
 nameHeadVar : Ref (List (Int, Mono)) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
 noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
+noteVerdictRow : ModuleCtx -> IfaceRef -> List Mono -> ImplRow -> Unit
 numConstrainedIds : List UObligation -> List Int
 numDefaultOwnerAllows : Option Int -> Mono -> Bool
+numGoalsByVar : List UObligation -> Map Int (Mono, Option Loc)
 numObligIds : UObligation -> List Int
 numOccurrence : UObligation -> Option Mono
 numUnimplementableHead : Mono -> Bool
@@ -160,6 +166,7 @@ superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef
 superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 superGoalsEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 tiedSurvivors : GraphCtx -> List Mono -> NumGuard -> Map String Unit -> Map String Unit
+uncarriedVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Map Int Unit
 undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String

@@ -14,7 +14,7 @@ checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
-checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
+checkImplSuperContexts : ModuleCtx -> Map String Loc -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> EffectContract -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
@@ -60,10 +60,10 @@ cohSubsumes : List Mono -> List Mono -> Bool
 cohUnrelated : CohSweep -> String -> String -> Bool
 cohWhereSuffix : String -> String -> String
 constraintPredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Constraint -> PredicateSlot
-declNameLocs : String -> Decl -> List Loc
+declNameLocs : Decl -> List (String, Loc)
 declareImplHead : ModuleCtx -> List (String, Mono) -> Unit
 defaultSurvivorMap : List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
-derivedImplDeclLoc : List Decl -> List Ty -> Option Loc
+derivedImplDeclLoc : Map String Loc -> List Ty -> Option Loc
 derivingTypeLoc : Decl -> Option Loc
 firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
@@ -136,5 +136,6 @@ superHeadStep : Ty -> Ty -> MStep String Ty Ty
 superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
 superNamed : SuperCheck -> Ref TypeNames
 superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
+typeDeclLocs : List Decl -> Map String Loc
 typeVarNames : List (String, Mono) -> List (Int, String)
 uOblIsDecidableNow : GraphCtx -> UObligation -> Bool

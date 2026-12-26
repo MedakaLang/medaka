@@ -1974,14 +1974,18 @@ ordinalWord i = "\{intToString (i + 1)}th"
 -- not source — `renderConstraintCtx` is the surface that owes parens unconditionally.
 -- A goal that is one open variable has no impl only when the interface has none, and a
 -- letter for it would read as a type the program names.  An impl is chosen by a type's
--- shape, so the types print without their qualifiers.
+-- shape, so the types print without their qualifiers, except where two arguments differ
+-- in nothing else: a head that writes one type for both is refused for that difference.
 export
 noImplFoundMsg : String -> List Mono -> String
 noImplFoundMsg iface [arg]
   | isUnboundTvar arg = "no impl of \{iface} for any type"
   | otherwise = "no impl of \{iface} for \{ppMonosShared [unqualified arg]}"
 noImplFoundMsg iface args =
-  "no impl of \{iface} for \{ppPredArgsShared (map unqualified args)}"
+  let plain = map unqualified args
+  let distinct ts = listLen (dedup (map ppMono ts))
+  let shown = if distinct plain == distinct args then plain else args
+  "no impl of \{iface} for \{ppPredArgsShared shown}"
 
 -- Roadmap #18a: only a DERIVABLE interface may be suggested via `deriving`.  A
 -- `deriving <iface>` for anything outside that set is silently DROPPED by desugar's

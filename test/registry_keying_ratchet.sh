@@ -266,6 +266,7 @@ crossModuleMethodPredicateSlotsRef -- cross-module method predicate carrier, bar
 crossModuleMethodPredicateSlotsQualRef -- cross-module method predicate carrier, source-exact module-qualified authority used by scoped readers
 coreSchemeObligationsRef -- #673: core pass own scheme-obligations snapshot, taken after the core pass
 crossModuleSchemeOblsQualRef -- #1114 (#845): every USER module own scheme-obligations snapshot, the per-module generalization of coreSchemeObligationsRef one row up. MODULE-QUALIFIED, not bare name: keyed (defining module id, exported top-level name) by attributeModuleSchemeObls, the same key attributeModuleArities uses two rows up and for the same #739 reason -- a bare-name cross-module obligation table hands one module constrained f context to another module unconstrained f. NEITHER READ SITE IS BARE-NAME EITHER, which is the half a keying claim usually omits: the only reader is qualSchemeOblsFor, which reads importedSchemeOblsRef -- a PER-MODULE projection (the module record, re-derived per module by importedSchemeOblEntries from THAT module own DUse decls), so an entry is reachable only from a module whose own import names the module that defines it. Covers all four import spellings deliberately (selective, member-alias, wildcard, module-alias); see importedSchemeOblEntries for why the wildcard arm is NOT added to aliasConstraintEntries instead
+universeMethodRowsRef -- #4165: the method rows of the interfaces the drive has read (MethodRowUniverse), built once per interface. DECLARATION-IDENTITY keyed, not bare-name: rows by (IfaceRef, method) (methodRowsByIdentity), slots by methodSlotKey, the interfaces read by rendered IfaceRef. Written by growMethodRows (checkBodyImpl); a drive starts it empty (mintGraphCtx, thawInterface)
 initOrdersRef -- #4945 (S-init-carry-a): each module's initialisation-order row (tc_init.initOrder), newest first. MODULE-QUALIFIED, not bare-name: one row per module id, the prelude's under `core`. An output of the drive, read only by driveOutputsNow (DriveOutputs.doInitOrders), freezeInterface (piInitOrder) and freezeModuleTrees (mtInitOrder), never by inference; written by initStepOf (the row's slot, at a checked module's end), runInitStep (the row, in the drain), thawInterface and applyModuleTrees
 foreignSymbolsRef -- C symbol -> the first extern checked that binds it (name, module, signature heads). Keyed by a C symbol on purpose: the linker has one namespace for the whole program, so two modules binding one symbol are the collision `bindForeignSymbol` (tc_foreign.mdk) reports. Never read to answer what a Medaka name means
 ALLOWLIST_EOF
@@ -329,6 +330,8 @@ deAtomsBefore -- #2110 fix-round S2-1: module id -> the per-parameter ATOM-GUARA
 deOwnerModules -- #1597: field-owner KEY -> the module ids that declare it. GRAPH-GLOBAL (the same value for every reader), NOT keyed by reading module -- safety does not come from the key here. The VALUE is a union: every module id that declares a given field-owner key, across the whole graph. Visibility is decided at the READ instead, existentially, via deReach's per-reading-module transitive closure (fieldOwnerReachFilter) -- a miss there falls back to "filter nothing," never to an unsafe accept, and the owner check overall is documented fail-CLOSED (`declEnvSeedDataUniverse`'s own comment, typecheck.mdk: "OWNERS -- fail-CLOSED, loud. Zero owners... REJECTS; it cannot silently accept")
 deReach -- #1597: module id -> its transitive `DUse` closure (itself + the prelude included). Keyed by the READING module id -- a genuine scope, unlike deOwnerModules above -- so declEnvSeedDataUniverse's per-reader fieldOwnerReachRef lookup answers "what can THIS module see" rather than a graph-global union
 deScopes -- module id -> the instance scope (`ImplScope`, a set of module ordinals) its `deReach` row gives. KEY SCOPE: the same loader module id `deReach` and `deOrdIndex` are keyed by, so two same-spelled instances in unrelated modules are told apart by the ordinals in the value, never by this key. Filled once by `buildDeclEnvs` from the `deOrdIndex` and `deReach` of the same envelope, and `omEmpty` in emptyDeclEnvs, so it cannot outlive its graph. An absent id reads the prelude alone (`ieScopeFor`)
+deAliasesBefore -- module id -> the aliases of every module before it. KEY SCOPE: the outer key is a module id, unique per graph. The value is an AliasTable, keyed by declaration identity (tyTabKey: owner module and name), so two same-spelled aliases of unrelated modules are two rows. A FIELD of the envelope rebuilt whole by buildDeclEnvs and omEmpty in emptyDeclEnvs; tc_decls_test pins the order
+deAliasesAcyclic -- one Bool: no alias of the graph lies on a cycle. No key, so no collision; False wherever nothing decided it, and False sends every reader to the per-module check
 deOverlayIdx -- a type or constructor NAME -> every pool decl declaring it under that name, as OverlayHit rows (the decl, its DeclEnvModule row, its publicity) in pool order. KEY SCOPE: the key is a bare spelling, but the value is a LIST, never a last-write-wins slot -- two same-spelled declarations in unrelated modules are two hits in one bucket, each carrying its own row (demId, demOrd) and its decl`s dataOrigin, so nothing collides. Its one reader, findOverlayDecl (tc_module.mdk), filters each hit by the reader`s ordinal visibility (overlayHitVisible, the per-decl form of declEnvRowVisible) and picks owned candidates by declaration identity (declOwnedBy), exactly as the whole-pool walk it replaces did; tc_module_test pins the two equal. It cannot collide across graphs because it is a FIELD of the envelope rebuilt whole by buildDeclEnvs (from the same rows as deModules) and omEmpty in emptyDeclEnvs. It exists because the walk ran once per named import member of every module over the whole pool, the O(modules x universe) term (archive/perf/2026-11-11-duplicate-work-overlay-provenance.3HjjoU)
 ALLOWLIST_EOF
 )
@@ -1197,7 +1200,7 @@ echo "checking #4332 ModuleCtx field allowlist, writer set and field-name collis
 modulectx_allowed=$(cat <<'ALLOWLIST_EOF'
 absorptions - -- windowed trail of row-unifier events; not keyed
 admittedOccObls W -- list of this module`s admitted-occurrence goals; not keyed
-aliasMethodOriginsRef W -- OrdMap keyed by the alias-qualified spelling of this module`s own imports
+aliasMethodOriginsRef W -- hash index keyed by the alias-qualified spelling of this module`s own imports
 aliasTableRef W -- assoc list keyed by TabKey, identity-bearing; seeded from the alias universe projected at the reader`s ordinal
 ambiguitySitesRef W -- OrdMap keyed by source span of this module`s own diagnostics
 explainedSpans W -- List of source spans of this module`s own goals
@@ -1258,12 +1261,12 @@ mcGraph - -- one GraphCtx value, the drive's graph record the module is checked 
 mcJudged - -- one Option Loc value, the span of the body being held to its declared type; not a table. Scoped as mcLoc is, so it is never assigned
 mcLoc - -- one Option Loc value, the span of the innermost construct around the check; not a table. A construct hands its sub-walk an updated copy of the record, so it is never assigned
 malformedHeadsRef W -- list of (interface, opened head) pairs, tested in order against a goal; not keyed
-methodAliasEntriesRef W -- OrdMap keyed by the alias method spelling (`A.mth`) of this module`s own imports
+methodAliasEntriesRef W -- hash index keyed by the alias method spelling (`A.mth`) of this module`s own imports
 methodDispatchIdxByIdRef W -- assoc list keyed ((IfaceRef, String), Int): interface identity carries the origin, so same-spelled interfaces do not collide
 methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface identity and method name)
 methodPredicateSlotsMemoRef W -- first-match memo over methodPredicateSlotsRef, same key and scope; emptied by every whole-table write
 methodScopeCtxRef W -- one Option of (decls, ordinal); not keyed
-methodScopeMemoRef W -- OrdMap keyed by the spellings this module has read; per module
+methodScopeMemoRef W -- hash table keyed by the spellings this module has read; per module
 numLitFromIntAnchorRef W -- one Option row, not a table
 numlitCtxTags W -- list; not keyed
 numlitOpLocs W -- list; not keyed
@@ -1279,6 +1282,7 @@ openedExistentialsStackRef W -- stack of lists of cells; not keyed
 ownPopsRef W -- this module`s own constructor and record population rows, written once at its end; keyed by declaration identity, the key of the universe populations they replay into
 patLitDeferred W -- list; not keyed
 patLitPending W -- list; not keyed
+pendingJoinRoots W -- Map keyed by the root variable id of an unshaped join result; a type-variable id is minted once per process, so no two modules share one
 pendingJoinsRef W -- list of undecided joins; not keyed
 poisonedVars W -- Map keyed by type-variable id; ids are run-unique
 promotedRef W -- list of this module`s promoted function names; the cross-module harvest is GraphCtx.promotionHarvestRef (check 2)

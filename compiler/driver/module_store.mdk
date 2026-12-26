@@ -25,8 +25,9 @@ import list.{sortBy, take}
 import support.path.{cacheRootOf, dirOf, joinPath}
 import support.util.{envOr}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
 }
+import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
@@ -35,7 +36,8 @@ import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
   loadPreludeElab, preludeInterfaceKey, FactSeed(..), seedStoredFactFiles,
-  savedSyntaxFile, seedStoredTreeFiles, shippedInputsFor
+  savedSyntaxFile, seedStoredTreeFiles, shippedInputsFor, StoredHeads,
+  savedHeadsFile, preludeSourceHash, recordedNow
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -58,7 +60,10 @@ import types.interface_sexp.{
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, encodeElabFile, seedPreludeElab
 }
-import types.prelude_decls.{moduleDeclsGate, moduleDeclsKey, readModuleDecls}
+import types.prelude_decls.{
+  SyntaxPart(..), moduleDeclsGate, moduleDeclsKey, readModuleDecls,
+  readModulePart
+}
 import types.prelude_interface.{
   InterfaceKey(..), currentPreludeInterface, preludeCacheHit
 }
@@ -161,11 +166,20 @@ storeWrite writable files = storeWriteSaying True writable files
 -- `storeWrite`, the failure said only when [said].
 storeWriteSaying : Bool -> Bool -> (Unit -> List (String, String)) -> <IO> Bool
 storeWriteSaying said writable files =
+  storeWriteCounted "modstore.write" said writable files
+
+-- `storeWriteSaying`, a write counted as the stage [stage].
+storeWriteCounted : String ->
+  Bool ->
+  Bool ->
+  (Unit -> List (String, String)) ->
+  <IO> Bool
+storeWriteCounted stage said writable files =
   if not writable then
     False
   else match writeAllAtomically (files ())
     Ok _ =>
-      stageBump "modstore.write"
+      stageBump stage
       True
     Err e =>
       if said then ePutStrLn "module store: \{e}"
@@ -200,6 +214,83 @@ storedDecls file digest compiler = match readFile file
   Ok text => match readModuleDecls (moduleDeclsGate "" digest compiler) text
     Ok (_, decls) => Some decls
     Err _ => None
+
+-- ── heads ────────────────────────────────────────────────────────────────────
+-- A check hands a module it will serve on as its heads
+-- (`frontend.decl_heads`), and reads them here when the module is no stdlib
+-- file with saved syntax beside it.  Whether it will be served is known before
+-- the module is parsed from three things: these heads, whose imports name the
+-- modules below it; the digest of what its importers read of it, which its
+-- facts file is found by and which is computed from its whole tree
+-- (`interface_files.observedFileKeys`), kept here by what it is a function of
+-- beside the text; and the facts file itself.
+
+-- The file of the heads of a source of digest [digest].
+storedHeadsPath : ModuleStore -> String -> String
+storedHeadsPath store digest =
+  let name = keyDigest (moduleDeclsKey "" digest store.stCompiler)
+  joinPath (joinPath store.stDir "heads") "\{name}.mdkd"
+
+-- The heads [store] holds (`interface_files.StoredHeads`); a path it holds
+-- none for is noted in [missed].
+export
+storedHeads : ModuleStore -> Ref (OrdMap Unit) -> StoredHeads
+storedHeads store missed path src =
+  let digest = loadedSourceDigest path src
+  let gate = moduleDeclsGate "" digest store.stCompiler
+  let held = match readFile (storedHeadsPath store digest)
+    Err _ => None
+    Ok text => map snd (toOption (readModulePart HeadsPart gate text))
+  match held
+    Some heads =>
+      stageBump "modstore.heads.served"
+      Some heads
+    None =>
+      missed := omInsert path () !missed
+      None
+
+-- What the digest of what a module's importers read is a function of beside
+-- the compiler and the prelude: its id, its source's digest, the ids its
+-- imports are loaded under, whether the stdlib owns it and whether its test
+-- sibling is loaded with it.  [oaTrusted] is no part of that digest: it is
+-- whether the module may name an internal extern, the answer resolve read its
+-- bodies under (`bodiesPath`).
+public export data ObservedAsk = ObservedAsk {
+  oaModule : String,
+  oaSource : String,
+  oaImports : List String,
+  oaOwned : Bool,
+  oaSibling : Bool,
+  oaTrusted : Bool,
+}
+
+observedDigestPath : ModuleStore -> PreludeInputs -> ObservedAsk -> String
+observedDigestPath store inputs ask =
+  let flag on = if on then "1" else "0"
+  let name =
+    shortDigest
+      (joinNl [
+        store.stCompiler,
+        preludeSourceHash inputs.pnRuntimeSrc,
+        preludeSourceHash inputs.pnCoreSrc,
+        ask.oaModule,
+        ask.oaSource,
+        flag ask.oaOwned,
+        flag ask.oaSibling,
+        joinWith "," ask.oaImports,
+      ])
+  joinPath (joinPath store.stDir "observed") name
+
+-- The digest kept for [ask], if one is.
+export
+savedObserved : ModuleStore ->
+  PreludeInputs ->
+  ObservedAsk ->
+  <IO> Option String
+savedObserved store inputs ask =
+  match readFile (observedDigestPath store inputs ask)
+    Ok text if S.length (S.trim text) == 64 => Some (S.trim text)
+    _ => None
 
 -- ── the prelude ──────────────────────────────────────────────────────────────
 
@@ -482,32 +573,57 @@ public export data CheckPending = CheckPending {
   cpStore : ModuleStore,
   cpModules : List (LoadedModule, FileKey, String),
   cpSeeded : OrdMap String,
+  cpBodies : OrdMap Unit,
   cpContent : OrdMap String,
   cpCarried : OrdMap (List TcDiag),
   cpGraph : List (String, List String),
 }
 
+-- The file that says resolve read the bodies of the module whose facts are at
+-- [base] and gave no error, the module being one that may name an internal
+-- extern or not as [trusted] says.  Resolve's verdict on a body depends on
+-- that answer and on what each import exports, so the file holds the mark of
+-- the identities the facts beside it were recorded under
+-- (`interface_files.observedMark`) and says nothing once they are recorded
+-- under others.
+bodiesPath : String -> Bool -> String
+bodiesPath base trusted = base ++ (if trusted then "r1" else "r0")
+
 -- Seed the module cache from [store] for the modules of [loaded] that
 -- [libraries] does not name (`interface_files.seedStoredFactFiles`); [owned]
--- names the modules the stdlib owns.
+-- names the modules the stdlib owns, [saved] gives the digest kept for
+-- each module handed on as its heads (`savedObserved`), and [trusted] says
+-- whether a module may name an internal extern.
 export
 seedCheckStore : ModuleStore ->
   PreludeInputs ->
   OrdMap Unit ->
   OrdMap String ->
+  OrdMap String ->
+  (String -> Bool) ->
   List LoadedDecls ->
   List (String, List Decl) ->
   <IO> CheckPending
-seedCheckStore store inputs owned libraries loaded desugared =
+seedCheckStore store inputs owned libraries saved trusted loaded desugared =
   let base key = checkedModulePath store (omHasKey key.fkModule owned) key
   -- A module's key names the compiler as the store does.
   let keyed = { inputs | pnCompiler = store.stCompiler }
   let found : FactSeed =
-    seedStoredFactFiles base keyed owned libraries loaded desugared
+    seedStoredFactFiles base keyed owned libraries saved loaded desugared
+  let read =
+    filterMap
+      ((m, key) => match (
+        omLookup m.lmId found.fsAgreeing,
+        readFile (bodiesPath (base key) (trusted m.lmId)),
+      )
+        (Some mark, Ok text) if S.trim text == mark => Some m.lmId
+        _ => None)
+      found.fsKeyed
   CheckPending {
     cpStore = store,
     cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
     cpSeeded = found.fsSeeded,
+    cpBodies = omFromNames read omEmpty,
     cpContent = found.fsContent,
     cpCarried = found.fsCarried,
     cpGraph = found.fsGraph,
@@ -548,6 +664,103 @@ persistChecked pending rows =
       True
       pending.cpModules
   trimChecked versionLimit versions
+
+-- Keep the heads of each module of [parsed], given as the digest of its source
+-- and the parser's own result for it.  They are a function of the source, so
+-- they are kept as soon as it is parsed: written when the check ends, they
+-- would be encoded over the heap of the whole checked program.
+export
+keepHeads : ModuleStore -> List (String, List Decl) -> <IO> Unit
+keepHeads store parsed =
+  let said = envOr checkStoreEnv "" /= ""
+  let dir = joinPath store.stDir "heads"
+  if isEmpty parsed then
+    ()
+  else
+    ensureDirs [dirOf store.stDir, store.stDir, dir]
+    let _ =
+      fold
+        (ok (digest, decls) => storeWriteCounted
+          "modstore.heads.write"
+          said
+          ok
+          (_ => [
+            (
+              storedHeadsPath store digest,
+              savedHeadsFile (moduleDeclsKey "" digest store.stCompiler) decls,
+            ),
+          ]))
+        True
+        parsed
+    trimFiles versionLimit dir
+
+-- Keep, for each module of [asks] whose facts the store holds after this
+-- check, the digest of what its importers read and that resolve read its
+-- bodies (`bodiesPath`); [inputs] are the store's prelude inputs and [rows] is
+-- as `persistChecked` takes it.  The caller asks only of modules this check's
+-- resolve read whole, or took as stored under the same file.  A module with
+-- neither a file seeded nor one this check could write keeps nothing.
+export
+persistBodies : CheckPending ->
+  PreludeInputs ->
+  (String -> Option (List TcDiag)) ->
+  List ObservedAsk ->
+  <IO> Unit
+persistBodies pending inputs rows asks =
+  let store = pending.cpStore
+  let recorded =
+    omFromPairs
+      (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
+      omEmpty
+  let sound = soundModules (mid => isSome (rows mid)) pending.cpGraph
+  let held mid =
+    omHasKey mid sound
+      && (omHasKey mid pending.cpSeeded
+        || (match omLookup mid recorded
+          Some mi => mi.miContent /= "" && interfaceClean mi
+          None => False))
+  let said = envOr checkStoreEnv "" /= ""
+  let bases =
+    omFromPairs (map ((m, _, base) => (m.lmId, base)) pending.cpModules) omEmpty
+  let identity mid = match omLookup mid recorded
+    Some mi => Some (moduleInterfaceIdentity mi)
+    None => omLookup mid pending.cpSeeded
+  let dir = joinPath store.stDir "observed"
+  ensureDirs [dirOf store.stDir, store.stDir, dir]
+  let _ =
+    fold
+      (ok ask => match omLookup ask.oaModule pending.cpContent
+        Some digest if held ask.oaModule =>
+          let read = match omLookup ask.oaModule bases
+            Some base => match recordedNow identity base
+              Some mark => [(bodiesPath base ask.oaTrusted, "\{mark}\n")]
+              None => []
+            None => []
+          storeWriteCounted "modstore.bodies.write" said ok (_ =>
+            (observedDigestPath store inputs ask, "\{digest}\n") :: read)
+        _ => ok)
+      True
+      asks
+  trimFiles versionLimit dir
+
+-- Remove the oldest files of [dir] when it holds more than [limit], leaving
+-- half of [limit].
+trimFiles : Int -> String -> <IO> Unit
+trimFiles limit dir = match listDir dir
+  Err _ => ()
+  Ok names =>
+    if length names > limit then
+      let age name = match statFile (joinPath dir name)
+        Ok (_, _, _, mtime) => mtime
+        Err _ => 0.0
+      let byAge =
+        sortBy (a b => compare a b) (map (name => (age name, name)) names)
+      each
+        (name =>
+          bestEffort
+            "another check may have removed it"
+            (removeFile (joinPath dir name)))
+        (map snd (take (length names - limit / 2) byAge))
 
 -- How many module versions the store keeps.  A trim that finds more removes
 -- the oldest down to half of this, so it runs once per that many new versions.

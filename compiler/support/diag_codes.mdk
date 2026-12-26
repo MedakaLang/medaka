@@ -67,6 +67,7 @@ public export data DiagCode =
   | LMalformedFloat
   | LMalformedRadix
   | LQuoteAfterBlock
+  | LRawEndsEarly
   | LSemicolon
   | LUnterminatedComment
   | LUnterminatedString
@@ -288,6 +289,7 @@ codeText LIntOverflow = "L-INT-OVERFLOW"
 codeText LMalformedFloat = "L-MALFORMED-FLOAT"
 codeText LMalformedRadix = "L-MALFORMED-RADIX"
 codeText LQuoteAfterBlock = "L-QUOTE-AFTER-BLOCK"
+codeText LRawEndsEarly = "L-RAW-ENDS-EARLY"
 codeText LSemicolon = "L-SEMICOLON"
 codeText LUnterminatedComment = "L-UNTERMINATED-COMMENT"
 codeText LUnterminatedString = "L-UNTERMINATED-STRING"
@@ -502,31 +504,31 @@ allDiagCodes = [
   LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
   LBareUnicodeEscape, LBlockcomment, LByteLiteralIdent, LByteNonAscii,
   LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
-  LMalformedRadix, LQuoteAfterBlock, LSemicolon, LUnterminatedComment,
-  LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
-  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsOperator, PHsSig,
-  PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
-  PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
-  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
-  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
-  RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
-  RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
-  RDuplicateReexport, RDuplicateSignature, REffectLabelNoMembers,
-  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
-  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
-  RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
-  RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
-  ROrPatternMisplaced, ROrphanSignature, RDefaultWithoutSignature,
-  RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
-  RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
-  RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
-  TAbstractField, TAliasArity, TAmbiguousField, TAmbiguousInstance,
-  TAmbiguousMethod, TAmbiguousReexport, TAuthority, TAuthorityBinder,
-  TAuthorityDomain, TAuthorityEscape, TAuthorityExistentialScope,
-  TAuthorityIndexMismatch, TAuthorityKind, TAuthorityPattern,
-  TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo, TConflictingImpl,
-  TCyclicSuperinterface, TCyclicValue, TDiscardedValue, TDoNotMonad,
-  TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
+  LMalformedRadix, LQuoteAfterBlock, LRawEndsEarly, LSemicolon,
+  LUnterminatedComment, LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword,
+  PDoEndsInBinding, PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase,
+  PHsOperator, PHsSig, PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse,
+  PRawStringAfterDot, PReservedKeyword, PUnexpectedEof, PWhereBodySameLine,
+  RAbstractCtorImport, RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface,
+  RAmbiguousOccurrence, RAmbiguousType, RAsPatternMisplaced, RBareCtorImport,
+  RBuildFailed, RCannotDerive, RClauseArity, RDupBinder, RDupBinding,
+  RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
+  RDuplicateMethodValue, RDuplicateReexport, RDuplicateSignature,
+  REffectLabelNoMembers, RExternWithBody, RFieldNotInRecord, RFileNotFound,
+  RFileNotUtf8, RImmutableAssign, RImportOwnName, RInternalExtern,
+  RMethodNotInInterface, RMisplacedAuthorityBinder, RMisplacedContext,
+  RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet,
+  ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
+  RDefaultWithoutSignature, RPackageManifest, RPrivateName, RPrivilegedReexport,
+  RTestModuleImport, RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor,
+  RUnknownEffect, RUnknownField, RUnknownInterface, RUnknownModule,
+  RUnknownType, TAbstractField, TAliasArity, TAmbiguousField,
+  TAmbiguousInstance, TAmbiguousMethod, TAmbiguousReexport, TAuthority,
+  TAuthorityBinder, TAuthorityDomain, TAuthorityEscape,
+  TAuthorityExistentialScope, TAuthorityIndexMismatch, TAuthorityKind,
+  TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo,
+  TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
+  TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
   TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,

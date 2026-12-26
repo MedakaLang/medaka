@@ -49,6 +49,8 @@ import support.ordmap.{
   omLookup,
   omMapValues,
 }
+import hash_map as HM
+import support.name_index.{NameIndex}
 import support.util.{lookupAssoc, reverseL}
 import map.{
   Map,
@@ -90,6 +92,7 @@ import types.solver_contract.{
   Wanted(..),
 }
 import types.registry.{
+  regEmpty,
   RegKey,
   Registry,
   HeadKey(..),
@@ -380,6 +383,8 @@ public export data DeclEnvs = DeclEnvs {
   deOwnerModules : OrdMap (List String),  -- #1597: field-owner KEY → the module ids that declare it — see `declEnvOwnerModules`
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
   deScopes : OrdMap ImplScope,  -- module id → the instance scope `deReach`'s row for it gives — see `ieScopedFor`
+  deAliasesBefore : OrdMap AliasTable,  -- module id → the aliases of every module before it — see `aliasSeedChain`
+  deAliasesAcyclic : Bool,  -- no alias of the graph lies on a cycle, so no module's table holds one; False also where nothing decided it
   deOverlayIdx : OrdMap (List OverlayHit),  -- a type or constructor name → the pool decls declaring it, in pool order — see `declEnvOverlayIndex`
 }
 
@@ -537,7 +542,16 @@ public export data DataEnv = DataEnv {
   deCtorIdents : OrdMap (List (Ident, String, Variant)),
   deRecordIdents : OrdMap (List (Ident, String, List Field)),
   deFieldOwnerIdents : OrdMap (List (Ident, String)),
-  deAliases : List (TabKey, AliasDecl),  -- A-3.2b residual (#1512): LIVE — the sole cross-module alias source, read by `aliasUniverseAt`
+  deAliases : List (TabKey, AliasDecl),  -- A-3.2b residual (#1512): LIVE — the sole cross-module alias source, read by `aliasUniverseAt` and `aliasSeedChain`
+}
+
+-- The aliases a module's types are read through, each with its parameters and
+-- right-hand side.  [atRows] are in table order and [atByName] holds the same rows by
+-- bare name (`tabNameIndex`), so a lookup at a type constructor does not walk them all.
+-- Built by `aliasTable`.
+public export data AliasTable = AliasTable {
+  atRows : List (TabKey, (List String, Ty)),
+  atByName : OrdMap (List (TabKey, (List String, Ty))),
 }
 
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
@@ -630,6 +644,8 @@ public export data ImplEnv = ImplEnv {
   ieConcrete : MultiRegistry ImplRow,
   ieHeadless : MultiRegistry ImplRow,
   ieByHead : MultiRegistry ImplRow,
+  -- the rows of `ieByHead` with a `requires`, in the same order
+  ieRequiringByHead : MultiRegistry ImplRow,
   -- Whose reads these are.  The rows and indexes above are built once for the whole
   -- graph and shared; a module's env differs from it in this field alone, so
   -- seating a module costs one record copy and no index is rebuilt per module
@@ -778,6 +794,7 @@ public export data CeRow =
 public export data ClassEnv = ClassEnv {
   ceRows : List CeRow,
   ceByKey : Registry CeRow,
+  ceAcyclic : Bool,  -- no interface of `ceRows` lies on a superinterface cycle; False also where nothing decided it
 }
 
 -- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
@@ -1298,6 +1315,76 @@ funSlotRowsNamed names t =
   else
     []
 
+-- Rows of the drive's modules, each under the module that defines its name and the name,
+-- newest first: the rows as one list, which an interface's prefix reads, and the same
+-- rows filed under their module.  A module asks for rows of the modules it imports and
+-- for its own, so no read walks the whole graph's.
+export data QualTable a = QualTable {
+  qtRows : List ((String, String), a),
+  qtModules : OrdMap (QualModule a),
+}
+
+-- One module's rows, newest first, in one list and by name.
+data QualModule a = QualModule {
+  qmRows : List (String, a),
+  qmNamed : OrdMap (List a),
+}
+
+export
+qualEmpty : QualTable a
+qualEmpty = QualTable { qtRows = [], qtModules = omEmpty }
+
+export
+qualTableOf : List ((String, String), a) -> QualTable a
+qualTableOf rows = qualPrepend rows qualEmpty
+
+-- [t] with [front] in front of its rows.
+export
+qualPrepend : List ((String, String), a) -> QualTable a -> QualTable a
+qualPrepend [] t = t
+qualPrepend front t = QualTable {
+  qtRows = front ++ t.qtRows,
+  qtModules = fold fileQualRow t.qtModules (reverseL front),
+}
+
+fileQualRow : OrdMap (QualModule a) ->
+  ((String, String), a) ->
+  OrdMap (QualModule a)
+fileQualRow modules ((mid, name), payload) =
+  let known =
+    optionOrElse
+      (_ => QualModule { qmRows = [], qmNamed = omEmpty })
+      (omLookup mid modules)
+  omInsert
+    mid
+    QualModule {
+      qmRows = (name, payload) :: known.qmRows,
+      qmNamed =
+        omInsert
+          name
+          (payload :: optionOr [] (omLookup name known.qmNamed))
+          known.qmNamed,
+    }
+    modules
+
+export
+qualRows : QualTable a -> List ((String, String), a)
+qualRows t = t.qtRows
+
+-- The rows of module [mid].
+export
+qualModuleRows : String -> QualTable a -> List (String, a)
+qualModuleRows mid t = match omLookup mid t.qtModules
+  Some m => m.qmRows
+  None => []
+
+-- The rows of the name [name] of module [mid].
+export
+qualRowsAt : String -> String -> QualTable a -> List a
+qualRowsAt mid name t = match omLookup mid t.qtModules
+  Some m => optionOr [] (omLookup name m.qmNamed)
+  None => []
+
 -- The first-wins index a module's lookups read over its `funPredicateSlotsRef`: the
 -- module's own rows (the list's leading `psxOwnRows`) over the rows of the cross-module
 -- table it was seeded from, which answers no name in `psxMasked` (the names the module
@@ -1343,14 +1430,16 @@ funConstraintDeclaredFor cells name =
         omInsert name found cells.funConstraintDeclaredMemoRef.value
       found
 
--- Replace a module's method predicate-slot table.
+-- Replace a module's method predicate-slot table: [answered] holds the keys whose
+-- answer is known whatever [rows] says.
 export
 setMethodPredicateSlots : ModuleCells ->
   List (String, List MethodPredicateSlot) ->
+  OrdMap (Option (List MethodPredicateSlot)) ->
   Unit
-setMethodPredicateSlots cells rows =
+setMethodPredicateSlots cells rows answered =
   cells.methodPredicateSlotsRef := rows
-  cells.methodPredicateSlotsMemoRef := omEmpty
+  cells.methodPredicateSlotsMemoRef := answered
 
 -- The first row of [key] in a module's method predicate-slot table.
 export
@@ -1740,6 +1829,27 @@ public export data ForeignSymbol = ForeignSymbol {
   fsHeads : (List String, String),
 }
 
+-- The method rows of the interfaces a drive has read, and what the modules ask of
+-- them.  A row's scheme is quantified, so one row serves every module that names its
+-- method; its predicate slots name the variables of that scheme and go with it.
+public export data MethodRowUniverse = MethodRowUniverse {
+  mruRows : Registry MethodSchemeRow,  -- by interface identity and method (`methodRowsByIdentity`)
+  mruIfaces : OrdMap Unit,  -- the interfaces built, by rendered identity
+  mruSlots : OrdMap (Option (List MethodPredicateSlot)),  -- each row's own slots by `methodSlotKey`, for the rows that have some
+  mruNumLit : Option MethodSchemeRow,  -- the row a numeric literal is modelled through (`pickNumLitRow`)
+  mruReturnPos : OrdMap Unit,  -- the methods no argument of which mentions the interface (`returnPosMethodNames`)
+}
+
+export
+emptyMethodRowUniverse : MethodRowUniverse
+emptyMethodRowUniverse = MethodRowUniverse {
+  mruRows = regEmpty,
+  mruIfaces = omEmpty,
+  mruSlots = omEmpty,
+  mruNumLit = None,
+  mruReturnPos = omEmpty,
+}
+
 -- #158 PR2: the per-run cross-module accumulators declared above (the six
 -- crossModule* dict-arity mirrors of #143/#144, plus the #154 universe*/obUniv* universe
 -- accumulators) are bundled into ONE typed record so their survive/clear lifecycle is a
@@ -1751,6 +1861,9 @@ public export data ForeignSymbol = ForeignSymbol {
 -- (appendUniverseAccums / appendDataUniverse) and the Module-arm copies
 -- mutate the field-Refs in place, so no whole-record copy is allocated per grow/push.
 public export data CrossRun = CrossRun {
+  -- The method rows of every interface a module of the drive has read, built once for
+  -- the drive (`growMethodRows`).
+  universeMethodRowsRef : Ref MethodRowUniverse,
   universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- #1351: the interface dispatch-index universe, keyed ((IfaceRef, method name), Int).  Its bare-name-keyed predecessor `universeMethodDispatchIdxRef` was RETIRED by L5 (CONTRACT) once `dispatchIdxScoped` stopped falling back to it — read via `methodDispatchIdxByIdRef`.
   -- Every registered head's parameters and constructors, from every module
   -- the universe has registered (the prelude's included), keyed by identity
@@ -1784,13 +1897,13 @@ public export data CrossRun = CrossRun {
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
   -- qualified table may transport signature-instantiation vectors across modules.
   crossModuleFunPredicateSlotsRef : Ref FunSlotTable,
-  crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot)),
+  crossModuleFunPredicateSlotsQualRef : Ref (QualTable (List PredicateSlot)),
   crossModuleFunConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
-  crossModuleFunConstraintDeclaredQualRef : Ref (List ((String, String), CDeclaredPrefix)),
+  crossModuleFunConstraintDeclaredQualRef : Ref (QualTable CDeclaredPrefix),
   crossModuleMethodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot)),
-  crossModuleMethodPredicateSlotsQualRef : Ref (List ((String, String), List MethodPredicateSlot)),
+  crossModuleMethodPredicateSlotsQualRef : Ref (QualTable (List MethodPredicateSlot)),
   coreSchemeObligationsRef : Ref (OrdMap (List VecObl)),  -- #673: core's OWN schemeObligationsRef, snapshotted after the core pass (see declaredCrossModuleObls)
-  crossModuleSchemeOblsQualRef : Ref (List ((String, String), List VecObl)),  -- #1114/#845: every USER module's schemeObligationsRef, (mid, name)-attributed (see attributeModuleSchemeObls)
+  crossModuleSchemeOblsQualRef : Ref (QualTable (List VecObl)),  -- #1114/#845: every USER module's schemeObligationsRef, (mid, name)-attributed (see attributeModuleSchemeObls)
   -- Each module's initialisation order (`tc_init.initOrder`), newest row first: the
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
@@ -2201,6 +2314,9 @@ public export data ModuleCells = ModuleCells {
   -- joins of alternatives that had no shape yet, newest first, decided when
   -- the binding scope they were recorded in closes (`resolvePendingJoins`)
   pendingJoinsRef : Ref (List PendingJoin),
+  -- the root id of each unshaped result in `pendingJoinsRef`, and perhaps of
+  -- joins since decided; `bindVar` moves an id with its root (`takeJoinsShapedBy`)
+  pendingJoinRoots : Ref (Map Int Unit),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
   -- the effect scopes now open, innermost first
   openEffectScopes : Ref (List OpenEffectScope),
@@ -2259,14 +2375,14 @@ public export data ModuleCells = ModuleCells {
   dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Written ONLY through the polarity table writers in types/invocation_basis.mdk; read through `paramPolaritiesOf` (which seeds the two write channels).
   dataParamRowAtomsRef : Ref (OrdMap (List (TabKey, List (Option (List Atom))))),  -- #2110: the atom-guarantee twin of the two above: per KRow parameter, the atoms this declaration charges at every occurrence of that parameter a value performs, `None` when it performs it nowhere.  Bucketed by `tabKeyName`, each bucket newest first (`tabNameIndexOnto`).  Read ONLY through `paramRowAtomsOf`.
-  aliasTableRef : Ref (List (TabKey, (List String, Ty))),
+  aliasTableRef : Ref AliasTable,
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
   bodyImplEnvRef : Ref ImplEnv,
   malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)
-  methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
+  methodAliasEntriesRef : Ref (NameIndex MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
-  methodScopeMemoRef : Ref (Option (String, MethodScope), OrdMap MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
-  aliasMethodOriginsRef : Ref (OrdMap String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
+  methodScopeMemoRef : Ref (Option (String, MethodScope), HM.HashMap String MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
+  aliasMethodOriginsRef : Ref (NameIndex String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
@@ -2274,7 +2390,7 @@ public export data ModuleCells = ModuleCells {
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoalsRef : Ref (List HeldWrittenGoal),  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
-  determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance each determination commit chose, with the committed goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
+  determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
   numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` needs the complete list
@@ -2941,7 +3057,7 @@ public export data ArmedGuard = ArmedGuard {
 -- The fifth field answers whether a use of a name that takes no dictionary
 -- needs a grant identity (`mintGrantOnly`).
 public export data ArgRw =
-  ArgRw (OrdMap Unit) (OrdMap Unit) (OrdMap Unit) (String -> EvId -> Unit) (String -> Bool)
+  ArgRw (String -> Bool) (OrdMap Unit) (String -> Bool) (String -> EvId -> Unit) (String -> Bool)
 
 public export data MethodTemplateGivenResult =
   | MethodTemplateGivenNone
@@ -3691,7 +3807,13 @@ public export data ElabResult = ElabResult {
 -- per module by `checkBodyImpl` and applied to each binding group as the schedule
 -- reaches it (`markGroupClauses`); the dict-name set is the one input the schedule
 -- grows, so it lives beside this in `ModuleMarking`, not in it.
-public export data MarkCtx = MarkCtx { mcRp : OrdMap Unit, mcAn : OrdMap Unit }
+--
+-- Each is asked name by name: the names of the graph's methods number with its modules,
+-- and a module writes few of them.
+public export data MarkCtx = MarkCtx {
+  mcRp : String -> Bool,
+  mcAn : String -> Bool,
+}
 
 -- ── #2548 / DICT §6.2 T4: the stamper order, written once ────────────────────
 -- One step per route-stamping resolver, plus the Float literal stamp.  #1116: the
@@ -3742,7 +3864,7 @@ public export data StampStep =
 public export data StampCtx = StampCtx {
   scModule : String,
   scModuleCtx : ModuleCtx,
-  scRpNames : List String,
+  scRpNames : OrdMap Unit,
   scGoals : List Obligation,
   scNumlits : List (Mono, Ref (Option Float), Int, Ref Route),
   -- the spans (`locKey`) of the goals and admitted-set occurrences whose types
@@ -3775,17 +3897,16 @@ public export data DrainFinding = DrainFinding {
 -- `elaborateModules` alike — solving is not optional, so both drivers mark, and
 -- they must mark the same tree the same way.
 --
--- `msMarkSharedNames` holds the return-position and method-constrained methods,
--- `msGraphShadowNames` the graph-wide standalone shadows; `moduleMarkCtx` scopes each
--- to the module it marks.  `msArgNames` is the arg-dispatch NAME
+-- `msReturnMarks` holds the return-position and method-constrained methods and the
+-- graph-wide standalone shadows; `moduleMarkCtx` scopes them to the module it marks.
+-- `msArgMarks` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
 -- whichever driver marked it). `msPreludeDictNames` holds the dictionary functions
 -- available from the implicit prelude.
 public export data MarkSets = MarkSets {
-  msMarkSharedNames : List String,
-  msGraphShadowNames : List String,
-  msArgNames : List String,
+  msReturnMarks : OrdMap Unit,
+  msArgMarks : OrdMap Unit,
   msPreludeDictNames : OrdMap Unit,
   -- What a module's scope binds a bare name to at rungs 2 to 5, by module id
   -- and name (`frontend/name_scope.mdk`).

@@ -258,7 +258,7 @@ inlang-ir-core-tests:
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
-	./medaka test compiler/support/ordmap_test.mdk
+	./medaka test compiler/support/ordmap_test.mdk compiler/support/name_index_test.mdk
 
 inlang-support-scc-test:
 	./medaka test compiler/support/scc_test.mdk

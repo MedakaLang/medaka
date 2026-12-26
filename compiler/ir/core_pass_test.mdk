@@ -1,11 +1,13 @@
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
 import string.{contains}
-import frontend.ast.{Addr(..), Decl}
+import frontend.ast.{Addr(..), Decl, noBinderId, noDeclLoc}
 import frontend.parser.{parse}
+import frontend.route.{instanceRoute}
 import frontend.desugar.{desugar}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import ir.core_ir.{
+  CBind(..),
   CClause(..),
   CExpr(..),
   CProgram(..),
@@ -89,6 +91,23 @@ test "a dump shows the program as it stood after its pass" =
           emptyProgram).program)
       (fold (_ d => snd d) "" run.dumps),
   ]
+
+test "a dump shows what a nested dictionary route is built from" =
+  let inner = instanceRoute "Show|Int|" [] []
+  let use = CDict "show" [instanceRoute "Show|(Option a)|" [inner] []]
+  let program =
+    CProgram
+      [CBind "main" [CClause [] use] noDeclLoc noBinderId]
+      []
+      []
+      []
+      []
+      noDeclFacts
+  let config = { defaultPassConfig | dumpAfter = ["input"] }
+  expectTrue
+    (contains
+      "(RKey \"Show|(Option a)|\" ((RKey \"Show|Int|\" () ())) ())"
+      (fold (_ d => snd d) "" (runPasses config "ctx" [] program).dumps))
 
 test "all captures a dump for every pass, in list order" =
   let config = { defaultPassConfig | dumpAfter = ["all"] }

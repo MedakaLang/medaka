@@ -23,6 +23,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  qualRowsAt,
+  QualTable,
   AbsorptionEvent(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -50,6 +52,7 @@ import types.tc_types.{
   PredicateSlot,
 }
 import types.tc_mono.{
+  monoClosed,
   locSpanKey,
   authCellsIn,
   authRowCells,
@@ -219,7 +222,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{drop, partition, replicate, somes, take}
+import list.{head, drop, partition, replicate, somes, take}
 import support.ordmap.{omHasKey, omInsert, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -1831,24 +1834,28 @@ moveOpenLits mctx root t = match IdMap.get root mctx.mcCells.numlitOpen.value
 -- §6.8) and its qualifier within the result's.  Deciding it later would let the
 -- use first relate a row the alternatives then share to a closed row, which a
 -- caller-supplied row can meet only by equality.
--- Linking the result to another variable shapes nothing.  The common case has
--- nothing recorded and costs one emptiness test.  The join is settled in the
+-- Linking the result to another variable shapes nothing.  The common case, a
+-- variable that is no recorded result, costs one lookup.  The join is settled in the
 -- context of the unification that shaped it, under the construct it was
 -- recorded for (`PendingJoin`).
 takeJoinsShapedBy : ModuleCtx -> Ref Tyvar -> Mono -> List PendingJoin
-takeJoinsShapedBy mctx cell t = match mctx.mcCells.pendingJoinsRef.value
-  [] => []
-  pending => match normalize t
-    TVar _ => []
-    _ =>
-      let id = tyvarId cell
-      let hits = filter (pj => joinResultIs id pj) pending
-      match hits
-        [] => []
-        _ =>
-          mctx.mcCells.pendingJoinsRef :=
-            filter (pj => not (joinResultIs id pj)) pending
-          hits
+takeJoinsShapedBy mctx cell t =
+  let id = tyvarId cell
+  let roots = mctx.mcCells.pendingJoinRoots.value
+  if IdMap.has id roots then
+    let others = IdMap.delete id roots
+    match normalize t
+      TVar other =>
+        mctx.mcCells.pendingJoinRoots := IdMap.insert (tyvarId other) () others
+        []
+      _ =>
+        mctx.mcCells.pendingJoinRoots := others
+        let (hits, kept) =
+          partition (joinResultIs id) mctx.mcCells.pendingJoinsRef.value
+        mctx.mcCells.pendingJoinsRef := kept
+        hits
+  else
+    []
 
 joinResultIs : Int -> PendingJoin -> Bool
 joinResultIs id pj = match normalize pj.pjResult
@@ -2816,13 +2823,8 @@ qualConstraintKey mctx name =
 -- shape anyway — and three identical bodies is where `rule-duplicate-body` starts
 -- collecting disables.
 export
-lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
-lookupQualPayload src name xs0 = go xs0
-  where
-    go [] = None
-    go (((m, n), v) :: rest)
-      | m == src && n == name = Some v
-      | otherwise = go rest
+lookupQualPayload : String -> String -> QualTable a -> Option a
+lookupQualPayload src name t = head (qualRowsAt src name t)
 
 -- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
 -- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not
@@ -3505,6 +3507,8 @@ deferJoin mctx context collector values =
           pjCollector = collector,
         }
         :: mctx.mcCells.pendingJoinsRef.value
+    mctx.mcCells.pendingJoinRoots :=
+      IdMap.insert (rootIdOf result) () mctx.mcCells.pendingJoinRoots.value
     Some result
   else
     None
@@ -3554,6 +3558,27 @@ resolveShapedJoins dyn =
       mctx.mcCells.pendingJoinsRef.value
   mctx.mcCells.pendingJoinsRef := kept
   each (resolvePendingJoin dyn) shaped
+
+-- Decide the joins of the closing scope whose every alternative is closed, answering
+-- the variables of their results.  What a closed alternative's rows and qualifiers come
+-- to hold is collected by the join whenever it is decided; an open alternative could
+-- still become a type with a row or qualifier of its own, so its join waits.
+export
+resolveClosedJoins : DynCtx -> List Int
+resolveClosedJoins dyn =
+  let mctx = dyn.dcModule
+  let level = mctx.mcCells.currentLevel.value
+  let (closed, kept) =
+    partition
+      (pj =>
+        pj.pjLevel >= level
+          && allList (value => monoClosed (snd value)) pj.pjValues)
+      mctx.mcCells.pendingJoinsRef.value
+  let reached = flatMap (pj => monoUnboundIds pj.pjResult) closed
+  if isNonEmptyL closed then
+    mctx.mcCells.pendingJoinsRef := kept
+    each (resolvePendingJoin dyn) closed
+  reached
 
 -- Settle the joins a local binding scope recorded before the binding
 -- generalizes.  A join whose alternatives are all still unshaped variables of

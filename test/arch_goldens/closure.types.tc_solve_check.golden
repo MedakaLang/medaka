@@ -10,6 +10,7 @@ frontend.route
 frontend.visibility
 support.diag_codes
 support.foreign_names
+support.name_index
 support.opcount
 support.ordmap
 support.path

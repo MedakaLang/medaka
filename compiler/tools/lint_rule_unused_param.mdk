@@ -1,6 +1,8 @@
 -- lint rule rule-unused-param: a function, method or `prop` parameter that no use in its clause resolves to. Rename it `_name` to say it is unused.
 
 import driver.diagnostics.{Severity(..)}
+import map as M
+import map.{Map}
 import frontend.ast.{
   locLine,
   Decl(..),
@@ -22,6 +24,8 @@ import frontend.parser.{
 }
 import string.{contains as holdsText, length as strLength, sliceClamped}
 import array.{get as arrayGet}
+import list.{reverse}
+import support.ordmap.{OrdMap, omHasKey}
 import tools.lint_core.{
   Applicability(..),
   Category(..),
@@ -38,7 +42,10 @@ import tools.lint_core.{
   StdlibIndex,
   factLines,
   factScopes,
+  Memo,
   fixLater,
+  memoGet,
+  memoNew,
   mkRule,
 }
 import tools.lint_scope.{
@@ -49,6 +56,7 @@ import tools.lint_scope.{
   FileScopes,
   binderOf,
   bindersNamedIn,
+  namesOf,
   ownerNameSites,
   patNameSites,
   unusedBinders,
@@ -88,8 +96,38 @@ ruleUnusedParam _ _ facts pos prog =
   if isEmpty unused then
     []
   else
-    let sites = flatMap declNameSites prog
-    flatMap (paramFinding facts pos sites) unused
+    let sites = sitesByBinder fs (reverse (flatMap declNameSites prog)) M.empty
+    let text = FileText {
+      names = memoNew (_ => namesOf fs),
+      interpolates = memoNew (_ => holdsText "${" facts.ffSrc),
+    }
+    flatMap
+      (b =>
+        paramFinding facts text pos (optionOr [] (M.get b.binderId sites)) b)
+      unused
+
+-- What the fix of every finding first asks of the whole file: the names it has, and
+-- whether it writes a `${` at all.
+data FileText = FileText {
+  names : Memo (OrdMap Unit),
+  interpolates : Memo Bool,
+}
+
+-- [backwards], the sites in reverse, under the binder the scope model resolves each
+-- one's position to: a binder's own come out in source order.
+sitesByBinder : FileScopes ->
+  List NameSite ->
+  Map Int (List NameSite) ->
+  Map Int (List NameSite)
+sitesByBinder fs backwards acc0 = go backwards acc0
+  where
+    go [] acc = acc
+    go (site :: rest) acc = match binderOf fs (siteLoc site)
+      Some b =>
+        go
+          rest
+          (M.insert b.binderId (site :: optionOr [] (M.get b.binderId acc)) acc)
+      None => go rest acc
 
 -- The parameter sites of one declaration: those of each body's owner, then
 -- those of every `where` or `let rec` clause nested in a body.
@@ -112,27 +150,23 @@ bindNameSites (LetBind _ clauses _ _) = flatMap clauseNameSites clauses
 clauseNameSites : FunClause -> List NameSite
 clauseNameSites (FunClause ps _) = flatMap patNameSites ps
 
--- One finding per unused parameter, at its binder token.
-paramFinding : FileFacts -> Positions -> List NameSite -> Binder -> List Finding
-paramFinding facts pos sites b =
-  let fs = factScopes facts
-  let mine = filter (binderIs fs b) sites
-  [
-    Finding {
-      rule = ruleNameUnusedParam,
-      message =
-        "parameter '\{b.binderName}' is never used. Rename it to '_\{b.binderName}' to mark it intentionally unused",
-      severity = SevWarning,
-      loc = Some b.binderSpan,
-      fix = fixLater (_ => paramFix facts (declLines pos b) b mine),
-    },
-  ]
-
--- A site belongs to the binder when the scope model resolves its position to it.
-binderIs : FileScopes -> Binder -> NameSite -> Bool
-binderIs fs b (NameSite _ l _) = match binderOf fs l
-  Some c => c.binderId == b.binderId
-  None => False
+-- One finding per unused parameter, at its binder token.  [mine] are its sites.
+paramFinding : FileFacts ->
+  FileText ->
+  Positions ->
+  List NameSite ->
+  Binder ->
+  List Finding
+paramFinding facts text pos mine b = [
+  Finding {
+    rule = ruleNameUnusedParam,
+    message =
+      "parameter '\{b.binderName}' is never used. Rename it to '_\{b.binderName}' to mark it intentionally unused",
+    severity = SevWarning,
+    loc = Some b.binderSpan,
+    fix = fixLater (_ => paramFix facts text (declLines pos b) b mine),
+  },
+]
 
 -- The first and last line of the top-level declaration that holds the binder.
 declLines : Positions -> Binder -> (Int, Int)
@@ -159,17 +193,22 @@ declPosRange d = (declPosLine d, declPosEndLine d)
 -- declaration writes `${name}`, which `rule-shell-interpolation` takes for a
 -- misspelled use of the parameter.  A suggestion instead of a fix when a pun is
 -- among the sites, or `_name` is already used in the declaration.
-paramFix : FileFacts -> (Int, Int) -> Binder -> List NameSite -> Option Fix
-paramFix facts range b mine =
+paramFix : FileFacts ->
+  FileText ->
+  (Int, Int) ->
+  Binder ->
+  List NameSite ->
+  Option Fix
+paramFix facts text range b mine =
   let name = b.binderName
   let hasPun = any (s => siteKind s == SitePun) mine
   if not (any (s => siteLoc s == b.binderSpan) mine)
     || not (all (exactName name) mine)
-    || shellMentions facts range name then
+    || memoGet text.interpolates && shellMentions facts range name then
     None
   else if all (s => siteKind s == SiteAs) mine then
     dropAsFix (factLines facts) mine
-  else if hasPun || collides (factScopes facts) range name then
+  else if hasPun || collides text (factScopes facts) range name then
     Some (renameFix Suggest name mine)
   else
     Some (renameFix Safe name mine)
@@ -177,10 +216,9 @@ paramFix facts range b mine =
 -- Whether a line of the range holds `${name`.
 shellMentions : FileFacts -> (Int, Int) -> String -> Bool
 shellMentions facts (lo, hi) name =
-  holdsText "${\{name}" facts.ffSrc
-    && any
-      (n => any (holdsText "${\{name}") (sourceLine facts n))
-      [lo..=min hi (arrayLength (factLines facts))]
+  any
+    (n => any (holdsText "${\{name}") (sourceLine facts n))
+    [lo..=min hi (arrayLength (factLines facts))]
 
 renameFix : Applicability -> String -> List NameSite -> Fix
 renameFix applicability name mine = Fix {
@@ -217,11 +255,12 @@ atFollows lines (NameSite _ (Loc _ _ _ el ec) _) = match arrayGet (el - 1) lines
 
 -- `_name` already names a binder or a use on a line of the declaration, so the
 -- rename could clash with it or capture it.
-collides : FileScopes -> (Int, Int) -> String -> Bool
-collides fs (lo, hi) name =
+collides : FileText -> FileScopes -> (Int, Int) -> String -> Bool
+collides text fs (lo, hi) name =
   let renamed = "_" ++ name
-  not (isEmpty (bindersNamedIn fs lo hi renamed))
-    || not (isEmpty (usesNamedIn fs lo hi renamed))
+  omHasKey renamed (memoGet text.names)
+    && (not (isEmpty (bindersNamedIn fs lo hi renamed))
+      || not (isEmpty (usesNamedIn fs lo hi renamed)))
 
 -- The site spans its name token: one line, as many columns as the name has
 -- characters.

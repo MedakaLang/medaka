@@ -35,7 +35,7 @@ bitsAtMost : Int -> Int -> Bool
 buildEnv : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : String -> NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
-buildFieldOwnerIndex : List (String, (String, String)) -> Map String (List (String, String))
+buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (String, String))
 builtInEffects : List String
 builtinNames : BuiltinNames
 charMask : Int -> String -> Int
@@ -140,7 +140,6 @@ externSites : List Decl -> List (String, Option Loc)
 externWithBodyErrors : List String -> List Decl -> List ResError
 fieldBinderPlaces : RecPatField -> List (String, Option Loc)
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
 fileDriveName : String -> String
 fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
@@ -179,8 +178,7 @@ ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
 ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
 implArityErrors : List ImplMethod -> List ResError
-implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
-implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
+implClauseArities : List ImplMethod -> Map String (List (Int, Option Loc))
 importChoices : String -> List String -> Option String
 importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
@@ -198,7 +196,7 @@ importedNamesMM : (String -> Option ModuleExports) -> UsePath -> ModuleExports -
 importedRecordCtors : Map String ModuleExports -> Option (String, List Decl) -> List Decl -> List String
 importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
 importsNewtypeCtor : Env -> String -> Bool
-indexOwners : List (String, (String, String)) -> Map String (List (String, String)) -> Map String (List (String, String))
+indexOwners : List (String, (String, String)) -> HashMap String (List (String, String)) -> Unit
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
 interfaceMeant : Env -> String -> Option String
@@ -218,7 +216,7 @@ keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
 lastOf : List String -> String
-layerKeys : Map String Unit -> Map String Unit -> List String
+layerKeys : NameSet -> NameSet -> List String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
@@ -278,8 +276,8 @@ ownInterfaceMethods : List Decl -> List (String, List String)
 ownValueNames : List Decl -> List String
 ownedBy : String -> List (String, String) -> List (String, (String, String))
 ownedFieldOwners : ModuleExports -> List (String, (String, String))
-ownersOf : String -> Map String (List (String, String)) -> List (String, String)
-ownsAField : (String, String) -> Map String (List (String, String)) -> Bool
+ownersOf : String -> HashMap String (List (String, String)) -> List (String, String)
+ownsAField : (String, String) -> HashMap String (List (String, String)) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
 patsBindings : List Pat -> List String
@@ -330,11 +328,12 @@ reservedClashes : String -> List String -> List (String, Option Loc) -> List Res
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraphFrom : Map String Unit -> ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
+resolveGraphFrom : Map String BodyChecks -> ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
 resolveGraphModule : Bool -> ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
-resolveGraphWithCheckedLibraries : List String -> ResolveWalk -> List (String, List Decl) -> ResolvedProgram
+resolveGraphWithCheckedLibraries : List String -> List String -> ResolveWalk -> List (String, List Decl) -> ResolvedProgram
 resolveLastAgain : ResolveWalk -> ResolvedProgram -> List Decl -> ResolvedProgram
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
+resolveModuleBodies : BodyChecks -> ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
 resolveModuleG : InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
 resolveModuleUnder : Bool -> InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)

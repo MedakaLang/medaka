@@ -133,6 +133,7 @@ import types.tc_unify.{
   instantiateMethodTracked,
   monoUnboundVarLevels,
   predicateSlotArgs,
+  resolveClosedJoins,
   resolveShapedJoins,
   settleFieldReads,
   settleReadyReads,
@@ -228,6 +229,7 @@ import types.repr.{
   tupleSpine,
 }
 import map.{Map}
+import support.name_index.{niFromPairs}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
@@ -1066,7 +1068,7 @@ routeOf sx iface encl useScope policy m =
 -- #1161 (F-3a-ii): the vector-aware form.  Slot COUNT, slot ORDER and the number of
 -- Routes produced are IDENTICAL to routesOfMonosTop's — the ONLY difference is the
 -- GOAL each slot is selected with.  That is what keeps the change arity-neutral:
--- dictArityOf, dictPass, scopePredicateSlots, and the cross-module snapshot all read
+-- dictArityOf, dictPass and the cross-module snapshot all read
 -- the same predicate carrier, whose slot count this leaves untouched.
 --
 -- The invariant (#1909).  There is no length gate; `vectorGoal` declines only an EMPTY
@@ -1483,7 +1485,7 @@ settleDeterminedReads dyn sigIds unownedIds goals = go ()
         let before = held ()
         let window = goals ()
         improveByUniqueImpl dyn (sigIds ()) window
-        determineSettlingReads mctx unownedIds window
+        determineSettlingReads dyn unownedIds window
         if held () == before then
           determineByUniqueInstance mctx (unownedIds ()) window
         resolveShapedJoins dyn
@@ -1491,19 +1493,27 @@ settleDeterminedReads dyn sigIds unownedIds goals = go ()
         if held () < before then go ()
 
 -- One sweep of determination over [newestFirst], the oldest goal first, each read a
--- commit gives a receiver resolved before the next goal.  A read binds variables of
--- other goals: those are taken next, the window is filed again, and the variables
--- the boundary does not own are read again when it could bind one of those.  A goal a
--- read poses is in no window yet, and could refute a later commit, so it ends the sweep.
+-- commit gives a receiver resolved before the next goal, and each join it closes
+-- decided.  Both bind variables of other goals: those are taken next, the window is
+-- filed again, and the variables the boundary does not own are read again when it could
+-- bind one of those.  A goal a read poses is in no window yet, and could refute a later
+-- commit, so it ends the sweep.
 -- PERF: a chain of N reads (`rows[0].next[0].next`), whose every step poses the goal of
--- the next, then takes one round of `settleDeterminedReads` in place of N, each over
--- every goal of the boundary.
-determineSettlingReads : ModuleCtx ->
+-- the next, or of N joins of such reads, then takes one round of `settleDeterminedReads`
+-- in place of N, each over every goal of the boundary.
+determineSettlingReads : DynCtx ->
   (Unit -> OrdMap Unit) ->
   List UObligation ->
   Unit
-determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
+determineSettlingReads dyn unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
   where
+    mctx = dyn.dcModule
+    -- The variables the reads and joins a commit made ready could bind.
+    settleReady acc =
+      let reads = settleReadyReads mctx
+      match resolveClosedJoins dyn
+        [] => reads ++ acc
+        joins => settleReady (joins ++ reads ++ acc)
     window = goalWindowOf mctx.mcGraph newestFirst
     posed _ = wMark mctx.mcCells.implObls + wMark mctx.mcCells.obls
     posedAtStart = posed ()
@@ -1512,7 +1522,7 @@ determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverse
       let args = map normalize (uOblArgs mctx.mcGraph o)
       let held = HeldVars { hvConstant = unowned, hvRigid = unowned }
       if determineGoal mctx held window o args then
-        let reached = settleReadyReads mctx
+        let reached = settleReady []
         let woken =
           filterMap
             (i => map (g => (i, g)) (IdMap.get i window.gwByIndex))
@@ -1606,7 +1616,25 @@ determineHeldGoal : ModuleCtx ->
   UObligation ->
   List Mono ->
   Bool
-determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
+determineHeldGoal mctx held window o args =
+  commitSoleCandidate
+    mctx
+    held
+    [window]
+    o
+    args
+    (determinationCandidates mctx window args)
+
+-- [counted] keeps the candidates that count, of the instances that unify with the goal,
+-- and [windows] hold the goals beside it.
+commitSoleCandidate : ModuleCtx ->
+  HeldVars ->
+  List GoalWindow ->
+  UObligation ->
+  List Mono ->
+  (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) ->
+  Bool
+commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args counted
   | monoVectorClosed args || goalVarsAllHeld hvConstant args = False
   | otherwise =
     let rows = goalRows mctx o.pred.iface args
@@ -1615,7 +1643,7 @@ determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
         []
       else
         goalCandidates mctx hvRigid args rows
-    match determinationCandidates mctx window args unifying
+    match counted unifying
       [(row, _)] if rowBindsNone mctx hvConstant args row
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
         let oldIds = dedupI (flatMap monoUnboundIds args)
@@ -1629,9 +1657,66 @@ determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
         let boundIds = filterList (id => not (containsI id nowIds)) oldIds
-        refileGoals mctx.mcGraph window boundIds
+        each (window => refileGoals mctx.mcGraph window boundIds) windows
         monoSizes args /= sizeBefore || listLen nowIds /= listLen oldIds
       _ => False
+
+-- Determines the prerequisite [o] of an instance a goal of [windows] selected as it
+-- stands (DICT-SEMANTICS §3); True when that changed its shape.  Every instance that
+-- unifies counts, and the goals beside it refute none: refuting the right type would
+-- leave a structural instance as the only one.  Nor is it taken where it would leave a
+-- goal beside it with no instance, or where [ends] finds that the prerequisites below it
+-- do not end: no type answers those goals together, and the verdict is on the types the
+-- program has.
+export
+determinePrerequisite : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  (Unit -> Bool) ->
+  UObligation ->
+  Bool
+determinePrerequisite mctx rigidIds windows ends o =
+  let args = map normalize (uOblArgs mctx.mcGraph o)
+  let ids = dedupI (flatMap monoUnboundIds args)
+  let held = withDeclaredVars mctx rigidIds args
+  -- PERF: [ends] walks the whole context below the goal, and each prerequisite of one
+  -- deep type asks.  An instance the goal takes as it stands binds nothing to weigh.
+  let settles (_, subst) =
+    let bound = filterList (i => isSome (lookupAssocI i subst)) ids
+    isEmptyL bound
+      || siblingsStayReachable mctx held windows bound subst && ends ()
+  not (posedByLocalUses mctx.mcGraph ids)
+    && commitSoleCandidate
+      mctx
+      HeldVars { hvConstant = held, hvRigid = held }
+      windows
+      o
+      args
+      (unifying =>
+        match filterList (cand => rowCountsFor args (fst cand)) unifying
+          [cand] if settles cand => [cand]
+          _ => [])
+
+-- Whether every goal of [windows] on a variable of [bound], those [subst] binds, has an
+-- instance, or a predicate in scope, it can still become.
+siblingsStayReachable : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  List Int ->
+  List (Int, Mono) ->
+  Bool
+siblingsStayReachable mctx rigidIds windows bound subst =
+  let scratch = Ref subst
+  let reachable s =
+    let after = map (cohApply scratch) (uOblArgs mctx.mcGraph s)
+    isNonEmptyL
+        (goalCandidates mctx rigidIds after (goalRows mctx s.pred.iface after))
+      || givenReachable mctx rigidIds s.pred.iface after s.uoScope
+  let staysReachable window =
+    allList
+      (i => option True reachable (IdMap.get i window.gwByIndex))
+      (dedupI (flatMap (goalsFiledUnder window.gwPredsByVar.value) bound))
+  allList staysReachable windows
 
 -- Whether [args] take [row]'s head with every variable in [constantIds] left as it is.
 rowBindsNone : ModuleCtx -> OrdMap Unit -> List Mono -> ImplRow -> Bool
@@ -1692,8 +1777,9 @@ vectorUnifies mctx held args vector scratch =
   listLen vector == listLen args
     && cohOverlapGo scratch (rigidSigPairs mctx.mcGraph held (zip args vector))
 
--- Files a commit's instance under the variable heading the committed goal, the
--- one `determinedGoalInstance` reads when selection by head finds nothing.
+-- Files the instance a commit or a verdict gave a goal under the variable heading the
+-- goal, the one `determinedGoalInstance` reads when selection by head finds nothing.
+export
 fileDeterminedRow : ModuleCtx -> ImplRow -> List Mono -> Unit
 fileDeterminedRow _mctx _ [] = ()
 fileDeterminedRow mctx row (first :: rest) = match normalize first
@@ -1779,8 +1865,9 @@ goalWindowOf gctx obls =
 -- PERF: a long chain of one operator, or a long list literal, poses one predicate per
 -- element on one variable, and each goal in the window is tested against every
 -- sibling on its variables.  A group of N functions poses one in N scopes, or N of one
--- interface at N types over one variable, so a goal is compared only with those of its
--- variables and its heads.
+-- interface at N types over one variable, and the prerequisites of one deep type are a
+-- goal at each depth of it, so a goal is compared only with those of its variables, its
+-- size and its heads.
 distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 distinctOpenGoals gctx obls = go Map.empty obls
   where
@@ -1791,7 +1878,7 @@ distinctOpenGoals gctx obls = go Map.empty obls
         [] => go seen rest
         ids if posedByLocalUses gctx ids => go seen rest
         ids =>
-          let key = (ids, predicateHeads o.pred.iface args)
+          let key = (ids, monoSizes args, predicateHeads o.pred.iface args)
           match posing o args (optionOr [] (Map.get key seen))
             None => go seen rest
             Some (alike, isNew) =>
@@ -2383,7 +2470,7 @@ export
 methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
 methodReturnProbeSpelling mctx row =
   mctx.mcCells.methodAliasEntriesRef :=
-    omInsert "make" (row.msrIface, row.msrTyparams, row.msrType, []) omEmpty
+    niFromPairs [("make", (row.msrIface, row.msrTyparams, row.msrType, []))]
 
 export
 methodReturnProbeRouteKey : Route -> String

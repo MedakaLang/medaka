@@ -1,5 +1,5 @@
 # META
-source_lines=323
+source_lines=322
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
@@ -176,9 +176,8 @@ prefixPatternErrMsg noun =
 
 -- The problems a written parameter has as an element of the domain whose top
 -- is [top], each a message; empty when it is an element.  One rule for every
--- consumer: the typechecker reports them at the atom, and `check-policy`
--- refuses an `--allow` entry that has any, so a policy is read exactly as a
--- source atom is.  A `*` inside an element is refused in source alone
+-- consumer: the typechecker reports them at the atom, and a policy entry that
+-- has any is refused, so a policy is read exactly as a source atom is.  A `*` inside an element is refused in source alone
 -- (`wildcardProblems`).
 export
 effectParamProblems : EffLabel -> Param -> EffParamTy -> List String

@@ -1,0 +1,23 @@
+-- The twin of `determine-prerequisite-partner-variable.mdk` whose prerequisite `Sz ?e` has
+-- two instances: the group owns `?e` and nothing chooses between them.
+-- Hand-derived: REJECT on all three verbs, one T-AMBIGUOUS-INSTANCE at `tag x`.
+interface Sz e where
+  sz : Option e -> Int
+
+impl Sz Char where
+  sz _ = 4
+
+impl Sz Bool where
+  sz _ = 1
+
+interface Tag a where
+  tag : Option a -> String
+
+impl Tag (List e) requires Sz e where
+  tag _ = "list"
+
+one n x = if n == 0 then tag x else two (n - 1)
+
+two n = one n (Some [])
+
+main = println (two 1)

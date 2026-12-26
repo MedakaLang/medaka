@@ -15,6 +15,7 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
+import types.tc_types.{emptyMethodRowUniverse}
 import frontend.route.{instanceRoute}
 import frontend.ast.{Decl, Loc(..), Route(..), binopDispatchMethod, unopMethod}
 import frontend.desugar.{desugar}
@@ -101,6 +102,8 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
       let selected = filter (row => omHasKey (fst row) names) seed
       let ms =
         { seedFromBindings [] selected omEmpty | msImportedNames = names }
+      -- Each module reads its own interfaces' rows alone, as if it were the first.
+      g.crossRun.universeMethodRowsRef := emptyMethodRowUniverse
       let (b, marked, _, _, mctx) =
         checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest

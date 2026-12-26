@@ -46,7 +46,7 @@ import frontend.ast.{
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import array.{make as arrayMake, get as arrayGet, setInPlace as arraySet}
 import hash_map.{HashMap, new, insertInPlace, get, values}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
 import support.util.{longerThan, reverseL, startsWith}
 
 -- Where a name is bound.  `BImport` is a member of an `import m.{…}` group,
@@ -152,6 +152,14 @@ bindersNamedIn fs fromLine toLine name =
   filter
     (b => b.binderName == name && lineWithin fromLine toLine b.binderSpan)
     fs.fsBinders
+
+-- Every name the file binds or uses.
+export
+namesOf : FileScopes -> OrdMap Unit
+namesOf fs =
+  omFromNames
+    (map (b => b.binderName) fs.fsBinders ++ map (u => u.useName) fs.fsUses)
+    omEmpty
 
 -- Every binder of `name` in the file.
 export

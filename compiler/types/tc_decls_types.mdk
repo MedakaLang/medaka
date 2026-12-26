@@ -25,6 +25,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  AliasTable(..),
   ImplEnv,
   ImplRow,
   Kind(..),
@@ -87,6 +88,7 @@ import types.tc_diag_text.{
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
 import types.tc_env.{
+  aliasRow,
   ieRowLoc,
   ieRowTriple,
   ieRowsOwnedBy,
@@ -1139,7 +1141,7 @@ writesIo a = labelKey (EffLabel a.eatLabel a.eatOrigin) == "IO"
 
 -- The effect atoms the type constructor [head] stands for, when it is an alias.
 aliasedAtomsOf : ModuleCtx -> TabKey -> List EffAtomTy
-aliasedAtomsOf mctx head = match lookupTab head mctx.mcCells.aliasTableRef.value
+aliasedAtomsOf mctx head = match aliasRow mctx.mcCells.aliasTableRef.value head
   Some (_, rhs) =>
     writtenAtomsOf rhs ++ flatMap (aliasedAtomsOf mctx) (typeHeadsOf rhs)
   None => []
@@ -1702,7 +1704,7 @@ fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 -- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 -- lint-disable-next-line rule-threaded-invariant
 fromAstTypeE mctx etbl tvs (TyCon { tyConName = n, tyConOrigin = o }) =
-  match lookupTab (tyTabKey o n) mctx.mcCells.aliasTableRef.value
+  match aliasRow mctx.mcCells.aliasTableRef.value (tyTabKey o n)
     -- Transparent non-parameterized alias (`type Foo = Int`): expand to its RHS,
     -- recursively so alias-of-alias (`type A = Int; type B = A`) flattens.  Cycle
     -- rejection is deferred (stage 4); the non-cyclic corpus terminates.
@@ -2037,7 +2039,7 @@ fromAstTypeApp : ModuleCtx ->
   Mono
 fromAstTypeApp mctx etbl tvs o n args =
   let key = tyTabKey o n
-  match lookupTab key mctx.mcCells.aliasTableRef.value
+  match aliasRow mctx.mcCells.aliasTableRef.value key
     -- Saturated parameterized alias: bind params → arg Monos (alias params shadow
     -- outer tvs of the same name) and expand the RHS through the same seam.
     -- #2121 / §6.2: each argument elaborates at the alias parameter's DECLARED
@@ -2086,12 +2088,12 @@ aliasScopeE : ModuleCtx ->
   Ty ->
   Option (SigVars, List (String, Mono), Ty)
 aliasScopeE mctx etbl tvs ty =
-  if isEmptyL mctx.mcCells.aliasTableRef.value then
+  if isEmptyL mctx.mcCells.aliasTableRef.value.atRows then
     None
   else match tyAppSpine ty
     (TyCon { tyConName = n, tyConOrigin = o }, args) =>
       let key = tyTabKey o n
-      match lookupTab key mctx.mcCells.aliasTableRef.value
+      match aliasRow mctx.mcCells.aliasTableRef.value key
         Some (params, rhs) if listLen params == listLen args =>
           let (etbl2, tvs2) = aliasArgScope mctx etbl tvs key params args
           Some (etbl2, tvs2, rhs)
@@ -2651,15 +2653,15 @@ expandAliasHeadTy mctx ty =
 -- been reset.  It expands the head position only; an impl head's alias normal form,
 -- arguments included, is `tyAliasNormalForm`'s.
 export
-expandAliasHeadTyWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
+expandAliasHeadTyWith : AliasTable -> Ty -> Ty
 expandAliasHeadTyWith aliases (t@(TyCon { tyConName = n, tyConOrigin = o })) =
-  match lookupTab (tyTabKey o n) aliases
+  match aliasRow aliases (tyTabKey o n)
     Some (params, rhs) if listLen params == 0 =>
       expandAliasHeadTyWith aliases rhs
     _ => t
 expandAliasHeadTyWith aliases (t@(TyApp _ _)) = match tyAppSpine t
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match lookupTab (tyTabKey o n) aliases
+    match aliasRow aliases (tyTabKey o n)
       Some (params, rhs) if listLen params == listLen args =>
         expandAliasHeadTyWith aliases (substAliasArgs (zipL params args) rhs)
       _ => t
@@ -2678,11 +2680,11 @@ expandAliasHeadTyWith _ (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | T
 -- conversion expands those in their own scope.
 export
 signatureSpine : ModuleCtx -> Ty -> Ty
-signatureSpine mctx ty = match mctx.mcCells.aliasTableRef.value
-  [] => ty
-  aliases => signatureSpineWith aliases ty
+signatureSpine mctx ty =
+  let aliases = mctx.mcCells.aliasTableRef.value
+  if isEmptyL aliases.atRows then ty else signatureSpineWith aliases ty
 
-signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
+signatureSpineWith : AliasTable -> Ty -> Ty
 signatureSpineWith aliases (TyFun a b) = TyFun a (signatureSpineWith aliases b)
 signatureSpineWith aliases (TyConstrained cs t) =
   TyConstrained cs (signatureSpineWith aliases t)
@@ -2801,7 +2803,7 @@ kindScopeOf mctx =
       ceParamKindsAt
         (declEnvsOrdOf mctx.mcCells.currentModuleRef.value envs)
         envs.deIfaces,
-    ksAlias = o n => isSome (lookupTab (tyTabKey o n) aliases),
+    ksAlias = o n => isSome (aliasRow aliases (tyTabKey o n)),
   }
 
 -- Reports the first kind error of each of [items], a written type with the
@@ -3358,7 +3360,7 @@ rejectedAlias : ModuleCtx ->
   Bool
 rejectedAlias mctx kj o n params args =
   listLen params == listLen args
-    && (match lookupTab (tyTabKey o n) mctx.mcCells.aliasTableRef.value
+    && (match aliasRow mctx.mcCells.aliasTableRef.value (tyTabKey o n)
       Some (ps, rhs) =>
         let items = [(Some KType, rhs)]
         isSome
