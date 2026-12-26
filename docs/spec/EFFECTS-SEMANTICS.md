@@ -458,7 +458,9 @@ and the address is another name. An IPv6 address that holds an IPv4 one
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
-LIBRARY, and each atom must have a `bind` clause for its host. On any other
+LIBRARY, each atom must have a `bind` clause for its host, and each written
+`bind` clause's host must be named by an atom: the binding a target calls is
+then one its row, and so its manifest, names. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.

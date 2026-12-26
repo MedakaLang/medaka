@@ -439,7 +439,8 @@ extern fetchText : String -> <FFI "c/libfetch", FFI "js/fetch"> String
 - A Medaka fallback body for a host with no binding (the Gleam fallback): not yet;
   tracked in #4247.
 - The terminal row must name `FFI` with a prefix matching a host the declaration
-  binds; `<>` is refused as today. The parameter stays in the `Prefix` domain;
+  binds, and name each host a `bind` clause is written for (`T-FFI-UNNAMED-HOST`);
+  `<>` is refused as today. The parameter stays in the `Prefix` domain;
   the first path element is the host ABI, which is what the walls key on.
 - The written row may narrow the description and never remove `FFI` — the FFI
   epic's R2, unchanged.
