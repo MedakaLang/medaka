@@ -7,8 +7,8 @@ beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
 bodySpine : ModuleCtx -> Int -> Ty -> Ty
 borrowedEffectCells : ModuleCtx -> Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
-checkArgEffVarCoverage : ModuleCtx -> Option String -> List (String, List Kind) -> String -> Ty -> Unit
-checkArgEffVars : ModuleCtx -> Option String -> String -> Ty -> List (String, List Atom) -> List (String, List Atom) -> List String -> Unit
+checkArgEffVarCoverage : ModuleCtx -> Option String -> List (String, List Kind) -> String -> Option Loc -> Ty -> Unit
+checkArgEffVars : ModuleCtx -> Option String -> String -> Option Loc -> List (String, List Atom) -> List (String, List Atom) -> List String -> Unit
 checkEffVarAtoms : ModuleCtx -> String -> List (String, List Atom) -> List (String, Ref Effvar) -> Option Loc -> Unit
 checkEffectEscape : DynCtx -> Int -> String -> List Atom -> EffRow -> Unit
 checkEffectEscapeIn : ModuleCtx -> GroupCtx -> Int -> String -> List Atom -> EffRow -> Unit

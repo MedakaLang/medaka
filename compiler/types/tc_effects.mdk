@@ -731,8 +731,8 @@ checkUndeterminedRetEffVarsDecl mctx (DInterface { name, typarams, typaramKinds,
 -- Deliberately NOT widened alongside it: `undeterminedRetEffVars` (#784's
 -- RETURN-only rule) stays interface-scoped — a top-level return-only effect var
 -- is #797's separate territory, and the comment above says so.
-checkUndeterminedRetEffVarsDecl mctx (DTypeSig _ n t _) =
-  checkArgEffVarCoverage mctx None [] n t
+checkUndeterminedRetEffVarsDecl mctx (DTypeSig _ n t site) =
+  checkArgEffVarCoverage mctx None [] n (orElseLoc (firstTyLoc t) (Some site)) t
 checkUndeterminedRetEffVarsDecl mctx (DAttrib _ d) =
   checkUndeterminedRetEffVarsDecl mctx d
 checkUndeterminedRetEffVarsDecl _mctx _ = ()
@@ -745,16 +745,17 @@ checkIfaceMethodEffs : ModuleCtx ->
 checkIfaceMethodEffs mctx iface scope xs0 = go xs0
   where
     go [] = ()
-    go ((IfaceMethod mname mty _ _) :: rest) =
+    go ((IfaceMethod mname mty _ nameLoc) :: rest) =
+      let at = orElseLoc (firstTyLoc mty) nameLoc
       match undeterminedRetEffVars mctx scope mty
         [] => ()
         bad =>
           pushTypeErrorOnceAt
             mctx
             TEffectUndetermined
-            (firstTyLoc mty)
+            at
             (effectUndeterminedMsg iface mname bad)
-      checkArgEffVarCoverage mctx (Some iface) scope mname mty
+      checkArgEffVarCoverage mctx (Some iface) scope mname at mty
       go rest
 
 -- The DUAL of the #784 rule, closing the adversarial review's break 4 (and the
@@ -782,14 +783,15 @@ checkArgEffVarCoverage : ModuleCtx ->
   Option String ->
   List (String, List Kind) ->
   String ->
+  Option Loc ->
   Ty ->
   Unit
-checkArgEffVarCoverage mctx iface scope mname mty =
+checkArgEffVarCoverage mctx iface scope mname at mty =
   checkArgEffVars
     mctx
     iface
     mname
-    mty
+    at
     (methodEffArgOccs mctx scope mty)
     (methodEffRetOccs mctx scope mty)
     (dedup (map fst (methodEffArgOccs mctx scope mty)))
@@ -829,12 +831,12 @@ checkArgEffVarCoverage mctx iface scope mname mty =
 checkArgEffVars : ModuleCtx ->
   Option String ->
   String ->
-  Ty ->
+  Option Loc ->
   List (String, List Atom) ->
   List (String, List Atom) ->
   List String ->
   Unit
-checkArgEffVars mctx iface mname mty argOccs retOccs xs0 = go xs0
+checkArgEffVars mctx iface mname at argOccs retOccs xs0 = go xs0
   where
     go [] = ()
     go (v :: rest) =
@@ -845,7 +847,7 @@ checkArgEffVars mctx iface mname mty argOccs retOccs xs0 = go xs0
           pushTypeErrorOnceAt
             mctx
             TEffectArgUncovered
-            (firstTyLoc mty)
+            at
             (argOnlyEffVarMsg i mname v)
         None => ()
       else match retOccsEscape mctx.mcGraph vatoms vrets
@@ -854,7 +856,7 @@ checkArgEffVars mctx iface mname mty argOccs retOccs xs0 = go xs0
           pushTypeErrorOnceAt
             mctx
             TEffectArgUncovered
-            (firstTyLoc mty)
+            at
             (argAtomsMsgFor iface mname v esc)
       go rest
 

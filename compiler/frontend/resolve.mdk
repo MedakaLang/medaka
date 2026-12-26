@@ -1029,7 +1029,8 @@ checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
       let errs = checkEffAtoms bound cur env labels
       let (e2, b2) = go at bound t
       (errs ++ e2, b2)
-    go _ bound (TyNamed n _ _) = ([MisplacedAuthorityBinder n cur], bound)
+    go _ bound (TyNamed n t _) =
+      ([MisplacedAuthorityBinder n (orElseLoc (firstTyLoc t) cur)], bound)
     go _ bound (TyQual t ps l) =
       let (e1, b1) = go inside bound t
       (
@@ -2652,7 +2653,8 @@ reopenedGroupErrors runs = go omEmpty runs
 -- The members of an interface or an impl whose clauses another member's
 -- interrupt, a second signature of one interface member, and a default of a
 -- member with no signature.  `mergeIfaceMethods` (desugar.mdk) leaves the first
--- two kinds apart; an impl holds one entry per clause.
+-- two kinds apart; an impl holds one entry per clause.  A second clause of an impl's
+-- member with no parameters is a duplicate wherever it stands (`memberClauseErrors`).
 splitMemberErrors : Decl -> List ResError
 splitMemberErrors (DAttrib _ d) = splitMemberErrors d
 splitMemberErrors (DInterface { name, methods, ... }) =
@@ -2668,8 +2670,8 @@ splitMemberErrors (DImpl { methods, ... }) =
   reopenedGroupErrors
     (filterMap
       (run => match run
-        (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
-        [] => None)
+        (ImplMethod n (_ :: _) body) :: _ => Some (n, firstExprLoc body)
+        _ => None)
       (groupBy sameMember methods))
 splitMemberErrors _ = []
 
@@ -3036,8 +3038,9 @@ checkDecl env (DLetGroup _ binds) =
   -- top-level where-group: all group names are in scope for every clause body
   -- (mutual recursion).
   flatMap (checkLetBind None env (mkScope (map letBindName binds))) binds
-checkDecl env (DTypeSig _ _ t _) = checkType None env t
-checkDecl env (DExtern (ExternDecl { edTy = t, ... })) = checkType None env t
+checkDecl env (DTypeSig _ _ t site) = checkType (writtenLoc site) env t
+checkDecl env (DExtern (ExternDecl { edTy = t, edLoc = site, ... })) =
+  checkType (writtenLoc site) env t
 checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataNameLoc = loc, dataCtorLocs = locs }) =
   checkKindLabels env ks
     ++ duplicateTypeParams loc ps
@@ -3228,7 +3231,7 @@ checkProp env params body =
     ++ checkExpr None env (mkScope (map propParamName params)) body
 
 checkPropParamTy : Env -> PropParam -> List ResError
-checkPropParamTy env (PropParam _ _ _ t) = checkType None env t
+checkPropParamTy env (PropParam _ site _ t) = checkType (writtenLoc site) env t
 
 checkInterfaceDecl : Env ->
   String ->
@@ -3251,9 +3254,9 @@ checkSuper env name typarams (Super { superHead = iface, superParams = params, s
   headErrors ++ map (v => UnboundSuperVariable name v typarams loc) unbound
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
-checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
-checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) _) =
-  checkType None env t ++ flatMap (checkDefaultClause env) clauses
+checkIfaceMethod env (IfaceMethod _ t None site) = checkType site env t
+checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) site) =
+  checkType site env t ++ flatMap (checkDefaultClause env) clauses
 
 checkDefaultClause : Env -> FunClause -> List ResError
 checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
@@ -3292,7 +3295,7 @@ checkImplDecl env iface loc tyargs reqs methods =
   let headVars = flatMap tyNames tyargs
   -- A head's own qualifier stands: a qualified head is the type under the
   -- qualifier (docs/spec/DICT-SEMANTICS.md §3).
-  flatMap (checkTypeIn [] None env) tyargs
+  flatMap (checkTypeIn [] loc env) tyargs
     ++ flatMap (checkRequire env iface headVars) reqs
     ++ flatMap (checkImplMethod env) methods
     ++ membership
@@ -3802,7 +3805,7 @@ letBindArityClauses (LetBind n clauses site _) =
       FunClause ps body => (n, (listLen ps, siteOrBody site body)))
     clauses
 
--- Impl methods and interface defaults.
+-- Impl methods and interface defaults: one arity, and one clause when it is zero.
 declClauseArityErrors : Decl -> List ResError
 declClauseArityErrors (DAttrib _ d) = declClauseArityErrors d
 declClauseArityErrors (DImpl { methods, ... }) = implArityErrors methods
@@ -3814,7 +3817,7 @@ implArityErrors : List ImplMethod -> List ResError
 implArityErrors ms =
   let arities = implClauseArities ms
   flatMap
-    (n => clauseArityErrors n (optionOr [] (omLookup n arities)))
+    (n => memberClauseErrors n (optionOr [] (omLookup n arities)))
     (dedup (map implMethodName ms))
 
 -- Each method's clauses in source order.
@@ -3831,8 +3834,15 @@ implClauseArities ms =
 
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceDefaultArityErrors (IfaceMethod n _ (Some (MethodDefault cs)) mloc) =
-  clauseArityErrors n (map (funClauseArity mloc) cs)
+  memberClauseErrors n (map (funClauseArity mloc) cs)
 ifaceDefaultArityErrors _ = []
+
+-- A clause with no parameters after another leaves nothing to choose between them.
+memberClauseErrors : String -> List (Int, Option Loc) -> List ResError
+memberClauseErrors n (clauses@((0, _) :: rest)) =
+  map (c => DuplicateValueBinding n (snd c)) (filterList (c => fst c == 0) rest)
+    ++ clauseArityErrors n clauses
+memberClauseErrors n clauses = clauseArityErrors n clauses
 
 -- Phase 148: the clauses of a top-level value binding must be contiguous.  Two
 -- same-named DFunDef/DLetGroup clause-runs separated by an intervening clause-body
