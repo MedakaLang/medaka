@@ -1,5 +1,5 @@
 # META
-source_lines=2229
+source_lines=2230
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -443,6 +443,7 @@ binderOrderMsg n (a, b) =
 orderWord : String -> String
 orderWord "path" = "paths"
 orderWord "program" = "program names"
+orderWord "axes" = "axis by axis"
 orderWord _ = "text"
 
 -- [diags] (newest first, as the sticky list holds them) in push order, deduplicated
@@ -2365,6 +2366,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "orderWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "orderWord" ((PLit (LString "path"))) (ELit (LString "paths")))
 (DFunDef false "orderWord" ((PLit (LString "program"))) (ELit (LString "program names")))
+(DFunDef false "orderWord" ((PLit (LString "axes"))) (ELit (LString "axis by axis")))
 (DFunDef false "orderWord" (PWild) (ELit (LString "text")))
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
@@ -3036,6 +3038,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "orderWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "orderWord" ((PLit (LString "path"))) (ELit (LString "paths")))
 (DFunDef false "orderWord" ((PLit (LString "program"))) (ELit (LString "program names")))
+(DFunDef false "orderWord" ((PLit (LString "axes"))) (ELit (LString "axis by axis")))
 (DFunDef false "orderWord" (PWild) (ELit (LString "text")))
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
