@@ -79,6 +79,16 @@ test "layout closes a final block at EOF after trailing trivia" =
     ]
     tail
 
+test "spaces after the last line open no block" =
+  let words src = map ((t, _, _) => t) (projectionDump src)
+  expectEach
+    (map
+      (src => (
+        debug src,
+        expectEqual (words (src ++ "\n")) (words (src ++ "\n    ")),
+      ))
+      ["g x =", "g x = do", "g x = match x", "g x =\n  let y ="])
+
 test "bracket herald exact ranges" =
   expectEqual
     [
@@ -273,3 +283,8 @@ test "an interpolation hole is free-form, and its end closes the blocks inside i
         (layoutTokens "\"\\{match o\n  x => 1}\\{match o\n  x => 2}\"\n"),
     ),
   ]
+
+test "a character literal spans its quotes, as a string literal does" =
+  expectEqual
+    [("CHAR \"c\"", 2, 5), ("STRING \"c\"", 6, 9)]
+    (filter ((_, s, _) => s > 0 && s < 9) (projectionDump "f 'c' \"c\""))

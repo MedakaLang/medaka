@@ -190,7 +190,7 @@ test "the bodies of an impl whose head misapplies an alias are not a second erro
       "a mistake of the body's own",
       checks (program "impl C (P Int) where\n  c _ = 'x'") [
         "error: main.mdk:6:8: \{arity}",
-        "error: main.mdk:7:9: type mismatch: String vs Char",
+        "error: main.mdk:7:8: type mismatch: String vs Char",
       ],
     ),
   ]
