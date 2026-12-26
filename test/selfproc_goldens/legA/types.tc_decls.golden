@@ -7,11 +7,11 @@ addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEn
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
 addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
-aliasExpansionStep : AliasTable -> Ty -> Option (TabKey, Ty)
+aliasExpansionStep : GraphAliases -> Ty -> Option (TabKey, Ty)
 aliasNode : TabKey -> String
-aliasNormalDecl : AliasTable -> Decl -> Decl
-aliasNormalMethod : AliasTable -> IfaceMethod -> IfaceMethod
-aliasNormalRequire : AliasTable -> Require -> Require
+aliasNormalDecl : GraphAliases -> Decl -> Decl
+aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
+aliasNormalRequire : GraphAliases -> Require -> Require
 aliasSeedChain : List DeclEnvModule -> List (TabKey, AliasDecl) -> Map String AliasTable
 aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
@@ -19,13 +19,14 @@ ambiguousExportRows : String -> Map String (List (String, String)) -> List (Stri
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
 atSignature : ModuleCtx -> Ty -> (ModuleCtx -> a) -> a
+authorityParamLabel : (String, Option KindAnn) -> List (String, EffLabel)
 binderIsPattern : GraphCtx -> List (String, Option EffAtomTy) -> List String -> String -> Bool
 buildAliasGraphEntry : Map String Unit -> (TabKey, (List String, Ty)) -> (String, List String)
 buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule -> DeclEnvs
 builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClasses
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
-constraintAliasNormalForm : AliasTable -> List TabKey -> Constraint -> Constraint
+constraintAliasNormalForm : GraphAliases -> List TabKey -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> List Int -> Constraint -> MethodPredicateSlot
@@ -72,7 +73,9 @@ existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Auth
 fieldNameOf : Field -> String
 firstRowPerName : Map String Unit -> List (String, (String, String)) -> List (String, (String, String))
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) -> ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
+graphAliasLabels : Decl -> List (TabKey, List (String, EffLabel))
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
+graphAliases : List Decl -> GraphAliases
 groupDefinerPairs : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 hasEffectParam : Decl -> Bool
 headAnnotTy : ModuleCtx -> Ty -> Mono
@@ -163,8 +166,8 @@ tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 topFnNamesUnder : ExportView -> List Decl -> List String
 topValueNamesUnder : ExportView -> List Decl -> List String
-tyAliasNormalForm : AliasTable -> List TabKey -> Ty -> Ty
-tyAliasNormalFormKids : AliasTable -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : GraphAliases -> List TabKey -> Ty -> Ty
+tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String

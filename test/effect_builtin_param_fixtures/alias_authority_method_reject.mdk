@@ -1,0 +1,28 @@
+-- The bound an alias gives a method is held like a written one: its row, the
+-- authority a named argument chooses, and the label a literal is read in.
+type Rd (p : Authority FileRead) a = <FileRead p> a
+type Reads (p : Authority FileRead) = String @p
+
+interface Conf a where
+  loads : a -> Rd "cfg/*" String
+  under : a -> (d : String) -> Rd d String
+  named : a -> Reads "cfg/*"
+  joined : a -> Reads ("cfg/*" | "etc/*")
+
+data C = C
+
+rd : (x : String) -> <FileRead x> String
+rd x = match readFile x
+  Ok s => s
+  Err _ => ""
+
+impl Conf C where
+  loads _ = rd "other/a"
+  under _ d = rd "elsewhere/x"
+  named _ = "etc/passwd"
+  joined _ = "etc/a"
+
+wide : C -> <FileRead "cfg/*"> String
+wide c = rd (joined c)
+
+main = println 1

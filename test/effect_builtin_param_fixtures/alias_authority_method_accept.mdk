@@ -1,0 +1,43 @@
+-- An alias with an `Authority` parameter means the same in an interface
+-- method's type as in a function's: the argument stands where the alias
+-- names its parameter, in a row, in an index and in a qualifier, where a
+-- literal is read in the parameter's label.
+type Rd (p : Authority FileRead) a = <FileRead p> a
+type Reads (p : Authority FileRead) = String @p
+type Two (p : Authority FileRead) (q : Authority Exec) = (String @p, String @q)
+type Hd (p : Authority FileRead) = Box ("cfg/*" | p)
+
+data Box (p : Authority FileRead) = Box String
+
+interface Conf a where
+  loads : a -> Rd "cfg/*" String
+  under : a -> (d : String) -> Rd d String
+  both : a -> (d : String) -> Rd ("cfg/*" | d) String
+  named : a -> Reads "cfg/*"
+  joined : a -> Reads ("cfg/*" | "etc/*")
+  two : a -> Two "cfg/*" "git"
+  through : a -> (d : String @FileRead) -> Reads d
+  boxed : a -> Hd "etc/*"
+
+data C = C
+
+rd : (x : String) -> <FileRead x> String
+rd x = match readFile x
+  Ok s => s
+  Err _ => ""
+
+impl Conf C where
+  loads _ = rd "cfg/a"
+  under _ d = rd d
+  both _ d = rd d
+  named _ = "cfg/a"
+  joined _ = "etc/a"
+  two _ = ("cfg/a", "git")
+  through _ d = d
+  boxed _ = Box "x"
+
+use : C -> <FileRead "cfg/*"> String
+use c = rd (named c)
+
+main : <FileRead "cfg/*", Stdout> Unit
+main = println (loads C)

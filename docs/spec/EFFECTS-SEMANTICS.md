@@ -1193,6 +1193,16 @@ of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
 A type alias's right-hand side is held to the same rules for the qualifiers it writes,
 where it is declared.
+An alias applied to its arguments means its right-hand side with each argument
+in its parameter's place, wherever a type is written, an interface method's
+type and an impl's head included. The argument of an `Authority L` parameter
+is read in `L` wherever the right-hand side names the parameter, in a row, an
+index or a qualifier: over `type Reads (p : Authority FileRead) = String @p`,
+`Reads "cfg/*"` is `String @FileRead "cfg/*"`. One difference remains between
+a function's signature and a method's: a named argument passed to such an
+alias (`(d : String) -> Reads d`) takes its domain from the alias's parameter
+in a function's signature, and in a method's needs it from the signature
+itself (`(d : String @FileRead) -> Reads d`), which is refused otherwise.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
