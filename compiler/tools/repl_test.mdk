@@ -286,7 +286,7 @@ Set.size (S.fromList [1])
     (Ok (
       0,
       expected,
-      "<repl>: unbound variable `Set`\n  help: add `import set`, which binds the qualifier `Set`\n",
+      "<repl>: unbound variable `Set`: `set` is imported as `S`; write `S.size`\n",
     ))
     (prompt source)
 

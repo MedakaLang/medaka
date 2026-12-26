@@ -350,6 +350,7 @@ import types.repr.{
   VecObl,
   normalize,
   ppMono,
+  tupleHeadTagTc,
 }
 import types.effect_authority.{
   authDomainTop,
@@ -3830,7 +3831,8 @@ inferClauseValues env peel owned xs0 = go xs0
 -- signature's arrow domains and zip-unify them onto the clause param types BEFORE
 -- inferring the body (bidirectional checking mode).
 inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
-inferClauseEff outer peel (pats, body) =
+inferClauseEff outer peel (written, body) =
+  let pats = curriedParams outer peel written
   -- The clause is located at its body, which places what a pattern has no place
   -- for and a body the parser leaves unwrapped (an application, an operator).
   let env = inBodyOf pats (envAtIfSome (exprSpanLoc body) outer)
@@ -3857,6 +3859,29 @@ inferClauseEff outer peel (pats, body) =
       None => infer (extendLocalVars env (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   (bodyArrows params bodyEff bodyTy, bodyEff)
+
+-- The parameters of a clause.  `add(a, b) = ...` under a signature that takes
+-- two parameters one after another is reported as that, and checked as `add a b`,
+-- so that nothing else is said of it.
+curriedParams : TcEnv -> Option Mono -> List Pat -> List Pat
+curriedParams env (Some src) (written@[only]) = match stripLocP only
+  PTuple ps =>
+    let count = listLen ps
+    let domains = peelArrows count src
+    match map headTyconNameMono domains
+      (Some first) :: _ if listLen domains == count
+        && first /= tupleHeadTagTc count =>
+        pushTypeErrorHelpFixAt
+          env.teDyn.dcModule
+          TTypeMismatch
+          (patLoc only)
+          "this definition takes one tuple, and its signature takes \{intToString count} parameters one after another"
+          "write the parameters with spaces between them and no parentheses, as in `f x y = ...`"
+          None
+        ps
+      _ => written
+  _ => written
+curriedParams _ _ written = written
 
 -- For a signed clause with params, zip-unify the peeled sig
 -- domains onto the inferred param types, which are the answer.  No-op for an

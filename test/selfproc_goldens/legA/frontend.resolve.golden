@@ -98,6 +98,7 @@ contextPhrase : List String -> String
 contextPlaceWord : ContextPlace -> String
 contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
+conversionNotes : List (String, String)
 coreAliasImports : ModuleExports -> List Decl -> List String
 coreAliasNames : ModuleExports -> UsePath -> List String
 coreMemberName : ModuleExports -> UseMember -> List String
@@ -159,6 +160,7 @@ firstConstraintLoc : List Constraint -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
+foreignCallOf : Expr -> Expr -> ResError -> ResError
 foreignKeywordNotes : List (String, String)
 freeNamesAt : (List String -> Ty -> List String) -> Option Loc -> List String -> List Ty -> List (String, Option Loc)
 freeRowTails : List String -> Ty -> List String
@@ -215,11 +217,14 @@ isImportSpelling : String -> Bool
 isImportedModuleName : Env -> String -> Bool
 isLabelledTerm : EffParamTy -> Bool
 isModId : String -> (String, List String) -> Bool
+isNumber : Expr -> Bool
+isString : Expr -> Bool
 isTransparentDecl : Decl -> Bool
 isTupleCtorTyName : String -> Bool
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
+lastInCall : Expr -> Expr
 lastOf : List String -> String
 layerKeys : NameSet -> NameSet -> List String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
@@ -431,6 +436,8 @@ stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 startsUpper : String -> Bool
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
+stringPrefixNote : String -> String
+stringPrefixes : List String
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand
 sugCtorPool : Env -> List SugCand
@@ -455,6 +462,7 @@ topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option
 topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
+touching : Option Loc -> Option Loc -> Bool
 tupleCtorTyNames : List String
 twinIn : String -> (String, List String) -> Option (String, String)
 tyNames : Ty -> List String
@@ -466,6 +474,7 @@ unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+underItsAlias : Env -> String -> ResError -> ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unionSameName : List (String, List String) -> List (String, List String)
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
@@ -516,3 +525,4 @@ withCtorPlace : CtorPlace -> ResError -> ResError
 withResErrorLoc : Loc -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String
+wordOperator : Expr -> Expr -> Option ResError
