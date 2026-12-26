@@ -1,5 +1,5 @@
 # META
-source_lines=1635
+source_lines=1656
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1418,18 +1418,35 @@ aliasConstraintEntries : (String -> List (String, (String, String))) ->
   List Decl ->
   List ((String, String), a) ->
   List (String, a)
-aliasConstraintEntries defs xs0 qual = go xs0
+aliasConstraintEntries defs xs0 qual =
+  let uses = paths xs0
+  -- An alias of a module the graph enumerates asks [qual] once for each name the
+  -- module exports, so [qual] is indexed for the program that has one.
+  let byKey = if anyList enumerated uses then qualByKey qual else omEmpty
+  flatMap (path => aliasEntriesFor defs (useModId path) path qual byKey) uses
   where
-    go [] = []
-    go ((DAttrib _ d) :: rest) = go [d] ++ go rest
-    go ((DUse _ path _) :: rest) =
-      aliasEntriesFor defs (useModId path) path qual ++ go rest
-    go (_ :: rest) = go rest
+    paths [] = []
+    paths ((DAttrib _ d) :: rest) = paths [d] ++ paths rest
+    paths ((DUse _ path _) :: rest) = path :: paths rest
+    paths (_ :: rest) = paths rest
+    enumerated (path@(UseAlias _ _)) = useModId path /= preludeModuleId
+    enumerated _ = False
+
+-- The payloads of [qual] by defining module and then name, each key's in the order
+-- [qual] holds them.
+qualByKey : List ((String, String), a) -> OrdMap (OrdMap (List a))
+qualByKey qual = fold add omEmpty (reverseL qual)
+  where
+    add acc ((defMid, n), v) =
+      let names = optionOr omEmpty (omLookup defMid acc)
+      let held = optionOr [] (omLookup n names)
+      omInsert defMid (omInsert n (v :: held) names) acc
 
 aliasEntriesFor : (String -> List (String, (String, String))) ->
   String ->
   UsePath ->
   List ((String, String), a) ->
+  OrdMap (OrdMap (List a)) ->
   List (String, a)
 -- `import m as A` → every constrained fn `m` defines is callable as `A.<name>`.
 -- #1427: resolve `m`'s exports via `graphPubDefiners` (chasing re-exports to their
@@ -1445,13 +1462,13 @@ aliasEntriesFor : (String -> List (String, (String, String))) ->
 -- The prelude re-exports nothing, so the rows it defines are the answer.  One pass over
 -- [qual] finds them; its export table lists hundreds of names, mostly unconstrained, and
 -- desugar gives most modules an alias of it.
-aliasEntriesFor defs mid (UseAlias _ a) qual
+aliasEntriesFor defs mid (UseAlias _ a) qual byKey
   | mid == preludeModuleId = flatMap (moduleAliasEntry mid a) qual
-  | otherwise = flatMap (graphAliasEntry a qual) (defs mid)
+  | otherwise = flatMap (graphAliasEntry a byKey) (defs mid)
 -- `import m.{x as y}` → `y` carries `x`'s dict arity.
-aliasEntriesFor _defs mid (UseGroup _ ms) qual =
+aliasEntriesFor _defs mid (UseGroup _ ms) qual _ =
   flatMap (memberAliasEntry mid qual) ms
-aliasEntriesFor _defs _ _ _ = []
+aliasEntriesFor _defs _ _ _ _ = []
 
 -- B-2.2-f (#1113): payload generalized `List a` -> `a` along with `aliasEntriesFor`
 -- above (a bare `a` there cannot flow into a `List a` parameter here).  Every existing
@@ -1474,16 +1491,20 @@ memberAliasEntry mid qual m = match useMemberAlias m
 -- one row of `graphPubDefiners mid`: `(localName, (defMid, origin))` — a name `mid`
 -- exports and who actually DEFINES it, re-exports already chased.  Alias-qualify
 -- `localName` when `qual` carries an entry keyed by that SAME `(defMid, origin)`,
--- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).
+-- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).  [byKey] is
+-- `qual` indexed (`qualByKey`).
 graphAliasEntry : String ->
-  List ((String, String), a) ->
+  OrdMap (OrdMap (List a)) ->
   (String, (String, String)) ->
   List (String, a)
-graphAliasEntry a qual (localName, (defMid, origin)) =
-  let key = (defMid, origin)
-  map
-    (e => (qualifiedLocal a localName, snd e))
-    (filterList (e => fst e == key) qual)
+graphAliasEntry a byKey (localName, (defMid, origin)) =
+  match omLookup defMid byKey
+    None => []
+    Some names => match omLookup origin names
+      None => []
+      Some held =>
+        let local = qualifiedLocal a localName
+        map (v => (local, v)) held
 
 export
 reportAmbiguousImportsIn : ModuleCtx -> OrdMap Unit -> List Decl -> Unit
@@ -1864,17 +1885,19 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasQualifiers" ((PVar "prog")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "qualifiedLocal") (EFieldAccess (EVar "s") "asAlias")) (ELit (LString ""))))) (EApp (EVar "aliasImportSites") (EVar "prog"))))
 (DTypeSig true "aliasConstraintEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "aliasEntriesFor" ((PVar "defs") (PVar "mid") (PCon "UseAlias" PWild (PVar "a")) (PVar "qual")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "moduleAliasEntry") (EVar "mid")) (EVar "a"))) (EVar "qual")) (EIf (EVar "otherwise") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "graphAliasEntry") (EVar "a")) (EVar "qual"))) (EApp (EVar "defs") (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "aliasEntriesFor" ((PVar "_defs") (PVar "mid") (PCon "UseGroup" PWild (PVar "ms")) (PVar "qual")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "memberAliasEntry") (EVar "mid")) (EVar "qual"))) (EVar "ms")))
-(DFunDef false "aliasEntriesFor" ((PVar "_defs") PWild PWild PWild) (EListLit))
+(DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "paths" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "paths") (EListLit (EVar "d"))) (EApp (EVar "paths") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "paths") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "paths") (EVar "rest")))) (lgb "enumerated" (clause ((PAs "path" (PCon "UseAlias" PWild PWild))) (EBinOp "/=" (EApp (EVar "useModId") (EVar "path")) (EVar "preludeModuleId"))) (clause (PWild) (EVar "False")))) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "paths") (EVar "xs0"))) (DoLet false false (PVar "byKey") (EIf (EApp (EApp (EVar "anyList") (EVar "enumerated")) (EVar "uses")) (EApp (EVar "qualByKey") (EVar "qual")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EVar "byKey")))) (EVar "uses"))))))
+(DTypeSig false "qualByKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "qualByKey" ((PVar "qual")) (ELetGroup ((lgb "add" (clause ((PVar "acc") (PTuple (PTuple (PVar "defMid") (PVar "n")) (PVar "v"))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "defMid")) (EVar "acc")))) (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "names")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "defMid")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "v") (EVar "held"))) (EVar "names"))) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "fold") (EVar "add")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "qual")))))
+(DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
+(DFunDef false "aliasEntriesFor" ((PVar "defs") (PVar "mid") (PCon "UseAlias" PWild (PVar "a")) (PVar "qual") (PVar "byKey")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "moduleAliasEntry") (EVar "mid")) (EVar "a"))) (EVar "qual")) (EIf (EVar "otherwise") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "graphAliasEntry") (EVar "a")) (EVar "byKey"))) (EApp (EVar "defs") (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "aliasEntriesFor" ((PVar "_defs") (PVar "mid") (PCon "UseGroup" PWild (PVar "ms")) (PVar "qual") PWild) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "memberAliasEntry") (EVar "mid")) (EVar "qual"))) (EVar "ms")))
+(DFunDef false "aliasEntriesFor" ((PVar "_defs") PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "moduleAliasEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "moduleAliasEntry" ((PVar "mid") (PVar "a") (PTuple (PTuple (PVar "defMid") (PVar "n")) (PVar "ids"))) (EIf (EBinOp "==" (EVar "mid") (EVar "defMid")) (EListLit (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")) (EVar "ids"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "memberAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "memberAliasEntry" ((PVar "mid") (PVar "qual") (PVar "m")) (EMatch (EApp (EVar "useMemberAlias") (EVar "m")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "local")) () (EBlock (DoLet false false (PVar "key") (ETuple (EVar "mid") (EApp (EVar "useMemberOrigin") (EVar "m")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EVar "local") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))))
-(DTypeSig false "graphAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "graphAliasEntry" ((PVar "a") (PVar "qual") (PTuple (PVar "localName") (PTuple (PVar "defMid") (PVar "origin")))) (EBlock (DoLet false false (PVar "key") (ETuple (EVar "defMid") (EVar "origin"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "localName")) (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))
+(DTypeSig false "graphAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
+(DFunDef false "graphAliasEntry" ((PVar "a") (PVar "byKey") (PTuple (PVar "localName") (PTuple (PVar "defMid") (PVar "origin")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "defMid")) (EVar "byKey")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "names")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "names")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "localName"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EVar "local") (EVar "v")))) (EVar "held")))))))))
 (DTypeSig true "reportAmbiguousImportsIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "reportAmbiguousImportsIn" ((PVar "mctx") (PVar "occ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "go") (EListLit (EVar "d")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportAmbiguousImport") (EVar "mctx")) (EVar "occ")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "loc"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "reportAmbiguousImport" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyCon "Unit")))))))
@@ -2130,17 +2153,19 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasQualifiers" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "qualifiedLocal") (EFieldAccess (EVar "s") "asAlias")) (ELit (LString ""))))) (EApp (EVar "aliasImportSites") (EVar "prog"))))
 (DTypeSig true "aliasConstraintEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "aliasEntriesFor" ((PVar "defs") (PVar "mid") (PCon "UseAlias" PWild (PVar "a")) (PVar "qual")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "moduleAliasEntry") (EVar "mid")) (EVar "a"))) (EVar "qual")) (EIf (EVar "otherwise") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "graphAliasEntry") (EVar "a")) (EVar "qual"))) (EApp (EVar "defs") (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "aliasEntriesFor" ((PVar "_defs") (PVar "mid") (PCon "UseGroup" PWild (PVar "ms")) (PVar "qual")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "memberAliasEntry") (EVar "mid")) (EVar "qual"))) (EVar "ms")))
-(DFunDef false "aliasEntriesFor" ((PVar "_defs") PWild PWild PWild) (EListLit))
+(DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "paths" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "paths") (EListLit (EVar "d"))) (EApp (EVar "paths") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "paths") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "paths") (EVar "rest")))) (lgb "enumerated" (clause ((PAs "path" (PCon "UseAlias" PWild PWild))) (EBinOp "/=" (EApp (EVar "useModId") (EVar "path")) (EVar "preludeModuleId"))) (clause (PWild) (EVar "False")))) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "paths") (EVar "xs0"))) (DoLet false false (PVar "byKey") (EIf (EApp (EApp (EVar "anyList") (EVar "enumerated")) (EVar "uses")) (EApp (EVar "qualByKey") (EVar "qual")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EVar "byKey")))) (EVar "uses"))))))
+(DTypeSig false "qualByKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "qualByKey" ((PVar "qual")) (ELetGroup ((lgb "add" (clause ((PVar "acc") (PTuple (PTuple (PVar "defMid") (PVar "n")) (PVar "v"))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "defMid")) (EVar "acc")))) (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "names")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "defMid")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "v") (EVar "held"))) (EVar "names"))) (EVar "acc"))))))) (EApp (EApp (EApp (EMethodRef "fold") (EMethodRef "add")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "qual")))))
+(DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
+(DFunDef false "aliasEntriesFor" ((PVar "defs") (PVar "mid") (PCon "UseAlias" PWild (PVar "a")) (PVar "qual") (PVar "byKey")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "moduleAliasEntry") (EVar "mid")) (EVar "a"))) (EVar "qual")) (EIf (EVar "otherwise") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "graphAliasEntry") (EVar "a")) (EVar "byKey"))) (EApp (EVar "defs") (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "aliasEntriesFor" ((PVar "_defs") (PVar "mid") (PCon "UseGroup" PWild (PVar "ms")) (PVar "qual") PWild) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "memberAliasEntry") (EVar "mid")) (EVar "qual"))) (EVar "ms")))
+(DFunDef false "aliasEntriesFor" ((PVar "_defs") PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "moduleAliasEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "moduleAliasEntry" ((PVar "mid") (PVar "a") (PTuple (PTuple (PVar "defMid") (PVar "n")) (PVar "ids"))) (EIf (EBinOp "==" (EVar "mid") (EVar "defMid")) (EListLit (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")) (EVar "ids"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "memberAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "memberAliasEntry" ((PVar "mid") (PVar "qual") (PVar "m")) (EMatch (EApp (EVar "useMemberAlias") (EVar "m")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "local")) () (EBlock (DoLet false false (PVar "key") (ETuple (EVar "mid") (EApp (EVar "useMemberOrigin") (EVar "m")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EVar "local") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))))
-(DTypeSig false "graphAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "graphAliasEntry" ((PVar "a") (PVar "qual") (PTuple (PVar "localName") (PTuple (PVar "defMid") (PVar "origin")))) (EBlock (DoLet false false (PVar "key") (ETuple (EVar "defMid") (EVar "origin"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "localName")) (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))
+(DTypeSig false "graphAliasEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
+(DFunDef false "graphAliasEntry" ((PVar "a") (PVar "byKey") (PTuple (PVar "localName") (PTuple (PVar "defMid") (PVar "origin")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "defMid")) (EVar "byKey")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "names")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "names")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "localName"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EVar "local") (EVar "v")))) (EVar "held")))))))))
 (DTypeSig true "reportAmbiguousImportsIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "reportAmbiguousImportsIn" ((PVar "mctx") (PVar "occ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "go") (EListLit (EVar "d")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportAmbiguousImport") (EVar "mctx")) (EVar "occ")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "loc"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "reportAmbiguousImport" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "Loc") (TyCon "Unit")))))))

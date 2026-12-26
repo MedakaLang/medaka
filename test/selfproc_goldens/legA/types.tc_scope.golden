@@ -1,7 +1,7 @@
 admittedIfaceWord : ModuleCtx -> String -> String
 admittedRowFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
 aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> List ((String, String), a) -> List (String, a)
-aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> List ((String, String), a) -> List (String, a)
+aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> List ((String, String), a) -> Map String (Map String (List a)) -> List (String, a)
 aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
 aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, Ident)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
 aliasMethodKeyCands : GraphCtx -> String -> List Decl -> List (String, String, Ident)
@@ -33,7 +33,7 @@ depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
 exportedValuesPerMid : List (String, List Decl) -> Map String (List (String, Unit))
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
-graphAliasEntry : String -> List ((String, String), a) -> (String, (String, String)) -> List (String, a)
+graphAliasEntry : String -> Map String (Map String (List a)) -> (String, (String, String)) -> List (String, a)
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ifaceSortKey : IfaceRef -> String
 importFormRows : UsePath -> List (String, a) -> List (String, a)
@@ -77,6 +77,7 @@ nameableIfaceRows : GraphCtx -> String -> List Decl -> List (String, List String
 nameableIfaceRowsIn : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 ownMethodIdent : List Decl -> String -> Option Ident
 pushAmbiguousImports : ModuleCtx -> String -> Loc -> List (String, List String) -> Unit
+qualByKey : List ((String, String), a) -> Map String (Map String (List a))
 qualifiedAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 renameAliasedMethods : List SiblingPair -> List Decl -> List (String, List Decl) -> List (String, List Decl)
 renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (String, List Decl)
