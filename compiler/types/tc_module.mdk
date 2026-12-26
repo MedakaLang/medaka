@@ -1912,6 +1912,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     gcPendingEscapes = Ref [],
     gcDeferredEscapes = Ref [],
     gcBodyRows = Ref [],
+    gcDeclared = map (m => (m.smName, m.smDeclaredVars)) scopedMembers,
   }
   let groupEnv = { env2 | teDyn = { env2.teDyn | dcGroup = Some groupCtx } }
   -- #837: the schemeObligationsRef snapshot/restore window is RETIRED.  It existed

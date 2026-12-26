@@ -131,12 +131,13 @@ import types.effect_rows.{
   atomKey,
   atomsDiff,
   effrowLabels,
+  effvarId,
   findAtom,
   rowFlat,
 }
 import types.repr.{
-  noTypeNames, AuthResidual(..), Mono(..), Scheme(..), ppEachShared,
-  IfaceRef(..)
+  AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..), TypeNames,
+  typeNamesOf, effvarNameKey
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -586,8 +587,9 @@ reportRowFailure : ModuleCtx ->
 reportRowFailure mctx group failure =
   let (upper, upperCells) = rowFlat failure.esfUpper
   let escaping = atomsEscape mctx.mcGraph (fst (rowFlat failure.esfLower)) upper
+  let names = declaredRowNames group failure.esfContext.osFn
   if failure.esfExact then
-    let rows = ppEachShared (Ref noTypeNames) (Ref 0) [
+    let rows = ppEachShared (Ref names) (Ref 0) [
       TEff failure.esfLower,
       TEff failure.esfUpper,
     ]
@@ -606,11 +608,28 @@ reportRowFailure mctx group failure =
       (effectInclusionMsg
         failure.esfContext.osFn
         escaping
-        (ppEachShared (Ref noTypeNames) (Ref 0) [
+        (ppEachShared (Ref names) (Ref 0) [
           TEff failure.esfLower,
           TEff failure.esfUpper,
         ]))
   ()
+
+-- The names the signature of [fn] gives its row variables, each for the cell
+-- the variable is while the body is checked.  A variable the check has since
+-- solved to a row with atoms, or to several tails, has no one name.
+declaredRowNames : Option GroupCtx -> String -> TypeNames
+declaredRowNames group fn =
+  let declared = do
+    ctx <- group
+    vars <- lookupAssoc fn ctx.gcDeclared
+    Some vars.value
+  typeNamesOf (filterMap declaredRowName (optionOr [] declared))
+
+declaredRowName : (String, Mono) -> Option (Int, String)
+declaredRowName (name, TEff row) = match rowFlat row
+  ([], [cell]) => Some (effvarNameKey (effvarId cell), name)
+  _ => None
+declaredRowName _ = None
 
 export
 borrowedEffectCells : ModuleCtx ->

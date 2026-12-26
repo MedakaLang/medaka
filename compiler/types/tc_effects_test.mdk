@@ -325,6 +325,7 @@ groupWith pending = GroupCtx {
   gcPendingEscapes = Ref (map finding pending),
   gcDeferredEscapes = Ref [],
   gcBodyRows = Ref [],
+  gcDeclared = [],
 }
   where
     finding (member, loc, message) = PendingEscape {

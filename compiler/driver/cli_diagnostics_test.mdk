@@ -2361,3 +2361,43 @@ test "a refusal against an index no signature of the binding writes says the ind
       ],
     ),
   ]
+
+test "a row refusal names each row as the signature wrote it" = expectEach [
+  (
+    "the row run is the second the signature names",
+    checks (only
+      """
+        data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+        interface GR (m : Effect -> Type -> Type) where
+          gr : m e a -> <e> a
+
+        impl GR Lz where
+          gr (Lz t) = t ()
+
+        k : GR m => m e a -> m e2 a -> <e> a
+        k _ y = gr y
+
+        main = println 1
+        """) [
+      "error: main.mdk:10:8: `k` runs the caller-chosen row <e2> where only <e> is allowed; declare it on the arrow that runs it, `-> <e2> ...`",
+    ],
+  ),
+  (
+    "names of the signature's own choosing",
+    checks (only
+      """
+        data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+        run : Lz r a -> <r> a
+        run (Lz t) = t ()
+
+        k : Lz r a -> Lz s a -> <r> a
+        k _ y = run y
+
+        main = println 1
+        """) [
+      "error: main.mdk:7:8: `k` runs the caller-chosen row <s> where only <r> is allowed; declare it on the arrow that runs it, `-> <s> ...`",
+    ],
+  ),
+]
