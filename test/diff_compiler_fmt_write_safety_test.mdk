@@ -392,11 +392,17 @@ refused setup args says after holds = withScratchDir (dir =>
 test "write safety: a build that cannot link or would replace a source writes nothing" = expectAll
   [
     refused
-      "echo 'main = println 1' > m.mdk; echo keep > app; mkdir bin; printf '#!/bin/sh\\ncase \"$*\" in *-v*|*\" -c \"*) exec clang \"$@\";; esac\\nexit 1\\n' > bin/clang; chmod +x bin/clang"
+      "echo 'main = println 1' > m.mdk; printf '\\177ELF keep\\n' > app; mkdir bin; printf '#!/bin/sh\\ncase \"$*\" in *-v*|*\" -c \"*) exec clang \"$@\";; esac\\nexit 1\\n' > bin/clang; chmod +x bin/clang"
       "build m.mdk -o app"
       ["linking m.mdk failed"]
-      "cat app; ls"
+      "tail -c 5 app; ls"
       "keep\napp\nbin\nm.mdk\n",
+    refused
+      "echo 'main = println 1' > m.mdk; echo keep > notes.txt"
+      "build m.mdk -o notes.txt"
+      ["`notes.txt` exists and is not something `medaka build` made"]
+      "cat notes.txt; ls"
+      "keep\nm.mdk\nnotes.txt\n",
     refused
       "echo 'main = println 1' > m.mdk"
       "build m.mdk -o ''"
