@@ -40,7 +40,8 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- the module does not export it reads those a body it reads mentions
 -- (`readByImporters`), unless it is the module's test sibling, which reads
 -- them all (`readWhole`).  Of the names an import lists one by one it reads
--- those a declaration it reads writes (`importsRead`).
+-- those a declaration it reads writes (`importsRead`), and the sibling again
+-- reads them all.
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls = observedText mid (observedRead among mid decls)
@@ -64,7 +65,14 @@ readDecls : OrdMap (List String) ->
   List Decl ->
   List Decl
 readDecls brought among mid decls =
-  importsRead brought (keptDecls among mid decls)
+  importsReadIn (readWhole among mid) brought (keptDecls among mid decls)
+
+-- `importsRead`, or [decls] as they are when the module's test sibling reads
+-- them ([whole]): the sibling sees every name the module imports, written by a
+-- declaration another module reads or not.
+importsReadIn : Bool -> OrdMap (List String) -> List Decl -> List Decl
+importsReadIn whole brought decls =
+  if whole then decls else importsRead brought decls
 
 -- The declarations `readDecls` gives, each import as the module writes it.
 keptDecls : OrdMap Unit -> String -> List Decl -> List Decl
@@ -445,7 +453,8 @@ observedParts brought among mid decls =
         (unplaced
           mid
           (declsSExp
-            (filter isImport (importsRead brought (imports ++ part)) ++ part)))
+            (filter isImport (importsReadIn whole brought (imports ++ part))
+              ++ part)))
   let typeNames = flatMap (decl => optionOr [] (typeAloneNames decl)) read
   let inBodies =
     if whole || isEmpty typeNames then
@@ -585,9 +594,25 @@ zipDecls _ _ = []
 -- [plain] those of them `plainlySigned` gives.
 observedDecl : OrdMap Unit -> OrdMap Unit -> (Decl, Decl) -> Option Decl
 observedDecl signed plain (whole, headed) = match bareDecl whole
-  DFunDef _ name params _ _ _ if readsNoBody signed plain name params => None
+  DFunDef _ name params _ _ _ if readsNoBody signed plain name params =>
+    exportedHead whole
   DLetGroup _ _ => Some whole
   _ => Some headed
+
+-- The head of the definition [whole] when the module writes `export` on it:
+-- `observedDecl` leaves the definition of a signed function out, and its
+-- signature need not carry the word.  The head holds the definition's
+-- parameters, which no importer reads; a definition exported by its signature
+-- has no head here.
+exportedHead : Decl -> Option Decl
+exportedHead whole =
+  if declExportsIn
+    nsValues
+    (bareDecl whole) then match declHeads (_ => False) [whole]
+    [headed] => Some headed
+    _ => None
+  else
+    None
 
 -- Whether an importer's check reads nothing of the definition of [name] with
 -- the parameters [params].
