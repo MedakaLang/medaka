@@ -162,7 +162,7 @@ sibDrive chainKey otherText =
     ("sib_other", otherText),
     ("sib_entry", entryText),
   ]
-  outputs.doServedModules
+  length outputs.doServed
 
 test "an impl in a module the importer does not import invalidates the leaf's interface" =
   let plain = otherSrc ""
@@ -220,7 +220,7 @@ hwDrive chainKey midText =
   (
     rowIds "hw_leaf" report.trDiagnostics,
     rowIds "hw_mid" report.trDiagnostics,
-    outputs.doServedModules,
+    length outputs.doServed,
   )
 
 test "a serving drive after an elaboration mints no id below an earlier drive's high-water" =
@@ -259,7 +259,7 @@ liveDrive runtime core chainKey libText userText =
     ("lr_user", userText),
     ("lr_entry", entryText),
   ]
-  (render report, outputs.doServedModules)
+  (render report, length outputs.doServed)
 
 openLib : String
 openLib = joinNl [
@@ -329,7 +329,7 @@ liveGraph runtime core chainKey seed userText =
     ("lp_user", userText),
     ("lp_entry", entryText),
   ]
-  (render report, outputs.doServedModules)
+  (render report, length outputs.doServed)
 
 test "modules after an unrecorded module record and are served; its importers are re-checked" =
   let userText = joinNl ["import lp_lib.{e20}", "export u = e20 (200 : U8)"]
@@ -370,7 +370,7 @@ ifaceGraph chainKey seed mFirst =
     else
       [("ix_d", dSrc), ("ix_x", xSrc), ("ix_m", mSrc), ("ix_entry", entryText)]
   let ((report, outputs), _) = bareDrive seed chainKey mods
-  (render report, outputs.doServedModules)
+  (render report, length outputs.doServed)
 
 test "an interface declared in a module the user does not import is part of the graph key" =
   let _ = ifaceGraph "ix-k" 4661 True
@@ -409,7 +409,7 @@ orderGraph chainKey seed xFirst =
   )
   let mods = if xFirst then [a, b, x, d, m, entry] else [d, m, x, a, b, entry]
   let ((report, outputs), _) = bareDrive seed chainKey mods
-  (render report, outputs.doServedModules)
+  (render report, length outputs.doServed)
 
 test "an interface declarer at the same position before and after its reader keys the reader apart" =
   let (coldX, _) = orderGraph "io-cold-x" 4663 True
@@ -437,7 +437,7 @@ laterDeclarer seed withX =
   let before = [("ov_a", "export fa x = x"), ("ov_b", "export fb x = x")]
   let mods = if withX then before ++ [x, entry] else before ++ [entry]
   let ((_, outputs), _) = bareDrive seed "ov-k" mods
-  outputs.doServedModules
+  length outputs.doServed
 
 test "an interface declared after a module leaves that module served" =
   let _ = laterDeclarer 4666 False
@@ -507,9 +507,9 @@ test "recording without requests retains the exact owner for a later served requ
       None
       (resolveGraph (openWalk [] []) ownerModules)
   expectEach [
-    ("cold serves zero", expectEqual 0 cold.doServedModules),
+    ("cold serves zero", expectEqual 0 (length cold.doServed)),
     ("cold publishes nothing", expectEqual [] (ownerAtoms cold)),
-    ("warm serves owner", expectEqual 1 warm.doServedModules),
+    ("warm serves owner", expectEqual 1 (length warm.doServed)),
     ("warm checks", expectTrue (isSome warmReport.trChecked)),
     (
       "warm owner and importer",
@@ -517,13 +517,13 @@ test "recording without requests retains the exact owner for a later served requ
         [("basis_dep", ["Clock"]), ("basis_entry", [])]
         (ownerAtoms warm),
     ),
-    ("changed request still serves", expectEqual 1 again.doServedModules),
+    ("changed request still serves", expectEqual 1 (length again.doServed)),
     (
       "changed request only",
       expectEqual [("basis_entry", [])] (ownerAtoms again),
     ),
     ("tree checks", expectTrue (isSome trees.trChecked)),
-    ("tree serves no diagnostic tree", expectEqual 0 treeOut.doServedModules),
+    ("tree serves no diagnostic tree", expectEqual 0 (length treeOut.doServed)),
     (
       "tree owner and importer",
       expectEqual (ownerAtoms warm) (ownerAtoms treeOut),
@@ -610,10 +610,10 @@ treeDrive seed chainKey runtime core mods =
         (
           take (length served) rendered ++ sort (drop (length served) rendered),
           evalModulesOutputFacts (factsOfChecked outputs c) coreTrees modTrees,
-          outputs.doServedModules,
+          length outputs.doServed,
         )
-      None => (["no trees"], "", outputs.doServedModules)
-    None => (["no checked program"], "", outputs.doServedModules)
+      None => (["no trees"], "", length outputs.doServed)
+    None => (["no checked program"], "", length outputs.doServed)
 
 ownEntries : List String -> List EvEntry -> List EvEntry
 ownEntries mids entries =
@@ -1096,9 +1096,9 @@ servedIndex seed chainKey runtime core mods =
         evIndexSlotCount idx,
         length held,
         flatMap (unansweredIn idx) held,
-        outputs.doServedModules,
+        length outputs.doServed,
       )
-    None => (0, 0, ["no checked program"], outputs.doServedModules)
+    None => (0, 0, ["no checked program"], length outputs.doServed)
 
 unansweredIn : EvIndex -> EvEntry -> List String
 unansweredIn idx (EvEntry ev _) = match evidenceLookup (Some idx) "entry" ev
@@ -1148,7 +1148,7 @@ treeServedCount seed chainKey =
       (resolveGraph
         (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain))
-  outputs.doServedModules
+  length outputs.doServed
 
 test "an interface a diagnostics drive recorded is a miss for a tree drive and a hit for a diagnostics drive" =
   let (_, firstServed, _) =
@@ -1211,7 +1211,7 @@ orderDrive seed chainKey =
       (resolveGraph
         (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain))
-  (outputs.doServedModules, outputs.doInitOrders)
+  (length outputs.doServed, outputs.doInitOrders)
 
 test "a tree drive that serves a module still yields its init order row" =
   let (coldServed, cold) = orderDrive 4715 "oc-k"
@@ -1403,7 +1403,7 @@ graphViewDrive chainKey siblings mods =
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   (
     filter (line => S.contains " error " line) (render report),
-    outputs.doServedModules,
+    length outputs.doServed,
   )
 
 test "a served subject gives its sibling the private view and another importer the exported one" =

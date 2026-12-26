@@ -21,6 +21,10 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  qualRowsAt,
+  qualModuleRows,
+  QualTable,
+  ScopeClass(..),
   AbsorptionEvent(..),
   MethodScope(..),
   Predicate(..),
@@ -619,6 +623,21 @@ aliasWitnessesMethod gctx me sites n ident =
       dep /= "core" && depExportsMethodIdent gctx me dep n ident)
     sites
 
+-- Whether the module's scope binds [n] to a value, so that an unmarked occurrence of
+-- it records no method obligation: one of the module's own or imported values
+-- (`standaloneValuesRef`), or a prelude value whose name an interface method of the
+-- graph shares.  The latter is asked of the scope name by name, the methods of the
+-- graph being too many to classify for each module.
+export
+standaloneValueHere : ModuleCtx -> String -> Bool
+standaloneValueHere mctx n =
+  omHasKey n mctx.mcCells.standaloneValuesRef.value
+    || omHasKey n mctx.mcGraph.declEnvsRef.value.deMethods.meByName
+      && (match mctx.mcGraph.markSetsRef.value
+        Some ms =>
+          ms.msScopeClass mctx.mcCells.currentModuleRef.value n == ScopeValue
+        None => False)
+
 -- THIS module's answer for [n]: the reading module's declarations and ordinal are
 -- installed by `checkBodyImpl` (`methodScopeCtxRef`); before that point, and in a
 -- `ModuleCtx` no module installed, every spelling is absent.
@@ -636,7 +655,7 @@ methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
           methodScopeAt
             mctx.mcGraph
             mctx.mcCells.currentModuleRef.value
-            (omHasKey n mctx.mcCells.standaloneValuesRef.value)
+            (standaloneValueHere mctx n)
             prog
             n
             cur
@@ -1352,34 +1371,25 @@ admittedRowFor mctx n byId =
 export
 schemeOblEntriesFor : String ->
   UsePath ->
-  List ((String, String), List VecObl) ->
+  QualTable (List VecObl) ->
   List (String, List VecObl)
 -- `import m as A` → every constrained binding m defines is written `A.<name>` here.
-schemeOblEntriesFor mid (UseAlias _ a) qual =
-  flatMap (moduleAliasEntry mid a) qual
+schemeOblEntriesFor mid (UseAlias _ a) qual = moduleAliasRows mid a qual
 -- `import m.*` → every constrained binding m defines is written under its OWN name here.
-schemeOblEntriesFor mid (UseWild _) qual = flatMap (wildSchemeOblEntry mid) qual
+schemeOblEntriesFor mid (UseWild _) qual = qualModuleRows mid qual
 -- `import m.{x}` / `import m.{x as y}` → `x` (resp. `y`) carries x's scheme context.
 schemeOblEntriesFor mid (UseGroup _ ms) qual =
   flatMap (memberSchemeOblEntry mid qual) ms
 -- `import m` binds NO names (it exists to bring m's impls into scope), so nothing here.
 schemeOblEntriesFor _ _ _ = []
 
-wildSchemeOblEntry : String ->
-  ((String, String), List VecObl) ->
-  List (String, List VecObl)
-wildSchemeOblEntry mid ((defMid, n), obs)
-  | mid == defMid = [(n, obs)]
-  | otherwise = []
-
 memberSchemeOblEntry : String ->
-  List ((String, String), List VecObl) ->
+  QualTable (List VecObl) ->
   UseMember ->
   List (String, List VecObl)
 memberSchemeOblEntry mid qual m =
   let local = useMemberLocal m
-  let key = (mid, useMemberOrigin m)
-  map (e => (local, snd e)) (filterList (e => fst e == key) qual)
+  map (row => (local, row)) (qualRowsAt mid (useMemberOrigin m) qual)
 
 -- B-2.2-f (#1113): the payload is `a`, not `List a`.  The declared-prefix sidecar's
 -- qual table carries a per-entry SCALAR (`CDeclaredPrefix`), which does not fit a
@@ -1412,95 +1422,66 @@ aliasQualifiers prog =
 export
 aliasConstraintEntries : (String -> List (String, (String, String))) ->
   List Decl ->
-  List ((String, String), a) ->
+  QualTable a ->
   List (String, a)
-aliasConstraintEntries defs xs0 qual =
-  let uses = paths xs0
-  -- An alias of a module the graph enumerates asks [qual] once for each name the
-  -- module exports, so [qual] is indexed for the program that has one.
-  let byKey = if anyList enumerated uses then qualByKey qual else omEmpty
-  flatMap (path => aliasEntriesFor defs (useModId path) path qual byKey) uses
+aliasConstraintEntries defs xs0 qual = go xs0
   where
-    paths [] = []
-    paths ((DAttrib _ d) :: rest) = paths [d] ++ paths rest
-    paths ((DUse _ path _) :: rest) = path :: paths rest
-    paths (_ :: rest) = paths rest
-    enumerated (path@(UseAlias _ _)) = useModId path /= preludeModuleId
-    enumerated _ = False
-
--- The payloads of [qual] by defining module and then name, each key's in the order
--- [qual] holds them.
-qualByKey : List ((String, String), a) -> OrdMap (OrdMap (List a))
-qualByKey qual = fold add omEmpty (reverseL qual)
-  where
-    add acc ((defMid, n), v) =
-      let names = optionOr omEmpty (omLookup defMid acc)
-      let held = optionOr [] (omLookup n names)
-      omInsert defMid (omInsert n (v :: held) names) acc
+    go [] = []
+    go ((DAttrib _ d) :: rest) = go [d] ++ go rest
+    go ((DUse _ path _) :: rest) =
+      aliasEntriesFor defs (useModId path) path qual ++ go rest
+    go (_ :: rest) = go rest
 
 aliasEntriesFor : (String -> List (String, (String, String))) ->
   String ->
   UsePath ->
-  List ((String, String), a) ->
-  OrdMap (OrdMap (List a)) ->
+  QualTable a ->
   List (String, a)
 -- `import m as A` → every constrained fn `m` defines is callable as `A.<name>`.
 -- #1427: resolve `m`'s exports via `graphPubDefiners` (chasing re-exports to their
 -- actual definer) instead of matching `qual`'s definer key against the SPELLED
 -- module.  Mirrors `memberDefinerRow`'s "resolve identity off the graph, not the
 -- spelling" shape.  A re-exporting `m` never itself DEFINES the name, so matching the
--- row's definer key against the spelled module (`moduleAliasEntry`, which
+-- row's definer key against the spelled module (`moduleAliasRows`, which
 -- `schemeOblEntriesFor` still uses) is always false for it and the alias entry would
 -- silently drop — `R.f 1` on a constrained re-exported callee panicked at build.
 -- No direct-match fallback: like the wildcard tier of `useDefinerRows`, this arm
 -- can't enumerate without the graph — safe here because `aliasConstraintEntries`
 -- runs only in `Module` mode, where the envelope always exists.
--- The prelude re-exports nothing, so the rows it defines are the answer.  One pass over
--- [qual] finds them; its export table lists hundreds of names, mostly unconstrained, and
--- desugar gives most modules an alias of it.
-aliasEntriesFor defs mid (UseAlias _ a) qual byKey
-  | mid == preludeModuleId = flatMap (moduleAliasEntry mid a) qual
-  | otherwise = flatMap (graphAliasEntry a byKey) (defs mid)
+-- The prelude re-exports nothing, so the rows it defines are the answer: its export table
+-- lists hundreds of names, mostly unconstrained, and desugar gives most modules an alias
+-- of it.
+aliasEntriesFor defs mid (UseAlias _ a) qual
+  | mid == preludeModuleId = moduleAliasRows mid a qual
+  | otherwise = flatMap (graphAliasEntry a qual) (defs mid)
 -- `import m.{x as y}` → `y` carries `x`'s dict arity.
-aliasEntriesFor _defs mid (UseGroup _ ms) qual _ =
+aliasEntriesFor _defs mid (UseGroup _ ms) qual =
   flatMap (memberAliasEntry mid qual) ms
-aliasEntriesFor _defs _ _ _ _ = []
+aliasEntriesFor _defs _ _ _ = []
 
 -- B-2.2-f (#1113): payload generalized `List a` -> `a` along with `aliasEntriesFor`
 -- above (a bare `a` there cannot flow into a `List a` parameter here).  Every existing
 -- caller — including `schemeOblEntriesFor`'s — instantiates `a := List X` unchanged.
-moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
-moduleAliasEntry mid a ((defMid, n), ids)
-  | mid == defMid = [(qualifiedLocal a n, ids)]
-  | otherwise = []
+moduleAliasRows : String -> String -> QualTable a -> List (String, a)
+moduleAliasRows mid a qual =
+  map (row => (qualifiedLocal a (fst row), snd row)) (qualModuleRows mid qual)
 
-memberAliasEntry : String ->
-  List ((String, String), a) ->
-  UseMember ->
-  List (String, a)
+memberAliasEntry : String -> QualTable a -> UseMember -> List (String, a)
 memberAliasEntry mid qual m = match useMemberAlias m
   None => []
   Some local =>
-    let key = (mid, useMemberOrigin m)
-    map (e => (local, snd e)) (filter (e => fst e == key) qual)
+    map (row => (local, row)) (qualRowsAt mid (useMemberOrigin m) qual)
 
 -- one row of `graphPubDefiners mid`: `(localName, (defMid, origin))` — a name `mid`
 -- exports and who actually DEFINES it, re-exports already chased.  Alias-qualify
 -- `localName` when `qual` carries an entry keyed by that SAME `(defMid, origin)`,
--- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).  [byKey] is
--- `qual` indexed (`qualByKey`).
+-- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).
 graphAliasEntry : String ->
-  OrdMap (OrdMap (List a)) ->
+  QualTable a ->
   (String, (String, String)) ->
   List (String, a)
-graphAliasEntry a byKey (localName, (defMid, origin)) =
-  match omLookup defMid byKey
-    None => []
-    Some names => match omLookup origin names
-      None => []
-      Some held =>
-        let local = qualifiedLocal a localName
-        map (v => (local, v)) held
+graphAliasEntry a qual (localName, (defMid, origin)) =
+  map (row => (qualifiedLocal a localName, row)) (qualRowsAt defMid origin qual)
 
 export
 reportAmbiguousImportsIn : ModuleCtx -> OrdMap Unit -> List Decl -> Unit
@@ -1581,16 +1562,6 @@ declCtorNamed : String -> Decl -> Bool
 declCtorNamed n (DData { dataCtors = vs }) = variantNamed n vs
 declCtorNamed n (DNewtype { newtypeCtor = cn }) = cn == n
 declCtorNamed _ _ = False
-
--- #1386: the alias-qualified spellings of the methods ALREADY in [set], added to it.
--- The dotted spelling is a second spelling of one of the module's own in-scope
--- methods, so it inherits whatever decided the origin's membership — including the
--- S1 filter above, which is why this wraps each set rather than joining the raw
--- name lists ahead of it.  A method the filter dropped contributes no spelling.
-export
-withAliasMethodNames : List (String, String) -> OrdMap Unit -> OrdMap Unit
-withAliasMethodNames rows set =
-  omFromNames (map fst (filterList (r => omHasKey (snd r) set) rows)) set
 
 export
 importedIfaceRows : OrdMap (List (String, List String)) ->

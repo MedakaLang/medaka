@@ -123,6 +123,7 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
+  aliasRow,
   moduleReaches,
   appliedKinds,
   tabNameLookup,
@@ -218,7 +219,6 @@ import types.tc_solve_entail.{
 }
 import types.tc_solve.{
   answeredOnlyByBindingHead,
-  determineByUniqueInstance,
   dictAppsSince,
   goalsMark,
   improveByUniqueImpl,
@@ -259,7 +259,9 @@ import types.tc_grants.{
   markSourceless, methodGrantOf, recordClauseFileBound, recordFileBound
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
-import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
+import types.tc_groups.{
+  exprLoc, determineGoals, nestedRequireGoals, sccProtectedSignatureIds
+}
 import types.tc_infer.{
   appArgLoc, declareRigidVars, inferBindingChecked, valueSpanLoc
 }
@@ -284,7 +286,6 @@ import frontend.ast.{
   firstTyLoc,
   firstTyLocList,
   implMethodName,
-  lookupTab,
   orElseLoc,
   sameTyConHead,
 }
@@ -294,7 +295,8 @@ import types.repr.{
 }
 import map.{Map}
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
+  OrdMap
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
@@ -523,7 +525,7 @@ headRemainingKinds : ModuleCtx ->
   Int ->
   Option (List Kind)
 headRemainingKinds mctx o n nApplied
-  | isSome (lookupTab key mctx.mcCells.aliasTableRef.value) = None
+  | isSome (aliasRow mctx.mcCells.aliasTableRef.value key) = None
   | otherwise =
     map
       (drop nApplied)
@@ -1257,7 +1259,9 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 export
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperImpls mctx userDecls ce ie cur =
-  each (checkImplSuperContexts mctx userDecls ce cur ie) userDecls
+  each
+    (checkImplSuperContexts mctx (typeDeclLocs userDecls) ce cur ie)
+    userDecls
 
 -- DICT-SEMANTICS §3, the declaration rule for supers: a dictionary for `C ts` carries
 -- one for each direct super `D` of `C` at the same arguments, built by the instance
@@ -1274,7 +1278,7 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- its remedies are a `deriving` clause or a hand-written impl, since a `deriving`
 -- clause takes no `requires`.
 checkImplSuperContexts : ModuleCtx ->
-  List Decl ->
+  OrdMap Loc ->
   ClassEnv ->
   Int ->
   ImplEnv ->
@@ -1284,12 +1288,12 @@ checkImplSuperContexts : ModuleCtx ->
 -- functions only, so a local walker would hide the wildcard arm over `Decl` from the
 -- audit that visits every catch-all when an AST constructor is added.
 -- lint-disable-next-line rule-threaded-invariant
-checkImplSuperContexts mctx decls ce cur ie (DAttrib _ d) =
-  checkImplSuperContexts mctx decls ce cur ie d
-checkImplSuperContexts mctx decls ce cur ie (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
+checkImplSuperContexts mctx declLocs ce cur ie (DAttrib _ d) =
+  checkImplSuperContexts mctx declLocs ce cur ie d
+checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
   let (derived, loc) = match implSource
     WrittenImpl at => (False, at)
-    DerivedImpl _ => (True, derivedImplDeclLoc decls tys)
+    DerivedImpl _ => (True, derivedImplDeclLoc declLocs tys)
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
     Some r if listLen (ceRowTyparams r) == listLen tys =>
       let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
@@ -1329,20 +1333,21 @@ checkImplSuperContexts mctx decls ce cur ie (DImpl { iface, tys, reqs, implOrigi
 checkImplSuperContexts _mctx _ _ _ _ _ = ()
 
 -- The span of the `data`/`newtype` declaration a derived impl's head names.
-derivedImplDeclLoc : List Decl -> List Ty -> Option Loc
-derivedImplDeclLoc decls tys = match flatMap tyConNamesInTy tys
-  [n] => match flatMap (declNameLocs n) decls
-    l :: _ => Some l
-    [] => None
+derivedImplDeclLoc : OrdMap Loc -> List Ty -> Option Loc
+derivedImplDeclLoc declLocs tys = match flatMap tyConNamesInTy tys
+  [n] => omLookup n declLocs
   _ => None
 
-declNameLocs : String -> Decl -> List Loc
-declNameLocs n (DAttrib _ d) = declNameLocs n d
-declNameLocs n (DData { dataName, dataNameLoc = (Some l), ... })
-  | dataName == n = [l]
-declNameLocs n (DNewtype { newtypeName, newtypeNameLoc = (Some l), ... })
-  | newtypeName == n = [l]
-declNameLocs _ _ = []
+-- The name token of each `data` and `newtype` declaration, the first of a name.
+typeDeclLocs : List Decl -> OrdMap Loc
+typeDeclLocs decls = omFromPairs (reverseL (flatMap declNameLocs decls)) omEmpty
+
+declNameLocs : Decl -> List (String, Loc)
+declNameLocs (DAttrib _ d) = declNameLocs d
+declNameLocs (DData { dataName, dataNameLoc = (Some l), ... }) = [(dataName, l)]
+declNameLocs (DNewtype { newtypeName, newtypeNameLoc = (Some l), ... }) =
+  [(newtypeName, l)]
+declNameLocs _ = []
 
 -- What one impl's super-context check reads at every goal: how the impl is named,
 -- the head variables and their printed names, the `requires` it declares (with their
@@ -1535,13 +1540,13 @@ implCompletenessMsgsOfMap ce cur x0 = go x0
       match ceRequiredAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
         None => []  -- unknown interface (reported elsewhere) → skip
         Some required =>
-          let defined = map implMethodName methods
+          let defined = omFromNames (map implMethodName methods) omEmpty
           -- An impl with no method body of its own is located at its interface name.
           let loc =
             orElseLoc (firstImplMethodLoc methods) (implIfaceLoc implSource)
           map
             (m => (loc, missingImplMethodMsg iface tys m))
-            (filter (m => not (contains m defined)) required)
+            (filter (m => not (omHasKey m defined)) required)
     go _ = []
 
 -- The row set is `ceRowsOwnedBy` of stage K's `CE`: the reading module's own
@@ -2333,7 +2338,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let bodyRigidIds = heldIds ()
   let bodyObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
-  determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
   let bodyIsGeneral =
     checkMethodRigidityCore
       env.teDyn.dcModule
@@ -2426,7 +2431,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- Defaulting is a substitution like any other, so the goals it changed are
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
-  determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
   match kind
     ImplBody site =>
       checkImplHeadPrerequisites

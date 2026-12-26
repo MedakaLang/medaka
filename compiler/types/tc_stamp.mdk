@@ -57,7 +57,7 @@ import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
   goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, siteEntry, uOblArgs
+  refileDeterminedRows, siteEntry, uOblArgs
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
@@ -304,17 +304,16 @@ export type InitStep = (EvId -> Option (List Route)) -> (List TcDiag, List (Stri
 -- fields, and its tables dropped (`moduleCtxFrom`).
 stampCtxOf : ModuleCtx ->
   String ->
-  List Decl ->
   Option InitStep ->
   List Obligation ->
   List (Mono, Ref (Option Float), Int, Ref Route) ->
   StampCtx
-stampCtxOf mctx mid implDecls init goals numlits =
+stampCtxOf mctx mid init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   StampCtx {
     scModule = mid,
     scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped dropped,
-    scRpNames = returnPosMethodNames implDecls,
+    scRpNames = mctx.mcGraph.crossRun.universeMethodRowsRef.value.mruReturnPos,
     scGoals = goals,
     scNumlits = numlits,
     scLiveLocs = mctx.mcCells.explainedSpans.value ++ liveLocsOf mctx goals,
@@ -365,14 +364,13 @@ isInterfaceDecl _ = False
 -- This module's windows, cut now — see `goalsOfKindIn`.  [mctx] is the record the
 -- module was checked in, and [init] the initialisation step the drain runs for it.
 export
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option InitStep -> Unit
-enqueueStampCtx mctx mid implDecls init =
+enqueueStampCtx : ModuleCtx -> String -> Option InitStep -> Unit
+enqueueStampCtx mctx mid init =
   let mk = currentModuleMarks mctx.mcGraph ()
   let ctx =
     stampCtxOf
       mctx
       mid
-      implDecls
       init
       (goalsSince mctx.mcGraph mk.mGoals)
       (numlitSince mctx.mcGraph mk.mNumlit)
@@ -388,10 +386,9 @@ stampNoting stamp resolve o =
 runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampStep _mctx ctx SSNumlitFloats = setNumlitFloatsGo ctx.scNumlits
 runStampStep stamp ctx SSReturnSites =
-  let rpNames = omFromNames ctx.scRpNames omEmpty
   stampEach
     stamp
-    (sx o => resolveSites sx rpNames (siteEntry o))
+    (sx o => resolveSites sx ctx.scRpNames (siteEntry o))
     GKReturnSite
     ctx
 runStampStep stamp ctx SSBinopSites =

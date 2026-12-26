@@ -1,0 +1,25 @@
+-- `Conv` carries `Cv` at `(j, Int)` and `(_, Int)`, and `impl Cv k a a` unifies with that
+-- goal by taking the open variable for the declared `j`: the prerequisite determines it,
+-- and the head holds.  Hand-derived: prints 7.
+interface Cv k a b where
+  cv : List k -> a -> b
+
+impl Cv k a a where
+  cv _ x = x
+
+interface Conv k a b requires Cv k a b where
+  mark : List k -> a -> b -> Int
+
+impl Conv k a b requires Cv k a b where
+  mark _ _ _ = 1
+
+via : Conv k a b => List k -> a -> b
+via ks x = cv ks x
+
+second : (j, Int) -> Int
+second (_, n) = n
+
+ev : List k -> j -> Int
+ev ks j = second (via ks (j, 7))
+
+main = println (ev [1] True)

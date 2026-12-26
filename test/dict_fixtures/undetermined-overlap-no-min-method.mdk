@@ -1,0 +1,21 @@
+-- The twin of `undetermined-overlap-min-evidence.mdk` with no ⊑-minimum: `?a` could still
+-- be `Char`, where the other instance is the more specific.
+-- Hand-derived: REJECT on all three verbs, one T-AMBIGUOUS-INSTANCE at the use of `pair`.
+interface Pair a b where
+  pair : Option a -> Option b -> String
+
+impl Pair a b where
+  pair _ _ = "any"
+
+impl Pair Char Char where
+  pair _ _ = "chars"
+
+mk : Unit -> Option a
+mk _ = None
+
+plain : Unit -> String
+plain _ =
+  let x = mk ()
+  pair x x
+
+main = println (plain ())

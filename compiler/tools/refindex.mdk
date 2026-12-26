@@ -3029,22 +3029,54 @@ buildRefIndexProject : (String -> Option String) ->
   String ->
   <IO> RefIndex
 buildRefIndexProject read projectRoot runtimeSrc coreSrc =
-  buildRefIndexProjectWithParsed
-    read
+  buildRefIndexOver
     (_path src => parseWithPositionsOpt src)
     projectRoot
+    (projectSources read projectRoot)
     runtimeSrc
     coreSrc
 
+-- One file of a project: the module id and path it is indexed under, and its text, or
+-- `None` when it cannot be read.
+export data ProjectSource = ProjectSource {
+  psModule : String,
+  psPath : String,
+  psText : Option String,
+} deriving (Eq)
+
+{- | Every `.mdk` file under [projectRoot] with the text [read] or the disk has for it, in
+   path order: all that `buildRefIndexOver` reads of the project. -}
 export
-buildRefIndexProjectWithParsed : (String -> <FileRead> Option String) ->
-  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
+projectSources : (String -> <FileRead> Option String) ->
   String ->
+  <IO> List ProjectSource
+projectSources read projectRoot =
+  map
+    ((mid, path) => ProjectSource {
+      psModule = mid,
+      psPath = path,
+      psText = getSrc read path,
+    })
+    (midPathsOf projectRoot)
+
+{- | The index of the project at [projectRoot] whose files are [sources].  [parse] answers
+   the parse of a file's text. -}
+export
+buildRefIndexOver : (String -> String -> <FileRead> Option (List Decl, Positions)) ->
+  String ->
+  List ProjectSource ->
   String ->
   String ->
   <IO> RefIndex
-buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
-  let midPaths = midPathsOf projectRoot
+buildRefIndexOver parse projectRoot sources runtimeSrc coreSrc =
+  let midPaths = map (s => (s.psModule, s.psPath)) sources
+  let texts = hmNew ()
+  each
+    (source => match source.psText
+      Some text => hmSet source.psPath text texts
+      None => ())
+    sources
+  let read path = hmGet path texts
   let ctx =
     newCtx
       (siblingPairsOf

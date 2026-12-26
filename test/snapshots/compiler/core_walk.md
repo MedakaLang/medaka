@@ -1,5 +1,5 @@
 # META
-source_lines=694
+source_lines=721
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -337,6 +337,33 @@ freeNames params body =
     (omFromNames params omEmpty)
     []
     body
+
+-- The names a binder at the root of [e] binds in the expressions it holds.
+export
+bindersAt : CExpr -> List String
+bindersAt (CLam pats _) = flatMap patBinders pats
+bindersAt (CLet _ pat _ _) = patBinders pat
+bindersAt (CLetGroup binds _) = bindNames binds ++ flatMap clauseBinders binds
+bindersAt (CMatch _ arms) = flatMap armBinders arms
+bindersAt (CDecision _ arms _) = flatMap armBinders arms
+bindersAt (CBlock stmts) = flatMap stmtBinders stmts
+bindersAt _ = []
+
+clauseBinders : CBind -> List String
+clauseBinders (CBind _ clauses _ _) =
+  flatMap ((CClause pats _) => flatMap patBinders pats) clauses
+
+-- The names an arm binds for the body it runs: its pattern's and its guards'.
+export
+armBinders : CArm -> List String
+armBinders (CArm pat guards _) = patBinders pat ++ flatMap guardBinders guards
+armBinders (CArmAlt pat guards _) =
+  patBinders pat ++ flatMap guardBinders guards
+
+export
+stmtBinders : CStmt -> List String
+stmtBinders (CSLet _ pat _) = patBinders pat
+stmtBinders _ = []
 
 -- The name a variable, method or constrained-function occurrence reads.
 export
@@ -847,6 +874,22 @@ spineOf e = (e, [])
 (DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (ELam ((PVar "scope") (PVar "seen") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBinOp "::" (EVar "x") (EVar "seen"))) (arm PWild () (EVar "seen"))))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EListLit)) (EVar "body")))
+(DTypeSig true "bindersAt" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "bindersAt" ((PCon "CLam" (PVar "pats") PWild)) (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats")))
+(DFunDef false "bindersAt" ((PCon "CLet" PWild (PVar "pat") PWild PWild)) (EApp (EVar "patBinders") (EVar "pat")))
+(DFunDef false "bindersAt" ((PCon "CLetGroup" (PVar "binds") PWild)) (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EVar "flatMap") (EVar "clauseBinders")) (EVar "binds"))))
+(DFunDef false "bindersAt" ((PCon "CMatch" PWild (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "armBinders")) (EVar "arms")))
+(DFunDef false "bindersAt" ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "flatMap") (EVar "armBinders")) (EVar "arms")))
+(DFunDef false "bindersAt" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "stmtBinders")) (EVar "stmts")))
+(DFunDef false "bindersAt" (PWild) (EListLit))
+(DTypeSig false "clauseBinders" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "clauseBinders" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats")))) (EVar "clauses")))
+(DTypeSig true "armBinders" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "armBinders" ((PCon "CArm" (PVar "pat") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardBinders")) (EVar "guards"))))
+(DFunDef false "armBinders" ((PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardBinders")) (EVar "guards"))))
+(DTypeSig true "stmtBinders" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "stmtBinders" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EVar "patBinders") (EVar "pat")))
+(DFunDef false "stmtBinders" (PWild) (EListLit))
 (DTypeSig true "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
@@ -1143,6 +1186,22 @@ spineOf e = (e, [])
 (DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (ELam ((PVar "scope") (PVar "seen") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBinOp "::" (EVar "x") (EVar "seen"))) (arm PWild () (EVar "seen"))))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EListLit)) (EVar "body")))
+(DTypeSig true "bindersAt" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "bindersAt" ((PCon "CLam" (PVar "pats") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats")))
+(DFunDef false "bindersAt" ((PCon "CLet" PWild (PVar "pat") PWild PWild)) (EApp (EVar "patBinders") (EVar "pat")))
+(DFunDef false "bindersAt" ((PCon "CLetGroup" (PVar "binds") PWild)) (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EVar "clauseBinders")) (EVar "binds"))))
+(DFunDef false "bindersAt" ((PCon "CMatch" PWild (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "armBinders")) (EVar "arms")))
+(DFunDef false "bindersAt" ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "armBinders")) (EVar "arms")))
+(DFunDef false "bindersAt" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "stmtBinders")) (EVar "stmts")))
+(DFunDef false "bindersAt" (PWild) (EListLit))
+(DTypeSig false "clauseBinders" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "clauseBinders" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats")))) (EVar "clauses")))
+(DTypeSig true "armBinders" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "armBinders" ((PCon "CArm" (PVar "pat") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardBinders")) (EVar "guards"))))
+(DFunDef false "armBinders" ((PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardBinders")) (EVar "guards"))))
+(DTypeSig true "stmtBinders" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "stmtBinders" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EVar "patBinders") (EVar "pat")))
+(DFunDef false "stmtBinders" (PWild) (EListLit))
 (DTypeSig true "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))

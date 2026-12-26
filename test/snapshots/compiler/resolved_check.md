@@ -1,5 +1,5 @@
 # META
-source_lines=617
+source_lines=623
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -67,7 +67,9 @@ import frontend.ast.{
   variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
-import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
+}
 import support.util.{reverseL}
 
 -- A violated scope invariant, with the span of the nearest enclosing `ELoc`
@@ -287,19 +289,23 @@ sharedFaults : List (String, BinderId) ->
   List RefFault
 sharedFaults [] _ acc = acc
 sharedFaults [_] _ acc = acc
-sharedFaults binders loc acc = sharedGo binders [] loc acc
+sharedFaults binders loc acc = sharedGo binders omEmpty loc acc
 
 sharedGo : List (String, BinderId) ->
-  List BinderId ->
+  OrdMap Unit ->
   Option Loc ->
   List RefFault ->
   List RefFault
 sharedGo [] _ _ acc = acc
 sharedGo ((n, b) :: rest) seen loc acc =
-  if any (== b) seen then
+  let key = binderKey b
+  if omHasKey key seen then
     sharedGo rest seen loc (SharedBinder n b loc :: acc)
   else
-    sharedGo rest (b :: seen) loc acc
+    sharedGo rest (omInsert key () seen) loc acc
+
+binderKey : BinderId -> String
+binderKey (BinderId m i) = "\{intToString i}@\{m}"
 
 -- Faults are consed onto [acc], so a caller reverses once at the end.
 walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault
@@ -623,7 +629,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "MissuppliedGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
@@ -708,10 +714,12 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "sharedFaults" ((PVar "binders") (PVar "loc") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "binders")) (EListLit)) (EVar "loc")) (EVar "acc")))
-(DTypeSig false "sharedGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "List") (TyCon "BinderId")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
+(DFunDef false "sharedFaults" ((PVar "binders") (PVar "loc") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "binders")) (EVar "omEmpty")) (EVar "loc")) (EVar "acc")))
+(DTypeSig false "sharedGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "sharedGo" ((PList) PWild PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "sharedGo" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PVar "seen") (PVar "loc") (PVar "acc")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "b")))) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EVar "seen")) (EVar "loc")) (EBinOp "::" (EApp (EApp (EApp (EVar "SharedBinder") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EBinOp "::" (EVar "b") (EVar "seen"))) (EVar "loc")) (EVar "acc"))))
+(DFunDef false "sharedGo" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PVar "seen") (PVar "loc") (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "binderKey") (EVar "b"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EVar "seen")) (EVar "loc")) (EBinOp "::" (EApp (EApp (EApp (EVar "SharedBinder") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EVar "loc")) (EVar "acc"))))))
+(DTypeSig false "binderKey" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DFunDef false "binderKey" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EVar" (PVar "n")) (PVar "acc")) (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "UnstampedLocal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "UnresolvedName") (EVar "n")) (EVar "None")) (EVar "loc")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b"))) (PVar "acc")) (EIf (EApp (EApp (EApp (EVar "holdsBinder") (EVar "n")) (EVar "b")) (EVar "sc")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DanglingLocal") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))))
@@ -823,7 +831,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "MissuppliedGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
@@ -908,10 +916,12 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "sharedFaults" ((PVar "binders") (PVar "loc") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "binders")) (EListLit)) (EVar "loc")) (EVar "acc")))
-(DTypeSig false "sharedGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "List") (TyCon "BinderId")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
+(DFunDef false "sharedFaults" ((PVar "binders") (PVar "loc") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "binders")) (EVar "omEmpty")) (EVar "loc")) (EVar "acc")))
+(DTypeSig false "sharedGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "sharedGo" ((PList) PWild PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "sharedGo" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PVar "seen") (PVar "loc") (PVar "acc")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "b")))) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EVar "seen")) (EVar "loc")) (EBinOp "::" (EApp (EApp (EApp (EVar "SharedBinder") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EBinOp "::" (EVar "b") (EVar "seen"))) (EVar "loc")) (EVar "acc"))))
+(DFunDef false "sharedGo" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PVar "seen") (PVar "loc") (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "binderKey") (EVar "b"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EVar "seen")) (EVar "loc")) (EBinOp "::" (EApp (EApp (EApp (EVar "SharedBinder") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))) (EApp (EApp (EApp (EApp (EVar "sharedGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EVar "loc")) (EVar "acc"))))))
+(DTypeSig false "binderKey" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DFunDef false "binderKey" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EVar" (PVar "n")) (PVar "acc")) (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "UnstampedLocal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "UnresolvedName") (EVar "n")) (EVar "None")) (EVar "loc")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b"))) (PVar "acc")) (EIf (EApp (EApp (EApp (EVar "holdsBinder") (EVar "n")) (EVar "b")) (EVar "sc")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DanglingLocal") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))))

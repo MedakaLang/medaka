@@ -27,6 +27,17 @@ export countdown : Int -> Int
 countdown 0 = 0
 countdown n = countdown (n - 1)
 
+-- does NOT fire: the base case may come after the self-call.
+export countup : Int -> Int
+countup n = countup (n + 1)
+countup 0 = 0
+
+-- FIRES once: every clause calls itself.
+export spin : Int -> Int
+-- expect-next-line rule-self-shadow-extern
+spin 0 = spin 1
+spin n = spin (n - 1)
+
 -- does NOT fire: body is the bare function value (a partial application, no loop),
 -- an `EVar` rather than a self-call spine. (Lint runs pre-typecheck, so the shape
 -- is what matters here, not this binding's type.)

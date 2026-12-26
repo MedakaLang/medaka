@@ -23,6 +23,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  ClassEnv(..),
+  AliasTable,
   methodPredicateSlotsFor,
   OverlayHit(..),
   PredicateSlotArgs(..),
@@ -78,15 +80,20 @@ import types.tc_state.{
   mctxAtIfSome,
 }
 import types.tc_env.{
+  ifaceTabKey,
+  aliasRow,
+  aliasTable,
+  aliasTableWith,
   appliedKinds,
   tabNameLookup,
   tabNameIndexOnto,
   padAnns,
   addCtor,
-  aliasUniverseAt,
   buildClassEnvGo,
   buildImplEnvGo,
   builtinIfaceRef,
+  ceRowDoneKey,
+  ceRowSupers,
   classEnvFinish,
   declEnvDeclsOf,
   declEnvModule,
@@ -213,7 +220,6 @@ import frontend.ast.{
   firstTyLoc,
   firstTyLocList,
   identOriginFold,
-  lookupTab,
   mapTyFull,
   mkIdent,
   orElseLoc,
@@ -281,7 +287,8 @@ declEnvAccOf gctx (m :: rest) a =
     daAmbig = snd definers,
     daData = dataEnvFromRowsGo [m] a.daData,
     daImpls = buildImplEnvGo [m] a.daImpls,
-    daIfaces = buildClassEnvGo gctx a.daSeeds.dsKAcc [m] a.daIfaces,
+    daIfaces =
+      buildClassEnvGo gctx a.daSeeds.dsKAcc a.daSeeds.dsNAcc [m] a.daIfaces,
     daMethods = methodEnvGo gctx [m] a.daMethods,
     daSeeds = declEnvSeedChain gctx [m] a.daSeeds,
     daPolarity = declEnvPolarityChain [m] a.daPolarity,
@@ -327,7 +334,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- `IE` reads `DE`'s aliases to find its malformed heads.
     deData = deData,
     deImpls = markMalformedHeads deData.deAliases (implAccFinish a.daImpls),
-    deIfaces = classEnvFinish a.daIfaces,
+    deIfaces = decideIfaceCycles (classEnvFinish a.daIfaces),
     deMethods = a.daMethods,
     deKindsBefore = a.daSeeds.dsKinds,
     -- #2158: `deKindsBefore`'s BARE-NAME twin, out of the SAME fold and the same
@@ -366,8 +373,51 @@ buildDeclEnvs gctx acc coreRow modRows =
     deOwnerModules = a.daOwnerModules,
     deReach = reach,
     deScopes = implScopesOf a.daOrdIndex reach,
+    deAliasesBefore = aliasSeedChain mods (reverseL deData.deAliases),
+    deAliasesAcyclic =
+      isEmptyL
+        (cyclicAliases
+          (map ((key, ad) => (key, (ad.adParams, ad.adRhs))) deData.deAliases)),
     deOverlayIdx = declEnvOverlayIndex mods,
   }
+
+-- The alias table each module reads: every alias of a module before it, the latest
+-- first, which are the rows `aliasUniverseAt` gives at its ordinal.  [aliases] are the
+-- graph's in declaration order.  One table grows along the modules and each module
+-- holds it as it stood, so the read is one lookup and no module pays for the aliases
+-- of those before it.
+aliasSeedChain : List DeclEnvModule ->
+  List (TabKey, AliasDecl) ->
+  OrdMap AliasTable
+aliasSeedChain mods0 aliases0 = go mods0 aliases0 (aliasTable []) omEmpty
+  where
+    go [] _ _ acc = acc
+    go (m :: rest) aliases table acc =
+      let (table2, later) = declared m.demOrd aliases table
+      go rest later table2 (omInsert m.demId table acc)
+    declared ord ((key, ad) :: rest) table
+      | ad.adOrd == ord =
+        declared ord rest (aliasTableWith (key, (ad.adParams, ad.adRhs)) table)
+    declared _ rest table = (table, rest)
+
+-- [env] with its superinterface cycles decided over the whole graph.  A module sees
+-- some of these interfaces, so where the graph has no cycle no module has one, and
+-- `checkInterfaceCycles` need not walk the graph again for each.
+decideIfaceCycles : ClassEnv -> ClassEnv
+decideIfaceCycles env =
+  let keyed = map (r => (ceRowDoneKey r, r)) env.ceRows
+  let keys = map fst keyed
+  let known = omFromNames keys omEmpty
+  let superKeys r =
+    filterList
+      (k => omHasKey k known)
+      (map
+        (s =>
+          regKeyRender (regKeyOfTab (ifaceTabKey s.superOrigin s.superHead)))
+        (ceRowSupers r))
+  let graph =
+    omFromPairs (reverseL (map ((k, r) => (k, superKeys r)) keyed)) omEmpty
+  ClassEnv { env | ceAcyclic = isEmptyL (cyclicNodes graph keys) }
 
 -- The kind entries of row [m] that a reader at ordinal [cur] may see — the exact
 -- peer of `declEnvRowVisible` one projection over, and composed from the same two
@@ -979,8 +1029,26 @@ tabKeyModule (TkBare _ _) = None
 -- an alias another module declares.
 export
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
-rejectCyclicAliases mctx prog =
-  let whole = mctx.mcCells.aliasTableRef.value
+rejectCyclicAliases mctx prog
+  -- A module's table holds aliases of the graph only.
+  | mctx.mcGraph.declEnvsRef.value.deAliasesAcyclic = ()
+  | otherwise =
+    let whole = mctx.mcCells.aliasTableRef.value.atRows
+    match cyclicAliases whole
+      [] => ()
+      cyclic =>
+        let cyclicSet =
+          omFromNames (map (e => aliasNode (fst e)) cyclic) omEmpty
+        let isCyclic entry = omHasKey (aliasNode (fst entry)) cyclicSet
+        -- The table lists the later declaration first.
+        emitCyclicAliasErrors mctx prog (reverseL cyclic)
+        mctx.mcCells.aliasTableRef :=
+          aliasTable (filterList (e => not (isCyclic e)) whole)
+
+-- The entries of the table [whole] that lie on a cycle, in its order.
+cyclicAliases : List (TabKey, (List String, Ty)) ->
+  List (TabKey, (List String, Ty))
+cyclicAliases whole =
   let table = aliasesNamingAliases whole
   let aliasKeys = map (e => aliasNode (fst e)) table
   let aliasSet = omFromNames aliasKeys omEmpty
@@ -988,13 +1056,10 @@ rejectCyclicAliases mctx prog =
   let graph =
     omFromPairs (reverseL (map (buildAliasGraphEntry aliasSet) table)) omEmpty
   match cyclicNodes graph aliasKeys
-    [] => ()
+    [] => []
     cyclic =>
       let cyclicSet = omFromNames cyclic omEmpty
-      let isCyclic entry = omHasKey (aliasNode (fst entry)) cyclicSet
-      -- The table lists the later declaration first.
-      emitCyclicAliasErrors mctx prog (reverseL (filterList isCyclic table))
-      mctx.mcCells.aliasTableRef := filterList (e => not (isCyclic e)) whole
+      filterList (e => omHasKey (aliasNode (fst e)) cyclicSet) table
 
 -- The entries of [table] that a cycle can hold: those spelled like an alias whose
 -- right-hand side names some alias's spelling.  Few do, and the test renders no key,
@@ -1426,8 +1491,9 @@ registerData env (DTypeAlias { tyAliasName = name, tyAliasParams = params, tyAli
   -- graded-instance-head check is unaffected; only the row-slot readers see
   -- the entry.
   env.teDyn.dcModule.mcCells.aliasTableRef :=
-    (tyTabKey o name, (params, rhs))
-      :: env.teDyn.dcModule.mcCells.aliasTableRef.value
+    aliasTableWith
+      (tyTabKey o name, (params, rhs))
+      env.teDyn.dcModule.mcCells.aliasTableRef.value
   env
 registerData env (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = anns, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeOrigin = o, newtypeNameLoc = nloc }) = registeringAt
   nloc
@@ -1920,7 +1986,7 @@ constraintVarNames (Constraint { constraintArgs = args }) =
 -- leaves it, so its `T-ALIAS-ARITY` is still reported where the head elaborates.
 -- [seen] holds the aliases expanded on the current path, so a cyclic alias
 -- stops; `rejectCyclicAliases` reports it.
-tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : AliasTable -> List TabKey -> Ty -> Ty
 tyAliasNormalForm aliases seen ty = match aliasExpansionStep aliases ty
   Some (key, rhs) if not (anyList (k => tabKeyEq k key) seen) =>
     tyAliasNormalForm aliases (key :: seen) (locateTyAt (firstTyLoc ty) rhs)
@@ -1929,10 +1995,7 @@ tyAliasNormalForm aliases seen ty = match aliasExpansionStep aliases ty
 -- The children of a type that is not itself an alias occurrence.  An applied
 -- constructor's arguments are visited but its partial applications are not,
 -- since `fromAstTypeApp` reads an alias's arity off the whole spine.
-tyAliasNormalFormKids : List (TabKey, (List String, Ty)) ->
-  List TabKey ->
-  Ty ->
-  Ty
+tyAliasNormalFormKids : AliasTable -> List TabKey -> Ty -> Ty
 tyAliasNormalFormKids aliases seen (TyApp a b) = match tyAppSpine (TyApp a b)
   (h@(TyCon { tyConName = _ }), args) =>
     fold (acc arg => TyApp acc (tyAliasNormalForm aliases seen arg)) h args
@@ -1954,7 +2017,7 @@ tyAliasNormalFormKids aliases seen (TyConstrained cs t) =
     (tyAliasNormalForm aliases seen t)
 tyAliasNormalFormKids _ _ t = t
 
-constraintAliasNormalForm : List (TabKey, (List String, Ty)) ->
+constraintAliasNormalForm : AliasTable ->
   List TabKey ->
   Constraint ->
   Constraint
@@ -1963,13 +2026,11 @@ constraintAliasNormalForm aliases seen (c@(Constraint { constraintArgs = args })
 
 -- One saturated alias application at the root of [ty], expanded once: the
 -- alias's key and its right-hand side with the arguments substituted.
-aliasExpansionStep : List (TabKey, (List String, Ty)) ->
-  Ty ->
-  Option (TabKey, Ty)
+aliasExpansionStep : AliasTable -> Ty -> Option (TabKey, Ty)
 aliasExpansionStep aliases ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
     let key = tyTabKey o n
-    match lookupTab key aliases
+    match aliasRow aliases key
       Some (params, rhs) if listLen params == listLen args =>
         Some (key, substAliasArgs (zipL params args) (unlocatedTy rhs))
       _ => None
@@ -2099,11 +2160,14 @@ methodInterfacePredicateTemplate (param :: rest) tvs =
 -- only source for the occurrence's scheme, declared type, interface identity and
 -- method-level slots: a second declaration walk could pair those fields from
 -- different duplicate declarations.
-export
 seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
 seedNumLitFromIntAnchor mctx rows =
-  mctx.mcCells.numLitFromIntAnchorRef :=
-    pickNumLitRow (builtinIfaceRef mctx.mcGraph BNum) "fromInt" rows
+  mctx.mcCells.numLitFromIntAnchorRef := numLitRowIn mctx rows
+
+export
+numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
+numLitRowIn mctx rows =
+  pickNumLitRow (builtinIfaceRef mctx.mcGraph BNum) "fromInt" rows
 
 -- Numeric seeding retains the stricter declaration-identity comparison.  The general
 -- admitted-method lookup below deliberately uses `sameTyConHead`; these policies serve
@@ -2406,7 +2470,7 @@ constraintNameMonos (n :: rest) tvMap = match lookupAssoc n tvMap
 --     Only one of the three is seeded in the body below.  The other two are seeded at
 --     the one call of `declEnvSeedDataUniverse mid envs`, in `checkBodyImpl`'s Module
 --     arm.  Anchor on the seeder, not on a line number:
---       `aliasTableRef`      ← `aliasUniverseAt cur … .deData.deAliases`  — HERE
+--       `aliasTableRef`      ← `deAliasesBefore`  — HERE
 --       `dataParamKindsRef`  ← `declEnvSeedDataUniverse mid …`
 --       `fieldOwnersRef`     ← `declEnvSeedDataUniverse mid …`
 -- Do NOT add a `GraphCtx.crossRun` copy of any stage-K table "for symmetry".  That is design law
@@ -2415,11 +2479,13 @@ constraintNameMonos (n :: rest) tvMap = match lookupAssoc n tvMap
 -- alias deletions, and it would carry the DOUBLED owner keys `appendDataUniverse` leaves
 -- behind (see its own note).
 export
-loadDataUniverse : ModuleCtx -> Int -> Unit
-loadDataUniverse mctx cur =
+loadDataUniverse : ModuleCtx -> String -> Unit
+loadDataUniverse mctx mid =
   mctx.mcCells.recordPopRef := mctx.mcGraph.crossRun.universeRecordPop.value
   mctx.mcCells.aliasTableRef :=
-    aliasUniverseAt cur mctx.mcGraph.declEnvsRef.value.deData.deAliases
+    optionOrElse
+      (_ => aliasTable [])
+      (omLookup mid mctx.mcGraph.declEnvsRef.value.deAliasesBefore)
 
 export
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
@@ -2431,7 +2497,7 @@ graphAliasRow _ = []
 -- An instance's head and context, and an interface's method types with the contexts
 -- they write, each as the type it denotes.  A superinterface's arguments are the
 -- interface's own parameters, so they name no alias.
-aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
+aliasNormalDecl : AliasTable -> Decl -> Decl
 aliasNormalDecl aliases (DAttrib a d) = DAttrib a (aliasNormalDecl aliases d)
 aliasNormalDecl aliases (d@(DImpl { tys = tys, reqs = reqs })) = DImpl { d |
   tys = map (tyAliasNormalForm aliases []) tys,
@@ -2442,13 +2508,11 @@ aliasNormalDecl aliases (d@(DInterface { methods = methods })) =
 aliasNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
-aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
+aliasNormalRequire : AliasTable -> Require -> Require
 aliasNormalRequire aliases (r@(Require { requireArgs = args })) =
   Require { r | requireArgs = map (tyAliasNormalForm aliases []) args }
 
-aliasNormalMethod : List (TabKey, (List String, Ty)) ->
-  IfaceMethod ->
-  IfaceMethod
+aliasNormalMethod : AliasTable -> IfaceMethod -> IfaceMethod
 aliasNormalMethod aliases (IfaceMethod name ty body loc) =
   IfaceMethod name (tyAliasNormalForm aliases [] ty) body loc
 
@@ -2479,8 +2543,9 @@ stampGraphDecls inputs coreDecls0 modules0 =
   let answers = driveScopeAnswers inputs.diScopeAnswers
   let (coreDecls, modules) =
     stampGraphTyOrigins answers.saNamespace coreDecls0 modules0
-  let aliases = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
-  if isEmptyL aliases then
+  let rows = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
+  let aliases = aliasTable rows
+  if isEmptyL rows then
     (coreDecls, modules)
   else
     (

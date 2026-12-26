@@ -60,7 +60,9 @@ import frontend.ast.{
   ifaceIdentity,
   guardMissName,
 }
-import list.{drop, findMap, indexed, last, replicate, take, updateAt, zipWith}
+import list.{
+  drop, findMap, indexed, last, replicate, reverse, take, updateAt, zipWith
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -506,19 +508,20 @@ desugarRecPat oracle name org fields = match oGetCtorFields oracle name
 
   None => PWild
   Some fieldOrder =>
-    PCon name org (map (lookupRecField oracle fields) fieldOrder)
+    let written =
+      fold
+        (acc (RecPatField f _ _ mPat) => omInsert f mPat acc)
+        omEmpty
+        (reverse fields)
+    PCon name org (map (lookupRecField oracle written) fieldOrder)
 
-lookupRecField : Oracle -> List RecPatField -> String -> Pat
-lookupRecField oracle fields fn = match findRecField fn fields
+-- [fields] is what the pattern writes for each field it mentions, the first mention
+-- of a repeated one.
+lookupRecField : Oracle -> OrdMap (Option Pat) -> String -> Pat
+lookupRecField oracle fields fn = match omLookup fn fields
   None => PWild
   Some None => PWild  -- field pun: binds, irrefutable → wildcard for coverage
   Some (Some p) => desugarPat oracle p
-
-findRecField : String -> List RecPatField -> Option (Option Pat)
-findRecField _ [] = None
-findRecField fn ((RecPatField f _ _ mPat) :: rest)
-  | f == fn = Some mPat
-  | otherwise = findRecField fn rest
 
 -- ── matrix operations ─────────────────────────────────────────────────────
 -- PERF: these three must not share one higher-order `filterMapRows f pmat`, with

@@ -93,6 +93,7 @@ rowHeadMatches : List Mono -> ImplRow -> Bool
 rowHeadMatchesByBinding : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowPrefixSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowRouteKey : ImplRow -> String
+rowSiteRoutes : SiteCtx -> String -> String -> ScopeId -> List Mono -> ImplRow -> (Route, List Route)
 rowsAgree : GraphCtx -> List Int -> Mono -> Mono -> Bool
 sameWalkGoal : IfaceRef -> List Mono -> Int -> (IfaceRef, List Mono, Int) -> Bool
 selectReturnRow : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow

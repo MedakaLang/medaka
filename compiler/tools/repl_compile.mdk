@@ -66,6 +66,6 @@ checkInput settings input =
           filter
             ((name, _) => name /= "main")
             (optionOr [] (lookup owner proof.cpSchemes)),
-        served = (outputs : DriveOutputs).doServedModules,
+        served = length (outputs : DriveOutputs).doServed,
         current = current,
       }

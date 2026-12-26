@@ -1,7 +1,7 @@
 -- §3 determination leaves a prerequisite open, and the verdict once every
 -- candidate is refuted.  `c (Box s)` poses `C (Box ?s)` and `S ?s`; the one
--- instance `C (Box a)` poses the prerequisite `C ?s`, which is judged but never
--- committed through, so `Box ?m` (whose `S (Box ?m)` no instance meets) is not
+-- instance `C (Box a)` poses the prerequisite `C ?s`, which two instances unify
+-- with, so neither `Int` nor `Box ?m` (whose `S (Box ?m)` no instance meets) is
 -- chosen for it.  `S ?s`'s candidates `Bool` and `String` are each refuted by the
 -- closed `C Bool` / `C String`; with every candidate refuted the goal is counted
 -- by its candidates alone, two with no stable minimum.  `C ?s` keeps `Box ?m`

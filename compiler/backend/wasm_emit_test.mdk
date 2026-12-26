@@ -12,8 +12,12 @@ import backend.wasm_emit.{
   ownValuesW,
 }
 import backend.emit_plan.{MethodSlot(..), SlotCallee(..)}
+import backend.wasm_emit_test_support_test.{funcBlock, watOf}
 import frontend.ast.{Lit(..), Loc(..), Pat(..), noBinderId}
 import ir.core_ir.{CClause(..), CExpr(..)}
+import list.{partition}
+import string.{contains, startsWith, trimLeft}
+import support.util.{filterList}
 import test.{expectAll, expectEqual}
 
 -- A word that is no `$dict` (the `i31 0` of a null witness) must not be read as a
@@ -109,4 +113,47 @@ test "a slot function takes the dictionary, the method-level dictionaries, then 
         contextDicts = 1,
         valueArity = 2,
       }),
+  ]
+
+stashing : String
+stashing =
+  """
+data P = P Int Int
+data T = L | N T Int T
+plain a b = if a then b else plain b a
+nest t = match t
+  N (N _ x _) y _ => x + y
+  N L y _ => y
+  L => 0
+guarded t = match t
+  N l x _ if N _ y _ <- l => x + y
+  _ => 0
+split f x =
+  let P a b = f x
+  a + b
+main = guarded L + nest L + split (x => P x x) 1
+"""
+
+-- The locals of the function [name] that hold a match's scrutinee or a pattern
+-- guard's value, by the ones it declares and the ones it reads or writes.
+stashes : String -> (List String, List String)
+stashes name =
+  let body = map trimLeft (funcBlock name (watOf stashing))
+  let families = ["$s.scratch.", "$s.guard."]
+  let stash line = any (f => contains f line) families
+  let (declared, used) =
+    partition (startsWith "(local $") (filterList stash body)
+  (declared, used)
+
+-- `nest` stashes its scrutinee and the focus of each of its two nested switches;
+-- `guarded` has one switch and a pattern guard.
+test "a function declares the stash locals its body names and no other" =
+  let counts name =
+    let (declared, used) = stashes name
+    (length declared, isEmpty used)
+  expectAll [
+    expectEqual (0, True) (counts "plain"),
+    expectEqual (3, False) (counts "nest"),
+    expectEqual (1, False) (counts "split"),
+    expectEqual (3, False) (counts "guarded"),
   ]

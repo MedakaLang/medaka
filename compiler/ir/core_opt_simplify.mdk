@@ -23,10 +23,10 @@ import ir.core_ir.{
   litRuntimeType,
 }
 import ir.core_walk.{
+  armBinders,
   bindPats,
   foldExpr,
   freeNames,
-  guardBinders,
   foldKids,
   isLambda,
   mapBodies,
@@ -34,6 +34,7 @@ import ir.core_walk.{
   readName,
   rewriteExprScoped,
   rewriteProgram,
+  stmtBinders,
   stmtExpr,
 }
 import ir.core_opt_held.{
@@ -41,9 +42,11 @@ import ir.core_opt_held.{
   Store,
   assigns,
   assignsTo,
+  bodyOf,
   decidedIn,
   decidesOn,
   freeIn,
+  freeKeys,
   heldAt,
   holdAll,
   mentions,
@@ -52,7 +55,9 @@ import ir.core_opt_held.{
   opened,
   readCount,
   readsKeyOf,
+  readsFree,
   readsName,
+  renameInto,
   rewriteInto,
   sizeOf,
   touches,
@@ -208,7 +213,9 @@ export
 programFacts : Option BinderTypeTable -> CProgram -> SimplifyFacts
 programFacts table prog =
   let ctors = planConstructors prog
-  SimplifyFacts table ctors (valueTable ctors prog) (newStore ctors)
+  let values = valueTable ctors prog
+  let fixed x = omHasKey x values || x == coreOtherwise
+  SimplifyFacts table ctors values (newStore ctors fixed)
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 -- [scope] holds the binders that enclose [e]: a top-level value is read through
@@ -741,7 +748,7 @@ bindByReader facts fires stmts = do
 readersOf : Store -> List CStmt -> Option Readers
 readersOf st stmts = do
   let numbered = indexed stmts
-  let bound = flatMap ((i, s) => map (x => (x, i)) (leadBinders s)) numbered
+  let bound = flatMap ((i, s) => map (x => (x, i)) (stmtBinders s)) numbered
   let binds = omFromPairs bound omEmpty
   if omSize binds < length bound || any changesState stmts then
     None
@@ -1029,7 +1036,7 @@ outsideReads st x e0 = go e0
     go (CLam _ _) = 0
     go (CLetGroup _ body) = go body
     go e = match heldAt st e
-      Some h => if readsName x h then go h.heBody else 0
+      Some h => if readsName x h then go (bodyOf st h) else 0
       None => foldKids (n kid => n + go kid) (if touches [x] e then 1 else 0) e
 
 applyAt : Store ->
@@ -1191,7 +1198,7 @@ scanReads st rs j under0 e0 = go under0 e0
     go under e = match heldAt st e
       Some h =>
         if readsKeyOf rs.rsLets h || readsKeyOf rs.rsCells h then
-          go under h.heBody
+          go under (bodyOf st h)
       None =>
         noteOther rs e
         match readName e
@@ -1251,7 +1258,7 @@ placeStmt pr once readers (j, stmt) =
         pr.prLams := omInsert x placing !pr.prLams
       None => ()
     _ => ()
-  each (n => pr.prBound := omInsert n j !pr.prBound) (leadBinders stmt)
+  each (n => pr.prBound := omInsert n j !pr.prBound) (stmtBinders stmt)
   (j, out)
 
 placeIn : Placer -> OrdMap ReadPlace -> CStmt -> CStmt
@@ -1341,7 +1348,7 @@ caseOfCase facts scope arms tree scrut = withinCopyBudget st arms (pushedRoot sc
     -- [e] with its results replaced, and the arms they select in result order;
     -- [bound] holds the names bound on the way from the scrutinee to [e].
     pushed bound (e@(CVar _ (ALocal _ _)))
-      | (Some h) <- heldAt st e = pushed bound h.heBody
+      | (Some h) <- heldAt st e = pushed bound (bodyOf st h)
     pushed bound (CIf cond yes no) = do
       (yes2, picksYes) <- pushed bound yes
       (no2, picksNo) <- pushed bound no
@@ -1359,7 +1366,7 @@ caseOfCase facts scope arms tree scrut = withinCopyBudget st arms (pushedRoot sc
         (valueArm facts (omFromNames bound scope) leaf arms tree)
       if captures st bound (get i arms) then None else Some (out, [i])
     pushedBlock bound lead result = do
-      (result2, picked) <- pushed (bound ++ flatMap leadBinders lead) result
+      (result2, picked) <- pushed (bound ++ flatMap stmtBinders lead) result
       Some (CBlock (lead ++ [CSExpr result2]), picked)
     pushedArm bound (CArm pat guards body) = do
       (body2, picked) <- pushed bound body
@@ -1380,14 +1387,6 @@ collect (x :: xs) = do
   (a, picksHere) <- x
   (rest, picksRest) <- collect xs
   Some (a :: rest, picksHere ++ picksRest)
-
--- The names an inner arm binds for the body it runs: its pattern's and its
--- guards'.  An or-pattern candidate runs the body of the arm it shares, under
--- its own guards, so every arm's names are counted for every body.
-armBinders : CArm -> List String
-armBinders (CArm pat guards _) = patBinders pat ++ flatMap guardBinders guards
-armBinders (CArmAlt pat guards _) =
-  patBinders pat ++ flatMap guardBinders guards
 
 -- The selected arm's body reads a name bound on the way to its new place.
 captures : Store -> List String -> Option CArm -> Bool
@@ -1622,8 +1621,8 @@ applyStmts ps stmts =
   if omSize !ps.psEnv == 0 then
     stmts
   else
-    let entered = readsKeyOf !ps.psEnv
-    match rewriteInto ps.psStore entered (applyRead ps) omEmpty (CBlock stmts)
+    let taken = pendingReads ps
+    match renameInto ps.psStore taken (applyRead ps) omEmpty (CBlock stmts)
       CBlock out => out
       _ => stmts
 
@@ -1631,6 +1630,21 @@ applyStmt : Pass -> CStmt -> CStmt
 applyStmt ps s = match applyStmts ps [s]
   s2 :: _ => s2
   [] => s
+
+-- The free reads of a held term that `applyRead` replaces, each with its atom.
+pendingReads : Pass -> OrdMap Unit -> Held -> OrdMap CExpr
+pendingReads ps scope h =
+  fold
+    (acc (y, p) =>
+      if capturing ps scope (CVar y AGlobal) p.atTick then
+        acc
+      else if capturing ps scope p.atAtom p.atTick then
+        refuse ps p.atOrd
+        acc
+      else
+        omInsert y p.atAtom acc)
+    omEmpty
+    (freeKeys !ps.psEnv h)
 
 -- The pending atom of a read, or a block that assigns a watched name.  [scope]
 -- holds the binders passed since the walk began, which is the statement's.
@@ -1703,8 +1717,14 @@ substitute st y atom body =
     Some body
   else
     let blocked = Ref False
-    let out =
-      rewriteInto st (readsName y) (replaceRead y atom blocked) omEmpty body
+    let taken scope h =
+      if not (readsFree y h) || omHasKey y scope then
+        omEmpty
+      else if capturedIn scope atom then
+        block blocked omEmpty
+      else
+        omInsert y atom omEmpty
+    let out = renameInto st taken (replaceRead y atom blocked) omEmpty body
     if !blocked then None else Some out
 
 replaceRead : String -> CExpr -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
@@ -1750,7 +1770,7 @@ splitCheck st pats rhs = do
   if length parts == length pats
     && all simpleComponent pats
     && laterFree st pats parts then
-    Some (lead ++ zipWith (CSLet False) pats parts, flatMap leadBinders lead)
+    Some (lead ++ zipWith (CSLet False) pats parts, flatMap stmtBinders lead)
   else
     None
 
@@ -1775,7 +1795,3 @@ laterFree st ((PVar x _ _) :: pats) (_ :: parts) =
   not (any (mentions st [x]) parts) && laterFree st pats parts
 laterFree st (_ :: pats) (_ :: parts) = laterFree st pats parts
 laterFree _ _ _ = True
-
-leadBinders : CStmt -> List String
-leadBinders (CSLet _ pat _) = patBinders pat
-leadBinders _ = []

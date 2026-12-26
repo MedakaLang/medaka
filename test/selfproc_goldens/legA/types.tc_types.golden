@@ -4,6 +4,8 @@ driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
 dynFor : ModuleCtx -> DynCtx
 elabFactsOf : DriveOutputs -> Map Int BinderRow -> ElabFacts
 emptyDriveOutputs : Unit -> DriveOutputs
+emptyMethodRowUniverse : MethodRowUniverse
+fileQualRow : Map String (QualModule a) -> ((String, String), a) -> Map String (QualModule a)
 funConstraintDeclaredFor : ModuleCells -> String -> Option CDeclaredPrefix
 funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
 funSlotRowsNamed : Map String Unit -> FunSlotTable -> List (String, List PredicateSlot)
@@ -24,11 +26,17 @@ predicateSlotIndexOwnRows : PredicateSlotIndex -> Int
 predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
 predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> PredicateSlotSeed
 predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
+qualEmpty : QualTable a
+qualModuleRows : String -> QualTable a -> List (String, a)
+qualPrepend : List ((String, String), a) -> QualTable a -> QualTable a
+qualRows : QualTable a -> List ((String, String), a)
+qualRowsAt : String -> String -> QualTable a -> List a
+qualTableOf : List ((String, String), a) -> QualTable a
 refBindingId : ModuleCtx -> String -> NameRef -> Int
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
 setFunConstraintDeclared : ModuleCells -> List (String, CDeclaredPrefix) -> Unit
 setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit
-setMethodPredicateSlots : ModuleCells -> List (String, List MethodPredicateSlot) -> Unit
+setMethodPredicateSlots : ModuleCells -> List (String, List MethodPredicateSlot) -> Map String (Option (List MethodPredicateSlot)) -> Unit
 siteFor : ModuleCtx -> SiteCtx
 slotCarriesArgs : PredicateSlot -> Bool
 withPublishedManifests : List ManifestRequest -> List CapabilityManifest -> DriveOutputs -> DriveOutputs

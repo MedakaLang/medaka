@@ -362,6 +362,15 @@ WRAPCHAIN_N="${PERF_WRAPCHAIN_N:-200}"
 # cubic there, and this band already read it far over the ceiling.
 ONEVAR_N="${PERF_ONEVAR_N:-100}"
 
+# `joinread` samples at 50/100/200: a round of determination over every goal of the binding
+# for each step of the chain reads r1 and r2 near 4 there.
+JOINREAD_N="${PERF_JOINREAD_N:-50}"
+
+# `reqdeep` samples at 40/80/160. The goals of a type N deep hold N^2 constructors between
+# them, which shows above 200; walking or comparing them pairwise is N^3, and r2 reads
+# near 4 here.
+REQDEEP_N="${PERF_REQDEEP_N:-40}"
+
 # `guardwild` (issues #2333, #2125) samples at 100/200/400, NOT the default
 # 250/500/1000, and the band is FORCED from BOTH sides. It is the only shape here
 # whose PROGRAM SIZE is linear in N while its lowered decision TREE is quadratic in
@@ -740,6 +749,12 @@ trap 'rm -rf "$WORK"' EXIT
 #              Pins the variance fixpoint's dependency-order step; see gen_wrapchain.
 #   onevar   — N local bindings whose goals all mention one variable, each settled by an
 #              instance.  Pins the goal window of determination; see gen_onevar.
+#   joinread — N `let`s, each an `if` over a field of an element of the one before.
+#              Pins the settling of held reads and pending joins; see gen_joinread.
+#
+#   reqdeep  — one goal at a type N constructors deep, whose instance requires the
+#              goal one level down.  Pins determination through a prerequisite; see
+#              gen_reqdeep.
 gen_bindings() {
   n=$1; f=$2; : > "$f"
   i=0; while [ "$i" -lt "$n" ]; do
@@ -1324,6 +1339,46 @@ gen_onevar() {
     i=$((i+1))
   done >> "$f"
   printf '  v0\nmain = println (f 1)\n' >> "$f"
+}
+
+# gen_joinread — A CHAIN OF JOINS OF HELD READS. Two records declare `next`, so each
+# branch waits for the element type its `Index` goal determines, which waits for the join
+# of the step before.
+# 0-DIAGNOSTIC: `./medaka check` must print "N declaration(s) checked, 0 errors".
+gen_joinread() {
+  n=$1; f=$2; : > "$f"
+  {
+    printf 'data Q = Q { v : Int, next : List Int }\n'
+    printf 'data R = R { v : Int, next : List R }\n'
+    printf 'f : Bool -> List R -> Int\nf b rows =\n  let a0 = rows[0]\n'
+    i=0; while [ "$i" -lt "$n" ]; do
+      printf '  let a%s = if b then a%s.next[0] else a%s.next[1]\n' "$((i+1))" "$i" "$i"
+      i=$((i+1))
+    done
+    printf '  a%s.v\nmain = println (f True [])\n' "$n"
+  } >> "$f"
+}
+
+# gen_reqdeep — A PREREQUISITE AT EACH LEVEL OF ONE DEEP TYPE. Each level is judged on
+# its own goal, which binds nothing, so no level may walk the levels below it.
+# 0-DIAGNOSTIC: `./medaka check` must print "N declaration(s) checked, 0 errors".
+gen_reqdeep() {
+  n=$1; f=$2; : > "$f"
+  {
+    printf 'data Box a = Box a\n'
+    printf 'interface Cv a b where\n  cv : a -> b\n'
+    printf 'impl Cv Int Int where\n  cv x = x\n'
+    printf 'impl Cv (Box a) (Box b) requires Cv a b where\n  cv (Box x) = Box (cv x)\n'
+    printf 'interface Via k a b where\n  via : List k -> a -> b\n'
+    printf 'impl Via k a b requires Cv a b where\n  via _ x = cv x\n'
+    nested=$(awk -v n="$n" -v leaf=@ 'BEGIN {
+      for (i = 0; i < n; i++) printf "(Box "
+      printf "%s", leaf
+      for (i = 0; i < n; i++) printf ")" }')
+    printf 'r : %s\n' "$(printf '%s' "$nested" | sed 's/@/Int/')"
+    printf 'r = via [1] %s\n' "$(printf '%s' "$nested" | sed 's/@/1/')"
+    printf 'main = println 1\n'
+  } >> "$f"
 }
 
 # gen_modules — the only multi-module generator that declares any DATA TYPE (issue #153).
@@ -3081,7 +3136,7 @@ unset _cc_t _cc_c
 # CONLOCAL_N): a linear guard for `typecheck` and `mark`, whose old quadratics there
 # (#2030, #2143) no other arm saw at an affordable band. It runs here because the
 # callgrind Ir gate needs 415 s for the verdict this arm gives in ~13 s.
-SHAPES="bindings match listlit nesting xref comments marksweep manyifaces widerecords typos consfam conlocal guardwild wrapchain onevar"
+SHAPES="bindings match listlit nesting xref comments marksweep manyifaces widerecords typos consfam conlocal guardwild wrapchain onevar joinread reqdeep"
 if [ "$PERF_DEEP" = "1" ]; then
   SHAPES="$SHAPES manydefs nestedparens"
 else
@@ -3108,6 +3163,8 @@ for shape in $SHAPES; do
     guardwild)  base_n="$GUARDWILD_N" ;;
     wrapchain)  base_n="$WRAPCHAIN_N" ;;
     onevar)     base_n="$ONEVAR_N" ;;
+    joinread)   base_n="$JOINREAD_N" ;;
+    reqdeep)    base_n="$REQDEEP_N" ;;
     nestedparens) base_n="$NESTEDPARENS_N" ;;
     *)          base_n="$N" ;;
   esac

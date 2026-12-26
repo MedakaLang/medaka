@@ -1,5 +1,5 @@
 # META
-source_lines=674
+source_lines=682
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
@@ -50,7 +50,7 @@ import frontend.ast.{
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import array.{make as arrayMake, get as arrayGet, setInPlace as arraySet}
 import hash_map.{HashMap, new, insertInPlace, get, values}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
 import support.util.{longerThan, reverseL, startsWith}
 
 -- Where a name is bound.  `BImport` is a member of an `import m.{…}` group,
@@ -156,6 +156,14 @@ bindersNamedIn fs fromLine toLine name =
   filter
     (b => b.binderName == name && lineWithin fromLine toLine b.binderSpan)
     fs.fsBinders
+
+-- Every name the file binds or uses.
+export
+namesOf : FileScopes -> OrdMap Unit
+namesOf fs =
+  omFromNames
+    (map (b => b.binderName) fs.fsBinders ++ map (u => u.useName) fs.fsUses)
+    omEmpty
 
 -- Every binder of `name` in the file.
 export
@@ -681,7 +689,7 @@ walkAssign w scope loc x e =
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false) (mem "values" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "longerThan" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "BinderKind" () ((variant "BParam" (ConPos)) (variant "BLet" (ConPos)) (variant "BLambda" (ConPos)) (variant "BMatchArm" (ConPos)) (variant "BDoBind" (ConPos)) (variant "BWhere" (ConPos)) (variant "BLetGroup" (ConPos)) (variant "BImport" (ConPos)) (variant "BTopLevel" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -702,6 +710,8 @@ walkAssign w scope loc x e =
 (DFunDef false "usesNamedIn" ((PVar "fs") (PVar "fromLine") (PVar "toLine") (PVar "name")) (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "u") "useName") (EVar "name")) (EApp (EApp (EApp (EVar "lineWithin") (EVar "fromLine")) (EVar "toLine")) (EFieldAccess (EVar "u") "useSite"))))) (EFieldAccess (EVar "fs") "fsUses")))
 (DTypeSig true "bindersNamedIn" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Binder")))))))
 (DFunDef false "bindersNamedIn" ((PVar "fs") (PVar "fromLine") (PVar "toLine") (PVar "name")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")) (EApp (EApp (EApp (EVar "lineWithin") (EVar "fromLine")) (EVar "toLine")) (EFieldAccess (EVar "b") "binderSpan"))))) (EFieldAccess (EVar "fs") "fsBinders")))
+(DTypeSig true "namesOf" (TyFun (TyCon "FileScopes") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "namesOf" ((PVar "fs")) (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "binderName"))) (EFieldAccess (EVar "fs") "fsBinders")) (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "useName"))) (EFieldAccess (EVar "fs") "fsUses")))) (EVar "omEmpty")))
 (DTypeSig true "bindersNamed" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Binder")))))
 (DFunDef false "bindersNamed" ((PVar "fs") (PVar "name")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "lineWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Bool")))))
@@ -943,7 +953,7 @@ walkAssign w scope loc x e =
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false) (mem "values" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "longerThan" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "BinderKind" () ((variant "BParam" (ConPos)) (variant "BLet" (ConPos)) (variant "BLambda" (ConPos)) (variant "BMatchArm" (ConPos)) (variant "BDoBind" (ConPos)) (variant "BWhere" (ConPos)) (variant "BLetGroup" (ConPos)) (variant "BImport" (ConPos)) (variant "BTopLevel" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BinderKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BParam") (PCon "BParam")) () (EVar "True")) (arm (PTuple (PCon "BLet") (PCon "BLet")) () (EVar "True")) (arm (PTuple (PCon "BLambda") (PCon "BLambda")) () (EVar "True")) (arm (PTuple (PCon "BMatchArm") (PCon "BMatchArm")) () (EVar "True")) (arm (PTuple (PCon "BDoBind") (PCon "BDoBind")) () (EVar "True")) (arm (PTuple (PCon "BWhere") (PCon "BWhere")) () (EVar "True")) (arm (PTuple (PCon "BLetGroup") (PCon "BLetGroup")) () (EVar "True")) (arm (PTuple (PCon "BImport") (PCon "BImport")) () (EVar "True")) (arm (PTuple (PCon "BTopLevel") (PCon "BTopLevel")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -964,6 +974,8 @@ walkAssign w scope loc x e =
 (DFunDef false "usesNamedIn" ((PVar "fs") (PVar "fromLine") (PVar "toLine") (PVar "name")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "u") "useName") (EVar "name")) (EApp (EApp (EApp (EVar "lineWithin") (EVar "fromLine")) (EVar "toLine")) (EFieldAccess (EVar "u") "useSite"))))) (EFieldAccess (EVar "fs") "fsUses")))
 (DTypeSig true "bindersNamedIn" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Binder")))))))
 (DFunDef false "bindersNamedIn" ((PVar "fs") (PVar "fromLine") (PVar "toLine") (PVar "name")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")) (EApp (EApp (EApp (EVar "lineWithin") (EVar "fromLine")) (EVar "toLine")) (EFieldAccess (EVar "b") "binderSpan"))))) (EFieldAccess (EVar "fs") "fsBinders")))
+(DTypeSig true "namesOf" (TyFun (TyCon "FileScopes") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "namesOf" ((PVar "fs")) (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "binderName"))) (EFieldAccess (EVar "fs") "fsBinders")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "useName"))) (EFieldAccess (EVar "fs") "fsUses")))) (EVar "omEmpty")))
 (DTypeSig true "bindersNamed" (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Binder")))))
 (DFunDef false "bindersNamed" ((PVar "fs") (PVar "name")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "lineWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Bool")))))

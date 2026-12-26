@@ -1,5 +1,6 @@
 aliasKeyFrom : Map String NameScope -> String -> String -> AliasKeyBinding
 aliasKeyOf : Option NameBinding -> AliasKeyBinding
+aliasesMarked : List (String, String) -> (String -> Bool) -> String -> Bool
 answerFrom : Map String NameScope -> ((Unit -> NameScope) -> a) -> a -> (Unit -> NameScope) -> String -> a
 argRwOf : MarkCtx -> Map String Unit -> (String -> EvId -> Unit) -> (String -> Bool) -> ArgRw
 beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String NameRef -> ModuleSeed -> Unit
@@ -31,6 +32,7 @@ markSetsOf : GraphCtx -> PreludeMarkFacts -> List Decl -> List (String, List Dec
 markTailDecl : ModuleCtx -> ArgRw -> Decl -> Decl
 markTailDecls : ModuleCtx -> MarkCtx -> Map String Unit -> (String -> Bool) -> List Decl -> List Decl
 markingDecl : GraphCtx -> String -> Unit
+marksWhere : (String -> Bool) -> MarkCtx -> MarkCtx
 methodIdentOf : Ident -> Option Ident
 methodMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> NameRef -> Expr

@@ -1,7 +1,5 @@
--- `Conv` carries `Cv` at `(j, Int)` and `(_, Int)`, and `impl Cv k a a` unifies with that
--- goal by taking the open variable for the declared `j`: the head holds, so nothing says
--- that the two types differ.  What is refused is that a prerequisite left open has no
--- dictionary.
+-- The twin of `open_goal_declared_variable_accept.mdk` at two rows: the prerequisite takes
+-- the open variable for `j`, and the head writes one type where the goal then has two.
 interface Cv k a b where
   cv : List k -> a -> b
 
@@ -17,10 +15,15 @@ impl Conv k a b requires Cv k a b where
 via : Conv k a b => List k -> a -> b
 via ks x = cv ks x
 
-second : (j, Int) -> Int
-second (_, n) = n
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+second : (j, Unit -> <> Int) -> Int
+second (_, f) = f ()
 
 ev : List k -> j -> Int
-ev ks j = second (via ks (j, 7))
+ev ks j = second (via ks (j, loud))
 
 main = println (ev [1] True)

@@ -1119,8 +1119,6 @@ require_signature_flat 'registerSlotPredGivens : GraphCtx -> ScopeId -> Int -> L
 require_signature_flat 'predicateSupers : GraphCtx -> IfaceRef -> List Mono -> List (SuperNode (List Mono))'
 require_signature_flat 'installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit'
 require_signature_flat 'setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit'
-require_signature_flat 'scopePredicateSlots : List ((String, String), List PredicateSlot) -> OrdMap Unit -> List Decl -> List (String, List PredicateSlot)'
-require_signature_flat 'scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> OrdMap Unit -> List (String, List MethodPredicateSlot)'
 require_signature_flat 'attributeMethodModulePredicateSlots : String -> List Decl -> List (String, List MethodPredicateSlot) -> List ((String, String), List MethodPredicateSlot)'
 require_signature_flat 'methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow'
 
@@ -1138,9 +1136,9 @@ funPredicateSlotsRef : Ref (List (String, List PredicateSlot))
 methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
 crossModuleFunPredicateSlotsRef : Ref FunSlotTable
 fstRows : List (String, List PredicateSlot),
-crossModuleFunPredicateSlotsQualRef : Ref (List ((String, String), List PredicateSlot))
+crossModuleFunPredicateSlotsQualRef : Ref (QualTable (List PredicateSlot))
 crossModuleMethodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
-crossModuleMethodPredicateSlotsQualRef : Ref (List ((String, String), List MethodPredicateSlot))'
+crossModuleMethodPredicateSlotsQualRef : Ref (QualTable (List MethodPredicateSlot))'
 printf '%s\n' "$predicate_slot_types_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$tc_types_src"; then
     echo "FAIL: #1318 predicate-slot producer authority is missing required source: $required"
@@ -1149,13 +1147,14 @@ printf '%s\n' "$predicate_slot_types_required" | while IFS= read -r required; do
 done || exit 1
 
 # #2549 method-row preparation: declaration identity, scheme, and method-level slots
-# are built in one row walk.  The Module-only driver reads its visible rows from
-# `implDecls`; positional key/scheme zips and graph-lived row state are retired.
+# are built in one row walk.  The Module-only driver reads its visible rows from the
+# drive's `MethodRowUniverse`, which `growMethodRows` extends by the interfaces no module
+# before it read; positional key/scheme zips are retired.
 method_row_required='ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
 seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
   List MethodSchemeRow ->
   let currentMethodRows = ifaceMethodSchemeRows mctx prog
-  let visibleMethodRows = ifaceMethodSchemeRows mctx implDecls'
+    addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read'
 
 printf '%s\n' "$method_row_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
@@ -1189,9 +1188,9 @@ if [ "$method_row_current_count" -ne 1 ]; then
   echo "FAIL: expected exactly one current-module ifaceMethodSchemeRows construction, got $method_row_current_count"
   exit 1
 fi
-method_row_module_count="$(grep -Fc 'ifaceMethodSchemeRows mctx implDecls' "$tc_union_src")"
+method_row_module_count="$(grep -Fc 'ifaceMethodSchemeRows mctx unread' "$tc_union_src")"
 if [ "$method_row_module_count" -ne 1 ]; then
-  echo "FAIL: expected exactly one visible-module ifaceMethodSchemeRows construction, got $method_row_module_count"
+  echo "FAIL: expected exactly one earlier-module ifaceMethodSchemeRows construction, got $method_row_module_count"
   exit 1
 fi
 

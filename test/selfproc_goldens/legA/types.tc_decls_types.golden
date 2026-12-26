@@ -70,7 +70,7 @@ domainClashMsg : String -> Param -> Param -> String
 domainParam : Option String -> Param
 domainParamWith : Option String -> List (String, String) -> Param
 expandAliasHeadTy : ModuleCtx -> Ty -> Ty
-expandAliasHeadTyWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
+expandAliasHeadTyWith : AliasTable -> Ty -> Ty
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
 fieldWithType : Field -> Ty -> Field
 firstIfaceMethodLoc : List IfaceMethod -> Option Loc
@@ -172,7 +172,7 @@ sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars
 sigVarsWithRows : List (String, Ref Effvar) -> SigVars -> SigVars
 signatureSpine : ModuleCtx -> Ty -> Ty
-signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
+signatureSpineWith : AliasTable -> Ty -> Ty
 spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
 substAliasArgs : List (String, Ty) -> Ty -> Ty

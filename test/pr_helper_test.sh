@@ -814,6 +814,73 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# .claude/hooks/script-reminder.py — a note beside a file edit written in Python
+# ---------------------------------------------------------------------------
+
+# remind <F|S|N> <session> <tool> <field> <text> [path]: the hook must answer
+# with the full note, the short one, or nothing. X is an answer that decides
+# whether the command runs, which this hook never gives.
+REMIND="$ROOT/.claude/hooks/script-reminder.py"
+mkdir -p "$WORK/remind"
+remind() {
+  want="$1"
+  got="$(python3 -c 'import json, sys
+given = {sys.argv[3]: sys.argv[4]}
+if len(sys.argv) > 5:
+    given["file_path"] = sys.argv[5]
+print(json.dumps({"session_id": sys.argv[1], "tool_name": sys.argv[2], "tool_input": given}))' "$2" "$3" "$4" "$5" ${6+"$6"} \
+    | MEDAKA_SCRIPT_REMINDER_DIR="$WORK/remind" MEDAKA_NO_SCRIPT_REMINDER="${REMIND_OFF:-}" python3 "$REMIND")"
+  case "$got" in
+    *permissionDecision*) got=X ;;
+    *'import fs.{editFile}'*) got=F ;;
+    *additionalContext*) got=S ;;
+    '') got=N ;;
+    *) got=X ;;
+  esac
+  if [ "$got" = "$want" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: script-reminder want $want got $got: [$2 $3] $5" >&2
+  fi
+}
+EDIT_PY='python3 - <<EOF
+s = open("a.txt").read()
+assert s.count("x") == 1
+open("a.txt", "w").write(s.replace("x", "y"))
+EOF'
+CUT_PY='s = open("a").read(); i = s.index("x"); open("a", "w").write(s[:i])'
+remind F r1 Bash command "$EDIT_PY"
+remind S r1 Bash command "$EDIT_PY"
+remind F r2 Bash command "python3 -c 'import re, pathlib; p = pathlib.Path(\"a\"); p.write_text(re.sub(\"x\", \"y\", p.read_text()))'"
+remind S r1 Write content "$CUT_PY" /var/tmp/s/scratchpad/fix.py
+remind N r1 Write content "$CUT_PY" /x/proj/scripts/kept.py
+remind N r1 Write content "$CUT_PY" /var/tmp/s/scratchpad/notes.txt
+remind N r1 Bash command 'python3 - <<EOF
+print(open("a").read().replace("x", "y"))
+EOF'
+remind N r1 Bash command 'python3 -c "open(\"a\", \"w\").write(\"x\")"'
+remind N r1 Bash command 'python3 scripts/agent_usage.py'
+remind N r1 Bash command 'sed -i s/x/y/ a.txt'
+remind N r1 Bash command './medaka run - <<EOF
+main = resultOrPanic "edit" (editFile "a" (replaceOnce "x" "y"))
+EOF'
+remind N r1 Edit old_string 'open("a", "w").write(s.replace("x", "y"))'
+REMIND_OFF=1
+remind N r4 Bash command "$EDIT_PY"
+REMIND_OFF=
+# The full note comes back with every tenth; a session with no name gets it each time.
+remind F r3 Bash command "$EDIT_PY"
+for _ in 2 3 4 5 6 7 8 9 10; do remind S r3 Bash command "$EDIT_PY"; done
+remind F r3 Bash command "$EDIT_PY"
+remind F '../r5' Bash command "$EDIT_PY"
+remind F '../r5' Bash command "$EDIT_PY"
+if [ "$(printf 'not json' | python3 "$REMIND"; echo "rc=$?")" = "rc=0" ] && [ ! -e "$WORK/r5" ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: script-reminder: input that is not JSON, or a session name used as a path" >&2
+fi
+
+# ---------------------------------------------------------------------------
 # .claude/hooks/check-after-edit.py — the check of a `.mdk` file after an edit
 # ---------------------------------------------------------------------------
 
@@ -993,8 +1060,9 @@ fi
 # A server's record with two calls and a probe's, the hook's record from above,
 # and a session's transcript: two calls of the server's tools (one a subagent's),
 # one `medaka check` in a shell, and the notice of a server that did not connect.
-# The subagent also writes throwaway scripts: one in Python, one in shell and two
-# in Medaka, beside a probe and a file kept in the checkout, which are none.
+# The subagent also writes throwaway scripts: two in Python, one of which edits
+# a file, one in shell and two in Medaka, beside a probe and a file kept in the
+# checkout, which are none.
 # A line that is not the assistant's turn repeats a call and is not one.
 mkdir -p "$EC/usage/mcp" "$EC/transcripts/-x-proj-wt/s1/subagents" "$EC/transcripts/-other/s9"
 cat >"$EC/usage/mcp/20261225-wt-1.jsonl" <<'TRACE'
@@ -1011,7 +1079,7 @@ cat >"$EC/transcripts/-x-proj-wt/s1.jsonl" <<'LINES'
 LINES
 cat >"$EC/transcripts/-x-proj-wt/s1/subagents/agent-a.jsonl" <<'LINES'
 {"type":"assistant","timestamp":"2026-12-25T02:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__medaka__medaka_find","input":{}}]}}
-{"type":"assistant","timestamp":"2026-12-25T02:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 - <<EOF\nprint(1)\nEOF"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run - <a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run probe.mdk"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/edit.mdk","content":"import fs\nmain = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/probe.mdk","content":"main = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/go.sh","content":"ls\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/x/proj/wt/scripts/kept.py","content":"print(1)\n"}}]}}
+{"type":"assistant","timestamp":"2026-12-25T02:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 - <<EOF\nprint(1)\nEOF"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/fix.py","content":"s = open('a').read()\nopen('a', 'w').write(s.replace('x', 'y'))\n"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run - <a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run probe.mdk"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/edit.mdk","content":"import fs\nmain = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/probe.mdk","content":"main = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/go.sh","content":"ls\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/x/proj/wt/scripts/kept.py","content":"print(1)\n"}}]}}
 LINES
 cp "$EC/transcripts/-x-proj-wt/s1.jsonl" "$EC/transcripts/-other/s9.jsonl"
 if python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj --json >"$EC/usage.json" 2>"$EC/usage.err" \
@@ -1025,7 +1093,7 @@ edits = list(r["edits"].values())
 assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 3 and edits[0]["outcomes"]["overtaken"] == 1, edits
 assert days["2026-12-25"] == {"sessions": 1, "with_tool_calls": 1, "not_connected": 0, "tool_calls": {"medaka_check": 1, "medaka_find": 1}, "shell_checks": 1}, days
 assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days
-assert r["scripts"] == {"2026-12-25": {"python": 1, "shell": 1, "medaka": 2}}, r["scripts"]' "$EC/usage.json" 2>>"$EC/usage.err" \
+assert r["scripts"] == {"2026-12-25": {"python": 2, "python_edits": 1, "shell": 1, "medaka": 2}}, r["scripts"]' "$EC/usage.json" 2>>"$EC/usage.err" \
   && python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj | grep -q '^  2026-12-25  1 *1 *0 *medaka_check 1, medaka_find 1 *1$'; then
   pass=$((pass + 1))
 else

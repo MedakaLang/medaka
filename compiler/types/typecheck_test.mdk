@@ -6381,7 +6381,7 @@ returnMemoObservedGraph prefixSource entrySource stepKey =
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
       rmrvReturns =
         filter returnMemoRelevant (methodReturnMemoCurrentViews gctx),
-      rmrvServed = outputs.doServedModules,
+      rmrvServed = length outputs.doServed,
     },
     gctx,
   )
@@ -6591,7 +6591,7 @@ accDriveServed chainKey prefixSource entrySource stepKey =
         ("acc_prefix", desugar (parseLocated prefixSource)),
         ("acc_entry", desugar (parseLocated entrySource)),
       ])
-  (report, methodReturnMemoCurrentViews gctx, outputs.doServedModules)
+  (report, methodReturnMemoCurrentViews gctx, length outputs.doServed)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked
 -- program's evidence and dispositions, rendered at the moment of the call.

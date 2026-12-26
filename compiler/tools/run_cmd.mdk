@@ -27,7 +27,7 @@ import driver.interface_files.{
   staleLinesReported
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
-import support.ordmap.{omKeys}
+import support.ordmap.{omEmpty, omKeys}
 import frontend.resolve.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
@@ -776,7 +776,7 @@ prepareInvocation invocation sourcesMatch argv =
                 fiCoreSrc = csrc,
                 fiPolicy =
                   if drove == ServeStdlib then
-                    CheckServedLibraries seeded
+                    CheckServedLibraries seeded omEmpty
                   else
                     NeverDriveRejected,
                 fiProgram = program,

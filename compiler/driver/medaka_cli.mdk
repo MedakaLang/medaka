@@ -1017,7 +1017,10 @@ checkRoute foreignOf stored inputs served typesMode allowInternal trusted classe
     fiClasses = classes,
     fiRuntimeSrc = rsrc,
     fiCoreSrc = csrc,
-    fiPolicy = CheckServedLibraries served,
+    fiPolicy =
+      CheckServedLibraries
+        served
+        (option omEmpty (seeded => seeded.cpCarried) pending),
     fiProgram = program,
   }
   match pending

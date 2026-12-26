@@ -110,6 +110,7 @@ import support.ordmap.{
   omKeys,
   omSize,
   omRestrict,
+  restrictedPairs,
 }
 import frontend.exhaust.{
   checkGuardExhaustivenessWith,
@@ -1223,9 +1224,11 @@ frontNamedProgram mods pairs = FrontGraph mods pairs
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
 -- it rejects is not driven (`run` outside a serving drive, `test`, `check-policy`,
 -- `manifest`).
--- `CheckServedLibraries served`: `NeverDriveRejected`'s complete warnings, and the
--- graph's served modules resolved as checked libraries and replayed from their
--- files in place of the raw-tree passes (`check`, `run` in a serving drive).
+-- `CheckServedLibraries served stored`: `NeverDriveRejected`'s complete warnings,
+-- and the graph's served modules resolved as checked libraries and replayed from
+-- their files in place of the raw-tree passes (`check`, `run` in a serving drive).
+-- `stored` holds, for each module a store's file was read for, the raw-tree rows
+-- that file carries: they stand for the module when the drive serves it.
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
@@ -1245,7 +1248,7 @@ frontNamedProgram mods pairs = FrontGraph mods pairs
 -- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
-  | CheckServedLibraries ServedLibraries
+  | CheckServedLibraries ServedLibraries (OrdMap (List TcDiag))
   | DriveUnblocked String ChainSteps
   | DriveUnblockedServed String ChainSteps ServedFront
   | DriveUnblockedOf String ChainSteps ResolvedProgram
@@ -1397,7 +1400,8 @@ frontEnd exportsFor drive = go
                         steps
                         (resolvedPreludeKey resolved)
                         chainKey))
-                    served.slDiags)
+                    served.slDiags
+                    omEmpty)
                   (driveIn resolved)
                   buckets
         let accepted warnings resolved =
@@ -1411,9 +1415,9 @@ frontEnd exportsFor drive = go
         match fi.fiPolicy
           NeverDriveRejected =>
             accepted CompleteWarnings (resolveGraph walk pairs)
-          CheckServedLibraries served =>
+          CheckServedLibraries served stored =>
             accepted
-              (ServedWarnings CompleteWarnings served.slDiags)
+              (ServedWarnings CompleteWarnings served.slDiags stored)
               (resolveGraphWithCheckedLibraries served.slIds walk pairs)
           DriveUnblocked chainKey steps =>
             unblocked
@@ -2521,7 +2525,8 @@ typecheckPassReport steps inputs carried chainKey mods resolved buckets =
           CompleteWarnings
           CachedWarnings
           (foldServeKey steps preludeKey chainKey))
-        carried)
+        carried
+        omEmpty)
       resolved
       mods
       modPairs
@@ -2608,13 +2613,15 @@ savedTreeKeys seeded mods resolved =
     (resolvedPreludeKey resolved)
 
 -- Only complete diagnostic folds can be reused by an editor or JSON request.
--- `ServedWarnings base carried` is `base` for every module but those `carried`
--- holds: a fresh interface file served them, and its rows stand for their
--- raw-tree diagnostics.
+-- `ServedWarnings base carried stored` is `base` for every module but those
+-- `carried` holds, and those of `stored` the drive served: a fresh interface file
+-- served them, and its rows stand for their raw-tree diagnostics.  A module of
+-- `stored` the drive checked has its rows computed: the file was written by a
+-- check of it under other imports.
 data GraphWarnings =
   | CompleteWarnings
   | CachedWarnings String
-  | ServedWarnings GraphWarnings (OrdMap (List TcDiag))
+  | ServedWarnings GraphWarnings (OrdMap (List TcDiag)) (OrdMap (List TcDiag))
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -2636,7 +2643,8 @@ typecheckDiagsFold : DriveOutputs ->
   List (String, List Diag)
 typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid buckets =
   let (warnings, carried) = match allWarnings
-    ServedWarnings base rows => (base, rows)
+    ServedWarnings base rows stored =>
+      (base, omFromPairs (restrictedPairs outputs.doServed stored) rows)
     _ => (allWarnings, omEmpty)
   let served = match warnings
     CachedWarnings key => Some key

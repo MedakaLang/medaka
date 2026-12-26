@@ -1734,6 +1734,51 @@ test "a mismatch of two types with one name says which module each is from" =
         ("f (if True then A.RA else B.RB)", "type mismatch: a.R vs b.R"),
       ])
 
+-- `Stdout` takes no parameter, so the signature of `bad` in a.mdk is at fault.  The
+-- modules after it read `Foo`, and none of them holds a fault.
+test "a fault in an interface method's signature is stated once, in its own module" = withScratchDir
+  (dir =>
+    let wrote = writeAll dir [
+      (
+        "a.mdk",
+        """
+export interface Foo a where
+  op : a -> Int
+  bad : (p : String) -> <Stdout p> a
+
+export
+f : Int -> Int
+f x = x
+""",
+      ),
+      ("b.mdk", """
+import a.{f}
+
+export
+g : Int -> Int
+g x = f x
+"""),
+      ("main.mdk", """
+import a.{Foo, op}
+import b.{g}
+
+main = println (g 1)
+"""),
+    ]
+    match (wrote, boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"])
+      (Err e, _) => fail e
+      (_, Err e) => fail "could not spawn medaka: \{e}"
+      (_, Ok (code, out, err)) =>
+        let stated = filter (contains "error: ") (lines (out ++ err))
+        match stated
+          [one] if code == 1
+            && contains
+              "/a.mdk:3:25: invalid effect parameter on <Stdout>"
+              one => pass
+          _ =>
+            fail
+              "expected one error, at a.mdk:3:25, and exit 1; got exit \{debug code} and\n\{unlines stated}")
+
 -- `T` has the constructors `Zed` and `Oth`; `other` declares records whose
 -- constructors have the names [first] and [second].
 fieldOfTwoCtors : String -> String -> List (String, String)

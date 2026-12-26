@@ -3,7 +3,7 @@
 -- owns built by hand so no drive has to run.
 
 import support.diag_codes.{DiagCode(..)}
-import test.{expectEqual, expectNone}
+import test.{expectEach, expectEqual, expectNone}
 import support.ordmap.{omEmpty, omInsert, omLookup, omSize}
 import types.capability_manifest.{
   EntryKey(..),
@@ -14,6 +14,11 @@ import types.disposition.{emptyDispositionTable}
 import types.publish.{TcDiag(..), EntryOutcome(..), noEntryOutcome}
 import types.runtime_types.{emptyBinderTypes}
 import types.tc_types.{
+  qualTableOf,
+  qualRowsAt,
+  qualRows,
+  qualPrepend,
+  qualModuleRows,
   Accumulate(..),
   DriveInputs(..),
   DriveOutputs(..),
@@ -145,7 +150,7 @@ test "emptyDriveOutputs: no errors, no served modules, no diagnostics" =
     (False, 0, 0)
     (
       outputs.doHadTypeErrors,
-      outputs.doServedModules,
+      length outputs.doServed,
       length outputs.doStickyDiags,
     )
 
@@ -197,3 +202,34 @@ test "FoldPlan: fpCollect receives the place it is handed" =
 
 test "ModulePlace: the two constructors are told apart by a match" =
   expectEqual ["last", "not-last"] (map placeName [LastModule, NotLastModule])
+
+-- ── QualTable ─────────────────────────────────────────────────────────────
+
+test "a qualified table answers for a module and a name from the rows of that module, newest first" =
+  let older = qualTableOf [(("a", "f"), 1), (("b", "f"), 2), (("a", "g"), 3)]
+  let t = qualPrepend [(("a", "g"), 4), (("c", "f"), 5), (("a", "f"), 6)] older
+  expectEach [
+    (
+      "the rows in order",
+      expectEqual
+        [
+          (("a", "g"), 4),
+          (("c", "f"), 5),
+          (("a", "f"), 6),
+          (("a", "f"), 1),
+          (("b", "f"), 2),
+          (("a", "g"), 3),
+        ]
+        (qualRows t),
+    ),
+    (
+      "one module's rows",
+      expectEqual
+        [("g", 4), ("f", 6), ("f", 1), ("g", 3)]
+        (qualModuleRows "a" t),
+    ),
+    ("one name of a module", expectEqual [6, 1] (qualRowsAt "a" "f" t)),
+    ("the same name elsewhere", expectEqual [2] (qualRowsAt "b" "f" t)),
+    ("a name the module has no row of", expectEqual [] (qualRowsAt "c" "g" t)),
+    ("a module with no rows", expectEqual [] (qualModuleRows "d" t)),
+  ]

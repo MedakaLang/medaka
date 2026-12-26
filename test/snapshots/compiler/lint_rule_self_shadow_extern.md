@@ -1,5 +1,5 @@
 # META
-source_lines=140
+source_lines=136
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-self-shadow-extern: a top-level binding unconditionally forwards to itself (`f s = f s`, `x = x`), an infinite self-recursion.
@@ -7,7 +7,8 @@ stages=DESUGAR,MARK
 import frontend.ast.{Loc(..), Pat(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{allList, filterList, dedupBy}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.util.{filterList, dedupBy}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -81,10 +82,11 @@ ruleSelfShadowExtern _ _ facts _ _ =
 
 selfShadowFindings : List (String, List Pat, Expr, Option Loc) -> List Finding
 selfShadowFindings clauses =
+  let spared = omFromNames (filterMap terminatingName clauses) omEmpty
   map
     selfShadowFinding
     (filterList
-      (allClausesSelfCall clauses)
+      ((name, _) => not (omHasKey name spared))
       (dedupBy fst (map clauseNameLoc clauses)))
 
 -- one (name, params, body, loc) tuple per top-level DFunDef (through DAttrib)
@@ -98,16 +100,10 @@ selfShadowClauseL _ = []
 clauseNameLoc : (String, List Pat, Expr, Option Loc) -> (String, Option Loc)
 clauseNameLoc (n, _, _, l) = (n, l)
 
--- every clause defining `name` is an unconditional self-call
-allClausesSelfCall : List (String, List Pat, Expr, Option Loc) ->
-  (String, Option Loc) ->
-  Bool
-allClausesSelfCall clauses (name, _) =
-  allList (clauseSelfCallOrOther name) clauses
-
-clauseSelfCallOrOther : String -> (String, List Pat, Expr, Option Loc) -> Bool
-clauseSelfCallOrOther name (cn, pats, body, _) =
-  cn /= name || unconditionalSelfCall name pats body
+-- The name of a clause that is no unconditional self-call: one is enough to spare it.
+terminatingName : (String, List Pat, Expr, Option Loc) -> Option String
+terminatingName (name, pats, body, _) =
+  if unconditionalSelfCall name pats body then None else Some name
 
 -- nullary: body is exactly the bare self reference; n-ary: body is an application
 -- spine whose head is the bare self reference.
@@ -147,7 +143,8 @@ selfShadowFinding (name, loc) = Finding {
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Pat" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameSelfShadowExtern" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -155,17 +152,15 @@ selfShadowFinding (name, loc) = Finding {
 (DTypeSig false "ruleSelfShadowExtern" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleSelfShadowExtern" (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "selfShadowFindings") (EApp (EApp (EVar "flatMap") (EVar "selfShadowClauseL")) (EApp (EVar "factDeclLocs") (EVar "facts")))))
 (DTypeSig false "selfShadowFindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "selfShadowFindings" ((PVar "clauses")) (EApp (EApp (EVar "map") (EVar "selfShadowFinding")) (EApp (EApp (EVar "filterList") (EApp (EVar "allClausesSelfCall") (EVar "clauses"))) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EApp (EApp (EVar "map") (EVar "clauseNameLoc")) (EVar "clauses"))))))
+(DFunDef false "selfShadowFindings" ((PVar "clauses")) (EBlock (DoLet false false (PVar "spared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterMap") (EVar "terminatingName")) (EVar "clauses"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (EVar "selfShadowFinding")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "spared"))))) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EApp (EApp (EVar "map") (EVar "clauseNameLoc")) (EVar "clauses"))))))))
 (DTypeSig false "selfShadowClauseL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "selfShadowClauseL" ((PTuple (PCon "DFunDef" PWild (PVar "name") (PVar "pats") (PVar "body") PWild PWild) (PVar "loc"))) (EListLit (ETuple (EVar "name") (EVar "pats") (EVar "body") (EVar "loc"))))
 (DFunDef false "selfShadowClauseL" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc"))) (EApp (EVar "selfShadowClauseL") (ETuple (EVar "d") (EVar "loc"))))
 (DFunDef false "selfShadowClauseL" (PWild) (EListLit))
 (DTypeSig false "clauseNameLoc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "clauseNameLoc" ((PTuple (PVar "n") PWild PWild (PVar "l"))) (ETuple (EVar "n") (EVar "l")))
-(DTypeSig false "allClausesSelfCall" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Bool"))))
-(DFunDef false "allClausesSelfCall" ((PVar "clauses") (PTuple (PVar "name") PWild)) (EApp (EApp (EVar "allList") (EApp (EVar "clauseSelfCallOrOther") (EVar "name"))) (EVar "clauses")))
-(DTypeSig false "clauseSelfCallOrOther" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Bool"))))
-(DFunDef false "clauseSelfCallOrOther" ((PVar "name") (PTuple (PVar "cn") (PVar "pats") (PVar "body") PWild)) (EBinOp "||" (EBinOp "/=" (EVar "cn") (EVar "name")) (EApp (EApp (EApp (EVar "unconditionalSelfCall") (EVar "name")) (EVar "pats")) (EVar "body"))))
+(DTypeSig false "terminatingName" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "terminatingName" ((PTuple (PVar "name") (PVar "pats") (PVar "body") PWild)) (EIf (EApp (EApp (EApp (EVar "unconditionalSelfCall") (EVar "name")) (EVar "pats")) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "name"))))
 (DTypeSig false "unconditionalSelfCall" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "unconditionalSelfCall" ((PVar "name") (PList) (PVar "body")) (EApp (EApp (EVar "isBareSelf") (EVar "name")) (EApp (EVar "stripWrap") (EVar "body"))))
 (DFunDef false "unconditionalSelfCall" ((PVar "name") PWild (PVar "body")) (EApp (EApp (EVar "isHeadSelfApp") (EVar "name")) (EApp (EVar "stripWrap") (EVar "body"))))
@@ -186,7 +181,8 @@ selfShadowFinding (name, loc) = Finding {
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Pat" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameSelfShadowExtern" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -194,17 +190,15 @@ selfShadowFinding (name, loc) = Finding {
 (DTypeSig false "ruleSelfShadowExtern" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleSelfShadowExtern" (PWild PWild (PVar "facts") PWild PWild) (EApp (EVar "selfShadowFindings") (EApp (EApp (EDictApp "flatMap") (EVar "selfShadowClauseL")) (EApp (EVar "factDeclLocs") (EVar "facts")))))
 (DTypeSig false "selfShadowFindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Finding"))))
-(DFunDef false "selfShadowFindings" ((PVar "clauses")) (EApp (EApp (EMethodRef "map") (EVar "selfShadowFinding")) (EApp (EApp (EVar "filterList") (EApp (EVar "allClausesSelfCall") (EVar "clauses"))) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EApp (EApp (EMethodRef "map") (EVar "clauseNameLoc")) (EVar "clauses"))))))
+(DFunDef false "selfShadowFindings" ((PVar "clauses")) (EBlock (DoLet false false (PVar "spared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filterMap") (EVar "terminatingName")) (EVar "clauses"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "selfShadowFinding")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "spared"))))) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EApp (EApp (EMethodRef "map") (EVar "clauseNameLoc")) (EVar "clauses"))))))))
 (DTypeSig false "selfShadowClauseL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "selfShadowClauseL" ((PTuple (PCon "DFunDef" PWild (PVar "name") (PVar "pats") (PVar "body") PWild PWild) (PVar "loc"))) (EListLit (ETuple (EVar "name") (EVar "pats") (EVar "body") (EVar "loc"))))
 (DFunDef false "selfShadowClauseL" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc"))) (EApp (EVar "selfShadowClauseL") (ETuple (EVar "d") (EVar "loc"))))
 (DFunDef false "selfShadowClauseL" (PWild) (EListLit))
 (DTypeSig false "clauseNameLoc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "clauseNameLoc" ((PTuple (PVar "n") PWild PWild (PVar "l"))) (ETuple (EVar "n") (EVar "l")))
-(DTypeSig false "allClausesSelfCall" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Bool"))))
-(DFunDef false "allClausesSelfCall" ((PVar "clauses") (PTuple (PVar "name") PWild)) (EApp (EApp (EVar "allList") (EApp (EVar "clauseSelfCallOrOther") (EVar "name"))) (EVar "clauses")))
-(DTypeSig false "clauseSelfCallOrOther" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Bool"))))
-(DFunDef false "clauseSelfCallOrOther" ((PVar "name") (PTuple (PVar "cn") (PVar "pats") (PVar "body") PWild)) (EBinOp "||" (EBinOp "/=" (EVar "cn") (EVar "name")) (EApp (EApp (EApp (EVar "unconditionalSelfCall") (EVar "name")) (EVar "pats")) (EVar "body"))))
+(DTypeSig false "terminatingName" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "terminatingName" ((PTuple (PVar "name") (PVar "pats") (PVar "body") PWild)) (EIf (EApp (EApp (EApp (EVar "unconditionalSelfCall") (EVar "name")) (EVar "pats")) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "name"))))
 (DTypeSig false "unconditionalSelfCall" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "unconditionalSelfCall" ((PVar "name") (PList) (PVar "body")) (EApp (EApp (EVar "isBareSelf") (EVar "name")) (EApp (EVar "stripWrap") (EVar "body"))))
 (DFunDef false "unconditionalSelfCall" ((PVar "name") PWild (PVar "body")) (EApp (EApp (EVar "isHeadSelfApp") (EVar "name")) (EApp (EVar "stripWrap") (EVar "body"))))

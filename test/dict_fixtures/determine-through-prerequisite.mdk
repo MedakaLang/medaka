@@ -1,0 +1,55 @@
+-- §3 "Through a prerequisite".  `via [1] (True, 7)` poses `Conv Int (Bool, n) (?j, Int)`,
+-- which selects the one instance as it stands, and its prerequisite
+-- `Cv (Bool, n) (?j, Int)` unifies with `Cv a a` alone.  `lists` goes down two levels:
+-- `Wrap (List (List Int)) ?z` gives `?z` a `List` at each and `String` at the last.
+-- Hand-derived: ACCEPT on all three verbs, the lines below.
+interface Cv a b where
+  cv : a -> b
+
+impl Cv a a where
+  cv x = x
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a b requires Cv a b where
+  conv _ x = cv x
+
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+
+second : (j, Int) -> Int
+second (_, n) = n
+
+ev n ks = if n == 0 then second (via ks (True, 7)) else od (n - 1)
+
+od n = ev n []
+
+interface Wrap a b where
+  wrap : a -> b
+
+impl Wrap (List a) (List b) requires Wrap a b where
+  wrap xs = map wrap xs
+
+impl Wrap Int String where
+  wrap n = "<\{debug n}>"
+
+impl Wrap Bool Char where
+  wrap _ = 'b'
+
+data T = T
+
+interface Run a where
+  runIt : a -> Int
+
+impl Run T where
+  runIt _ = second (via [1] (True, 9))
+
+lists = wrap [[1, 2], [3]]
+
+main =
+  println (second (via [1] (True, 7)))
+  println (od 2)
+  println (runIt T)
+  println (debug (map (map length) (wrap [[[1, 2]], [[3]]])))
+  println (debug lists)

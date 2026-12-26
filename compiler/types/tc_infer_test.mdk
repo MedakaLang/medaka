@@ -152,7 +152,7 @@ says src ty messages =
 -- over it only mints the evidence sites of the operators, literals and field accesses.
 plainMarking : ModuleMarking
 plainMarking = ModuleMarking {
-  mmCtx = MarkCtx { mcRp = omEmpty, mcAn = omEmpty },
+  mmCtx = MarkCtx { mcRp = _ => False, mcAn = _ => False },
   mmTop = omEmpty,
   mmDictSet = Ref omEmpty,
   mmUserNames = omEmpty,
