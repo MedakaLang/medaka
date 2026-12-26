@@ -10,7 +10,7 @@ argumentAgainst : TcEnv -> Expr -> Mono -> Mono
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
 argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 armIsUnguarded : List Guard -> Bool
-armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> Map String Unit -> Bool -> Pat -> Bool
+armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> Pat -> Bool
 armsOracle : ModuleCtx -> List Arm -> Oracle
 beginsWithSpan : Option Loc -> Loc -> Bool
 binderMarker : String
@@ -35,7 +35,7 @@ checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
 checkMatchChecks : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchExhaustive : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
-checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> Map String Unit -> Bool -> List Arm -> Unit
+checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> List Arm -> Unit
 checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
 checkWideLiterals : ModuleCtx -> List (Mono, String, Int, Int, Bool, Option Loc) -> Unit
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
@@ -54,7 +54,7 @@ derefOp : DynCtx -> Mono -> Mono
 doChainIsDeferred : Expr -> Bool
 doUnitAlready : DynCtx -> Bool
 domainHeadName : Mono -> Option String
-eachNewHead : Map String Unit -> Pat -> Bool
+eachNewHead : Map String (List HeadRows) -> Pat -> Bool
 endsIn : (Expr -> Bool) -> Expr -> Bool
 endsInLambda : Expr -> Bool
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
@@ -64,7 +64,7 @@ forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
 functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
-headsLeaveRoom : Option (Option Int) -> Map String Unit -> Bool
+headsLeaveRoom : Option (Option Int) -> Map String (List HeadRows) -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
@@ -202,7 +202,6 @@ scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleIndexDiscards : ModuleCtx -> Bool -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 settledInBinding : ModuleCtx -> (Unit -> Unit) -> Unit -> Unit
-someNewHead : Map String Unit -> Pat -> Bool
 sourceBindingArity : Expr -> Int
 standsAtLevel : Int -> Mono -> Bool
 stmtSpanLoc : DoStmt -> Option Loc

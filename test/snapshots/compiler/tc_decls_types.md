@@ -1,5 +1,5 @@
 # META
-source_lines=3423
+source_lines=3427
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -195,7 +195,7 @@ import types.repr.{
   ppTyAtom
 }
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
-import support.ordmap.{omHasKey}
+import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -248,7 +248,8 @@ export import types.tc_env.{kindsEq}
 -- program: a name looked up in `PATH`, or a path.  Absence means atomic (Unit).
 -- Seeded with the builtin labels and extended per program from `effect Net Prefix`
 -- decls, each under its declaration's own identity, so two modules' same-spelled
--- labels own separate schemas.  An assoc-list Ref (the label set is tiny).
+-- labels own separate schemas.  `effectDomainIndex` holds the same entries by label for
+-- `dtopFor`, the latest declaration of a label answering.
 seedEffectDomains : GraphCtx -> Unit -> Unit
 seedEffectDomains gctx _ =
   let builtins = [
@@ -260,6 +261,7 @@ seedEffectDomains gctx _ =
     ("FFI", PPrefix None),
   ]
   gctx.effectDomains := builtins
+  gctx.effectDomainIndex := omFromPairs builtins omEmpty
 
 -- register a label's domain from its `effect` decl: Some "Prefix" ⇒ Prefix;
 -- None ⇒ atomic.
@@ -276,6 +278,8 @@ registerEffectDomain : GraphCtx ->
 registerEffectDomain gctx label domain axes =
   let entry = (labelKey label, domainParamWith domain axes)
   gctx.effectDomains := entry :: gctx.effectDomains.value
+  gctx.effectDomainIndex :=
+    omInsert (fst entry) (snd entry) gctx.effectDomainIndex.value
 
 -- Located at the declaration's own span: nothing else in an `effect`
 -- declaration has one, and a declaration-level check is outside every
@@ -3442,7 +3446,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "zipWith" false))))
@@ -3451,9 +3455,9 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
 (DTypeSig false "seedEffectDomains" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins")))))
+(DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EVar "omFromPairs") (EVar "builtins")) (EVar "omEmpty"))))))
 (DTypeSig false "registerEffectDomain" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))))
-(DFunDef false "registerEffectDomain" ((PVar "gctx") (PVar "label") (PVar "domain") (PVar "axes")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EVar "labelKey") (EVar "label")) (EApp (EApp (EVar "domainParamWith") (EVar "domain")) (EVar "axes")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))))))
+(DFunDef false "registerEffectDomain" ((PVar "gctx") (PVar "label") (PVar "domain") (PVar "axes")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EVar "labelKey") (EVar "label")) (EApp (EApp (EVar "domainParamWith") (EVar "domain")) (EVar "axes")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "entry"))) (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value"))))))
 (DTypeSig false "checkDomainAxes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit")))))))
 (DFunDef false "checkDomainAxes" ((PVar "mctx") (PVar "loc") (PVar "l") (PCon "Some" (PLit (LString "Product"))) (PList)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (ELit (LString "a Product label declares its axes; write `effect ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Product (Host : Prefix, Method : Set)`"))))))
 (DFunDef false "checkDomainAxes" ((PVar "mctx") (PVar "loc") (PVar "l") (PCon "Some" (PLit (LString "Product"))) (PVar "axes")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "name")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is declared twice"))))))) (ELit LUnit)) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "axes"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "a")) (EMatch (EApp (EVar "snd") (EVar "a")) (arm (PLit (LString "Prefix")) () (ELit LUnit)) (arm (PLit (LString "Set")) () (ELit LUnit)) (arm (PVar "other") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` names the domain `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; an axis is `Prefix` or `Set`"))))))))) (ELit LUnit)) (EVar "axes")))))
@@ -4090,7 +4094,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "zipWith" false))))
@@ -4099,9 +4103,9 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
 (DTypeSig false "seedEffectDomains" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins")))))
+(DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EVar "omFromPairs") (EVar "builtins")) (EVar "omEmpty"))))))
 (DTypeSig false "registerEffectDomain" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))))
-(DFunDef false "registerEffectDomain" ((PVar "gctx") (PVar "label") (PVar "domain") (PVar "axes")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EVar "labelKey") (EVar "label")) (EApp (EApp (EVar "domainParamWith") (EVar "domain")) (EVar "axes")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))))))
+(DFunDef false "registerEffectDomain" ((PVar "gctx") (PVar "label") (PVar "domain") (PVar "axes")) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EVar "labelKey") (EVar "label")) (EApp (EApp (EVar "domainParamWith") (EVar "domain")) (EVar "axes")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EBinOp "::" (EVar "entry") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EVar "entry"))) (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value"))))))
 (DTypeSig false "checkDomainAxes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit")))))))
 (DFunDef false "checkDomainAxes" ((PVar "mctx") (PVar "loc") (PVar "l") (PCon "Some" (PLit (LString "Product"))) (PList)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (ELit (LString "a Product label declares its axes; write `effect ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Product (Host : Prefix, Method : Set)`"))))))
 (DFunDef false "checkDomainAxes" ((PVar "mctx") (PVar "loc") (PVar "l") (PCon "Some" (PLit (LString "Product"))) (PVar "axes")) (EBlock (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "name")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is declared twice"))))))) (ELit LUnit)) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "axes"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "a")) (EMatch (EApp (EVar "snd") (EVar "a")) (arm (PLit (LString "Prefix")) () (ELit LUnit)) (arm (PLit (LString "Set")) () (ELit LUnit)) (arm (PVar "other") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EApp (EApp (EVar "effectParamFault") (EVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` names the domain `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`; an axis is `Prefix` or `Set`"))))))))) (ELit LUnit)) (EVar "axes")))))

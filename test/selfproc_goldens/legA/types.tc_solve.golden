@@ -35,6 +35,8 @@ exactReturnDefers : ModuleCtx -> Wanted -> List Mono -> Bool
 exactReturnRoutes : SiteCtx -> String -> String -> ScopeId -> Bool -> MethodReturnResolution -> (Route, List Route)
 fileDeterminedRow : ModuleCtx -> ImplRow -> List Mono -> Unit
 fileGoal : GraphCtx -> Int -> UObligation -> Map Int (Map Int Unit) -> Map Int (Map Int Unit)
+fileGoalsAt : Map Int Unit -> Map Int (Map Int Unit) -> Int -> Map Int (Map Int Unit)
+fileUnderBound : GoalWindow -> List (Int, List Int) -> Unit
 fillOmittedTemplateArgs : List String -> List (Option Mono) -> List (String, Mono) -> List (Option Mono)
 givenReachable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> Bool
 givenRulesOut : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> ImplRow -> Bool
@@ -158,6 +160,7 @@ superGoalClosure : GraphCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mon
 topRouteV : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
 uOblArgs : GraphCtx -> UObligation -> List Mono
 uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
+variableBecame : (Int, Ref Tyvar) -> Option (Int, List Int)
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
 vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
 walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool

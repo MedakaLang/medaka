@@ -39,7 +39,7 @@ import frontend.ast.{
   useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
-import types.effect_param_decode.{dtopIn}
+import types.effect_param_decode.{domainTop}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
@@ -235,7 +235,8 @@ graphAmbigValues gctx mid =
 -- labels with no Prefix entry are atomic ⇒ PUnit.
 export
 dtopFor : GraphCtx -> EffLabel -> Param
-dtopFor gctx label = dtopIn gctx.effectDomains.value label
+dtopFor gctx label =
+  domainTop (omLookup (labelKey label) gctx.effectDomainIndex.value)
 
 -- A pattern-ranging binder needs a domain whose patterns are more than its
 -- top and bottom: a Prefix domain, or a Product whose primary axis is one.

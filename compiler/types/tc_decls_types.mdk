@@ -191,7 +191,7 @@ import types.repr.{
   ppTyAtom
 }
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
-import support.ordmap.{omHasKey}
+import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -244,7 +244,8 @@ export import types.tc_env.{kindsEq}
 -- program: a name looked up in `PATH`, or a path.  Absence means atomic (Unit).
 -- Seeded with the builtin labels and extended per program from `effect Net Prefix`
 -- decls, each under its declaration's own identity, so two modules' same-spelled
--- labels own separate schemas.  An assoc-list Ref (the label set is tiny).
+-- labels own separate schemas.  `effectDomainIndex` holds the same entries by label for
+-- `dtopFor`, the latest declaration of a label answering.
 seedEffectDomains : GraphCtx -> Unit -> Unit
 seedEffectDomains gctx _ =
   let builtins = [
@@ -256,6 +257,7 @@ seedEffectDomains gctx _ =
     ("FFI", PPrefix None),
   ]
   gctx.effectDomains := builtins
+  gctx.effectDomainIndex := omFromPairs builtins omEmpty
 
 -- register a label's domain from its `effect` decl: Some "Prefix" ⇒ Prefix;
 -- None ⇒ atomic.
@@ -272,6 +274,8 @@ registerEffectDomain : GraphCtx ->
 registerEffectDomain gctx label domain axes =
   let entry = (labelKey label, domainParamWith domain axes)
   gctx.effectDomains := entry :: gctx.effectDomains.value
+  gctx.effectDomainIndex :=
+    omInsert (fst entry) (snd entry) gctx.effectDomainIndex.value
 
 -- Located at the declaration's own span: nothing else in an `effect`
 -- declaration has one, and a declaration-level check is outside every

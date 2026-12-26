@@ -83,7 +83,7 @@ import types.tc_diag_text.{
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
 }
-import types.tc_state.{callUOblsWindow, mctxAtIfSome, wWindow}
+import types.tc_state.{mctxAtIfSome, wLive}
 import types.tc_env.{
   builtinIfaceRef,
   ceLookupAt,
@@ -720,8 +720,8 @@ quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
 quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
   [] => schemes
   typedIds =>
-    match (wWindow mctx.mcCells.implObls marks.gmObls
-      ++ callUOblsWindow mctx marks.gmCalls)
+    match (wLive mctx mctx.mcCells.implObls marks.gmObls
+      ++ wLive mctx mctx.mcCells.obls marks.gmCalls)
       [] => schemes
       goals =>
         let typed = idSetInsertAll typedIds IdMap.empty
@@ -1177,8 +1177,8 @@ generalizeGroup env marks residuals members =
       mctx
       (mctx.mcCells.currentLevel.value + 1)
       (map ((_, mono, _) => mono) judged)
-      (wWindow mctx.mcCells.implObls marks.gmObls
-        ++ callUOblsWindow mctx marks.gmCalls)
+      (wLive mctx mctx.mcCells.implObls marks.gmObls
+        ++ wLive mctx mctx.mcCells.obls marks.gmCalls)
   let schemes =
     mapWithIndex
       (index (_, mono, isVal) =>

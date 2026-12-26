@@ -130,9 +130,11 @@ import types.tc_diag_text.{
   uncoveredGoalMsg,
 }
 import types.tc_state.{
-  callUOblsWindow,
   dynAtIfSome,
+  isDeeperThanOwner,
   renderEvidenceBinder,
+  wLive,
+  wRest,
   wWindow,
 }
 import types.tc_env.{
@@ -235,6 +237,7 @@ import types.tc_solve.{
   reqToObligation,
   residualSelectionStable,
   rigidHeadInstanceContext,
+  posedByLocalUses,
   settleLocalGoals,
   solvedOnWalk,
   solveExactReturnOnce,
@@ -248,8 +251,8 @@ import types.solver_contract.{
   ClassPredicate(..),
 }
 import frontend.ast.{
-  methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..), Ty(..),
-  implMethodName
+  tabKeyEq, methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..),
+  Ty(..), implMethodName
 }
 import types.evidence.{
   SolverEvidence(..),
@@ -333,8 +336,18 @@ oblAsTuple gctx o = (o.pred.iface, uOblArgs gctx o, o.loc)
 -- instances can answer.
 export
 callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
-callOblsWindow mctx mark =
-  wWindow mctx.mcCells.obls mark
+callOblsWindow mctx mark = wholeGoals mctx (wWindow mctx.mcCells.obls mark)
+
+-- `callOblsWindow` less the goals that rest (`goalRestsOn`).
+export
+liveCallObls : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
+liveCallObls mctx mark = wholeGoals mctx (wLive mctx mctx.mcCells.obls mark)
+
+wholeGoals : ModuleCtx ->
+  List UObligation ->
+  List (IfaceRef, List Mono, Option Loc)
+wholeGoals mctx goals =
+  goals
     |> map (oblAsTuple mctx.mcGraph)
     |> filterList ((iface, args, _) => isWholeVector mctx.mcGraph iface args)
 
@@ -420,8 +433,8 @@ predsLeftOver : ModuleCtx ->
   Int ->
   List (IfaceRef, Int, List Mono)
 predsLeftOver mctx boundIds oblN0 callN0 =
-  let addedObls = wWindow mctx.mcCells.implObls oblN0
-  let callObls = callOblsWindow mctx callN0
+  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
+  let callObls = liveCallObls mctx callN0
   let preds =
     flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
   directInferredPreds boundIds preds
@@ -917,8 +930,11 @@ settleLocalBoundary : DynCtx ->
 settleLocalBoundary dyn disposition members oblN0 callN0 =
   let mctx = dyn.dcModule
   let owner = mctx.mcCells.currentLevel.value + 1
-  let addedObls = wWindow mctx.mcCells.implObls oblN0
-  let goals = addedObls ++ callUOblsWindow mctx callN0
+  -- PERF: the window of a local nested N deep holds the goals of every local inside it.
+  wRest mctx mctx.mcCells.implObls oblN0 (goalRestsOn mctx)
+  wRest mctx mctx.mcCells.obls callN0 (goalRestsOn mctx)
+  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
+  let goals = addedObls ++ wLive mctx mctx.mcCells.obls callN0
   let guard = NumGuard {
     ngGoals = goals,
     ngRigidIds = omEmpty,
@@ -941,6 +957,30 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     nbGuard = guard,
   }
   settle ()
+
+-- The variables a goal rests on once no local boundary has anything left to do with it
+-- (`wRest`): none for a closed one, and its one variable where a closed local quantifies
+-- that.  A boundary acts on a goal for a variable of its own or of an enclosing binder,
+-- which this one is not while it is free and deeper than the boundary, and a goal joins
+-- two such variables only if it mentions both.  So a goal over two variables stays, and so
+-- does one whose occurrence lacks the shape its method declares, which has no arguments
+-- yet.
+goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
+goalRestsOn mctx o =
+  let args = uOblArgs mctx.mcGraph o
+  let read = numObligIds o ++ flatMap monoUnboundIds (oblDispatchMonos o)
+  match flatMap monoVarCells args
+    [] if isNonEmptyL args && monoVectorClosed args && isEmptyL read => Some []
+    cell :: more =>
+      let id = tyvarId cell
+      if allList (c => tyvarId c == id) more
+        && allList (== id) read
+        && isDeeperThanOwner mctx cell
+        && posedByLocalUses mctx.mcGraph [id] then
+        Some [cell]
+      else
+        None
+    _ => None
 
 -- The variables of a local boundary's member types that what follows the boundary
 -- chooses: a generalized member's uses, or, for one that keeps a single type, the
@@ -3429,7 +3469,7 @@ goalPredsOver mctx callObls addedObls =
       let byVar = match filed.value
         Some known => known
         None =>
-          let new = predsByVar preds
+          let new = predsByVar (distinctVarPreds preds)
           filed := Some new
           new
       predsAbout byVar ids
@@ -3450,6 +3490,38 @@ predsAbout byVar ids =
         None => acc)
       IdMap.empty
       (noVarKey :: ids))
+
+-- [preds] less each predicate over variables alone that an earlier one repeats.  Such a
+-- predicate is its own residual, so its place reports nothing, and a context keeps the
+-- first of two alike (`cslotVecKey`, `dedupVecObls`).
+-- PERF: every member of a recursive group is asked for the predicates on a variable they
+-- all share, on which each of them can pose the same one.
+distinctVarPreds : List (IfaceRef, List Mono, Option Loc) ->
+  List (IfaceRef, List Mono, Option Loc)
+distinctVarPreds preds = go IdMap.empty preds
+  where
+    go _ [] = []
+    go seen ((p@(iface, args, _)) :: rest) = match bareVarIds args
+      None => p :: go seen rest
+      Some [] => p :: go seen rest
+      Some (ids@(lead :: _)) =>
+        let key = oblIfaceKey iface
+        let known = optionOr IdMap.empty (IdMap.get lead seen)
+        let same = optionOr [] (Map.get ids known)
+        if anyList (tabKeyEq key) same then
+          go seen rest
+        else
+          p
+            :: go
+              (IdMap.insert lead (Map.insert ids (key :: same) known) seen)
+              rest
+
+-- The ids of [args] where each is a free variable by itself.
+bareVarIds : List Mono -> Option (List Int)
+bareVarIds [] = Some []
+bareVarIds (arg :: rest) = match normalize arg
+  TVar cell => map (tyvarId cell :: _) (bareVarIds rest)
+  _ => None
 
 -- The key `predsByVar` files a predicate over no argument under; no variable has it.
 noVarKey : Int

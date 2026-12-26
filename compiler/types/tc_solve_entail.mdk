@@ -1665,9 +1665,8 @@ determinedGoalInstance mctx iface (first :: rest) = match normalize first
       optionOr
         []
         (IdMap.get (tyvarId cell) mctx.mcCells.determinedRowsRef.value)
-    match filterList (entry => determinedEntryAnswers iface goals entry) filed
-      (row, _) :: _ => Some row
-      [] => None
+    -- PERF: N goals of one predicate file N entries, the first of which answers each.
+    map fst (find (determinedEntryAnswers iface goals) filed)
   _ => None
 
 -- inst: a concrete head [tag].  EKReturn → canonical full-type key + split element routes
