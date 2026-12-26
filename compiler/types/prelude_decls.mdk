@@ -28,7 +28,8 @@ import support.sexp_value.{
 }
 import types.interface_frame.{
   InterfaceFault(..), KeyGate, checkedFramed, failure, firstLine, framedFile,
-  keyFields, noGate, refuse, renderFramedFault
+  framedHeader, gated, keyFields, noGate, openHeaderLine, readKeyFields, refuse,
+  renderFramedFault, sha256Hex, verifyDigest
 }
 import types.prelude_elab.{BinderRun(..), binderRunIs, binderSpan}
 import types.prelude_interface.{InterfaceKey(..), interfaceKeyOf, keysMatch}
@@ -213,36 +214,127 @@ negativeRun : BinderRun -> Bool
 negativeRun run = run.brFirst < 0 || run.brCount < 0
 
 -- A library module's located parser output, before the loader rewrites any
--- imports. Parsing depends only on the source bytes and the parser version.
+-- imports, in three parts of which a reader takes one: its imports, its heads
+-- (`frontend.decl_heads`, the imports among them) and the whole.  Parsing depends
+-- only on the source bytes and the parser version.
+--
+--   (medaka-module-syntax <version> (sources ((<module> <hash>))) (compiler <id>)
+--     (heads <bytes> <hex>) (whole <bytes> <hex>) (digest <hex>))
+--   <imports>
+--   <heads>
+--   <whole>
+--
+-- Each part is one list of declarations on a line of its own.  The frame's digest
+-- covers the imports line, and the header's `heads` and `whole` fields are the
+-- byte offset each of the other two starts at, counted from the end of the
+-- header line, and its digest.  So a reader cuts out, hashes and decodes the
+-- part it takes and no other.
 export
 moduleDeclsTag : String
 moduleDeclsTag = "medaka-module-syntax"
 
 moduleDeclsVersion : Int
-moduleDeclsVersion = 2
+moduleDeclsVersion = 3
 
 export
 moduleDeclsKey : String -> String -> String -> InterfaceKey
 moduleDeclsKey mid digest compiler =
   interfaceKeyOf moduleDeclsVersion [(mid, digest)] compiler
 
+-- The part of a module's saved syntax a reader takes.
+public export data SyntaxPart =
+  -- its `import` declarations, in order
+  | ImportsPart
+  -- `declHeads` of the whole
+  | HeadsPart
+  | WholePart
+
+-- The file of the three parts under [key]: [imports], [heads] and [whole], which
+-- its one caller cuts from one parse (`driver.interface_files.savedSyntaxFile`).
 export
-encodeModuleDecls : InterfaceKey -> List Decl -> String
-encodeModuleDecls key decls =
-  framedFile
+encodeModuleDecls : InterfaceKey ->
+  List Decl ->
+  List Decl ->
+  List Decl ->
+  String
+encodeModuleDecls key imports heads whole =
+  let importsLine = partLine imports
+  let headsLine = partLine heads
+  let wholeLine = partLine whole
+  let headsAt = S.byteLength importsLine
+  let header =
+    framedHeader
+      moduleDeclsTag
+      moduleDeclsVersion
+      (keyFields key
+        ++ [
+          partField "heads" headsAt headsLine,
+          partField "whole" (headsAt + S.byteLength headsLine) wholeLine,
+        ])
+      (sha256Hex importsLine)
+  "\{renderSExp header}\n\{importsLine}\{headsLine}\{wholeLine}"
+
+partLine : List Decl -> String
+partLine decls = "\{renderSExp (declsSExp decls)}\n"
+
+partField : String -> Int -> String -> SExp
+partField name at covered =
+  SList [SAtom name, SAtom (intToString at), SAtom (sha256Hex covered)]
+
+-- The key the file [text] claims and [part] of its declarations.  The version
+-- is checked first, then the header, then [gate] on the key, then the digest
+-- of [part]: a file the gate calls stale has no part hashed or decoded.
+export
+readModulePart : SyntaxPart ->
+  KeyGate ->
+  String ->
+  Result InterfaceFault (InterfaceKey, List Decl)
+readModulePart part gate text = do
+  (fields, digest, body) <- openHeaderLine
     moduleDeclsTag
     moduleDeclsVersion
-    (keyFields key)
-    (renderSExp (declsSExp decls))
+    4
+    text
+  (key, parts) <- mapErr Malformed (readKeyFields moduleDeclsVersion fields)
+  _ <- gated gate key
+  (headsAt, headsDigest, wholeAt, wholeDigest) <- partsOf parts
+  let end = S.byteLength text - body
+  if headsAt < 0 || wholeAt < headsAt || end < wholeAt then
+    refuse "header" "the parts do not lie in the file"
+  else do
+    let (from, to, claimed) = match part
+      ImportsPart => (0, headsAt, digest)
+      HeadsPart => (headsAt, wholeAt, headsDigest)
+      WholePart => (wholeAt, end, wholeDigest)
+    let covered = stringSliceBytes (body + from) (body + to) text
+    _ <- verifyDigest claimed covered
+    decls <- mapErr Malformed (decodeDecls covered)
+    Ok (key, decls)
+
+partsOf : List SExp -> Result InterfaceFault (Int, String, Int, String)
+partsOf [SList [SAtom "heads", headsAt, SAtom headsDigest], SList [SAtom "whole", wholeAt, SAtom wholeDigest]] = mapErr
+  Malformed
+  (do
+    h <- atomInt "header/heads" headsAt
+    w <- atomInt "header/whole" wholeAt
+    Ok (h, headsDigest, w, wholeDigest))
+partsOf _ = refuse "header" "expected where the heads and the whole lie"
+
+-- Every part of the file [text] read, for a verdict on the file and not on
+-- the part one reader takes.
+export
+checkModuleParts : KeyGate -> String -> Result InterfaceFault Unit
+checkModuleParts gate text = do
+  _ <- readModulePart ImportsPart gate text
+  _ <- readModulePart HeadsPart gate text
+  _ <- readModulePart WholePart gate text
+  Ok ()
 
 export
 readModuleDecls : KeyGate ->
   String ->
   Result InterfaceFault (InterfaceKey, List Decl)
-readModuleDecls gate text = do
-  (key, body) <- checkedFramed moduleDeclsTag moduleDeclsVersion gate text
-  decls <- mapErr Malformed (decodeDecls body)
-  Ok (key, decls)
+readModuleDecls = readModulePart WholePart
 
 -- A newer text of the same module is an ordinary parser-cache miss. A file
 -- installed under another module's name is a misplaced artifact.

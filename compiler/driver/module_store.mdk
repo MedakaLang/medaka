@@ -35,7 +35,7 @@ import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
   loadPreludeElab, preludeInterfaceKey, FactSeed(..), seedStoredFactFiles,
-  seedStoredTreeFiles, shippedInputsFor
+  savedSyntaxFile, seedStoredTreeFiles, shippedInputsFor
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -58,9 +58,7 @@ import types.interface_sexp.{
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, encodeElabFile, seedPreludeElab
 }
-import types.prelude_decls.{
-  encodeModuleDecls, moduleDeclsGate, moduleDeclsKey, readModuleDecls
-}
+import types.prelude_decls.{moduleDeclsGate, moduleDeclsKey, readModuleDecls}
 import types.prelude_interface.{
   InterfaceKey(..), currentPreludeInterface, preludeCacheHit
 }
@@ -654,6 +652,6 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
   (_ => [
     (
       file,
-      encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
+      savedSyntaxFile (moduleDeclsKey "" digest store.stCompiler) decls,
     ),
   ])

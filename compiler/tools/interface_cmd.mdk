@@ -31,7 +31,7 @@ import driver.interface_files.{
   PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
   LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
   withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts, driveJoin,
-  stdlibModulePaths, highWaterOfSections
+  stdlibModulePaths, highWaterOfSections, savedSyntaxFile
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
@@ -76,7 +76,7 @@ import types.prelude_elab.{
 import types.prelude_decls.{
   PreludeDecls(..), preludeDeclsOf, encodeDeclsFile, readDeclsFile, declsKeyOf,
   readDeclsFramedGated, acceptedDeclsBody, renderDeclsFault, moduleDeclsTag,
-  moduleDeclsKey, encodeModuleDecls, readModuleDecls, renderModuleDeclsFault
+  moduleDeclsKey, readModuleDecls, renderModuleDeclsFault
 }
 import types.prelude_interface.{
   PreludeInterface(..), InterfaceKey(..), keysMatch, currentPreludeInterface
@@ -882,7 +882,7 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
             (filter (s => isSome s.wsTrees) clean))
       let syntax = (
         declsPath m.lmPath,
-        encodeModuleDecls
+        savedSyntaxFile
           (moduleDeclsKey m.lmId key.fkSource key.fkCompiler)
           (parseLocated m.lmSource),
       )

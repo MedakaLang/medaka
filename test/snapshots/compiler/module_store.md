@@ -1,5 +1,5 @@
 # META
-source_lines=659
+source_lines=657
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -39,7 +39,7 @@ import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
   loadPreludeElab, preludeInterfaceKey, FactSeed(..), seedStoredFactFiles,
-  seedStoredTreeFiles, shippedInputsFor
+  savedSyntaxFile, seedStoredTreeFiles, shippedInputsFor
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -62,9 +62,7 @@ import types.interface_sexp.{
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, encodeElabFile, seedPreludeElab
 }
-import types.prelude_decls.{
-  encodeModuleDecls, moduleDeclsGate, moduleDeclsKey, readModuleDecls
-}
+import types.prelude_decls.{moduleDeclsGate, moduleDeclsKey, readModuleDecls}
 import types.prelude_interface.{
   InterfaceKey(..), currentPreludeInterface, preludeCacheHit
 }
@@ -658,7 +656,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
   (_ => [
     (
       file,
-      encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
+      savedSyntaxFile (moduleDeclsKey "" digest store.stCompiler) decls,
     ),
   ])
 # DESUGAR
@@ -672,7 +670,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "savedSyntaxFile" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
@@ -684,7 +682,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "PreludeInterfaceFile" true) (mem "encodeInterface" false) (mem "mergeSections" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" false) (mem "elabKeyOf" false) (mem "encodeElabFile" false) (mem "seedPreludeElab" false))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "encodeModuleDecls" false) (mem "moduleDeclsGate" false) (mem "moduleDeclsKey" false) (mem "readModuleDecls" false))))
+(DUse false (UseGroup ("types" "prelude_decls") ((mem "moduleDeclsGate" false) (mem "moduleDeclsKey" false) (mem "readModuleDecls" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "currentPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -780,7 +778,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "interfaceClean" (TyFun (TyCon "ModuleInterface") (TyCon "Bool")))
 (DFunDef false "interfaceClean" ((PVar "mi")) (EBlock (DoLet false false (PTuple PWild (PTuple PWild (PVar "errs") PWild)) (EFieldAccess (EVar "mi") "miRow")) (DoExpr (EApp (EVar "isEmpty") (EVar "errs")))))
 (DTypeSig false "persistParse" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "ParsedMiss") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "encodeModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
+(DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "savedSyntaxFile") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("string") "S"))
@@ -792,7 +790,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "savedSyntaxFile" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
@@ -804,7 +802,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "PreludeInterfaceFile" true) (mem "encodeInterface" false) (mem "mergeSections" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" false) (mem "elabKeyOf" false) (mem "encodeElabFile" false) (mem "seedPreludeElab" false))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "encodeModuleDecls" false) (mem "moduleDeclsGate" false) (mem "moduleDeclsKey" false) (mem "readModuleDecls" false))))
+(DUse false (UseGroup ("types" "prelude_decls") ((mem "moduleDeclsGate" false) (mem "moduleDeclsKey" false) (mem "readModuleDecls" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "currentPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -900,4 +898,4 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "interfaceClean" (TyFun (TyCon "ModuleInterface") (TyCon "Bool")))
 (DFunDef false "interfaceClean" ((PVar "mi")) (EBlock (DoLet false false (PTuple PWild (PTuple PWild (PVar "errs") PWild)) (EFieldAccess (EVar "mi") "miRow")) (DoExpr (EApp (EMethodRef "isEmpty") (EVar "errs")))))
 (DTypeSig false "persistParse" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "ParsedMiss") (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "encodeModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
+(DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "savedSyntaxFile") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
