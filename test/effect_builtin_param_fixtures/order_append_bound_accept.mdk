@@ -92,9 +92,9 @@ rejoined c n =
   let s = r ++ "/b"
   rf (s ++ "/c")
 
--- A `.` component an exact text stops on begins its directory's pattern.
-dotted : String -> <FileRead "a/*", Stdout> Unit
-dotted n = rf ("a/." ++ n)
+-- Dots that a form with no `/` finishes as a name.
+dotfile : Bool -> <FileRead "cfg/.*", Stdout> Unit
+dotfile c = rf ("cfg/." ++ (if c then "env" else "npmrc"))
 
 -- A qualifier that compares text states the value's own text.
 keyed : (k : String @"k/*") -> String -> <Store "k/*"> Unit

@@ -96,28 +96,14 @@ extendParam p = match canonParam p
     if isPrefixPattern s then
       PPath (Some s)
     else
-      canonParam (PPath (extendedPath s))
+      canonParam (PPath (Some (s ++ "*")))
   PProgram (Some s) =>
     if isPrefixPattern s then
       PProgram (Some s)
-    else if isProgramName s then
-      canonParam (PProgram (Some (s ++ "*")))
     else
-      canonParam (PProgram (extendedPath s))
+      canonParam (PProgram (Some (s ++ "*")))
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
-
--- The pattern the exact path spelled [s] begins.  A last component `.` is
--- the directory before it when a `/` comes next and the start of a name there
--- otherwise, so the path begins that directory's pattern.  A last component
--- `..` is a parent directory when a `/` comes next, and no pattern holds what
--- is under it.
-extendedPath : String -> Option String
-extendedPath s = match splitLast (splitOnChar '/' s)
-  Some (_, "..") => None
-  Some ([], ".") => Some "./*"
-  Some (dir, ".") => Some (joinWith "/" dir ++ "/*")
-  _ => Some (s ++ "*")
 
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member

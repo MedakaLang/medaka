@@ -459,10 +459,6 @@ test "the text a value shows is read whole" =
       expectEqual "top" (alphaPathIn [] (cat (str "a/x/..") (EVar "leaf"))),
     ),
     (
-      "a `.` an exact text stops on, before a part not seen",
-      expectEqual "\"a/x/*\"" (alphaPathIn [] (cat (str "a/x/.") (EVar "leaf"))),
-    ),
-    (
       "the `..` components a value begins with",
       expectEqual
         "\"../shared/*\""

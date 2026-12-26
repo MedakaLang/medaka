@@ -434,7 +434,7 @@ appendSpelled (Shown q from) (PartText s) =
     stBound = authAppendCovers s held,
   }
 appendSpelled (Shown q from) PartUnseen =
-  Shown (authExtend (heldTo (readUnseen from) q)) atEdge
+  Shown (heldTo (readUnseen from) (authExtend q)) atEdge
 appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough from table
   Shown (heldTo read (authExtend q)) read.rdStops

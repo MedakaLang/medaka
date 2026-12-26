@@ -88,12 +88,9 @@ either = "a"
 asPath : Unit -> <FileRead "a/*", Stdout> Unit
 asPath () = rf (either ++ "b")
 
--- A `..` or a `.` component an exact text stops on, before a part not seen.
+-- A `..` component an exact text stops on is closed by a part not seen.
 parent : String -> <FileRead "a/*", Stdout> Unit
 parent n = rf ("a/.." ++ n)
-
-dotted : Bool -> <FileRead ".*", Stdout> Unit
-dotted c = rf ("." ++ (if c then "/secret" else "x"))
 
 main : <Stdout> Unit
 main = println "order append bound reject"

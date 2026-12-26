@@ -885,10 +885,9 @@ order is read at a path label (`String @("a" | "a/*")`). An exact element
 whose extensions the pattern holds, `"cfg/default"` under `"cfg/*"`, loses
 nothing.
 
-An exact path that ends in a `.` component, extended by a part the checker
-does not see, begins the pattern of the directory before the `.` (`"a/." ++
-name` is `"a/*"`: the name `a/.x`, or a path under `a/./`). One that ends in a
-`..` component begins the domain's top: `"a/.." ++ name` may be `a/../x`.
+An exact text that stops on a `..`, followed by a part the checker does not
+see, is the domain's top: the part closes the `..` (below), and `"a/.." ++
+name` may be `a/../x`.
 
 A value read through a qualifier that compares text may still end in `/.`, a
 spelling the pattern does not record, and `k ++ "./x"` for such a `k` is not
