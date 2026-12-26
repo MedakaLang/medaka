@@ -1,5 +1,5 @@
 # META
-source_lines=3487
+source_lines=3488
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -38,6 +38,7 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
+  implDeclsWithReqs,
   joinCellOf,
   newEffvarId,
   stripEff,
@@ -3156,10 +3157,10 @@ ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
 -- its methods and its placement have.
 export
 implHeadStands : KindScope -> Decl -> Bool
-implHeadStands sc (DAttrib _ d) = implHeadStands sc d
-implHeadStands sc (DImpl { iface, tys, implOrigin = o, ... }) =
-  ifaceTakes sc o iface (listLen tys)
-implHeadStands _ _ = True
+implHeadStands sc d =
+  allList
+    ((iface, tys, _) => ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
+    (implDeclsWithReqs [d])
 
 ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
 ifaceTakes sc o n nArgs = isNone (ifaceArityError sc o n None nArgs)
@@ -3493,7 +3494,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
@@ -4074,9 +4075,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
 (DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "implHeadStands") (EVar "sc")) (EVar "d")))
-(DFunDef false "implHeadStands" ((PVar "sc") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "implOrigin" (PVar "o"))) true)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EVar "o")) (EVar "iface")) (EApp (EVar "listLen") (EVar "tys"))))
-(DFunDef false "implHeadStands" (PWild PWild) (EVar "True"))
+(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
 (DTypeSig false "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
 (DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
@@ -4149,7 +4148,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
@@ -4730,9 +4729,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
 (DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "implHeadStands") (EVar "sc")) (EVar "d")))
-(DFunDef false "implHeadStands" ((PVar "sc") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "implOrigin" (PVar "o"))) true)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EVar "o")) (EVar "iface")) (EApp (EVar "listLen") (EVar "tys"))))
-(DFunDef false "implHeadStands" (PWild PWild) (EVar "True"))
+(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
 (DTypeSig false "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
 (DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))

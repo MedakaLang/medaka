@@ -34,6 +34,7 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
+  implDeclsWithReqs,
   joinCellOf,
   newEffvarId,
   stripEff,
@@ -3152,10 +3153,10 @@ ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
 -- its methods and its placement have.
 export
 implHeadStands : KindScope -> Decl -> Bool
-implHeadStands sc (DAttrib _ d) = implHeadStands sc d
-implHeadStands sc (DImpl { iface, tys, implOrigin = o, ... }) =
-  ifaceTakes sc o iface (listLen tys)
-implHeadStands _ _ = True
+implHeadStands sc d =
+  allList
+    ((iface, tys, _) => ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
+    (implDeclsWithReqs [d])
 
 ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
 ifaceTakes sc o n nArgs = isNone (ifaceArityError sc o n None nArgs)
