@@ -105,6 +105,7 @@ import types.tc_mono.{
 import types.tc_state.{
   currentScopeStore,
   distinctCells,
+  mctxAt,
   moduleWindow,
   wMark,
 }
@@ -127,6 +128,7 @@ import types.tc_env.{
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
   openScope,
+  atDepthOf,
   enterLevel,
   exitLevel,
   freshVar,
@@ -155,6 +157,7 @@ import types.tc_solve_givens.{
   slotStates,
 }
 import types.tc_solve_entail.{
+  hasOpenIndex,
   selectedHeadRowsDiffer,
   determinedGoalInstance,
   directSuperGoals,
@@ -1590,15 +1593,16 @@ determineGoal : ModuleCtx ->
   List Mono ->
   Bool
 determineGoal mctx held window o args =
-  determineHeldGoal
-    mctx
-    HeldVars {
-      hvConstant = withDeclaredVars mctx held.hvConstant args,
-      hvRigid = withDeclaredVars mctx held.hvRigid args,
-    }
-    window
-    o
-    args
+  not (posedByLocalUses mctx.mcGraph (flatMap monoUnboundIds args))
+    && determineHeldGoal
+      mctx
+      HeldVars {
+        hvConstant = withDeclaredVars mctx held.hvConstant args,
+        hvRigid = withDeclaredVars mctx held.hvRigid args,
+      }
+      window
+      o
+      args
 
 -- [rigidIds] plus each variable of [args] a closed binder declared: determination
 -- commits a binding, and a declared variable is rigid in every matcher that does.
@@ -1624,7 +1628,12 @@ determineHeldGoal mctx held window o args =
     [window]
     o
     args
-    (determinationCandidates mctx window args)
+    (unifying => match determinationCandidates mctx window args unifying
+      -- No row is solved from an instance's head, so a goal beside it that holds only
+      -- once its open row takes the head's would be left with none.
+      [(_, subst)] if not (siblingsStaySatisfiable mctx window False subst) =>
+        []
+      cands => cands)
 
 -- [counted] keeps the candidates that count, of the instances that unify with the goal,
 -- and [windows] hold the goals beside it.
@@ -1649,12 +1658,16 @@ commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args count
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
         let cells = distinctCells (flatMap monoVarCells args)
         let sizeBefore = monoSizes args
-        -- Minted inside the boundary's level: a goal variable unified with one
-        -- of these keeps its level and still generalizes.
+        -- Minted inside the boundary's level, and as deep as the goal: a goal
+        -- variable unified with one of these keeps its level and still generalizes,
+        -- and one whose scope has ended is no news to it.
         enterLevel mctx ()
-        let heads = freshRowHeads mctx row
+        let heads = atDepthOf mctx args (_ => freshRowHeads mctx row)
         exitLevel mctx ()
-        commitImprovement (dynFor mctx) hvConstant (zip args heads)
+        commitImprovement
+          (dynFor (mctxAt o.loc mctx))
+          hvConstant
+          (zip args heads)
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
         let bound = filterMap variableBecame cells
@@ -1832,7 +1845,7 @@ determinationCandidates mctx window args unifying =
   filterList
     (cand =>
       rowCountsFor args (fst cand)
-        && siblingsStaySatisfiable mctx window (snd cand))
+        && siblingsStaySatisfiable mctx window True (snd cand))
     unifying
 
 -- [obls] as the goals a determination weighs together.  In a program with no `Num`
@@ -2013,8 +2026,14 @@ rowHeadSubstRigid mctx rigidIds args row =
   else
     None
 
-siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
-siblingsStaySatisfiable mctx window subst =
+-- Whether every goal of [window] on a variable [subst] binds still has an instance; with
+-- [whenSolved], one it reaches only once its open rows and authorities are solved counts.
+siblingsStaySatisfiable : ModuleCtx ->
+  GoalWindow ->
+  Bool ->
+  List (Int, Mono) ->
+  Bool
+siblingsStaySatisfiable mctx window whenSolved subst =
   let scratch = Ref subst
   -- A sibling the commit closes has each variable bound to a closed type, and one it
   -- leaves open refutes nothing.
@@ -2025,31 +2044,34 @@ siblingsStaySatisfiable mctx window subst =
       subst
   allList
     (i => match IdMap.get i window.gwByIndex
-      Some s => siblingStaysSatisfiable mctx scratch bound s
+      Some s => siblingStaysSatisfiable mctx whenSolved scratch bound s
       None => True)
     (dedupI (flatMap (goalsFiledUnder window.gwPredsByVar.value) bound))
 
 -- A sibling the commit leaves open stays satisfiable, and a closed one needs an
--- instance whose head matches it.  A sibling with fewer arguments than some
+-- instance whose head matches it, or with [whenSolved] one that can once its open rows
+-- and authorities are solved.  A sibling with fewer arguments than some
 -- instance of its interface has heads is a truncation, the projection of a wider
 -- goal onto its first positions (a per-slot goal `recordCallObligations` shatters
 -- a predicate into), so matching rows cannot refute it and it stays satisfiable.
 siblingStaysSatisfiable : ModuleCtx ->
+  Bool ->
   Ref (List (Int, Mono)) ->
   List Int ->
   UObligation ->
   Bool
-siblingStaysSatisfiable mctx scratch bound s =
+siblingStaysSatisfiable mctx whenSolved scratch bound s =
   let args = map normalize (uOblArgs mctx.mcGraph s)
   if not (any (i => elem i bound) (flatMap monoUnboundIds args)) then
     True
   else
     let after = map (cohApply scratch) args
+    let reached row =
+      listLen (ieRowTys row) > listLen after
+        || rowHeadMatches after row
+        || whenSolved && hasOpenIndex after && rowHeadUnifies mctx after row
     not (monoVectorClosed after)
-      || anyList
-        (row =>
-          listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
-        (improvementPool mctx s.pred.iface after)
+      || anyList reached (improvementPool mctx s.pred.iface after)
 
 -- Whether a goal over the variables [ids] is a closed local binding's: one of them is
 -- quantified by its scheme.  The local's dictionary parameter answers it, and each use
@@ -2086,7 +2108,10 @@ improveGoal dyn constantIds rigidIds o args
                 args
                 o.uoScope
                 row) then
-            commitImprovement dyn constantIds pairs
+            commitImprovement
+              { dyn | dcModule = mctxAt o.loc dyn.dcModule }
+              constantIds
+              pairs
       _ => ()
 
 -- Solve [pairs] in a scratch substitution with every signature variable held

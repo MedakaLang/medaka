@@ -136,6 +136,9 @@ import types.tc_effects.{
   closeModuleRows,
   finishEffectContract,
   finishEffectSummaryScopeKeeping,
+  goalsReachingOut,
+  leaveGoalIndices,
+  leavingIndices,
   flushPendingEscapes,
   freshEffectSummary,
   memberEffectRoots,
@@ -1983,13 +1986,33 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   settleIndexDiscards env.teDyn.dcModule False
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
+  let settleOpen _ =
+    let window = windowGoals ()
+    let declared = sigIds ()
+    exitLevel env.teDyn.dcModule ()
+    improveByUniqueImpl env.teDyn declared window
+    determineGoals
+      env.teDyn.dcModule
+      (groupUnownedIds bgAwaited (map snd placeholders) declared)
+      (map snd placeholders)
+      window
+    enterLevel env.teDyn.dcModule ()
+  let left =
+    leaveGoalIndices
+      env.teDyn.dcModule
+      (map snd placeholders)
+      settleOpen
+      -- This boundary's numeric defaulting comes after its effects close.
+      (goalsReachingOut env.teDyn.dcModule)
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
       (Some groupCtx)
-      { quantifiableAuthorities env2 grouped scopedMembers |
-        rlRigidAfter = Some savedRigidAuths,
-      }
+      (leavingIndices
+        left
+        { quantifiableAuthorities env2 grouped scopedMembers |
+          rlRigidAfter = Some savedRigidAuths,
+        })
       (fold
         (acc member => memberEffectRoots member acc)
         Map.empty
@@ -2008,7 +2031,6 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
-  checkSigsEscaped env2 grouped scopedMembers
   -- PLAN.md #11 (locked §0.2): GROUP-LEVEL + per-binding Num defaulting.  Ground
   -- every ambiguous Num-only var to Int before this group generalizes.  A live var
   -- carried by a declared signature stays caller-determined across both passes;
@@ -2064,6 +2086,8 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
+  -- What a goal determined can give an older binding a declared variable.
+  checkSigsEscaped env2 grouped scopedMembers
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
   let standing = standingSignatures sigTvMaps

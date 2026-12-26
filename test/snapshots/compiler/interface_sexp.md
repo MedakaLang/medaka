@@ -1,5 +1,5 @@
 # META
-source_lines=1921
+source_lines=1927
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -135,7 +135,9 @@ import types.tc_types.{
   PublishedInvocationView(..), Kind(..), Polarity(..)
 }
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
-import types.effect_authority.{AuthBinder(..), Authority(..), Authvar(..)}
+import types.effect_authority.{
+  AuthBinder(..), Authority(..), Authvar(..), scopeLevel
+}
 import types.effect_domain.{Param(..)}
 import frontend.ast.{
   TyConOrigin(..), Ty(..), EffAtomTy(..), EffParamTy(..), Constraint(..),
@@ -183,12 +185,16 @@ paramNode (PProduct axes) =
 unzonked : String -> a
 unzonked what = panic "interface_sexp: \{what} reached the printer unzonked"
 
+-- A reader takes a scheme's variables by id, so that one is closed is not written.
+levelNode : Int -> SExp
+levelNode level = intNode (scopeLevel level)
+
 authNode : Authority -> SExp
 authNode (AConst p) = tagged "const" [paramNode p]
 authNode (AVar cell) = match !cell
   AUnbound id lvl top pat binder => tagged "av" [
     intNode id,
-    intNode lvl,
+    levelNode lvl,
     paramNode top,
     boolNode pat,
     optionSExp binderNode binder,
@@ -218,7 +224,7 @@ tailNode (Some cell) = effvarNode cell
 
 effvarNode : Ref Effvar -> SExp
 effvarNode cell = match !cell
-  EUnbound id lvl => tagged "ev" [intNode id, intNode lvl]
+  EUnbound id lvl => tagged "ev" [intNode id, levelNode lvl]
   EJoin id lvl members =>
     tagged "ej" [intNode id, intNode lvl, SList (map effvarNode members)]
   ELink id row => tagged "el" [intNode id, rowNode row]
@@ -228,7 +234,7 @@ effvarNode cell = match !cell
 
 monoNode : Mono -> SExp
 monoNode (TVar cell) = match !cell
-  Unbound id lvl => tagged "tv" [intNode id, intNode lvl]
+  Unbound id lvl => tagged "tv" [intNode id, levelNode lvl]
   Link _ => unzonked "a linked type variable"
 monoNode (TCon name origin) = tagged "con" [SAtom name, originNode origin]
 monoNode (TRigid name) = tagged "rigid" [SAtom name]
@@ -1939,7 +1945,7 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "scopeLevel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Constraint" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ident" true) (mem "Ns" true) (mem "TabKey" true) (mem "DataVis" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DTypeSig true "tagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "SExp"))))
@@ -1966,9 +1972,11 @@ decodeParsed _ _ top =
 (DFunDef false "paramNode" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "paramNode"))) (EVar "axes")))))
 (DTypeSig false "unzonked" (TyFun (TyCon "String") (TyVar "a")))
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
+(DTypeSig false "levelNode" (TyFun (TyCon "Int") (TyCon "SExp")))
+(DFunDef false "levelNode" ((PVar "level")) (EApp (EVar "intNode") (EApp (EVar "scopeLevel") (EVar "level"))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))
@@ -1983,9 +1991,9 @@ decodeParsed _ _ top =
 (DFunDef false "tailNode" ((PCon "None")) (EApp (EVar "SAtom") (ELit (LString "closed"))))
 (DFunDef false "tailNode" ((PCon "Some" (PVar "cell"))) (EApp (EVar "effvarNode") (EVar "cell")))
 (DTypeSig false "effvarNode" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "SExp")))
-(DFunDef false "effvarNode" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "ev"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl"))))) (arm (PCon "EJoin" (PVar "id") (PVar "lvl") (PVar "members")) () (EApp (EApp (EVar "tagged") (ELit (LString "ej"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "effvarNode")) (EVar "members")))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EApp (EApp (EVar "tagged") (ELit (LString "el"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "rowNode") (EVar "row"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: effect summary ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString " is open; a frozen row holds none")))))))
+(DFunDef false "effvarNode" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "ev"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl"))))) (arm (PCon "EJoin" (PVar "id") (PVar "lvl") (PVar "members")) () (EApp (EApp (EVar "tagged") (ELit (LString "ej"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "effvarNode")) (EVar "members")))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EApp (EApp (EVar "tagged") (ELit (LString "el"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "rowNode") (EVar "row"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: effect summary ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString " is open; a frozen row holds none")))))))
 (DTypeSig false "monoNode" (TyFun (TyCon "Mono") (TyCon "SExp")))
-(DFunDef false "monoNode" ((PCon "TVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "tv"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl"))))) (arm (PCon "Link" PWild) () (EApp (EVar "unzonked") (ELit (LString "a linked type variable"))))))
+(DFunDef false "monoNode" ((PCon "TVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "tv"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl"))))) (arm (PCon "Link" PWild) () (EApp (EVar "unzonked") (ELit (LString "a linked type variable"))))))
 (DFunDef false "monoNode" ((PCon "TCon" (PVar "name") (PVar "origin"))) (EApp (EApp (EVar "tagged") (ELit (LString "con"))) (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "originNode") (EVar "origin")))))
 (DFunDef false "monoNode" ((PCon "TRigid" (PVar "name"))) (EApp (EApp (EVar "tagged") (ELit (LString "rigid"))) (EListLit (EApp (EVar "SAtom") (EVar "name")))))
 (DFunDef false "monoNode" ((PCon "TApp" (PVar "f") (PVar "a"))) (EApp (EApp (EVar "tagged") (ELit (LString "app"))) (EListLit (EApp (EVar "monoNode") (EVar "f")) (EApp (EVar "monoNode") (EVar "a")))))
@@ -2611,7 +2619,7 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "scopeLevel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Constraint" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ident" true) (mem "Ns" true) (mem "TabKey" true) (mem "DataVis" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DTypeSig true "tagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "SExp"))))
@@ -2638,9 +2646,11 @@ decodeParsed _ _ top =
 (DFunDef false "paramNode" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "paramNode"))) (EVar "axes")))))
 (DTypeSig false "unzonked" (TyFun (TyCon "String") (TyVar "a")))
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
+(DTypeSig false "levelNode" (TyFun (TyCon "Int") (TyCon "SExp")))
+(DFunDef false "levelNode" ((PVar "level")) (EApp (EVar "intNode") (EApp (EVar "scopeLevel") (EVar "level"))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))
@@ -2655,9 +2665,9 @@ decodeParsed _ _ top =
 (DFunDef false "tailNode" ((PCon "None")) (EApp (EVar "SAtom") (ELit (LString "closed"))))
 (DFunDef false "tailNode" ((PCon "Some" (PVar "cell"))) (EApp (EVar "effvarNode") (EVar "cell")))
 (DTypeSig false "effvarNode" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "SExp")))
-(DFunDef false "effvarNode" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "ev"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl"))))) (arm (PCon "EJoin" (PVar "id") (PVar "lvl") (PVar "members")) () (EApp (EApp (EVar "tagged") (ELit (LString "ej"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "effvarNode")) (EVar "members")))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EApp (EApp (EVar "tagged") (ELit (LString "el"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "rowNode") (EVar "row"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: effect summary ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString " is open; a frozen row holds none")))))))
+(DFunDef false "effvarNode" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "ev"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl"))))) (arm (PCon "EJoin" (PVar "id") (PVar "lvl") (PVar "members")) () (EApp (EApp (EVar "tagged") (ELit (LString "ej"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "effvarNode")) (EVar "members")))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EApp (EApp (EVar "tagged") (ELit (LString "el"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "rowNode") (EVar "row"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: effect summary ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString " is open; a frozen row holds none")))))))
 (DTypeSig false "monoNode" (TyFun (TyCon "Mono") (TyCon "SExp")))
-(DFunDef false "monoNode" ((PCon "TVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "tv"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl"))))) (arm (PCon "Link" PWild) () (EApp (EVar "unzonked") (ELit (LString "a linked type variable"))))))
+(DFunDef false "monoNode" ((PCon "TVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") (PVar "lvl")) () (EApp (EApp (EVar "tagged") (ELit (LString "tv"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "levelNode") (EVar "lvl"))))) (arm (PCon "Link" PWild) () (EApp (EVar "unzonked") (ELit (LString "a linked type variable"))))))
 (DFunDef false "monoNode" ((PCon "TCon" (PVar "name") (PVar "origin"))) (EApp (EApp (EVar "tagged") (ELit (LString "con"))) (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "originNode") (EVar "origin")))))
 (DFunDef false "monoNode" ((PCon "TRigid" (PVar "name"))) (EApp (EApp (EVar "tagged") (ELit (LString "rigid"))) (EListLit (EApp (EVar "SAtom") (EVar "name")))))
 (DFunDef false "monoNode" ((PCon "TApp" (PVar "f") (PVar "a"))) (EApp (EApp (EVar "tagged") (ELit (LString "app"))) (EListLit (EApp (EVar "monoNode") (EVar "f")) (EApp (EVar "monoNode") (EVar "a")))))

@@ -57,6 +57,7 @@ import types.tc_mono.{
   monoClosed,
   locSpanKey,
   authCellsIn,
+  effectCells,
   authRowCells,
   cellIdSet,
   containsI,
@@ -100,19 +101,21 @@ import types.tc_state.{
 import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
 import types.tc_diag.{
   firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
+  pushTypeErrorOnce, pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError,
+  typeScopeHere
 }
 import types.tc_diag_text.{
   authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
   authorityIndexMsg, authorityOrderMsg, authorityPathRefusal, orderRefusal,
   orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg, refusalSubject,
-  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
-  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
-  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
-  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
-  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
-  shapeMismatchHint, functionValueHint, typeMismatchMsg, starSpelling
+  authorityTermTextIn, closedVariableMsg, existentialEscapeMsg,
+  closedJoinMismatchMsg, closedRowMismatchMsg, constrainedApplicationText,
+  contraRowMsg, deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
+  appendsNumber, interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
+  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
+  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
+  sharedLabelClause, shapeMismatchHint, functionValueHint, typeMismatchMsg,
+  starSpelling
 }
 import types.effect_domain.{PathRefusal(..), orderKey}
 import types.effect_authority.{
@@ -124,6 +127,9 @@ import types.effect_authority.{
   authHasVars,
   authIsPattern,
   authIsTop,
+  closedLevel,
+  isClosedLevel,
+  scopeLevel,
   authJoinAll,
   authNorm,
   authOrder,
@@ -463,7 +469,7 @@ indexOutsidePatterns mctx term =
 
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked mctx cell term =
-  lowerAuthLevels (authvarLevel cell) term
+  lowerAuthLevels mctx (authvarLevel cell) term
   if authHasVars term then
     ()
   else
@@ -580,10 +586,11 @@ unifyJoinRows dyn isIndex r1 r2 =
       joinSideCheck mctx isIndex dA dB (fst fa) (fst fb)
     if isNonEmptyL dB && isEmptyL flexA && not bindC then
       joinSideCheck mctx isIndex dB dA (fst fb) (fst fa)
-    bindEach flexA (rowOfMembers mctx.mcGraph dB (v3s ++ rigidB))
-    bindEach flexB (rowOfMembers mctx.mcGraph dA (v3s ++ rigidA))
+    bindEach mctx flexA (rowOfMembers mctx.mcGraph dB (v3s ++ rigidB))
+    bindEach mctx flexB (rowOfMembers mctx.mcGraph dA (v3s ++ rigidA))
     if bindC then
       bindEach
+        mctx
         cflex
         (rowOfMembers mctx.mcGraph (atomsUnion dA dB) (v3s ++ rigidA ++ rigidB))
     match v3s
@@ -617,7 +624,7 @@ fixesRowOf dyn watch ([], [cell]) (atoms, rest)
     Some name =>
       noteTypeErrorDetected dyn.dcModule ()
       watch.pwPins := watch.pwPins.value ++ [(name, dyn.dcModule.mcLoc)]
-      bindRow cell (EffRow atoms (head rest))
+      bindRow dyn.dcModule cell (EffRow atoms (head rest))
       True
 fixesRowOf _ _ _ _ = False
 
@@ -632,16 +639,15 @@ headRowName watch cell =
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
 -- to that binding, so no inner scope quantifies what it holds.
-bindRow : Ref Effvar -> EffRow -> Unit
-bindRow cell row =
-  lowerRowLevels (effvarLevel cell) row
+bindRow : ModuleCtx -> Ref Effvar -> EffRow -> Unit
+bindRow mctx cell row =
+  let level = effvarLevel cell
+  if isClosedLevel level then reportClosedVariable mctx (effvarId cell) None
+  lowerRowLevels mctx level row
   linkRow cell row
 
-bindEach : List (Ref Effvar) -> EffRow -> Unit
-bindEach [] _ = ()
-bindEach (c :: cs) row =
-  bindRow c row
-  bindEach cs row
+bindEach : ModuleCtx -> List (Ref Effvar) -> EffRow -> Unit
+bindEach mctx cells row = each (c => bindRow mctx c row) cells
 
 -- the open side's atoms [dOpen] escaping the closed side's bound: the plain
 -- OPEN~CLOSED arm's leak check for arrows, coverage for an index.
@@ -705,7 +711,7 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
             "a caller-chosen effect row cannot be required to contain <\{renderAtoms missing}>; declare those effects as labels beside the row variable"
         else
           let next = freshEffvarAt dyn.dcModule.mcGraph (effvarLevel v1)
-          bindRow v1 (EffRow missing (Some next))
+          bindRow dyn.dcModule v1 (EffRow missing (Some next))
           recordAbsorptions dyn.dcModule missing next
   -- BOTH-OPEN arm (v1 /= v2): two distinct open tails.  Merges each side's
   -- missing atoms (atomsDiff l2 l1, atomsDiff l1 l2) into a shared fresh tail v3
@@ -737,8 +743,8 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
     if isRigidCell dyn.dcModule v1 || isRigidCell dyn.dcModule v2 then
       dyn.dcModule.mcCells.rigidEffvarsRef :=
         IdMap.insert (effvarId v3) () dyn.dcModule.mcCells.rigidEffvarsRef.value
-    bindRow v1 (EffRow d21 (Some v3))
-    bindRow v2 (EffRow d12 (Some v3))
+    bindRow dyn.dcModule v1 (EffRow d21 (Some v3))
+    bindRow dyn.dcModule v2 (EffRow d12 (Some v3))
     -- #839 2a: both diffs vanish into the shared fresh tail v3; record them
     -- against v3 (the surviving tail).
     recordAbsorptions dyn.dcModule (d21 ++ d12) v3
@@ -748,10 +754,10 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
 -- the guarded direction.)
 unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 None) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l1 l2) l2
-  bindRow v1 (EffRow (atomsDiff l2 l1) None)
+  bindRow dyn.dcModule v1 (EffRow (atomsDiff l2 l1) None)
 unifyRowPlain dyn (EffRow l1 None) (EffRow l2 (Some v2)) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l2 l1) l1
-  bindRow v2 (EffRow (atomsDiff l1 l2) None)
+  bindRow dyn.dcModule v2 (EffRow (atomsDiff l1 l2) None)
 -- CLOSED~CLOSED arm: EQUALITY, via `closedRowEqCheck` (#2557).  Two written rows
 -- have no tail to bind and this unifier has no expected/actual role, so the only
 -- sound symmetric verdict is that the atom sets match.  A silent no-op here is wrong:
@@ -906,7 +912,7 @@ splitTail mctx tail lacking open bound =
   deferEffectRelation mctx False (EffRow [] (Some slack)) bound
   let (atoms, cells) = rowFlat open
   let others = filterList (c => effvarId c /= effvarId tail) cells
-  bindRow tail (rowOfMembers mctx.mcGraph lacking [rest, slack])
+  bindRow mctx tail (rowOfMembers mctx.mcGraph lacking [rest, slack])
   rowOfMembers mctx.mcGraph (atomsUnion atoms lacking) (rest :: others)
 
 -- For each atom of [open], a row with an open tail, that shares an element with an atom
@@ -1011,7 +1017,7 @@ indexOpenClosed mctx lOpen v lClosed =
     mctx
     (indexAtomsCovered mctx (atomsEscape mctx.mcGraph lOpen lClosed) lClosed)
     lClosed
-  bindRow v (EffRow (atomsDiff lClosed lOpen) None)
+  bindRow mctx v (EffRow (atomsDiff lClosed lOpen) None)
 
 -- The atoms of [escaping] whose label [bound] does not carry.  An escaping
 -- atom whose label the bound does carry is not missing from it: its
@@ -1281,20 +1287,22 @@ ioJoinIsNarrowed gctx =
 -- are lowered with the tail (an authority left at an arm's level would read
 -- as local to the arm after it escaped through the row).
 export
-lowerRowLevels : Int -> EffRow -> Unit
-lowerRowLevels _ (EffRow [] None) = ()
-lowerRowLevels level r =
+lowerRowLevels : ModuleCtx -> Int -> EffRow -> Unit
+lowerRowLevels _ _ (EffRow [] None) = ()
+lowerRowLevels mctx level r =
   let (atoms, members) = rowFlat r
-  lowerMembers level members
-  fold (_ a => lowerAuthLevels level (atomAuth a)) () atoms
+  lowerMembers mctx level members
+  fold (_ a => lowerAuthLevels mctx level (atomAuth a)) () atoms
 
-lowerMembers : Int -> List (Ref Effvar) -> Unit
-lowerMembers _ [] = ()
-lowerMembers level (m :: ms) =
-  match !m
-    EUnbound id lvl => if lvl > level then m := EUnbound id level
-    _ => ()
-  lowerMembers level ms
+lowerMembers : ModuleCtx -> Int -> List (Ref Effvar) -> Unit
+lowerMembers mctx level members =
+  each
+    (m => match !m
+      EUnbound id lvl =>
+        if lvl > level then
+          m := EUnbound id (loweredLevel mctx id None lvl level)
+      _ => ())
+    members
 
 -- free generalizable effect variables: a row tail effvar deeper than the current
 -- scope (deduped by the caller, mirroring freeGenVars)
@@ -1403,10 +1411,92 @@ export
 openScope : ModuleCtx -> ScopeId -> Unit
 openScope mctx sid = mctx.mcCells.currentScope := Scopes.openScopeCursor sid
 
+-- The level the variable [id], at [old], takes in a term bound at the older [level].
+loweredLevel : ModuleCtx -> Int -> Option String -> Int -> Int -> Int
+loweredLevel mctx id name old level
+  | not (isClosedLevel old) = level
+  | level >= scopeLevel old = old
+  | otherwise =
+    reportClosedVariable mctx id name
+    level
+
+reportClosedVariable : ModuleCtx -> Int -> Option String -> Unit
+reportClosedVariable mctx id name =
+  if IdMap.has id mctx.mcCells.openedAuthvarsRef.value then
+    mctx.mcCells.escapedExistentialsRef :=
+      IdMap.insert id () mctx.mcCells.escapedExistentialsRef.value
+    pushTypeErrorOnce mctx TAuthorityEscape (existentialEscapeMsg name)
+  else
+    pushTypeErrorOnce mctx TTypeTooGeneral (closedVariableMsg name)
+
+-- Ends the scope of every variable of [t] and [force] deeper than the current level.
+closeVariables : ModuleCtx -> EffRow -> Mono -> Unit
+closeVariables mctx force t0 =
+  closeRow force
+  go t0
+  where
+    outer = mctx.mcCells.currentLevel.value
+    closes level = level > outer && not (isClosedLevel level)
+    closeAuth cell = match !cell
+      AUnbound id level top pat name if closes level =>
+        cell := AUnbound id (closedLevel level) top pat name
+      _ => ()
+    closeRow row =
+      let (atoms, members) = rowFlat row
+      each
+        (m => match !m
+          EUnbound id level if closes level =>
+            m := EUnbound id (closedLevel level)
+          _ => ())
+        members
+      each (a => each closeAuth (authVars (atomAuth a))) atoms
+    go t = match normalize t
+      TVar cell => match !cell
+        Unbound id level if closes level =>
+          cell := Unbound id (closedLevel level)
+        _ => ()
+      TCon _ _ | TRigid _ => ()
+      TApp a b =>
+        go a
+        go b
+      TFun a r b =>
+        go a
+        closeRow r
+        go b
+      TEff r => closeRow r
+      TQual a q =>
+        each closeAuth (authVars q)
+        go a
+      TAuth q => each closeAuth (authVars q)
+
+-- Ends the scope of the variables [declared] once the body they were declared for is
+-- checked.
+export
+closeDeclared : ModuleCtx -> List (String, Mono) -> Unit
+closeDeclared mctx declared = each (closeVariables mctx pureRow << snd) declared
+
 tyvarLevel : Ref Tyvar -> Int
 tyvarLevel cell = match !cell
   Unbound _ lvl => lvl
   Link _ => 0
+
+-- [run] at the level of the deepest variable of [types], a closed one counted at the
+-- level its scope had, and no older than the current one.
+export
+atDepthOf : ModuleCtx -> List Mono -> (Unit -> a) -> a
+atDepthOf mctx types run =
+  let level = mctx.mcCells.currentLevel.value
+  let rows = fold (acc t => effectCells t acc) Map.empty types
+  let auths = fold (acc t => authCellsIn t acc) Map.empty types
+  let levels =
+    map snd (flatMap monoUnboundVarLevels types)
+      ++ map effvarLevel (IdMap.values rows)
+      ++ map authvarLevel (IdMap.values auths)
+  mctx.mcCells.currentLevel :=
+    fold (deepest l => max deepest (scopeLevel l)) level levels
+  let result = run ()
+  mctx.mcCells.currentLevel := level
+  result
 
 -- occurs-check + lower the levels of vars in [t] to <= [level] (Phase: Rémy levels)
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
@@ -1421,13 +1511,13 @@ occursAdjust mctx id level t = match normalize t
     occursAdjust mctx id level b
   TFun a r b =>
     occursAdjust mctx id level a
-    lowerRowLevels level r
+    lowerRowLevels mctx level r
     occursAdjust mctx id level b
-  TEff r => lowerRowLevels level r
+  TEff r => lowerRowLevels mctx level r
   TQual a q =>
-    lowerAuthLevels level q
+    lowerAuthLevels mctx level q
     occursAdjust mctx id level a
-  TAuth q => lowerAuthLevels level q
+  TAuth q => lowerAuthLevels mctx level q
 
 occursAdjustVar : ModuleCtx -> Int -> Int -> Ref Tyvar -> Unit
 occursAdjustVar mctx id level cell = match !cell
@@ -1444,7 +1534,7 @@ occursAdjustUnbound mctx id level cell id2 lvl2
       ("cannot construct an infinite type involving `"
         ++ ppMono (TVar cell)
         ++ "`")
-  | lvl2 > level = cell := Unbound id2 level
+  | lvl2 > level = cell := Unbound id2 (loweredLevel mctx id2 None lvl2 level)
   | otherwise = ()
 
 -- Two types equated.  A qualifier is part of a type wherever it stands, so an
@@ -2070,8 +2160,11 @@ unifyVars dyn c1 c2 =
 
 bindVar : DynCtx -> Ref Tyvar -> Mono -> Unit
 bindVar dyn cell t =
+  let level = tyvarLevel cell
   dyn.dcModule.mcCells.occursCheckFailed := False
-  occursAdjust dyn.dcModule (tyvarId cell) (tyvarLevel cell) t
+  if isClosedLevel level then
+    reportClosedVariable dyn.dcModule (tyvarId cell) None
+  occursAdjust dyn.dcModule (tyvarId cell) level t
   if dyn.dcModule.mcCells.occursCheckFailed.value then
     ()
   else
@@ -2460,7 +2553,9 @@ generalizeBindingDeclared : DynCtx ->
 generalizeBindingDeclared dyn declared residual force t =
   defaultDeferredPatLitsIn dyn dyn.dcModule.mcCells.currentLevel.value t
   defaultSourcelessAuthorities dyn.dcModule declared force t
-  quantifyFree dyn.dcModule residual force t
+  let scheme = quantifyFree dyn.dcModule residual force t
+  closeVariables dyn.dcModule force t
+  scheme
 
 -- Whether generalizing [t] at the current level would quantify nothing: no type,
 -- row or authority variable of it is the binding's own.
@@ -2490,8 +2585,9 @@ lowerToCurrent : ModuleCtx -> Mono -> Unit
 lowerToCurrent mctx t = match normalize t
   TVar cell => match !cell
     Unbound id lvl =>
-      if lvl > mctx.mcCells.currentLevel.value then
-        cell := Unbound id mctx.mcCells.currentLevel.value
+      let current = mctx.mcCells.currentLevel.value
+      if lvl > current then
+        cell := Unbound id (loweredLevel mctx id None lvl current)
     Link t2 => lowerToCurrent mctx t2
   TCon _ _ => ()
   TRigid _ => ()
@@ -2500,14 +2596,14 @@ lowerToCurrent mctx t = match normalize t
     lowerToCurrent mctx b
   TFun a r b =>
     lowerToCurrent mctx a
-    lowerRowLevels mctx.mcCells.currentLevel.value r
+    lowerRowLevels mctx mctx.mcCells.currentLevel.value r
     lowerToCurrent mctx b
-  TAuth q => lowerAuthLevels mctx.mcCells.currentLevel.value q
+  TAuth q => lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
   TEff r =>
-    lowerRowLevels mctx.mcCells.currentLevel.value r
+    lowerRowLevels mctx mctx.mcCells.currentLevel.value r
     ()
   TQual a q =>
-    lowerAuthLevels mctx.mcCells.currentLevel.value q
+    lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
     lowerToCurrent mctx a
 
 -- The declared variables among [vars], a type variable, a row or an authority
@@ -2724,13 +2820,15 @@ defaultSourcelessAuthorities mctx declared force t =
     candidates
 
 export
-lowerAuthLevels : Int -> Authority -> Unit
-lowerAuthLevels _ (AConst _) = ()
-lowerAuthLevels level q =
+lowerAuthLevels : ModuleCtx -> Int -> Authority -> Unit
+lowerAuthLevels _ _ (AConst _) = ()
+lowerAuthLevels mctx level q =
   fold
     (_ cell => match !cell
       AUnbound id lvl top pat name =>
-        if lvl > level then cell := AUnbound id level top pat name
+        if lvl > level then
+          let lowered = loweredLevel mctx id (authvarName cell) lvl level
+          cell := AUnbound id lowered top pat name
       ALink _ _ _ _ => ())
     ()
     (authVars q)
@@ -3890,7 +3988,7 @@ settlePending dyn level postponed0 = go postponed0
         if pj.pjLevel >= level then
           dyn.dcModule.mcCells.pendingJoinsRef := rest
           if joinOfOuterVariables level pj then
-            lowerTyvarLevel (level - 1) pj.pjResult
+            lowerTyvarLevel dyn.dcModule (level - 1) pj.pjResult
             go ({ pj | pjLevel = level - 1 } :: postponed)
           else
             resolvePendingJoin dyn pj
@@ -3909,10 +4007,12 @@ isOuterVariable level t = match normalize t
   TVar cell => tyvarLevel cell < level
   _ => False
 
-lowerTyvarLevel : Int -> Mono -> Unit
-lowerTyvarLevel level t = match normalize t
+lowerTyvarLevel : ModuleCtx -> Int -> Mono -> Unit
+lowerTyvarLevel mctx level t = match normalize t
   TVar cell => match !cell
-    Unbound id old => if old > level then cell := Unbound id level
+    Unbound id old =>
+      if old > level then
+        cell := Unbound id (loweredLevel mctx id None old level)
     Link _ => ()
   _ => ()
 

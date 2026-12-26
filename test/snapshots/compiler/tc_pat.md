@@ -1,5 +1,5 @@
 # META
-source_lines=908
+source_lines=912
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_pat: pattern inference: literal, constructor, tuple, list, record and existential-opening
@@ -79,7 +79,7 @@ import types.tc_unify.{
 import types.tc_solve.{localSourceName}
 import types.tc_grants.{markSourceless}
 import types.effect_authority.{
-  Authority(..), Authvar(..), authvarId, authvarLevel, authvarName
+  Authority(..), Authvar(..), authvarId, authvarLevel, authvarName, closedLevel
 }
 import frontend.ast.{
   BinderId(..),
@@ -847,7 +847,9 @@ openExistentialScope mctx opened =
 -- the scope can name.  A row the scope performed at the authority is checked
 -- against the enclosing declaration as any row is (rigid: only the label bare
 -- admits it), and an inferred row publishes it as the domain's top
--- (`defaultSourcelessAuthorities`).
+-- (`defaultSourcelessAuthorities`).  A cell that did not escape is closed: a
+-- goal of the arm decided after it ends still binds no older variable to a term that
+-- holds it (`loweredLevel`).
 export
 closeExistentialScope : ModuleCtx ->
   ExistentialScope ->
@@ -870,7 +872,9 @@ closeExistentialScope mctx (ExistentialScope opened level) t loc =
           mctx
           TAuthorityEscape
           loc
-          (existentialEscapeMsg (authvarName cell)))
+          (existentialEscapeMsg (authvarName cell))
+      else
+        raiseAuthvarLevel (closedLevel level) cell)
     opened
 
 -- A record's params and authorities freshened together; the constructor's
@@ -923,7 +927,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "closedLevel" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
@@ -1100,7 +1104,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DFunDef false "openExistentialScope" ((PVar "mctx") (PVar "opened")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "raiseAuthvarLevel") (EVar "level"))) (EVar "opened"))) (DoExpr (EApp (EApp (EVar "ExistentialScope") (EVar "opened")) (EVar "level")))))
 (DTypeSig true "closeExistentialScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ExistentialScope") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "closeExistentialScope" ((PVar "_mctx") (PCon "ExistentialScope" (PList) PWild) PWild PWild) (ELit LUnit))
-(DFunDef false "closeExistentialScope" ((PVar "mctx") (PCon "ExistentialScope" (PVar "opened") (PVar "level")) (PVar "t") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "inValue") (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EIf (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "inValue")) (EBinOp "<" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "level"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityEscape")) (EVar "loc")) (EApp (EVar "existentialEscapeMsg") (EApp (EVar "authvarName") (EVar "cell")))))) (ELit LUnit)))) (EVar "opened")))))
+(DFunDef false "closeExistentialScope" ((PVar "mctx") (PCon "ExistentialScope" (PVar "opened") (PVar "level")) (PVar "t") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "inValue") (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EIf (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "inValue")) (EBinOp "<" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "level"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityEscape")) (EVar "loc")) (EApp (EVar "existentialEscapeMsg") (EApp (EVar "authvarName") (EVar "cell")))))) (EApp (EApp (EVar "raiseAuthvarLevel") (EApp (EVar "closedLevel") (EVar "level"))) (EVar "cell"))))) (EVar "opened")))))
 (DTypeSig false "instantiateRecordOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "instantiateRecordOpening" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PTuple (PVar "asub") (PVar "opened")) (EApp (EApp (EApp (EVar "freshAuthSubstOpeningIn") (EVar "mctx")) (EVar "authIds")) (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields")))) (DoExpr (ETuple (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substField") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub"))) (EVar "fields"))) (EVar "opened")))))
 (DTypeSig false "substField" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "Mono"))))))))
@@ -1120,7 +1124,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "closedLevel" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
@@ -1297,7 +1301,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DFunDef false "openExistentialScope" ((PVar "mctx") (PVar "opened")) (EBlock (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "raiseAuthvarLevel") (EVar "level"))) (EVar "opened"))) (DoExpr (EApp (EApp (EVar "ExistentialScope") (EVar "opened")) (EVar "level")))))
 (DTypeSig true "closeExistentialScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ExistentialScope") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "closeExistentialScope" ((PVar "_mctx") (PCon "ExistentialScope" (PList) PWild) PWild PWild) (ELit LUnit))
-(DFunDef false "closeExistentialScope" ((PVar "mctx") (PCon "ExistentialScope" (PVar "opened") (PVar "level")) (PVar "t") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "inValue") (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EIf (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "inValue")) (EBinOp "<" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "level"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityEscape")) (EVar "loc")) (EApp (EVar "existentialEscapeMsg") (EApp (EVar "authvarName") (EVar "cell")))))) (ELit LUnit)))) (EVar "opened")))))
+(DFunDef false "closeExistentialScope" ((PVar "mctx") (PCon "ExistentialScope" (PVar "opened") (PVar "level")) (PVar "t") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "inValue") (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EIf (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "inValue")) (EBinOp "<" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "level"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityEscape")) (EVar "loc")) (EApp (EVar "existentialEscapeMsg") (EApp (EVar "authvarName") (EVar "cell")))))) (EApp (EApp (EVar "raiseAuthvarLevel") (EApp (EVar "closedLevel") (EVar "level"))) (EVar "cell"))))) (EVar "opened")))))
 (DTypeSig false "instantiateRecordOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "instantiateRecordOpening" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PTuple (PVar "asub") (PVar "opened")) (EApp (EApp (EApp (EVar "freshAuthSubstOpeningIn") (EVar "mctx")) (EVar "authIds")) (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields")))) (DoExpr (ETuple (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substField") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub"))) (EVar "fields"))) (EVar "opened")))))
 (DTypeSig false "substField" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "Mono"))))))))

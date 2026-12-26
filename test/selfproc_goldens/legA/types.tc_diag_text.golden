@@ -60,6 +60,7 @@ calleeSpelling : String -> String
 charHint : Mono -> Mono -> Option String
 closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
+closedVariableMsg : Option String -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
 cohOverlapMsg : String -> List Mono -> List Mono -> String
@@ -192,6 +193,7 @@ notAFunctionHint : Option String -> String
 notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
+openedGoalMsg : Option String -> String
 optionOfOtherHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 orderRefusal : Authority -> Authority -> Option Param

@@ -171,6 +171,7 @@ import types.tc_unify.{
   captureScope,
   closeScope,
   enterLevel,
+  closeDeclared,
   escapedVariables,
   exitLevel,
   freshTvMap,
@@ -3020,7 +3021,7 @@ checkMethodVarsEscaped : ModuleCtx ->
   Unit
 checkMethodVarsEscaped mctx subject mty inst loc =
   match escapedVariables mctx inst.mbiDeclared
-    [] => ()
+    [] => closeDeclared mctx inst.mbiDeclared
     escaped =>
       pushTypeErrorOnceAt
         mctx
@@ -3036,8 +3037,9 @@ checkHeadVarsEscaped : ModuleCtx ->
   SigVars ->
   Unit
 checkHeadVarsEscaped mctx iface implTvMap headSig =
-  match escapedVariables mctx (declaredVarMonos implTvMap headSig)
-    [] => ()
+  let declared = declaredVarMonos implTvMap headSig
+  match escapedVariables mctx declared
+    [] => closeDeclared mctx declared
     escaped =>
       pushTypeErrorOnceAt
         mctx

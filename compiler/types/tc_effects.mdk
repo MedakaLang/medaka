@@ -27,14 +27,20 @@ import types.tc_types.{
   PendingEscape(..),
   Kind,
   ModuleCtx,
+  NumBoundaryDisposition,
   ObligationSite,
   OpenEffectScope(..),
   ScopedMember,
   TcEnv,
+  UObligation,
+  siteFor,
 }
 import types.tc_mono.{
   oncePerVars,
+  authCellsIn,
   authIdsIn,
+  effvarLevel,
+  monoUnboundIds,
   qualifierAuthIds,
   allArrowEffs,
   authRoots,
@@ -77,7 +83,9 @@ import types.tc_diag_text.{
   indexEagerMsg,
   locWithin,
 }
-import types.tc_state.{mctxAt, wMark, wSnapshot}
+import types.tc_solve.{uOblArgs}
+import types.tc_solve_entail.{undecidedGoals}
+import types.tc_state.{mctxAt, wMark, wLive, wSnapshot}
 import types.tc_env.{
   appliedKinds,
   declGradedScope,
@@ -107,8 +115,13 @@ import types.tc_unify.{
   wholeLabelCause,
   effectLeakMsg,
   effectSiteKey,
+  enterLevel,
+  exitLevel,
   freshEffvarAt,
   freshVar,
+  lowerAuthLevels,
+  lowerRowLevels,
+  monoUnboundVarLevels,
   producedSlotCovariants,
   reportIndexFailure,
   resolvePendingJoins,
@@ -122,7 +135,8 @@ import types.tc_decls_types.{
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleScopeQualifiers
+  connectedIds, localAbsSlots, registerLocalAbs, settleLocalBoundary,
+  settleScopeQualifiers
 }
 import types.effect_authority.{
   Authority(..),
@@ -130,6 +144,8 @@ import types.effect_authority.{
   authHasVars,
   authSub,
   authvarId,
+  authvarLevel,
+  isClosedLevel,
   authVars,
 }
 import types.effect_rows.{
@@ -147,7 +163,7 @@ import types.effect_rows.{
 }
 import types.repr.{
   AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..), TypeNames,
-  typeNamesOf, effvarNameKey
+  normalize, typeNamesOf, effvarNameKey
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -292,6 +308,175 @@ settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
 settleOpenScopeQualifiers mctx _ = match mctx.mcCells.openEffectScopes.value
   scope :: _ => settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
   [] => ()
+
+-- The effect rows and the authorities a closing scope leaves to the enclosing one, by id.
+public export data LeftIndices = LeftIndices {
+  liRows : Map Int (Ref Effvar),
+  liAuths : Map Int (Ref Authvar),
+}
+
+-- A goal is the enclosing boundary's to decide when nothing decides it here, its type
+-- variables reach one of that boundary's through the goals of the closing scope, and it
+-- names none that every type of [quantifying], those that generalize, does
+-- (DICT-SEMANTICS §4.1 G5).  Its evidence then fixes its rows and authorities out there, so
+-- they are lowered to that boundary and no scheme here quantifies one
+-- (EFFECTS-SEMANTICS §6.9).  A goal a scheme carries is posed afresh at each use, with
+-- rows and authorities of its own.  [settle] decides what this scope can, and runs only
+-- where some goal could be left; [leaves] keeps, of the goals it does not decide, those
+-- no later step of this boundary does.
+export
+leaveGoalIndices : ModuleCtx ->
+  List Mono ->
+  (Unit -> Unit) ->
+  (Int -> List UObligation -> List UObligation) ->
+  LeftIndices
+leaveGoalIndices mctx quantifying settle leaves =
+  match mctx.mcCells.openEffectScopes.value
+    scope :: _ if isNonEmptyL quantifying =>
+      let outer = mctx.mcCells.currentLevel.value - 1
+      let goals =
+        wLive mctx mctx.mcCells.implObls scope.oesImplObls
+          ++ wLive mctx mctx.mcCells.obls scope.oesObls
+      -- A row an inner binding left here is a choice this boundary's close solves, so
+      -- the goals that name one are decided before it.
+      let leftHere = EffectSolver.rowsLeftHere mctx.mcCells.effectSummaries
+      let namesLeft (_, args) =
+        anyList
+          (id => Map.has id leftHere)
+          (Map.keys (fold (acc t => effectCells t acc) Map.empty args))
+      if isEmptyL (openGoals mctx outer (leaves outer goals))
+        && (Map.isEmpty leftHere
+          || not (anyList namesLeft (openGoals mctx outer goals))) then
+        noneLeft
+      else
+        settle ()
+        let carried = quantifiedByAll outer quantifying
+        indexedGoals mctx outer (leaves outer goals)
+          |> filterList ((_, args) =>
+            not
+              (anyList
+                (id => IdMap.has id carried)
+                (flatMap monoUnboundIds args)))
+          |> flatMap ((o, args) =>
+            undecidedGoals
+              { siteFor mctx | sxSite = o.loc }
+              o.uoScope
+              o.pred.iface
+              (map normalize args))
+          |> ownIndices outer
+          |> withRelatedAuths mctx outer
+          |> lowerIndices mctx outer
+    _ => noneLeft
+
+-- The goals of [goals] with a type variable that name a row or an authority the closing
+-- scope owns, with their types.
+openGoals : ModuleCtx ->
+  Int ->
+  List UObligation ->
+  List (UObligation, List Mono)
+openGoals mctx outer goals =
+  filterList
+    ((_, args) => isNonEmptyL (flatMap monoUnboundIds args))
+    (indexedGoals mctx outer goals)
+
+-- The goals of [goals] that name a row or an authority the closing scope owns, with
+-- their types.
+indexedGoals : ModuleCtx ->
+  Int ->
+  List UObligation ->
+  List (UObligation, List Mono)
+indexedGoals mctx outer goals =
+  goals
+    |> map (o => (o, uOblArgs mctx.mcGraph o))
+    |> filterList ((_, args) => not (namesNone (ownIndices outer args)))
+
+-- The goals of [goals] that reach a type variable of level [outer] or older through the
+-- variables they share.
+export
+goalsReachingOut : ModuleCtx -> Int -> List UObligation -> List UObligation
+goalsReachingOut mctx outer goals =
+  let typed = map (o => (o, uOblArgs mctx.mcGraph o)) goals
+  let older =
+    filterMap
+      ((id, level) => if level <= outer then Some (id, ()) else None)
+      (flatMap (snd >> flatMap monoUnboundVarLevels) typed)
+  let reached = connectedIds mctx.mcGraph (IdMap.fromList older) goals
+  filterMap
+    ((o, args) =>
+      if anyList (id => IdMap.has id reached) (flatMap monoUnboundIds args) then
+        Some o
+      else
+        None)
+    typed
+
+-- The type variables deeper than [outer] that every one of [types] names.
+quantifiedByAll : Int -> List Mono -> Map Int Unit
+quantifiedByAll _ [] = Map.empty
+quantifiedByAll outer (first :: rest) =
+  let own t =
+    IdMap.fromList
+      (filterMap
+        ((id, level) => if level > outer then Some (id, ()) else None)
+        (monoUnboundVarLevels t))
+  fold (acc t => IdMap.intersection acc (own t)) (own first) rest
+
+noneLeft : LeftIndices
+noneLeft = LeftIndices { liRows = Map.empty, liAuths = Map.empty }
+
+namesNone : LeftIndices -> Bool
+namesNone left = IdMap.isEmpty left.liRows && IdMap.isEmpty left.liAuths
+
+-- The rows and authorities of [args] still variables that a scope inside the level
+-- [outer] owns: not one whose own scope has ended.
+ownIndices : Int -> List Mono -> LeftIndices
+ownIndices outer args =
+  let rows = fold (acc t => effectCells t acc) Map.empty args
+  let auths = fold (acc t => authCellsIn t acc) Map.empty args
+  LeftIndices {
+    liRows = filter (ownsLevel outer << effvarLevel) rows,
+    liAuths = filter (ownsLevel outer << authvarLevel) auths,
+  }
+
+-- Whether [level] is that of a variable whose open scope is inside the level [outer].
+ownsLevel : Int -> Int -> Bool
+ownsLevel outer level = level > outer && not (isClosedLevel level)
+
+-- [left] with the closing scope's own authorities a relation joins to one of its,
+-- but for the declared ones, which are the signature's.
+withRelatedAuths : ModuleCtx -> Int -> LeftIndices -> LeftIndices
+withRelatedAuths mctx outer left
+  | IdMap.isEmpty left.liAuths = left
+  | otherwise =
+    let rigid = mctx.mcCells.rigidAuthvarsRef.value
+    let owned cell =
+      ownsLevel outer (authvarLevel cell)
+        && not (IdMap.has (authvarId cell) rigid)
+    { left |
+      liAuths =
+        EffectSolver.relatedAuths
+          mctx.mcCells.effectSummaries
+          left.liAuths
+          owned,
+    }
+
+-- [left], each lowered to the level [outer] and the enclosing scope's to solve.
+lowerIndices : ModuleCtx -> Int -> LeftIndices -> LeftIndices
+lowerIndices mctx outer left =
+  each
+    (cell => lowerRowLevels mctx outer (EffRow [] (Some cell)))
+    (IdMap.values left.liRows)
+  each (lowerAuthLevels mctx outer << AVar) (IdMap.values left.liAuths)
+  EffectSolver.leaveChoices mctx.mcCells.effectSummaries left.liRows
+  left
+
+export
+leavingIndices : LeftIndices -> ScopeRoles -> ScopeRoles
+leavingIndices left roles =
+  let ids cells = map (_ => ()) cells
+  { roles |
+    rlOutward = IdMap.union (ids left.liAuths) roles.rlOutward,
+    rlOutwardRows = IdMap.union (ids left.liRows) roles.rlOutwardRows,
+  }
 
 -- Close the scope, keeping as residuals the unproven obligations over the
 -- authorities [roles] quantifies at a member (`rlQuantified`, see
@@ -470,12 +655,15 @@ quantifyingMembers members =
 -- generalizes, since its type must not generalize over an undecided join;
 -- otherwise they belong to the enclosing scope, where later uses of the
 -- alternatives can still shape them.  Everything the close reads (roots,
--- quantifiable authorities) is taken after that.
+-- quantifiable authorities) is taken after that, and after the goals the enclosing
+-- boundary decides took their rows and authorities out (`leaveGoalIndices`);
+-- [disposition] is the scope's as a boundary of its own.
 export
 finishValueEffectsKeeping : DynCtx ->
+  (Int -> NumBoundaryDisposition) ->
   List (Bool, Mono) ->
   Map Int (List AuthResidual)
-finishValueEffectsKeeping dyn generalizing =
+finishValueEffectsKeeping dyn disposition generalizing =
   let members =
     map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
   let level = dyn.dcModule.mcCells.currentLevel.value
@@ -484,15 +672,34 @@ finishValueEffectsKeeping dyn generalizing =
   else
     postponePendingJoins dyn.dcModule level
   let monos = map snd members
+  let quantifying = map snd (filterList fst generalizing)
+  let settle _ = settleOpenLocal dyn disposition monos
+  let left = leaveGoalIndices dyn.dcModule quantifying settle (_ goals => goals)
   finishEffectSummaryScopeKeeping
     dyn.dcModule
     dyn.dcGroup
-    (scopeRolesOf members)
+    (leavingIndices left (scopeRolesOf members))
     (fold (acc mono => effectRoots mono acc) Map.empty monos)
     (fold
       (acc mono => borrowedEffectCells dyn.dcModule mono acc)
       Map.empty
       monos)
+
+-- `settleLocalBoundary` over the goals of a local binding whose effect scope is still
+-- open.
+settleOpenLocal : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Unit
+settleOpenLocal dyn disposition members =
+  match dyn.dcModule.mcCells.openEffectScopes.value
+    scope :: _ =>
+      exitLevel dyn.dcModule ()
+      settleLocalBoundary
+        dyn
+        disposition
+        members
+        scope.oesImplObls
+        scope.oesObls
+      enterLevel dyn.dcModule ()
+    [] => ()
 
 -- A local binding carries no signature of its own.
 localRole : Bool -> BindingRole

@@ -63,10 +63,12 @@ import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
   anyListM,
+  authCellsIn,
   cohEqMono,
   cohOverlapGo,
   containsI,
   dedupI,
+  effectCells,
   effvarIdOf,
   headsUnifier,
   headTyconMono,
@@ -170,6 +172,7 @@ import support.util.{
   contains,
   filterList,
   isEmptyL,
+  isNonEmptyL,
   listLen,
   lookupAssoc,
   orElseOpt,
@@ -1281,6 +1284,33 @@ settleRowQualifiers sx scope depth goals row =
         (rowFollowUps sx row goals)
     None => ()
 
+-- The types of the goal [iface goals], and of each goal below it on the walk of
+-- `settleGoalQualifiers`, that no evidence in scope answers as they stand: a given
+-- answers at its own types and rows, and an instance where its head matches them.  A
+-- goal with no type variable is among them while no head matches the rows and
+-- authorities that are still variables in it.
+export
+undecidedGoals : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
+undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
+  where
+    go depth iface goals
+      | monoVectorClosed goals && not (hasOpenIndex goals)
+        || isNonEmptyL (contextVectorsAt sx.sxModule iface goals scope) = []
+      | depth <= 0 = goals
+      | otherwise =
+        let rows = goalRows sx.sxModule iface goals
+        let holds row = isSome (selectedRowReqMatch sx.sxModule goals row)
+        if goalIsProjection goals rows
+          || monoVectorClosed goals && anyList (rowHeadMatches goals) rows then
+          []
+        else match filterList holds rows
+          _ if monoVectorClosed goals => goals
+          [] => goals
+          held =>
+            held
+              |> flatMap (row => rowFollowUps sx row goals)
+              |> flatMap ((below, vec) => go (depth - 1) below vec)
+
 -- How many instance prerequisites deep a qualifier settles before it stops.
 selectionDepth : Int
 selectionDepth = 16
@@ -2356,6 +2386,13 @@ tyIsQualified _ = False
 export
 freshRowHeads : ModuleCtx -> ImplRow -> List Mono
 freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
+
+-- Whether [types] name a row or an authority that is still a variable.
+export
+hasOpenIndex : List Mono -> Bool
+hasOpenIndex types =
+  not (IdMap.isEmpty (fold (acc t => effectCells t acc) IdMap.empty types))
+    || not (IdMap.isEmpty (fold (acc t => authCellsIn t acc) IdMap.empty types))
 
 -- [row]'s heads with each of its variables fresh, and the name each fresh variable
 -- stands for.

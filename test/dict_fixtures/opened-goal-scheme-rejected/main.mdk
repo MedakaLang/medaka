@@ -1,0 +1,4 @@
+-- EFFECTS §4.1 (existential authorities): the scheme of `holder.pass` would carry a goal at the
+-- authority its arm opened, which no importer can name.
+import holder.*
+main = println (un (pass True (Any (H "MEDAKA_NO_SUCH_NAME"))))

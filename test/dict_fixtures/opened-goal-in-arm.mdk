@@ -1,0 +1,18 @@
+-- The twin of `opened-goal-stored-rejected.mdk` that reads the value inside the arm: the
+-- goal is at the opened authority and the arm settles it.  Hand-derived: 1.
+data H (p : Authority Env) = H (String @p)
+data Any = Any (p : Authority Env) (H p)
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+count : a -> a -> Int
+count _ _ = 1
+look : Any -> Int
+look a = match a
+  Any z => count z (conv True z)
+main = println (look (Any (H "MEDAKA_NO_SUCH_NAME")))

@@ -75,7 +75,7 @@ import types.tc_unify.{
 import types.tc_solve.{localSourceName}
 import types.tc_grants.{markSourceless}
 import types.effect_authority.{
-  Authority(..), Authvar(..), authvarId, authvarLevel, authvarName
+  Authority(..), Authvar(..), authvarId, authvarLevel, authvarName, closedLevel
 }
 import frontend.ast.{
   BinderId(..),
@@ -843,7 +843,9 @@ openExistentialScope mctx opened =
 -- the scope can name.  A row the scope performed at the authority is checked
 -- against the enclosing declaration as any row is (rigid: only the label bare
 -- admits it), and an inferred row publishes it as the domain's top
--- (`defaultSourcelessAuthorities`).
+-- (`defaultSourcelessAuthorities`).  A cell that did not escape is closed: a
+-- goal of the arm decided after it ends still binds no older variable to a term that
+-- holds it (`loweredLevel`).
 export
 closeExistentialScope : ModuleCtx ->
   ExistentialScope ->
@@ -866,7 +868,9 @@ closeExistentialScope mctx (ExistentialScope opened level) t loc =
           mctx
           TAuthorityEscape
           loc
-          (existentialEscapeMsg (authvarName cell)))
+          (existentialEscapeMsg (authvarName cell))
+      else
+        raiseAuthvarLevel (closedLevel level) cell)
     opened
 
 -- A record's params and authorities freshened together; the constructor's

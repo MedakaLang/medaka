@@ -45,6 +45,7 @@ import types.tc_types.{
   ReqStep(..),
 }
 import types.tc_mono.{
+  authCellsIn,
   oncePerVars,
   boundTyvarIds,
   cohApply,
@@ -73,6 +74,7 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   annotTooGeneralMsg,
+  openedGoalMsg,
   groundedSigVarMsg,
   letRecNonFunctionMsg,
   localCyclicValueMsg,
@@ -109,6 +111,9 @@ import types.tc_diag.{
   pushTypeErrorOnceAt
 }
 import types.route_key.{ifaceWordOf}
+import types.effect_authority.{
+  authvarId, authvarLevel, authvarName, isClosedLevel
+}
 import types.tc_unify.{
   escapedVariables,
   freeGenVars,
@@ -685,8 +690,14 @@ genBindingRestricted dyn declared residual isValue force t
     -- (a local pinned for dictionary forwarding) owes them where it lives
     each
       (r =>
-        lowerAuthLevels dyn.dcModule.mcCells.currentLevel.value r.arLower
-        lowerAuthLevels dyn.dcModule.mcCells.currentLevel.value r.arUpper
+        lowerAuthLevels
+          dyn.dcModule
+          dyn.dcModule.mcCells.currentLevel.value
+          r.arLower
+        lowerAuthLevels
+          dyn.dcModule
+          dyn.dcModule.mcCells.currentLevel.value
+          r.arUpper
         wantAuthorityWith dyn.dcModule r.arExact r.arLower r.arUpper)
       residual
     Forall [] [] [] [] force t
@@ -968,7 +979,7 @@ componentKey component cells =
 keepOneType : DynCtx -> EffRow -> Mono -> Unit
 keepOneType dyn force t =
   lowerToCurrent dyn.dcModule t
-  lowerRowLevels dyn.dcModule.mcCells.currentLevel.value force
+  lowerRowLevels dyn.dcModule dyn.dcModule.mcCells.currentLevel.value force
 
 -- Expected-type propagation for an application whose argument is a lambda.
 -- Inferring `andThen e (stream => Ok [JArray stream])` naively infers the lambda
@@ -2359,12 +2370,50 @@ registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes 
   each
     ((m, sch) =>
       deferQuantified mctx sch
-      recordSchemeContext
-        mctx
-        defIds
-        m
-        (schemeContext mctx regs sigTvMaps contextOver m sch))
+      let context = schemeContext mctx regs sigTvMaps contextOver m sch
+      refuseOpenedContext mctx callObls addedObls context
+      recordSchemeContext mctx defIds m context)
     schemes
+
+-- A scheme carries no predicate that names an authority a pattern of its body opened:
+-- the arm has ended, and no caller can name that authority to find an instance at it.
+-- The goal is refused where it was posed.
+export
+refuseOpenedContext : ModuleCtx ->
+  List (IfaceRef, List Mono, Option Loc) ->
+  List UObligation ->
+  List VecObl ->
+  Unit
+refuseOpenedContext mctx callObls addedObls context =
+  if not (IdMap.isEmpty mctx.mcCells.openedAuthvarsRef.value) then
+    let namedBy args = fold (acc t => authCellsIn t acc) IdMap.empty args
+    let opened =
+      filterList
+        (cell =>
+          isClosedLevel (authvarLevel cell)
+            && IdMap.has (authvarId cell) mctx.mcCells.openedAuthvarsRef.value)
+        (IdMap.values (namedBy (flatMap (o => o.voArgs) context)))
+    let goals =
+      callObls
+        ++ map
+          (o => (o.pred.iface, uOblArgs mctx.mcGraph o, o.loc))
+          (if isEmptyL opened then [] else addedObls)
+    each
+      (cell =>
+        let posed =
+          findMap
+            ((_, args, loc) =>
+              if IdMap.has (authvarId cell) (namedBy args) then
+                Some loc
+              else
+                None)
+            goals
+        pushTypeErrorOnceAt
+          mctx
+          TAuthorityEscape
+          (optionOr None posed)
+          (openedGoalMsg (authvarName cell)))
+      opened
 
 -- Record a binding's QUANTIFIED (generalized) var ids as
 -- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers

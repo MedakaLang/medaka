@@ -1,5 +1,5 @@
 # META
-source_lines=2454
+source_lines=2466
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1616,6 +1616,18 @@ existentialEscapeMsg name =
   "the existential authority `\{optionOr "?" name}` escapes the arm or clause that opened it; consume the value inside it, or return it repacked in its existential constructor"
 
 export
+openedGoalMsg : Option String -> String
+openedGoalMsg name =
+  "this call is at the existential authority `\{optionOr "?" name}`, and which instance it uses is left to the callers of the enclosing binding, which cannot name that authority; fix the types that choose the instance inside the arm or clause that opened it"
+
+-- An equation made after a binding generalized gives an older value a type that names
+-- one of the variables it quantifies.
+export
+closedVariableMsg : Option String -> String
+closedVariableMsg name =
+  "the type settled here gives a value defined outside the enclosing binding a type that names \{option "a variable" (n => "`\{n}`") name} that binding leaves to its callers, and that value has one type; fix the types of this expression inside the binding, or return the value instead of storing it"
+
+export
 partialExistentialUpdateMsg : String -> List String -> String
 partialExistentialUpdateMsg rname names =
   "updating `\{rname}` replaces a field under an existential authority binder, but the binder's fields \{quotedNames names} must change together; replace them all, or rebuild the record"
@@ -2912,6 +2924,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "isTupleTyName" ((PVar "t")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 7))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "t")) (ELit (LString "__tuple")))))
 (DTypeSig true "existentialEscapeMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "existentialEscapeMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "the existential authority `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EVar "name")))) (ELit (LString "` escapes the arm or clause that opened it; consume the value inside it, or return it repacked in its existential constructor"))))
+(DTypeSig true "openedGoalMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "openedGoalMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "this call is at the existential authority `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EVar "name")))) (ELit (LString "`, and which instance it uses is left to the callers of the enclosing binding, which cannot name that authority; fix the types that choose the instance inside the arm or clause that opened it"))))
+(DTypeSig true "closedVariableMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "closedVariableMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "the type settled here gives a value defined outside the enclosing binding a type that names ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "option") (ELit (LString "a variable"))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))) (EVar "name")))) (ELit (LString " that binding leaves to its callers, and that value has one type; fix the types of this expression inside the binding, or return the value instead of storing it"))))
 (DTypeSig true "partialExistentialUpdateMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "existentialFieldReadMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3629,6 +3645,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "isTupleTyName" ((PVar "t")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 7))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "t")) (ELit (LString "__tuple")))))
 (DTypeSig true "existentialEscapeMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "existentialEscapeMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "the existential authority `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EVar "name")))) (ELit (LString "` escapes the arm or clause that opened it; consume the value inside it, or return it repacked in its existential constructor"))))
+(DTypeSig true "openedGoalMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "openedGoalMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "this call is at the existential authority `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EVar "name")))) (ELit (LString "`, and which instance it uses is left to the callers of the enclosing binding, which cannot name that authority; fix the types that choose the instance inside the arm or clause that opened it"))))
+(DTypeSig true "closedVariableMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
+(DFunDef false "closedVariableMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "the type settled here gives a value defined outside the enclosing binding a type that names ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "option") (ELit (LString "a variable"))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))) (EVar "name")))) (ELit (LString " that binding leaves to its callers, and that value has one type; fix the types of this expression inside the binding, or return the value instead of storing it"))))
 (DTypeSig true "partialExistentialUpdateMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "existentialFieldReadMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

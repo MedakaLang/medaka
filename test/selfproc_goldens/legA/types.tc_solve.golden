@@ -144,9 +144,9 @@ rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
 sameTraceEvId : EvId -> EvId -> Bool
 settleDeterminedReads : DynCtx -> (Unit -> Map String Unit) -> (Unit -> Map String Unit) -> (Unit -> List UObligation) -> Unit
 settleLocalGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
-siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool
+siblingStaysSatisfiable : ModuleCtx -> Bool -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool
 siblingsStayReachable : ModuleCtx -> Map String Unit -> List GoalWindow -> List Int -> List (Int, Mono) -> Bool
-siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
+siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> Bool -> List (Int, Mono) -> Bool
 siteEntry : Obligation -> List PendingEntry
 siteKindMonos : SiteKind -> List Mono
 slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route

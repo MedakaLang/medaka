@@ -7334,6 +7334,244 @@ table = [
     pinned = "70605\n",
     codes = [],
   },
+  Row {
+    entry = "goal-left-to-module.mdk",
+    label =
+      "EFFECTS §6.9: the module's root solves the row a goal left to it names. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-left-to-module-rejected.mdk",
+    label =
+      "EFFECTS §6.9: a goal left to the module's root is held to the row of its argument",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "goal-joined-row.mdk",
+    label =
+      "EFFECTS §6.9: a row only a decided goal names is the enclosing binding's. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-joined-row-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the enclosing binding solves that row as the loud one, and is held to it",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-carried-row.mdk",
+    label =
+      "EFFECTS §6.9: a goal the scheme carries is posed at a row of each use. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-carried-row-rejected.mdk",
+    label = "EFFECTS §6.9: a carried goal is held to the row of the use",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "numeral-key-open-row.mdk",
+    label =
+      "DICT §3: a row still open refutes no instance. Hand-derived: 7 + 0 = 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "opened-goal-stored-rejected.mdk",
+    label =
+      "EFFECTS §4.1: a goal of an arm, decided after it, gives an older cell the authority the arm opened",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY-ESCAPE"],
+  },
+  Row {
+    entry = "opened-goal-in-arm.mdk",
+    label =
+      "EFFECTS §4.1: a goal at the opened authority that the arm settles. Hand-derived: 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
+  Row {
+    entry = "opened-goal-returned-rejected.mdk",
+    label =
+      "EFFECTS §4.1: the value of a scope is typed after the arm ends, by a goal posed inside it",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY-ESCAPE"],
+  },
+  Row {
+    entry = "opened-goal-scheme-rejected/main.mdk",
+    label =
+      "EFFECTS §4.1: no scheme carries a goal at an authority its body opened",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY-ESCAPE"],
+  },
+  Row {
+    entry = "packed-goal-scheme/main.mdk",
+    label =
+      "EFFECTS §4.1: a goal a scheme carries at its own authority is posed at the opened one inside the arm. Hand-derived: 1",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-left-row-rejected.mdk",
+    label =
+      "EFFECTS §6.9: a local's scheme quantifies no row of a goal its enclosing binding decides",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-left-row.mdk",
+    label = "EFFECTS §6.9: the same local at a pure callback. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-left-row-chained-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the enclosing binding decides a goal through the result of another",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-left-row-chained.mdk",
+    label = "EFFECTS §6.9: the same chain at a pure callback. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-left-row-recursive.mdk",
+    label =
+      "EFFECTS §6.9: a recursive local that leaves its goal's rows to the enclosing binding. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "outer-callback-recursive-local.mdk",
+    label =
+      "EFFECTS §6.8: the row of an outer callback is held to its bound by the binding that owns it. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-declared-type-stored-rejected.mdk",
+    label =
+      "HM-CORE §4: a goal gives an older cell the type variable a signature declares",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "goal-declared-type-stored.mdk",
+    label = "HM-CORE §4: the same cell at one type. Hand-derived: 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-declared-authority-stored-rejected.mdk",
+    label =
+      "HM-CORE §4: a goal gives an older cell the authority a signature leaves to its callers",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "goal-declared-authority-stored.mdk",
+    label =
+      "HM-CORE §4: the same cell at one authority. Hand-derived: None, the variable is not set",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "None\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7345,7 +7583,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 654
+tableRows = 676
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

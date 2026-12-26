@@ -1,0 +1,9 @@
+-- The twin of `opened-goal-scheme-rejected` whose goal is posed again at each use, here
+-- inside the arm.  Hand-derived: 1.
+import holder.*
+count : a -> a -> Int
+count _ _ = 1
+look : Any -> Int
+look a = match a
+  Any z => count z (pass True z)
+main = println (look (Any (H "MEDAKA_NO_SUCH_NAME")))

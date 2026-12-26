@@ -6,10 +6,11 @@ import map as M
 import map.{Map}
 import types.effect_authority.{
   renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
-  authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
-  linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
-  authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond,
-  authUnknownTextVars, authUnheldTexts, authvarBinder, AuthBinder(..)
+  isClosedLevel, authBeyond, authNorm, authNormVars, authSub, authSubN,
+  authVars, authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
+  markAuthvarPattern, authOrder, authTop, authvarDomain, pathReadingUnmet,
+  authPathBeyond, authUnknownTextVars, authUnheldTexts, authvarBinder,
+  AuthBinder(..)
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -30,7 +31,7 @@ export data SummarySolver c = SummarySolver {
   -- a callback a module-level `Ref` holds
   essRootRows : Ref (List (RowRelation c)),
   -- the inference choices of closed scopes that those relations can name
-  essRootChoices : Ref (Map Int Unit),
+  essRootChoices : Ref (Map Int (Ref Effvar)),
 }
 
 data SummaryScope c = SummaryScope {
@@ -39,6 +40,8 @@ data SummaryScope c = SummaryScope {
   essLevel : Int,
   essNodes : Ref (Map Int SummaryNode),
   essExistentials : Ref (Map Int (Ref Effvar)),
+  -- Of those, the ones an inner scope left here for a goal it did not decide.
+  essLeft : Ref (Map Int Unit),
   essAllowances : Ref (Map Int (Ref Effvar)),
   essRelations : Ref (List (RowRelation c)),
   essAuthorities : Ref (List (AuthWanted c)),
@@ -206,6 +209,7 @@ openSummaryScope solver owner level =
         essLevel = level,
         essNodes = Ref M.empty,
         essExistentials = Ref M.empty,
+        essLeft = Ref M.empty,
         essAllowances = Ref M.empty,
         essRelations = Ref [],
         essAuthorities = Ref [],
@@ -216,6 +220,13 @@ currentScope : SummarySolver c -> SummaryScope c
 currentScope solver = match solver.essStack.value
   scope :: _ => scope
   [] => panic "effect summary outside an inference scope"
+
+-- The rows inner scopes left to the innermost one, whose close solves them.
+export
+rowsLeftHere : SummarySolver c -> Map Int Unit
+rowsLeftHere solver = match solver.essStack.value
+  scope :: _ => scope.essLeft.value
+  [] => M.empty
 
 export
 newSummary : SummarySolver c -> Int -> EffRow
@@ -396,6 +407,7 @@ eligibleUpper : SummaryScope c -> Map Int Unit -> Ref Effvar -> Bool
 eligibleUpper scope protected cell = match !cell
   EUnbound id level =>
     level >= scope.essLevel
+      && not (isClosedLevel level)
       && id > scope.essEffvarFloor
       && not (M.has id protected)
   -- Owned summaries are solved from explicit body lower bounds. They are not
@@ -614,17 +626,40 @@ missingLeaves [] _ = False
 missingLeaves (cell :: rest) upper =
   not (M.has (effvarId cell) upper) || missingLeaves rest upper
 
+-- Whether an enclosing scope can still prove [rel]: it names a flexible leaf of that
+-- scope's (`outerLeaf`), which only the solutions of this scope's summaries brought to
+-- light, and the leaf covers what the upper row lacks or is all that it lacks.
+ownersToProve : SummaryScope c ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  RowRelation c ->
+  Bool
+ownersToProve scope frozen escape rel =
+  let (lowerAtoms, lowerCells) = rowFlat rel.esrLower
+  let (upperAtoms, upperCells) = rowFlat rel.esrUpper
+  let owners cell = outerLeaf scope cell && not (M.has (effvarId cell) frozen)
+  anyList owners upperCells
+    || anyList owners lowerCells
+      && isEmptyL (escape rel.esrExact lowerAtoms upperAtoms)
+
 validateRelations : SummarySolver c ->
+  Map Int Unit ->
   (Int -> RowRelation c -> RowRelation c) ->
   (Bool -> List Atom -> List Atom -> List Atom) ->
   List (RowRelation c) ->
   List (SummaryFailure c)
-validateRelations solver publish escape xs0 = go xs0
+validateRelations solver frozen publish escape xs0 = go xs0
   where
     go [] = []
     go (rel :: rest) =
       if rowHasSummary rel.esrLower
-        || rowHasSummary rel.esrUpper then match solver.essStack.value
+        || rowHasSummary rel.esrUpper
+        || hasParent
+          && ownersToProve
+            (currentScope solver)
+            frozen
+            escape
+            rel then match solver.essStack.value
         scope :: parent :: _ =>
           handOutward scope parent publish rel
           go rest
@@ -676,6 +711,9 @@ validateRelations solver publish escape xs0 = go xs0
             :: failures
         else
           failures
+    hasParent = match solver.essStack.value
+      _ :: _ :: _ => True
+      _ => False
 
 -- The key of the first atom left escaping, for the report's location.
 firstEscapingKey : List Atom ->
@@ -864,7 +902,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     (filter summaryFreeRelation bounded)
   let unproven = filter (rel => not (relationProven escape rel)) bounded
   let decided = withoutRootRows solver scope frozen unproven
-  let failures = validateRelations solver publish escape decided
+  let failures = validateRelations solver frozen publish escape decided
   -- Row validation may have derived new authority obligations; solve the
   -- variables they bound, then decide every obligation this scope owns.
   let eligible = solveOwnedStaged scope rigidAuths roles widen
@@ -1040,11 +1078,15 @@ meetBounds escape a b =
 -- ── authorities ────────────────────────────────────────────────────────────
 
 -- A flexible authority this scope may solve: allocated at or below this
--- scope's level and after its floor, and not a declaration universal.
+-- scope's level and after its floor, and neither a declaration universal nor a variable
+-- whose own scope has ended.
 ownedFlexibleAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
 ownedFlexibleAuth scope rigid cell = match !cell
   AUnbound id level _ _ _ =>
-    level >= scope.essLevel && id > scope.essEffvarFloor && not (M.has id rigid)
+    level >= scope.essLevel
+      && not (isClosedLevel level)
+      && id > scope.essEffvarFloor
+      && not (M.has id rigid)
   ALink _ _ _ _ => False
 
 outerFlexibleAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
@@ -1194,7 +1236,8 @@ eligibleAuths scope rigid roles outward =
 -- variable the group does not quantify is decided as before, and so is one some
 -- member mentions only a part of, or mentions without quantifying (its scheme
 -- would hold the variable with no relation), and so is one bounded below by a
--- domain's top: its variable has no freedom left, and solving it is exact.
+-- domain's top, or on both sides by one constant (`pinnedAuths`): its variable has no
+-- freedom left, and solving it is exact.
 -- [quantifiable] and [mentions], each member's authorities, are read after the
 -- first solve, which may have linked one member's variable to another's.
 residualEligible : SummaryScope c ->
@@ -1224,7 +1267,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           fold (m c => M.insert (authvarId c) () m) acc (authVars w.awUpper)
         else
           acc)
-      M.empty
+      (pinnedAuths wanteds)
       wanteds
   let outside =
     id => match M.get id cells
@@ -1261,6 +1304,29 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           ))
       (M.empty, M.empty)
       edges)
+
+-- The variables of [wanteds] that lie between a constant and itself.
+pinnedAuths : List (AuthWanted c) -> Map Int Unit
+pinnedAuths wanteds =
+  let constant q = isEmptyL (authVars q)
+  let sides = map (w => (authNorm w.awLower, authNorm w.awUpper)) wanteds
+  let lowers =
+    fold
+      (acc side => match side
+        (lower, AVar cell) if constant lower =>
+          let known = optionOr [] (M.get (authvarId cell) acc)
+          M.insert (authvarId cell) (lower :: known) acc
+        _ => acc)
+      M.empty
+      sides
+  let meets id upper = anyList (authSub upper) (optionOr [] (M.get id lowers))
+  fold
+    (acc side => match side
+      (AVar cell, upper) if constant upper && meets (authvarId cell) upper =>
+        M.insert (authvarId cell) () acc
+      _ => acc)
+    M.empty
+    sides
 
 wantedVarIds : AuthWanted c -> List Int
 wantedVarIds w = map authvarId (authVars w.awLower ++ authVars w.awUpper)
@@ -1867,7 +1933,9 @@ closeRootAuthorities : SummarySolver c ->
   List (SummaryFailure c)
 closeRootAuthorities solver rigid exported widen site =
   let wanteds = reverseL solver.essRoot.value
-  let owned = cell => not (M.has (authvarId cell) rigid)
+  let owned =
+    cell =>
+      not (M.has (authvarId cell) rigid || isClosedLevel (authvarLevel cell))
   solveAuthorities
     AuthSolve {
       asOwned = owned,
@@ -1944,10 +2012,44 @@ withoutRootRows solver scope frozen relations = match solver.essStack.value
           fold (acc rel => rel :: acc) solver.essRootRows.value owed
         solver.essRootChoices :=
           M.foldWithKey
-            (acc id cell => if isRoot cell then M.insert id () acc else acc)
+            (acc id cell => if isRoot cell then M.insert id cell acc else acc)
             solver.essRootChoices.value
             scope.essExistentials.value
         filter (rel => not (owedToRoot rel)) relations
+
+-- [cells] with every authority the obligations of the closing scope join to one of them
+-- through authorities [owned] holds of.
+export
+relatedAuths : SummarySolver c ->
+  Map Int (Ref Authvar) ->
+  (Ref Authvar -> Bool) ->
+  Map Int (Ref Authvar)
+relatedAuths solver cells owned =
+  let joined =
+    map
+      (w => filter owned (authVars w.awLower ++ authVars w.awUpper))
+      (currentScope solver).essAuthorities.value
+  let edges =
+    fold (acc group => linkIds (map authvarId group) acc) M.empty joined
+  let reached = componentOf edges (M.keys cells) M.empty
+  fold
+    (acc cell =>
+      if M.has (authvarId cell) reached then
+        M.insert (authvarId cell) cell acc
+      else
+        acc)
+    cells
+    (flatMap identity joined)
+
+-- [cells], which goals the closing scope leaves undecided name, become choices of the
+-- enclosing scope, or of the root.
+export
+leaveChoices : SummarySolver c -> Map Int (Ref Effvar) -> Unit
+leaveChoices solver cells = match solver.essStack.value
+  _ :: parent :: _ =>
+    parent.essExistentials := M.union cells parent.essExistentials.value
+    parent.essLeft := M.union (map (_ => ()) cells) parent.essLeft.value
+  _ => solver.essRootChoices := M.union cells solver.essRootChoices.value
 
 -- Once every body of the module is inferred, each row no binding owned takes its
 -- least solution over all of them, the pure row when nothing bounds it below, and
@@ -1965,12 +2067,12 @@ closeRootRows : SummarySolver c ->
   (List (Ref Effvar) -> Ref Effvar) ->
   List (SummaryFailure c)
 closeRootRows solver owned widen escape makeJoin =
+  let choices = solver.essRootChoices.value
   match solver.essRootRows.value
-    [] => []
+    [] if M.isEmpty choices => []
     recorded =>
       let relations = reverseL recorded
       let known = owned ()
-      let choices = solver.essRootChoices.value
       solver.essRootRows := []
       solver.essRootChoices := M.empty
       let isRoot =
@@ -1983,9 +2085,11 @@ closeRootRows solver owned widen escape makeJoin =
           M.empty
           (filter
             isRoot
-            (flatMap
-              (rel => snd (rowFlat rel.esrLower) ++ snd (rowFlat rel.esrUpper))
-              relations))
+            (snd (rowFlatMembers [] (M.values choices))
+              ++ flatMap
+                (rel =>
+                  snd (rowFlat rel.esrLower) ++ snd (rowFlat rel.esrUpper))
+                relations))
       solveEquations 0 nodes [] (map
         (rootBound isRoot widen makeJoin)
         relations) M.empty escape makeJoin (_ =>

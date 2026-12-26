@@ -39,6 +39,7 @@ goalOfKind : ModuleCtx -> String -> Mono -> EntailKind -> Option ClassPredicate
 goalReach : List Mono -> List (ImplRow, List (Int, Mono)) -> GoalReach
 goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalsClosed : ModuleCtx -> List Mono -> Bool
+hasOpenIndex : List Mono -> Bool
 headQualifierDebts : ModuleCtx -> List Ty -> List (String, Mono) -> List Mono -> List QualifierDebt
 headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool
 headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
@@ -116,6 +117,7 @@ superRouteAt : SiteCtx -> String -> ScopeId -> ReqWalk -> Bool -> (IfaceRef, Opt
 superRoutesAt : SiteCtx -> IfaceRef -> String -> ScopeId -> List Mono -> ReqWalk -> List Route
 tyIsQualified : Ty -> Bool
 tyWritesRow : Ty -> Bool
+undecidedGoals : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 undeterminedRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> Undetermined -> ReqWalk -> List Mono -> Route
 undeterminedRowRoute : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> ImplRow -> Route
 univConcreteBucket : ImplUniverse -> IfaceRef -> Option HeadKey -> List ImplRow

@@ -1024,6 +1024,7 @@ connectedTiedIds gctx enclosing members obls =
         (dedupI (flatMap monoUnboundIds members))
 
 -- [seeds] grown by the variables of every goal of [obls] that meets them.
+export
 connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
 connectedIds gctx seeds obls =
   connectClosure

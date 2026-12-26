@@ -147,6 +147,7 @@ reachedGoals : OpenGoalGraph -> Map Int Unit -> Map Int Unit -> List Int -> Map 
 recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
 referenceText : Expr -> String
+refuseOpenedContext : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List VecObl -> Unit
 regSigVarsFor : String -> List ConstraintReg -> Option SigVars
 registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
 reportLocalCycle : ModuleCtx -> Map String (Option Loc) -> InitViolation -> Unit

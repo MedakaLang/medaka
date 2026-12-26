@@ -1,5 +1,5 @@
 # META
-source_lines=958
+source_lines=982
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -66,6 +66,30 @@ authvarId : Ref Authvar -> Int
 authvarId cell = match !cell
   AUnbound id _ _ _ _ => id
   ALink id _ _ _ => id
+
+-- ── closed variables ──────────────────────────────────────────────────────
+-- A variable whose scope has ended is CLOSED: a type variable, row or authority a
+-- scheme quantifies, once its binding generalized, and an authority a pattern opened,
+-- once its arm ended.  Nothing outside the scope can name it, so no older variable is
+-- bound to a term that holds one, whichever goal, join or read makes the equation and
+-- however late (HM-CORE-SEMANTICS §4).  Its level says so: `closedLevel` of the level its
+-- scope had, above every level of an open scope.  A variable at least as deep as that
+-- scope was made inside it and may hold it.
+closedLevels : Int
+closedLevels = 1000000000
+
+export
+closedLevel : Int -> Int
+closedLevel owner = closedLevels + owner
+
+export
+isClosedLevel : Int -> Bool
+isClosedLevel level = level >= closedLevels
+
+-- The level the scope of a variable at [level] has, or had if it is closed.
+export
+scopeLevel : Int -> Int
+scopeLevel level = if isClosedLevel level then level - closedLevels else level
 
 export
 authvarLevel : Ref Authvar -> Int
@@ -974,6 +998,14 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "plainBinder" ((PVar "n")) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (ELit (LString ""))))))
 (DTypeSig true "authvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
 (DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EVar "id"))))
+(DTypeSig false "closedLevels" (TyCon "Int"))
+(DFunDef false "closedLevels" () (ELit (LInt 1000000000)))
+(DTypeSig true "closedLevel" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "closedLevel" ((PVar "owner")) (EBinOp "+" (EVar "closedLevels") (EVar "owner")))
+(DTypeSig true "isClosedLevel" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isClosedLevel" ((PVar "level")) (EBinOp ">=" (EVar "level") (EVar "closedLevels")))
+(DTypeSig true "scopeLevel" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "scopeLevel" ((PVar "level")) (EIf (EApp (EVar "isClosedLevel") (EVar "level")) (EBinOp "-" (EVar "level") (EVar "closedLevels")) (EVar "level")))
 (DTypeSig true "authvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
 (DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a") PWild) () (EApp (EVar "authLevelOf") (EVar "a")))))
 (DTypeSig false "authLevelOf" (TyFun (TyCon "Authority") (TyCon "Int")))
@@ -1240,6 +1272,14 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "plainBinder" ((PVar "n")) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (ELit (LString ""))))))
 (DTypeSig true "authvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
 (DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EVar "id"))))
+(DTypeSig false "closedLevels" (TyCon "Int"))
+(DFunDef false "closedLevels" () (ELit (LInt 1000000000)))
+(DTypeSig true "closedLevel" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "closedLevel" ((PVar "owner")) (EBinOp "+" (EVar "closedLevels") (EVar "owner")))
+(DTypeSig true "isClosedLevel" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isClosedLevel" ((PVar "level")) (EBinOp ">=" (EVar "level") (EVar "closedLevels")))
+(DTypeSig true "scopeLevel" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "scopeLevel" ((PVar "level")) (EIf (EApp (EVar "isClosedLevel") (EVar "level")) (EBinOp "-" (EVar "level") (EVar "closedLevels")) (EVar "level")))
 (DTypeSig true "authvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
 (DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a") PWild) () (EApp (EVar "authLevelOf") (EVar "a")))))
 (DTypeSig false "authLevelOf" (TyFun (TyCon "Authority") (TyCon "Int")))
