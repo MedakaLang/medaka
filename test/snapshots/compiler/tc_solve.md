@@ -1,5 +1,5 @@
 # META
-source_lines=2504
+source_lines=2505
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -233,6 +233,7 @@ import types.repr.{
   tupleSpine,
 }
 import map.{Map}
+import support.name_index.{niFromPairs}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
@@ -2473,7 +2474,7 @@ export
 methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
 methodReturnProbeSpelling mctx row =
   mctx.mcCells.methodAliasEntriesRef :=
-    omInsert "make" (row.msrIface, row.msrTyparams, row.msrType, []) omEmpty
+    niFromPairs [("make", (row.msrIface, row.msrTyparams, row.msrType, []))]
 
 export
 methodReturnProbeRouteKey : Route -> String
@@ -2526,6 +2527,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("support" "name_index") ((mem "niFromPairs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "zip" false))))
@@ -2921,7 +2923,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "methodReturnProbeOccurrence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "MethodTrackedInstantiation"))))
 (DFunDef false "methodReturnProbeOccurrence" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EFieldAccess (EVar "row") "msrScheme"))) (DoExpr (EApp (EApp (EApp (EVar "unify") (EVar "mctx")) (EApp (EVar "stripArrows") (EFieldAccess (EVar "inst") "mtiBody"))) (EApp (EVar "tconBuiltin") (ELit (LString "Int"))))) (DoExpr (EVar "inst"))))
 (DTypeSig true "methodReturnProbeSpelling" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "Unit"))))
-(DFunDef false "methodReturnProbeSpelling" ((PVar "mctx") (PVar "row")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodAliasEntriesRef")) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "make"))) (ETuple (EFieldAccess (EVar "row") "msrIface") (EFieldAccess (EVar "row") "msrTyparams") (EFieldAccess (EVar "row") "msrType") (EListLit))) (EVar "omEmpty"))))
+(DFunDef false "methodReturnProbeSpelling" ((PVar "mctx") (PVar "row")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodAliasEntriesRef")) (EApp (EVar "niFromPairs") (EListLit (ETuple (ELit (LString "make")) (ETuple (EFieldAccess (EVar "row") "msrIface") (EFieldAccess (EVar "row") "msrTyparams") (EFieldAccess (EVar "row") "msrType") (EListLit)))))))
 (DTypeSig true "methodReturnProbeRouteKey" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "methodReturnProbeRouteKey" ((PCon "RKey" PWild (PVar "key") PWild PWild)) (EVar "key"))
 (DFunDef false "methodReturnProbeRouteKey" (PWild) (ELit (LString "")))
@@ -2955,6 +2957,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("support" "name_index") ((mem "niFromPairs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "zip" false))))
@@ -3350,7 +3353,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "methodReturnProbeOccurrence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "MethodTrackedInstantiation"))))
 (DFunDef false "methodReturnProbeOccurrence" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EFieldAccess (EVar "row") "msrScheme"))) (DoExpr (EApp (EApp (EApp (EVar "unify") (EVar "mctx")) (EApp (EVar "stripArrows") (EFieldAccess (EVar "inst") "mtiBody"))) (EApp (EVar "tconBuiltin") (ELit (LString "Int"))))) (DoExpr (EVar "inst"))))
 (DTypeSig true "methodReturnProbeSpelling" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "Unit"))))
-(DFunDef false "methodReturnProbeSpelling" ((PVar "mctx") (PVar "row")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodAliasEntriesRef")) (EApp (EApp (EApp (EVar "omInsert") (ELit (LString "make"))) (ETuple (EFieldAccess (EVar "row") "msrIface") (EFieldAccess (EVar "row") "msrTyparams") (EFieldAccess (EVar "row") "msrType") (EListLit))) (EVar "omEmpty"))))
+(DFunDef false "methodReturnProbeSpelling" ((PVar "mctx") (PVar "row")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodAliasEntriesRef")) (EApp (EVar "niFromPairs") (EListLit (ETuple (ELit (LString "make")) (ETuple (EFieldAccess (EVar "row") "msrIface") (EFieldAccess (EVar "row") "msrTyparams") (EFieldAccess (EVar "row") "msrType") (EListLit)))))))
 (DTypeSig true "methodReturnProbeRouteKey" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "methodReturnProbeRouteKey" ((PCon "RKey" PWild (PVar "key") PWild PWild)) (EVar "key"))
 (DFunDef false "methodReturnProbeRouteKey" (PWild) (ELit (LString "")))
