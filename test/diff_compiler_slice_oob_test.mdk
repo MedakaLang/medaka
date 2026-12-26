@@ -67,20 +67,20 @@ declaredFixtureCount = 12
 
 rows : List (String, RuntimeOutcome)
 rows = [
-  ("slice_oob_half", oob "2..98"),
-  ("slice_oob_incl", oob "2..99"),
-  ("slice_oob_negative", oob "-2..0"),
-  ("slice_oob_inverted", oob "2..0"),
-  ("slice_oob_incl_boundary", oob "0..3"),
+  ("slice_oob_half", oob "2..99"),
+  ("slice_oob_incl", oob "2..100"),
+  ("slice_oob_negative", oob "-2..1"),
+  ("slice_oob_inverted", oob "2..1"),
+  ("slice_oob_incl_boundary", oob "0..4"),
   (
     "slice_ok",
     Prints
       "[|2, 3|]\n[|2, 3, 4|]\n[|1, 2, 3, 4, 5|]\n[|1, 2, 3, 4, 5|]\n[||]\n[||]",
   ),
-  ("slice_oob_string_half", oob "2..98"),
-  ("slice_oob_string_negative", oob "-2..1"),
-  ("slice_oob_list_half", oob "2..98"),
-  ("slice_oob_list_negative", oob "-2..1"),
+  ("slice_oob_string_half", oob "2..99"),
+  ("slice_oob_string_negative", oob "-2..2"),
+  ("slice_oob_list_half", oob "2..99"),
+  ("slice_oob_list_negative", oob "-2..2"),
   (
     "slice_ok_string",
     Prints "\"el\"\n\"ell\"\n\"hello\"\n\"hello\"\n\"\"\n\"\"",

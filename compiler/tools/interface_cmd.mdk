@@ -26,7 +26,8 @@ import args.{
 import list.{zip, unique, unsnoc}
 import string as S
 import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
-import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.prelude_write.{elaborateCore}
+import support.replace_file.{writeAllAtomically}
 import driver.interface_files.{
   PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
   LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,

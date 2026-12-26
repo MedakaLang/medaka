@@ -1,9 +1,7 @@
--- compiler/driver/prelude_write.mdk: what a writer of saved files shares:
--- the one elaboration of the prelude, and the atomic replacement of a set of
--- files.  `tools/interface_cmd.mdk` writes beside sources,
--- `driver/module_store.mdk` into a store.
+-- compiler/driver/prelude_write.mdk: what a writer of saved interfaces shares:
+-- the one elaboration of the prelude.  `tools/interface_cmd.mdk` writes beside
+-- sources, `driver/module_store.mdk` into a store.
 
-import support.path.{baseName, joinPath, hostTextAt}
 import map.{entries}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{resolveGraph, openWalk}
@@ -39,71 +37,3 @@ elaborateCore runtimeSrc coreSrc =
           Some _ =>
             Ok
               (preludeElabOf trees c.cpEvidence (map snd (entries c.cpBinders)))
-
--- Each text goes into a staging directory beside the first target and is then
--- renamed over its target, so a reader never sees a half-written file and a
--- write that fails before the renames leaves every target as it was.  The
--- directory is this writer's alone (`stagingDir`), so concurrent writers, even of
--- the same module, never share a staging file; it is removed on every path.  The
--- targets lie on one file system.
-export
-writeAllAtomically : List (String, String) -> <IO> Result String Unit
-writeAllAtomically [] = Ok ()
-writeAllAtomically (files@((first, _) :: _)) =
-  match stagingDir first 0 stagingTries
-    Err e => Err "cannot make a staging directory beside `\{first}`: \{e}"
-    Ok dir =>
-      let staged =
-        map
-          (f => Staged {
-            stStaging = joinPath dir (baseName (fst f)),
-            stTarget = fst f,
-            stText = snd f,
-          })
-          files
-      let result = do
-        _ <- traverse stageFile staged
-        traverse moveFile staged
-      let _ = map (st => removeFile st.stStaging) staged
-      bestEffort
-        "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"
-        (removeDir dir)
-      map (_ => ()) result
-
--- The names tried before a staging directory is given up.  A name is taken
--- only by what a writer of this process id left behind when it was killed, or
--- by a writer of this id in another process namespace.
-stagingTries : Int
-stagingTries = 16
-
--- A new directory beside [first], named by this process and the first of
--- [tries] numbers from [n] that is free.  `makeDir` fails on a name that is
--- there, so a directory it made belongs to this call alone; the caller removes
--- it, so the next call of this process finds the name free again.  No process
--- is started for it: a compiler writes hundreds of files a run, from a heap of
--- gigabytes.
-stagingDir : String -> Int -> Int -> <IO> Result String String
-stagingDir first n tries =
-  let dir = "\{first}.new.\{intToString (processIdRaw ())}.\{intToString n}"
-  match makeDir dir
-    Ok _ => Ok dir
-    Err e =>
-      if tries <= 1 then
-        Err (hostTextAt dir e)
-      else
-        stagingDir first (n + 1) (tries - 1)
-
--- One text on its way to its target through a staging file.
-data Staged = Staged { stStaging : String, stTarget : String, stText : String }
-
-stageFile : Staged -> <IO> Result String Unit
-stageFile st = match writeFile st.stStaging st.stText
-  Err e => Err "cannot write `\{st.stStaging}`: \{hostTextAt st.stStaging e}"
-  Ok _ => Ok ()
-
-moveFile : Staged -> <IO> Result String Unit
-moveFile st = match rename st.stStaging st.stTarget
-  Ok _ => Ok ()
-  Err e =>
-    Err
-      "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostTextAt st.stStaging e}"

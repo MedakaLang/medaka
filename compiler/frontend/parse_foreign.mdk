@@ -340,6 +340,11 @@ lineRule site = match peekTok site.siteToks site.siteLine
   TIf => ifRule site site.siteLine
   TElse if peekTok site.siteToks (site.siteLine + 1) == TIf =>
     ifRule site (site.siteLine + 1)
+  TLet if peekTok site.siteToks site.sitePos == TLArrow => Some (
+    site.siteLine,
+    said
+      "a line that binds with `<-` takes no `let`; in a `do` block write `x <- e`",
+  )
   _ => andThen (openIf site) (ifRule site)
 
 -- An `if` on the failing line before the failure.
@@ -511,6 +516,14 @@ listRule site
     site.sitePos - 1,
     said "a slice is written `xs.[lo..hi]`, with both ends",
   )
+  | isRangeTok (peekTok site.siteToks site.sitePos)
+      && isListOpener (peekTok site.siteToks (site.sitePos - 1))
+    || peekTok site.siteToks site.sitePos == TRBracket
+      && isRangeTok (peekTok site.siteToks (site.sitePos - 1)) = Some (
+    site.sitePos,
+    said
+      "a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`",
+  )
   | peekTok site.siteToks site.sitePos == TIdent "for"
     || between site.siteToks site.siteLine site.sitePos (TIdent "for") = Some (
     optionOr
@@ -520,6 +533,16 @@ listRule site
       "Medaka has no list comprehensions; write `map (x => ...) xs`, and `filter` for a condition",
   )
   | otherwise = None
+
+isRangeTok : Token -> Bool
+isRangeTok TDotDot = True
+isRangeTok TDotDotEq = True
+isRangeTok _ = False
+
+isListOpener : Token -> Bool
+isListOpener TLBracket = True
+isListOpener TLBracketTight = True
+isListOpener _ = False
 
 firstInAny : Array Token -> Int -> Int -> Token -> Option Int
 firstInAny toks from to t = go from

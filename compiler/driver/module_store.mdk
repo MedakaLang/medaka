@@ -30,7 +30,8 @@ import support.ordmap.{
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
-import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.prelude_write.{elaborateCore}
+import support.replace_file.{writeAllAtomically}
 import driver.source_closure.{MadeBy(..), makerOf}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,

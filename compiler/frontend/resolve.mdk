@@ -484,6 +484,13 @@ public export data ResError =
   -- binding. Bindings are immutable; `=` (without `let`) is not a declaration.
   -- Carries the reassigned name + span. Mutation lives on `Ref`/`:=`.
   | ReassignImmutable String (Option Loc)
+  -- The same line where no binding `x` is in scope: a definition that lacks its
+  -- `let`.
+  | AssignUnbound String (Option Loc)
+  -- What another language writes that parses here as an application or a field
+  -- read.  Fields: the name at fault, whether nothing binds it, the whole
+  -- message, and the name's span.
+  | ForeignCall String Bool String (Option Loc)
   -- Q1 (Stage B / Phase 4b): TWO interfaces declared in ONE module declare the
   -- same METHOD name.  Fields: the method name, the interface that declared it
   -- FIRST, the interface re-declaring it.  Rejected ON DECLARATION, not at an
@@ -685,6 +692,8 @@ resErrorLoc (MisplacedContext _ _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (InternalExternWrapped _ _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
+resErrorLoc (AssignUnbound _ l) = l
+resErrorLoc (ForeignCall _ _ _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
 resErrorLoc (ImportOwnName _ l _) = l
@@ -1416,8 +1425,11 @@ checkExpr _ _ _ (EDictAt _ _ _) =
   panic
     "unreachable: EDictAt is introduced by typecheck elaboration after resolve"
 checkExpr cur env scope (EVar n) = checkVar cur env scope n
-checkExpr cur env scope (EApp f x) =
-  checkExpr cur env scope f ++ checkExpr cur env scope x
+checkExpr cur env scope (EApp f x) = match wordOperator f x
+  Some err => [err]
+  None => match checkExpr cur env scope f
+    [] => checkExpr cur env scope x
+    errs => map (foreignCallOf f x) errs ++ checkExpr cur env scope x
 checkExpr cur env scope (ELam pats body) =
   flatMap (checkPat cur env) pats
     ++ patGroupDupErrors cur "parameter list" pats
@@ -1445,7 +1457,7 @@ checkExpr cur env scope (EInfix op a b) =
 checkExpr cur env scope (EFieldAccess e0 member _) = match stripLocE e0
   EVar q if readsTypeAsModule env scope q member =>
     [TypeAsQualifier q member False (orElseLoc (firstExprLoc e0) cur)]
-  _ => checkExpr cur env scope e0
+  _ => map (underItsAlias env member) (checkExpr cur env scope e0)
 -- EMapLit/ESetLit are lowered to `fromEntries …` by desugar's
 -- lowerContainerLiterals BEFORE resolve runs, so these arms are unreachable.
 checkExpr _ _ _ (EMapLit _ _) =
@@ -2788,6 +2800,116 @@ checkStmts cur env scope0 xs0 = go scope0 xs0
       let (errs, scope2) = checkStmt cur env scope s
       errs ++ go scope2 rest
 
+-- `1 and x`, which `n > 1 and x < 3` holds: a number applied to the word
+-- another language has for `&&` or `||`.
+wordOperator : Expr -> Expr -> Option ResError
+wordOperator f x = match stripLocE x
+  EVar "and" if isNumber f =>
+    Some
+      (ForeignCall
+        "and"
+        False
+        "`and` is not an operator; write `a && b`"
+        (firstExprLoc x))
+  EVar "or" if isNumber f =>
+    Some
+      (ForeignCall
+        "or"
+        False
+        "`or` is not an operator; write `a || b`"
+        (firstExprLoc x))
+  _ => None
+
+isNumber : Expr -> Bool
+isNumber e = match stripLocE e
+  ELit (LInt _) => True
+  ELit (LFloat _) => True
+  ENumLit _ _ _ => True
+  EWideLit _ _ _ _ => True
+  _ => False
+
+-- [err], an error of the function [f] applied to [x], or what the call was to
+-- be in another language: a prefix on a string, or a type called to convert.
+foreignCallOf : Expr -> Expr -> ResError -> ResError
+foreignCallOf f x (err@(UnboundVariable n l _)) = match lastInCall f
+  EVar called if called == n => match lookupAssoc n conversionNotes
+    Some note =>
+      ForeignCall
+        n
+        True
+        "unbound variable `\{n}`: `\{n}` is a type, not a function; \{note}"
+        l
+    None =>
+      if contains n stringPrefixes
+        && isString x
+        && touching l (firstExprLoc x) then
+        ForeignCall n True "unbound variable `\{n}`: \{stringPrefixNote n}" l
+      else
+        err
+  _ => err
+foreignCallOf _ _ err = err
+
+-- What stands just before the next argument of the call [f]: `f` in
+-- `println f "a"`, which is `println` applied to two arguments.
+lastInCall : Expr -> Expr
+lastInCall f = match stripLocE f
+  EApp _ x => stripLocE x
+  other => other
+
+stringPrefixes : List String
+stringPrefixes = ["f", "s", "r", "b", "u"]
+
+stringPrefixNote : String -> String
+stringPrefixNote "r" =
+  "a string has no `r` before it; a raw string is written `r#\"...\"#`"
+stringPrefixNote n
+  | n == "f" || n == "s" =
+    "a string has no `\{n}` before it; any string holds the value of a name written as `\\{name}`"
+  | otherwise = "a string has no `\{n}` before it; delete the `\{n}`"
+
+isString : Expr -> Bool
+isString e = match stripLocE e
+  ELit (LString _) => True
+  EStringInterp _ => True
+  _ => False
+
+-- Whether the second span starts where the first ends.
+touching : Option Loc -> Option Loc -> Bool
+touching (Some (Loc _ _ _ line col)) (Some (Loc _ line2 col2 _ _)) =
+  line == line2 && col == col2
+touching _ _ = False
+
+-- How a value of each built-in type is made of another, by the type's name,
+-- which other languages call to convert.
+conversionNotes : List (String, String)
+conversionNotes = [
+  (
+    "Int",
+    "`floatToInt x` drops the fraction of a `Float`, and `Int.parse s` of `import int` reads a `String`",
+  ),
+  (
+    "Float",
+    "`intToFloat n` converts an `Int`, and `Float.parse s` of `import float` reads a `String`",
+  ),
+  ("String", "`display x` is the text of a value"),
+  ("Char", "`charFromCode n` is the character of a code"),
+  ("Bool", "compare instead, as in `n /= 0`"),
+]
+
+-- [err], an unbound qualifier before `.member`, or the alias that the file's
+-- import of that module gave it.
+underItsAlias : Env -> String -> ResError -> ResError
+underItsAlias env member (err@(UnboundVariable q l _)) =
+  match find (row => moduleQualifier (snd row) == q) env.aliasModules
+    Some (alias, mid) =>
+      ForeignCall
+        q
+        True
+        "unbound variable `\{q}`: `\{mid}` is imported as `\{alias}`; write `\{alias}.\{member}`"
+        l
+    None => err
+underItsAlias _ _ err = err
+
 checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmt cur env scope (DoExpr e) = (checkExpr cur env scope e, scope)
 checkStmt cur env scope (DoBind p e) = (
@@ -2814,7 +2936,9 @@ checkStmt cur env scope (DoLet _ isRec p e site) =
 -- The statements after it see `x` bound, as the `let` the message offers would
 -- bind it, so a later use of `x` is not reported a second time.
 checkStmt cur env scope (DoAssign x e) = (
-  ReassignImmutable x (orElseLoc (firstExprLoc e) cur)
+  (if lookupValue env scope x then ReassignImmutable else AssignUnbound)
+      x
+      (orElseLoc (firstExprLoc e) cur)
     :: checkExpr cur env scope e,
   scopeExtend [x] scope,
 )
@@ -4085,6 +4209,8 @@ resErrorSexp (MisplacedAuthorityBinder n _) =
 resErrorSexp (MisplacedContext place ifaces _) =
   "(MisplacedContext \{contextPlaceWord place} \{joinWith " " (map escStr ifaces)})"
 resErrorSexp (ReassignImmutable n _) = "(ReassignImmutable " ++ escStr n ++ ")"
+resErrorSexp (AssignUnbound n _) = "(AssignUnbound \{escStr n})"
+resErrorSexp (ForeignCall n _ _ _) = "(ForeignCall \{escStr n})"
 resErrorSexp (DuplicateInterfaceMethod m a b _) =
   "(DuplicateInterfaceMethod \{escStr m} \{escStr a} \{escStr b})"
 resErrorSexp (DuplicateMethodValue n i _) =
@@ -4474,6 +4600,9 @@ ppResError (DuplicateReexport n a b _) =
   "`\{n}` is re-exported here from `\{b}` and also from `\{a}`, and they are two declarations; re-export one of them"
 ppResError (ReassignImmutable n _) =
   "cannot reassign `\{n}`: bindings are immutable; shadow it with `let \{n} = ...`, or make it a `Ref` and write `\{n} := ...`"
+ppResError (AssignUnbound n _) =
+  "no `\{n}` is defined here to assign to; a definition inside a block starts with `let`, as in `let \{n} = ...`"
+ppResError (ForeignCall _ _ message _) = message
 
 -- Stable diagnostic code (DIAGNOSTIC-CODES-DESIGN §2) for a resolve error — one
 -- `R-*` code per ResError constructor.  Authored here (a single chokepoint), so
@@ -4550,6 +4679,9 @@ resErrorCode (MisplacedContext _ _ _) = RMisplacedContext
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
+resErrorCode (AssignUnbound _ _) = RUnbound
+resErrorCode (ForeignCall _ isUnbound _ _) =
+  if isUnbound then RUnbound else TNotAFunction
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
 resErrorCode (ImportOwnName _ _ _) = RImportOwnName

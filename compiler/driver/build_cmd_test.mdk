@@ -378,12 +378,18 @@ test "a build is refused an output it cannot write or that would replace a sourc
       let staged = [
         writeFile "\{dir}/script" "main = 1\n",
         writeFile "\{dir}/other.mdk" "",
+        writeFile "\{dir}/notes.txt" "keep me",
+        writeFile "\{dir}/empty" "",
+        writeFile "\{dir}/earlier" "\u{7f}ELF and more",
       ]
       let says = out => outputPathFault "\{dir}/script" "\{dir}/\{out}"
-      let verdicts = map says ["", "none/app", "script", "other.mdk", "app"]
+      let verdicts = map says [
+        "", "none/app", "script", "other.mdk", "notes.txt", "empty", "earlier",
+        "app"
+      ]
       cleanupTempDir dir
       expectAll [
-        expectEqual [Ok (), Ok ()] staged,
+        expectEqual [Ok (), Ok (), Ok (), Ok (), Ok ()] staged,
         expectEqual
           [
             Some
@@ -394,6 +400,10 @@ test "a build is refused an output it cannot write or that would replace a sourc
               "error: the program would replace its own source `\{dir}/script`; name another file with `-o`",
             Some
               "error: `\{dir}/other.mdk` is a source file, which the program would replace; name another file with `-o`",
+            Some
+              "error: `\{dir}/notes.txt` exists and is not something `medaka build` made; remove it, or name another file with `-o`",
+            None,
+            None,
             None,
           ]
           verdicts,

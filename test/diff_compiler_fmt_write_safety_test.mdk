@@ -363,3 +363,107 @@ mixedBraceRefused dir =
 
 test "fmt write safety: --write leaves a mixed brace literal unchanged" =
   withScratchDir (dir => mixedBraceRefused dir)
+
+-- Runs `medaka` with [args] in a new directory that the shell lines [setup] filled,
+-- then the shell lines [after] there, whose output is [holds].  The run fails and
+-- what it prints has [says].
+refused : String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+refused setup args says after holds = withScratchDir (dir =>
+  let sh lines = boundedVerb "sh" ["-c", "cd '\{dir}' || exit 9\n\{lines}"]
+  match sh setup
+    Err e => fail "setup: \{e}"
+    Ok (code, _, err) if code /= 0 =>
+      fail "setup exited \{intToString code}: \{err}"
+    Ok _ => match sh "CC=\"$PWD/bin/clang\" '\{medakaBin ()}' \{args}"
+      Err e => fail "could not spawn medaka \{args}: \{e}"
+      Ok (code, said, err) => match sh after
+        Err e => fail "after: \{e}"
+        Ok (_, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll says (said ++ err),
+          expectEqual holds out,
+        ])
+
+test "write safety: a build that cannot link or would replace a source writes nothing" = expectAll
+  [
+    refused
+      "echo 'main = println 1' > m.mdk; echo keep > app; mkdir bin; printf '#!/bin/sh\\ncase \"$*\" in *-v*|*\" -c \"*) exec clang \"$@\";; esac\\nexit 1\\n' > bin/clang; chmod +x bin/clang"
+      "build m.mdk -o app"
+      ["linking m.mdk failed"]
+      "cat app; ls"
+      "keep\napp\nbin\nm.mdk\n",
+    refused
+      "echo 'main = println 1' > m.mdk"
+      "build m.mdk -o ''"
+      ["`-o` is empty"]
+      "ls"
+      "m.mdk\n",
+    refused
+      "echo 'main = println 1' > app.ll"
+      "build app.ll --keep-ir -o app"
+      ["the kept IR would replace the source `app.ll`"]
+      "cat app.ll; ls"
+      "main = println 1\napp.ll\n",
+    refused
+      "echo 'main = println 1' > m.mdk"
+      "build --emit-rt-obj m.mdk"
+      ["`m.mdk` is a source file"]
+      "cat m.mdk"
+      "main = println 1\n",
+    refused
+      "true"
+      "build --emit-prelude-obj ''"
+      ["`--emit-prelude-obj` is empty"]
+      "ls"
+      "",
+  ]
+
+test "write safety: a file another verb is told to write is no source, page or snapshot it did not make" = expectAll
+  [
+    refused
+      "echo 'main = println 1' > m.mdk"
+      "lint --write-baseline=m.mdk m.mdk"
+      ["it is not a baseline"]
+      "cat m.mdk"
+      "main = println 1\n",
+    refused
+      "printf 'export\\na : Int\\na = 1\\n' > a.mdk; mkdir -p out/a.md"
+      "doc --out out a.mdk"
+      ["out/a.md: Is a directory"]
+      "ls out"
+      "a.md\n",
+    refused
+      "echo 'main = 1' > README.mdk; echo hand > README.md"
+      "snapshot --bless --out . README.mdk"
+      ["README.md is not a snapshot"]
+      "cat README.md"
+      "hand\n",
+    refused
+      "echo 'main = 1' > m.mdk; printf '\\377' > m.md"
+      "snapshot --new --out . m.mdk"
+      ["m.md"]
+      "od -An -tx1 m.md"
+      " ff\n",
+    refused
+      "echo 'f : Int -> <Rand> Int' > m.mdk"
+      "codemod effect-labels --strip Rand --write --stdout m.mdk"
+      ["--stdout --write are mutually exclusive"]
+      "cat m.mdk"
+      "f : Int -> <Rand> Int\n",
+    refused "true" "new 'a/b'" ["invalid project name"] "ls" "",
+  ]
+
+test "write safety: a page of `doc --out` replaces a link and not the file it names" = withScratchDir
+  (dir =>
+    let run = boundedVerb "sh" [
+      "-c",
+      "cd '\{dir}' && printf 'export\\na : Int\\na = 1\\n' > a.mdk && mkdir out && echo mine > mine && ln -s ../mine out/a.md && '\{medakaBin ()}' doc --out out a.mdk && cat mine && test ! -L out/a.md",
+    ]
+    match run
+      Ok (0, out, _) => expectEqual "mine\n" out
+      other => fail (debug other))

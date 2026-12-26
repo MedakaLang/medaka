@@ -3572,7 +3572,7 @@ test "a bare `x = e` is refused in a `do` block as in a plain block" =
     (
       "a statement of a `do` block",
       expectEqual
-        ["(ReassignImmutable \"x\")"]
+        ["(AssignUnbound \"x\")"]
         (errs
           """step : Option Int
 step = do
@@ -3584,7 +3584,7 @@ step = do
     (
       "the last statement of a `do` block",
       expectEqual
-        ["(ReassignImmutable \"x\")"]
+        ["(AssignUnbound \"x\")"]
         (errs """step : Option Int
 step = do
   a <- Some 1
@@ -3594,11 +3594,21 @@ step = do
     (
       "a statement of a plain block",
       expectEqual
-        ["(ReassignImmutable \"x\")"]
+        ["(AssignUnbound \"x\")"]
         (errs """step : Int -> Int
 step a =
   x = a
   x
+"""),
+    ),
+    (
+      "a parameter in a plain block",
+      expectEqual
+        ["(ReassignImmutable \"a\")"]
+        (errs """step : Int -> Int
+step a =
+  a = 2
+  a
 """),
     ),
   ]

@@ -2682,3 +2682,54 @@ test "a mistake carried from another language names what to write, and writing i
       []
       "main = println (lenght [1])\nlenght xs = length xs\nimport list\n",
   ]
+
+test "a form of another language that parses here as a call is named" = expectEach
+  [
+    advice
+      "main =\n  let n = \"x\"\n  println f\"hi {n}\"\n"
+      "3:10: unbound variable `f`: a string has no `f` before it; any string holds the value of a name written as `\\{name}`"
+      []
+      "main =\n  let n = \"x\"\n  println \"hi \\{n}\"\n",
+    advice
+      "add : Int -> Int -> Int\nadd(a, b) = a + b\nmain = println (add 1 2)\n"
+      "2:3: this definition takes one tuple, and its signature takes 2 parameters one after another"
+      [
+        "write the parameters with spaces between them and no parentheses, as in `f x y = ...`",
+      ]
+      "add : Int -> Int -> Int\nadd a b = a + b\nmain = println (add 1 2)\n",
+    advice
+      "main = println (Float(3))\n"
+      "1:16: unbound variable `Float`: `Float` is a type, not a function; `intToFloat n` converts an `Int`, and `Float.parse s` of `import float` reads a `String`"
+      []
+      "main = println (intToFloat 3)\n",
+    advice
+      "main = println (1 == 1 and 2 == 2)\n"
+      "1:23: `and` is not an operator; write `a && b`"
+      []
+      "main = println (1 == 1 && 2 == 2)\n",
+    advice
+      "import list as L\nmain = println (List.sort [2, 1])\n"
+      "2:16: unbound variable `List`: `list` is imported as `L`; write `L.sort`"
+      []
+      "import list as L\nmain = println (L.sort [2, 1])\n",
+    advice
+      "main =\n  x = 5\n  println x\n"
+      "2:6: no `x` is defined here to assign to; a definition inside a block starts with `let`, as in `let x = ...`"
+      []
+      "main =\n  let x = 5\n  println x\n",
+    advice
+      "f : Option Int -> Option Int\nf m = do\n  let x <- m\n  Some x\nmain = println (f (Some 1))\n"
+      "3:2: a line that binds with `<-` takes no `let`; in a `do` block write `x <- e`"
+      []
+      "f : Option Int -> Option Int\nf m = do\n  x <- m\n  Some x\nmain = println (f (Some 1))\n",
+    advice
+      "main = println ([1, 2, 3].[1..])\n"
+      "1:30: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
+      []
+      "main = println ([1, 2, 3].[1..3])\n",
+    advice
+      "main = println ([1, 2, 3].[..2])\n"
+      "1:27: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
+      []
+      "main = println ([1, 2, 3].[0..2])\n",
+  ]

@@ -1,5 +1,5 @@
 # META
-source_lines=1276
+source_lines=1277
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
@@ -30,7 +30,8 @@ import args.{
 import list.{zip, unique, unsnoc}
 import string as S
 import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
-import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.prelude_write.{elaborateCore}
+import support.replace_file.{writeAllAtomically}
 import driver.interface_files.{
   PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
   LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
@@ -1285,7 +1286,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "unique" false) (mem "unsnoc" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "driveJoin" false) (mem "stdlibModulePaths" false) (mem "highWaterOfSections" false) (mem "savedSyntaxFile" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "stdlibExportsReader" false) (mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))
@@ -1505,7 +1507,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "unique" false) (mem "unsnoc" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "driveJoin" false) (mem "stdlibModulePaths" false) (mem "highWaterOfSections" false) (mem "savedSyntaxFile" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "stdlibExportsReader" false) (mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))

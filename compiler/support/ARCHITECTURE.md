@@ -21,7 +21,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot); `test` goes into no project from inside another | `expandLintTarget`, `expandTestTarget` |
 | `display_text.mdk` | A program's own text as a report prints it: the characters a terminal hides or reorders are escaped | `displayText`, `displaySource` |
 | `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
-| `replace_file.mdk` | Replacing a file's text by a rename, so that no reader sees part of it and another hard link keeps the old text; what `fmt --write`, `lint --fix`, `codemod --write` and `medaka add` write with | `rewriteSource`, `replaceWith` |
+| `replace_file.mdk` | Replacing a file's text by a rename, so that no reader sees part of it and another hard link keeps the old text; what every verb that writes a file writes with | `rewriteSource`, `replaceWith`, `writeWhole`, `placeFile`, `placeTexts`, `placePages`, `writeAllAtomically` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
 | `symbol_origin.mdk` | Where an emitter wrote or used a physical symbol, shared by both backends' symbol registries and the emit driver | `SymbolOrigin`, `placeOf` |
 | `diag_codes.mdk` | The closed `DiagCode` type: one constructor per live diagnostic code, its text, its family (`DiagKind`) and the inverse lookup | `DiagCode`, `codeText`, `codeOfText` |

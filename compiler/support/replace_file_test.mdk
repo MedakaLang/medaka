@@ -2,10 +2,14 @@
 -- name of it and to its permission bits.  Runs native: each case builds a scratch
 -- tree with `ln` and `chmod`.
 
+import fs.{makeDir}
 import list.{sort}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue, fail}
 import test_process.{withScratchDir}
-import support.replace_file.{replaceWith, rewriteSource}
+import support.replace_file.{
+  placeFile, placeTexts, replaceWith, rewriteSource, writeAllAtomically,
+  writeWhole
+}
 
 -- Runs [body] once `dir/x.mdk` holds `old` and [commands] have run in the shell
 -- there.
@@ -78,3 +82,106 @@ test "a file that is not ready is left as it was, with no staged file beside it"
     expectEqual (Ok "old") (readFile "\{dir}/x.mdk"),
     expectEqual (Ok ["x.mdk"]) (names dir),
   ]))
+
+-- `writeWhole`, for a file a verb writes that may not be there yet.
+test "a file that is there is replaced whole, through a link, and a missing one is made" = withScratchDir
+  (dir => prepared dir "ln x.mdk other && ln -s x.mdk link" (_ => expectAll [
+    expectEqual (Ok ()) (writeWhole "\{dir}/link" "new"),
+    expectEqual (Ok ()) (writeWhole "\{dir}/made" "fresh"),
+    expectEqual (Ok "new") (readFile "\{dir}/x.mdk"),
+    expectEqual (Ok "old") (readFile "\{dir}/other"),
+    expectEqual (Ok True) (isSymlink "\{dir}/link"),
+    expectEqual (Ok "fresh") (readFile "\{dir}/made"),
+    expectEqual (Ok ["link", "made", "other", "x.mdk"]) (names dir),
+  ]))
+
+test "a text that has no place says why and names no file but its own" = withScratchDir
+  (dir => prepared dir "mkdir d" (_ => expectAll [
+    expectEqual
+      (Err ("\{dir}/none/a", "No such file or directory"))
+      (placeTexts [("\{dir}/none/a", "text")]),
+    expectTrue (isErr (writeWhole "\{dir}/d" "text")),
+    expectEqual (Ok ["d", "x.mdk"]) (names dir),
+  ]))
+
+test "a finished file takes the name of a link and leaves what the link named" = withScratchDir
+  (dir => prepared
+    dir
+    "ln -s x.mdk link && printf made > made && chmod 751 made"
+    (_ => expectAll [
+      expectEqual (Ok ()) (placeFile "\{dir}/made" "\{dir}/link"),
+      expectEqual (Ok "made") (readFile "\{dir}/link"),
+      expectEqual (Ok False) (isSymlink "\{dir}/link"),
+      expectEqual (Ok 489) (fileMode "\{dir}/link"),
+      expectEqual (Ok "old") (readFile "\{dir}/x.mdk"),
+      expectEqual (Ok ["link", "x.mdk"]) (names dir),
+    ]))
+
+-- The staging directory a write beside [first] by this process tries [n]th.
+stagingName : String -> Int -> <IO> String
+stagingName first n =
+  "\{first}.new.\{intToString (processIdRaw ())}.\{intToString n}"
+
+writtenRun : String -> <IO> Expectation
+writtenRun dir =
+  let a = "\{dir}/a.txt"
+  let b = "\{dir}/b.txt"
+  let first = writeAllAtomically [(a, "one"), (b, "two")]
+  let again = writeAllAtomically [(a, "three")]
+  expectEach [
+    ("the writes succeed", expectEqual (Ok (), Ok ()) (first, again)),
+    (
+      "each target holds its last text",
+      expectEqual (Ok "three", Ok "two") (readFile a, readFile b),
+    ),
+    (
+      "and no staging directory stays",
+      expectEqual (Ok ["a.txt", "b.txt"]) (names dir),
+    ),
+  ]
+
+test "a write replaces its targets and leaves no staging directory" =
+  withScratchDir writtenRun
+
+leftoverRun : String -> <IO> Expectation
+leftoverRun dir =
+  let a = "\{dir}/a.txt"
+  let left = stagingName a 0
+  let staged = do
+    _ <- mapErr debug (makeDir left)
+    _ <- writeFile "\{left}/a.txt" "half"
+    Ok ()
+  match staged
+    Err e => fail e
+    Ok _ =>
+      let wrote = writeAllAtomically [(a, "whole")]
+      expectEach [
+        ("the write succeeds", expectEqual (Ok ()) wrote),
+        ("with its own text", expectEqual (Ok "whole") (readFile a)),
+        (
+          "and what the other writer left is as it was",
+          expectEqual (Ok "half") (readFile "\{left}/a.txt"),
+        ),
+      ]
+
+test "a staging directory another writer of this process id left is passed over" =
+  withScratchDir leftoverRun
+
+takenRun : String -> <IO> Expectation
+takenRun dir =
+  let a = "\{dir}/a.txt"
+  let staged = do
+    _ <- writeFile a "before"
+    _ <- traverse (n => mapErr debug (makeDir (stagingName a n))) [0..=15]
+    Ok ()
+  match staged
+    Err e => fail e
+    Ok _ =>
+      let wrote = writeAllAtomically [(a, "after")]
+      expectEach [
+        ("the write fails", expectTrue (isErr wrote)),
+        ("and the target is as it was", expectEqual (Ok "before") (readFile a)),
+      ]
+
+test "a write that finds every staging name taken fails and leaves its target" =
+  withScratchDir takenRun

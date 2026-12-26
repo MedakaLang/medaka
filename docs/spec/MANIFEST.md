@@ -48,7 +48,7 @@ error: ../y.mdk:3:4: type mismatch: Int vs String
 and `medaka check ../x.mdk` in `sub/deeper/` prints the same text with `../../y.mdk:3:4`.
 
 The canonical manifest is `medaka new`'s template
-(`tomlTemplate`, `compiler/tools/new_cmd.mdk:26`):
+(`tomlTemplate`, `compiler/tools/new_cmd.mdk:29`):
 
 ```toml
 [package]
@@ -2241,7 +2241,7 @@ section it writes into is the one the interpreter reads, and `readPackageName` r
 fetched package's name). The editor keeps a writer's rules for the token it writes and
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
-manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:68`) and the scratch manifests of the native test
+manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:52`) and the scratch manifests of the native test
 probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:441`, called by
 `compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
 `native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes

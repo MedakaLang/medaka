@@ -1,5 +1,5 @@
 # META
-source_lines=112
+source_lines=142
 stages=DESUGAR,MARK
 # SOURCE
 -- Implementation of `medaka new <name>`.
@@ -11,9 +11,9 @@ import args.{ArgSpec, spec, unknownFlagMessage}
 import support.stage_count.{stageExit}
 import support.util.{filterList, startsWith}
 
--- True if the name contains character c.
-import support.path.{hostText}
+import support.path.{hostTextAt}
 
+-- True if the name contains character c.
 nameContainsChar : Char -> String -> Bool
 nameContainsChar c name = isSome (stringIndexOf (charToStr c) name)
 
@@ -50,11 +50,40 @@ gitignoreTemplate = "_build/\n.medaka/\n"
 readmeTemplate : String -> String
 readmeTemplate name = stringConcat ["# ", name, "\n\nA new Medaka project.\n"]
 
--- Write a file; panic on unexpected error (directory was just created).
-writeProjectFile : String -> String -> <IO> Unit
-writeProjectFile path contents = match writeFile path contents
-  Ok _ => ()
-  Err msg => panic ("medaka new: writeFile failed: " ++ hostText msg)
+-- The files of the project [name], in the directory of that name.
+projectFiles : String -> List (String, String)
+projectFiles name = [
+  ("\{name}/medaka.toml", tomlTemplate name),
+  ("\{name}/main.mdk", mainTemplate),
+  ("\{name}/.gitignore", gitignoreTemplate),
+  ("\{name}/README.md", readmeTemplate name),
+]
+
+-- Writes [files] into the directory [dir], which this command just made.  A
+-- write that fails takes back the files and the directory, so that the command
+-- can be run again.
+fillProject : String -> List (String, String) -> <IO> Result String Unit
+fillProject dir files =
+  let filled =
+    traverse
+      ((path, text) =>
+        mapErr
+          (why => "cannot write `\{path}`: \{hostTextAt path why}")
+          (writeFile path text))
+      files
+  match filled
+    Ok _ => Ok ()
+    Err why =>
+      each
+        ((path, _) =>
+          bestEffort
+            "the files after the one that failed were never made"
+            (removeFile path))
+        files
+      bestEffort
+        "a file another program put there keeps the directory"
+        (removeDir dir)
+      Err why
 
 -- Scaffold the project.  Returns the exit code.
 export
@@ -62,22 +91,23 @@ newProject : String -> <IO> Int
 newProject name =
   if invalidName name then
     ePutStrLn
-      "medaka new: invalid project name: \"\{hostText name}\"; a name is one directory here, with no `/`, `\\` or `\"`"
-    2
+      "medaka new: invalid project name: \"\{name}\"; a name is one directory here, with no `/`, `\\` or `\"`"
+    1
   else if fileExists name then
     ePutStrLn ("medaka new: path already exists: " ++ name)
     1
   else match makeDir name
     Err msg =>
-      ePutStrLn ("medaka new: mkdir failed: " ++ hostText msg)
+      ePutStrLn
+        "medaka new: cannot make the directory `\{name}`: \{hostTextAt name msg}"
       1
-    Ok _ =>
-      writeProjectFile (name ++ "/medaka.toml") (tomlTemplate name)
-      writeProjectFile (name ++ "/main.mdk") mainTemplate
-      writeProjectFile (name ++ "/.gitignore") gitignoreTemplate
-      writeProjectFile (name ++ "/README.md") (readmeTemplate name)
-      putStrLn ("Created " ++ name ++ "/")
-      0
+    Ok _ => match fillProject name (projectFiles name)
+      Err why =>
+        ePutStrLn "medaka new: \{why}; nothing was created"
+        1
+      Ok _ =>
+        putStrLn ("Created " ++ name ++ "/")
+        0
 
 -- `medaka new <name>` scaffolds a directory named after `name`, so `name` is
 -- validated before any filesystem write (#582).  A leading-dash argument is
@@ -119,7 +149,7 @@ runNewCmd args = match filterList (startsWith "-") args
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DTypeSig false "nameContainsChar" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "nameContainsChar" ((PVar "c") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EApp (EVar "charToStr") (EVar "c"))) (EVar "name"))))
 (DTypeSig false "invalidName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -132,10 +162,12 @@ runNewCmd args = match filterList (startsWith "-") args
 (DFunDef false "gitignoreTemplate" () (ELit (LString "_build/\n.medaka/\n")))
 (DTypeSig false "readmeTemplate" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "readmeTemplate" ((PVar "name")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "# ")) (EVar "name") (ELit (LString "\n\nA new Medaka project.\n")))))
-(DTypeSig false "writeProjectFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeProjectFile" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "medaka new: writeFile failed: ")) (EApp (EVar "hostText") (EVar "msg")))))))
+(DTypeSig false "projectFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name")))))
+(DTypeSig false "fillProject" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "fillProject" ((PVar "dir") (PVar "files")) (EBlock (DoLet false false (PVar "filled") (EApp (EApp (EVar "traverse") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "why")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))) (EVar "files"))) (DoExpr (EMatch (EVar "filled") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "bestEffort") (ELit (LString "the files after the one that failed were never made"))) (EApp (EVar "removeFile") (EVar "path"))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a file another program put there keeps the directory"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))
-(DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "name")))) (ELit (LString "\"; a name is one directory here, with no `/`, `\\` or `\"`"))))) (DoExpr (ELit (LInt 2)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: mkdir failed: ")) (EApp (EVar "hostText") (EVar "msg"))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/medaka.toml")))) (EApp (EVar "tomlTemplate") (EVar "name")))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/main.mdk")))) (EVar "mainTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/.gitignore")))) (EVar "gitignoreTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/README.md")))) (EApp (EVar "readmeTemplate") (EVar "name")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))
+(DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"; a name is one directory here, with no `/`, `\\` or `\"`"))))) (DoExpr (ELit (LInt 1)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: cannot make the directory `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "name")) (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "fillProject") (EVar "name")) (EApp (EVar "projectFiles") (EVar "name"))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; nothing was created"))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))))
 (DTypeSig false "newUsageLine" (TyCon "String"))
 (DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
 (DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
@@ -148,7 +180,7 @@ runNewCmd args = match filterList (startsWith "-") args
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DTypeSig false "nameContainsChar" (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "nameContainsChar" ((PVar "c") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EApp (EVar "charToStr") (EVar "c"))) (EVar "name"))))
 (DTypeSig false "invalidName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -161,10 +193,12 @@ runNewCmd args = match filterList (startsWith "-") args
 (DFunDef false "gitignoreTemplate" () (ELit (LString "_build/\n.medaka/\n")))
 (DTypeSig false "readmeTemplate" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "readmeTemplate" ((PVar "name")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "# ")) (EVar "name") (ELit (LString "\n\nA new Medaka project.\n")))))
-(DTypeSig false "writeProjectFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeProjectFile" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "medaka new: writeFile failed: ")) (EApp (EVar "hostText") (EVar "msg")))))))
+(DTypeSig false "projectFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name")))))
+(DTypeSig false "fillProject" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "fillProject" ((PVar "dir") (PVar "files")) (EBlock (DoLet false false (PVar "filled") (EApp (EApp (EMethodRef "traverse") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "why")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))) (EVar "files"))) (DoExpr (EMatch (EVar "filled") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "bestEffort") (ELit (LString "the files after the one that failed were never made"))) (EApp (EVar "removeFile") (EVar "path"))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a file another program put there keeps the directory"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))
-(DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "name")))) (ELit (LString "\"; a name is one directory here, with no `/`, `\\` or `\"`"))))) (DoExpr (ELit (LInt 2)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: mkdir failed: ")) (EApp (EVar "hostText") (EVar "msg"))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/medaka.toml")))) (EApp (EVar "tomlTemplate") (EVar "name")))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/main.mdk")))) (EVar "mainTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/.gitignore")))) (EVar "gitignoreTemplate"))) (DoExpr (EApp (EApp (EVar "writeProjectFile") (EBinOp "++" (EVar "name") (ELit (LString "/README.md")))) (EApp (EVar "readmeTemplate") (EVar "name")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))
+(DFunDef false "newProject" ((PVar "name")) (EIf (EApp (EVar "invalidName") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: invalid project name: \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"; a name is one directory here, with no `/`, `\\` or `\"`"))))) (DoExpr (ELit (LInt 1)))) (EIf (EApp (EVar "fileExists") (EVar "name")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "medaka new: path already exists: ")) (EVar "name")))) (DoExpr (ELit (LInt 1)))) (EMatch (EApp (EVar "makeDir") (EVar "name")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: cannot make the directory `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "name")) (EVar "msg")))) (ELit (LString ""))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "fillProject") (EVar "name")) (EApp (EVar "projectFiles") (EVar "name"))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka new: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; nothing was created"))))) (DoExpr (ELit (LInt 1))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "Created ")) (EVar "name")) (ELit (LString "/"))))) (DoExpr (ELit (LInt 0)))))))))))
 (DTypeSig false "newUsageLine" (TyCon "String"))
 (DFunDef false "newUsageLine" () (ELit (LString "Usage: medaka new <name>")))
 (DTypeSig false "newArgSpec" (TyCon "ArgSpec"))
