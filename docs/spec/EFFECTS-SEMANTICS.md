@@ -902,15 +902,19 @@ are grouped, so `"cfg/." ++ (if c then "local-" else "") ++ "env"` is within
 `"cfg/.*"` as well. The `.` alone extends to `"./*"`, the working directory's
 pattern, at a path label, and to the whole domain in the text order and at a
 program label, where `".x"` is a name looked up in `PATH` and `"./x"` a file.
+A left operand that a `let` binds, or that an annotation wraps, is a finished
+value: `let stem = "cfg/." ++ (if c then "local-" else "")` is `"cfg/*"`
+whatever is appended to `stem`.
 As with `..` (below), the rule is the same in the text order, where it costs
 a row precision it did not need: `put ("." ++ ext)` is charged `<Store>`
 whole and `put ("k/." ++ name)` is `<Store "k/*">`, though a row of `Store`
 compares text, because the appended value may be read where a path is taken.
 
-A value of a text qualifier that is one exact text stops where that text
-does, as a literal would: with `d : String @"cfg/."`, `d ++ "./x"` and `d ++
-(if c then "./x" else "y")` close a `..`, and `d ++ name` extends as the
-directory.
+An exact element is judged by its own text wherever the value came from, a
+literal or a qualifier: with `d : String @"cfg/."`, `d ++ "./x"` and `d ++
+(if c then "./x" else "y")` close a `..`, `d ++ name` extends as the
+directory, and with `d : String @Exec ".."`, `d ++ name` is the whole domain.
+A value passed on with nothing appended keeps its qualifier as written.
 
 A value read through a pattern of a qualifier that compares text may still
 end in `/.`, a spelling the pattern does not record, and `k ++ "./x"` for

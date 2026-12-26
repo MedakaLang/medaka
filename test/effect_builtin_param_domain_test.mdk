@@ -1316,6 +1316,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
         "order_append_dot_reject.mdk:55:17: performs <Exec> where only <Exec \"bin/*\", Stdout> is allowed",
         "order_append_dot_reject.mdk:58:16: performs <FileRead> where only <FileRead \"cfg/..*\", Stdout> is allowed",
         "order_append_dot_reject.mdk:62:14: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:66:15: performs <Exec> where only <Exec \"..*\", Stdout> is allowed",
       ],
     ),
     (

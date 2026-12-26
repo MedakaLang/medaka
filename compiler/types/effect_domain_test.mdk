@@ -591,9 +591,12 @@ test "an exact text that stops on a lone `.` extends as its directory where what
     expectEqual
       " \"cfg/.env*\""
       (drender (extendClosedParam (PPath (Some "cfg/.env")))),
+    expectTrue (isSubTop (extendClosedParam (PPath (Some "cfg/..")))),
+    expectTrue (isSubTop (extendClosedParam (PProgram (Some "..")))),
+    expectTrue (isSubTop (extendClosedParam (PPrefix (Some "k/..")))),
     expectEqual
-      " \"cfg/..*\""
-      (drender (extendClosedParam (PPath (Some "cfg/..")))),
+      " \"cfg/..x*\""
+      (drender (extendClosedParam (PPath (Some "cfg/..x")))),
     expectEqual
       " \"cfg/.*\""
       (drender (extendClosedParam (PPath (Some "cfg/.*")))),

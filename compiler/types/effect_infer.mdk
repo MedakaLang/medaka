@@ -8,7 +8,7 @@ import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authExtendClosed,
   authWidenValue, authDomainTop, authInOrder, authIsTop, authRetag,
   authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
-  authAppendCovers, authRetagCovers, authTermTexts
+  authAppendCovers, authRetagCovers, authExactTexts
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -365,21 +365,9 @@ notSeen written q =
   if orderKey (authDomainTop written) /= "" then
     Shown q boundStops
   else
-    Shown q { writtenStops written |
+    Shown q { atEdge |
       stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
     }
-
--- Where a value of a text qualifier stops.  An exact element is the value's
--- own text, so it stops where that text does; of a pattern or a variable
--- nothing is seen, and a part not seen leaves the next text at an edge.
-writtenStops : Authority -> Stops
-writtenStops written = match authTermTexts written
-  [] => atEdge
-  terms => fold eitherStops noReading.rdStops (map termStops terms)
-
-termStops : Option String -> Stops
-termStops (Some s) = (readText atEdge s).rdStops
-termStops None = atEdge
 
 -- The authority of a whole value.  A `..` it stops on is a component, as one
 -- at the edge of a written suffix is (`climbsBack`).
@@ -426,6 +414,9 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- extends as that directory (`authExtendClosed`).  A part not seen may do
 -- either; a form is read with every text and form after it (`mergeParts`),
 -- and may when that reading from the `.` is empty or ends the component.
+-- An exact element is judged by its own text throughout: a text is added to
+-- it as written, a part not seen closes the `..` it stops on
+-- (`authExtendClosed`), and a form is read from where it stops (`exactStops`).
 --
 -- A value read through a bound of normal forms has no spelling to extend.  A
 -- text that begins with a `/` extends every spelling of it alike; any other
@@ -451,7 +442,7 @@ appendSpelled (Shown q from) (PartText s) =
 appendSpelled (Shown q from) PartUnseen =
   Shown (heldTo (readUnseen from) (authExtendClosed q)) atEdge
 appendSpelled (Shown q from) (PartForm table) =
-  let read = readThrough from table
+  let read = readThrough (fold eitherStops from (exactStops q)) table
   let afterDot = entryAt 1 table
   let extended =
     if afterDot.rdCloses || afterDot.rdEmpty then
@@ -459,6 +450,12 @@ appendSpelled (Shown q from) (PartForm table) =
     else
       authExtend q
   Shown (heldTo read extended) read.rdStops
+
+-- Where each exact element of [q] stops, by its own text.  `Stops` says
+-- where the rest of a value may stop, and a value read through a text
+-- qualifier is one whose exact elements it does not describe (`notSeen`).
+exactStops : Authority -> List Stops
+exactStops q = map (s => (readText atEdge s).rdStops) (authExactTexts q)
 
 heldTo : Reading -> Authority -> Authority
 heldTo read q =

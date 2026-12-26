@@ -61,5 +61,9 @@ upward d n = rf (d ++ n)
 open : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
 open c n = rf ("cfg/." ++ (if c then "local-" else "") ++ n)
 
+-- A program name that is `..` is closed by a part not seen.
+named : (d : String @Exec "..") -> String -> <Exec "..*", Stdout> Unit
+named d n = ex (d ++ n)
+
 main : <Stdout> Unit
 main = println "x"

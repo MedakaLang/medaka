@@ -60,5 +60,18 @@ stem = "cfg/."
 typed : Bool -> <FileRead "cfg/.*", Stdout> Unit
 typed c = rf (stem ++ (if c then "env" else "npmrc"))
 
+-- A value of a qualifier that joins an element that stops on `..` with a
+-- pattern is passed on as it is, and a `/`-led text extends each element.
+same : (d : String @(".." | "src/*")) -> String @(".." | "src/*")
+same d = d
+
+forwarded : (d : String @(".." | "src/*")) ->
+  <FileRead "..", FileRead "src/*", Stdout> Unit
+forwarded d = rf d
+
+under : (d : String @(".." | "src/*")) ->
+  <FileRead "../*", FileRead "src/*", Stdout> Unit
+under d = rf (d ++ "/x")
+
 main : <Stdout> Unit
 main = println "x"

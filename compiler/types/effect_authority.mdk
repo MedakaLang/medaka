@@ -623,16 +623,19 @@ operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]
 
--- For each term of [a], its text when the term is one exact text element, and
--- `None` when it is anything else: a pattern, a variable, another shape.
+-- The text of each exact element among the constants of [a], as it is
+-- spelled; a Product's is its primary axis's.
 export
-authTermTexts : Authority -> List (Option String)
-authTermTexts a = map termText (operandsOf (authNorm a))
+authExactTexts : Authority -> List String
+authExactTexts a = flatMap exactText (constantsIn a)
 
-termText : Authority -> Option String
-termText (AConst (PPrefix (Some s)))
-  | not (isPatternParam (PPrefix (Some s))) = Some s
-termText _ = None
+exactText : Param -> List String
+exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PPath (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PProgram (Some s))) = if isPatternParam p then [] else [s]
+exactText (PProduct ((_, v) :: _)) = exactText v
+exactText (PUnit | PSet _ | PPrefix None | PPath None | PProgram None | PProduct []) =
+  []
 
 isTextElement : Param -> Bool
 isTextElement (PPrefix (Some _)) = True
