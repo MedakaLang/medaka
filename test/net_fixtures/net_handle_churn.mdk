@@ -1,7 +1,8 @@
 -- Closed sockets leave nothing behind, so a server that opens and closes them
 -- for ever does not grow. An entry left behind for each socket below would add
 -- well over the allowance to the resident size, which is read where the system
--- has /proc.
+-- has /proc, once the sockets before it have allocated more than the collector
+-- lets pass between two collections.
 import string.{words}
 
 orDie : String -> Result String a -> a
@@ -51,7 +52,7 @@ main =
   let port = orDie "listenPort" (netListenPort lis)
   connections lis port 200
   closeAll (held 200)
-  listeners 5000
+  listeners 250000
   let before = residentPages ()
   listeners 60000
   let after = residentPages ()

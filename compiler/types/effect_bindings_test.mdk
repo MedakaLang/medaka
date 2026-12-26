@@ -136,7 +136,7 @@ test "qualified signature kinds are identity scoped and order independent" =
         ])),
   ]
 
-test "qualified kind errors are located in the signature" =
+test "qualified kind errors are located at the constraint" =
   let provider =
     """
       export interface G (f : Effect -> Type -> Type) where
@@ -154,7 +154,7 @@ test "qualified kind errors are located in the signature" =
   let diags = moduleErrorDiags provider entry
   expectAll [
     expectEqual ["T-EFFECT-KIND-MISMATCH"] (diagCodeTexts diags),
-    expectEqual [(3, 20, 3, 24)] (map diagSpan diags),
+    expectEqual [(3, 12, 3, 13)] (map diagSpan diags),
   ]
 
 test "recursive callback instantiations stay independent in either declaration order" =

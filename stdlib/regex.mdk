@@ -2091,7 +2091,8 @@ groupText m k = match get (k - 1) m.groups
 
    A leading or trailing separator leaves an empty piece, as `string.split`
    does, so joining the pieces back with a literal separator recovers the
-   subject. A subject with no match is returned whole.
+   subject. A subject with no match is returned whole. The empty pattern cuts
+   between every two characters, so it gives no piece for an empty subject.
 
    > split (compileOrPanic ",\\s*") "a, b,c"
    ["a", "b", "c"]
@@ -2099,7 +2100,7 @@ groupText m k = match get (k - 1) m.groups
    ["", "a", ""] -}
 export
 split : Regex -> String -> List String
-split _ "" = [""]
+split re "" = if re.src == "" then [] else [""]
 split re s = reverse (splitGo s (findAll re s) 0 0 [])
 
 splitGo : String -> List Match -> Int -> Int -> List String -> List String
