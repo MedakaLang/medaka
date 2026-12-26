@@ -48,12 +48,23 @@ each act (x :: xs) = do
 
 layOut : String -> <FileWrite, FileLink> Result String Unit
 layOut dir = do
-  each (d => makeDir "\{dir}/\{d}") ["bin", "other", "late"]
-  each (script dir) [
-    "bin/tool", "bin/toolkit", "bin/solo", "solo", "other/outside"
-  ]
+  each (d => makeDir "\{dir}/\{d}") ["bin", "other", "late", "bin/tools"]
+  each
+    (script dir)
+    [
+      "bin/tool",
+      "bin/toolkit",
+      "bin/solo",
+      "solo",
+      "other/outside",
+      "bin/tools/deep",
+    ]
+  -- `tobin/tools/deep` is a file under a directory of `PATH` whose path
+  -- there begins with `to`, and no name.
+  makeSymlink "bin" "\{dir}/tobin"
   makeSymlink "../other/outside" "\{dir}/bin/leak"
   makeSymlink "../other/outside" "\{dir}/bin/toleak"
+  makeSymlink "tools/deep" "\{dir}/bin/tolink"
 
 -- [command] run from [dir], as (exit code, stdout); stderr is given when it fails.
 inTree : String -> String -> List String -> <Exec> Result String (Int, String)
@@ -135,6 +146,8 @@ bounds = unlines [
   "name pattern: bin/tool, bin/toolkit",
   "name pattern, link out: \{refused "toleak" "\"to*\""}",
   "name pattern, path: \{refused "to../bin/tool" "\"to*\""}",
+  "name pattern, deeper: \{refused "tobin/tools/deep" "\"to*\""}",
+  "name pattern, link deeper: \{refused "tolink" "\"to*\""}",
   "started by: sh",
   "missing name: exit 127: \"\"",
   "missing under a pattern: exit 127: \"\"",

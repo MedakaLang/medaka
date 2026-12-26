@@ -14,13 +14,44 @@ import compiler_cli_test_support.{
   expectCheckRejectLine,
   expectVerbExitStartsWith,
   expectVerbExitStartsWithAndContains,
+  runMedaka,
   fixtureIn,
 }
-import string.{stripSuffix, unlines}
-import test.{Expectation, expectAll, expectEach, fail, pass}
+import string.{contains, lines, stripSuffix, unlines}
+import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_builtin_param_fixtures" name
+
+-- `check` accepts [path] and says of no value that it was read as a whole
+-- label (`W-AUTHORITY-WHOLE-LABEL`).
+expectNoWholeLabelNote : String -> <Exec, IO> Expectation
+expectNoWholeLabelNote path = expectNoWholeLabelNoteAt "" path
+
+-- The same of the values whose line of `check`'s output holds [place].
+expectNoWholeLabelNoteAt : String -> String -> <Exec, IO> Expectation
+expectNoWholeLabelNoteAt place path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (code, out) => expectAll [
+    expectEqual 0 code,
+    expectEqual
+      []
+      (filter
+        (line =>
+          contains "authority it gives is the whole label" line
+            && contains place line)
+        (lines out)),
+  ]
+
+-- `check` refuses [path], and no line of its output offers a text that
+-- widened a label as the cause.
+expectRejectNamesNoText : String -> <Exec, IO> Expectation
+expectRejectNamesNoText path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (code, out) => expectAll [
+    expectEqual 1 code,
+    expectEqual [] (filter (contains "passes a text") (lines out)),
+  ]
 
 stripTrailingNewlines : String -> String
 stripTrailingNewlines s = match stripSuffix "\n" s
@@ -560,8 +591,12 @@ test "a c row on a declaration bound only to js is refused" =
     "T-FFI-UNBOUND-HOST"
     "names the `c` host in its result row but has no `c` binding"
 
-test "a declaration bound to both hosts may name only c in its row" =
-  expectCheckAccept (fixture "ffi_bind_dual_row_c_only_accept.mdk")
+test "a declaration bound to both hosts names both in its row" =
+  expectFfiRefusal
+    "ffi_bind_dual_row_c_only_reject.mdk"
+    5
+    "T-FFI-UNNAMED-HOST"
+    "binds the `js` host, and its result row names only `c`"
 
 test "a return-position alias row names the FFI host (#3638)" =
   expectCheckAccept (fixture "ffi_alias_row_accept.mdk")
@@ -1069,6 +1104,127 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         "qualifier_text_variable_into_path_reject.mdk") [
         "qualifier_text_variable_into_path_reject.mdk:15:",
         "authority index mismatch: \"a/*\" vs the whole domain",
+      ],
+    ),
+    (
+      "a text variable read as a whole path label is said where it happens",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_label.mdk"]
+        0
+        ""
+        [
+          "flush : Db p -> <FileWrite, Stdout> Unit",
+          "order_text_variable_whole_label.mdk:9:13: in `flush`, the authority of this value is a text one not known here",
+          "the path authority it gives is the whole label",
+          "help: a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+        ],
+    ),
+    (
+      "the same reading through an element type, of a text nothing determines, and in a test's body",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_label_routes.mdk"]
+        0
+        ""
+        [
+          "order_text_variable_whole_label_routes.mdk:12:22: in `flushAll`, the authority of this value is a text one not known here",
+          "order_text_variable_whole_label_routes.mdk:14:24: in `made`, the authority of this value is a text one not known here",
+          "order_text_variable_whole_label_routes.mdk:18:22: the authority of this value is a text one not known here",
+        ],
+    ),
+    (
+      "a path authority through the same element type is not noted",
+      expectNoWholeLabelNoteAt
+        "routes.mdk:13:"
+        (fixture "order_text_variable_whole_label_routes.mdk"),
+    ),
+    (
+      "a text variable read as a whole program label, and the bound its help writes",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_program.mdk"]
+        0
+        ""
+        [
+          "launch : Cmd p -> <Exec, Stdout> Unit",
+          "order_text_variable_whole_program.mdk:9:14: in `launch`, the authority of this value is a text one not known here, and a text says nothing where a program is compared",
+          "help: a bound is kept by annotating the value (`(v : String @\"git\")`)",
+        ],
+    ),
+    (
+      "a refusal of the whole label names the binding and line of the reading",
+      expectCheckReject (fixture "order_text_variable_whole_label_reject.mdk") [
+        "order_text_variable_whole_label_reject.mdk:11:13: performs <FileWrite> where only <FileWrite \"a/*\", Stdout> is allowed",
+        "help: `flush` reads a text authority not known where it is used as a whole path label at line 9; if this row comes from there, a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+      ],
+    ),
+    (
+      "a signed binding refused for its own reading is told the line",
+      expectCheckRejectLine (fixture "order_text_variable_signed_reject.mdk") [
+        "help: `flush`'s signature declares <FileWrite \"a/*\", Stdout>",
+        "; `flush` reads a text authority not known where it is used as a whole path label at line 10; if this row comes from there, a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+      ],
+    ),
+    (
+      "a written whole label, a method's body, two other orders that meet, and a path into text are not noted",
+      expectNoWholeLabelNote (fixture "order_mixed_no_whole_label_note.mdk"),
+    ),
+    (
+      "a signed binding whose body moves text into a path index is not noted",
+      expectNoWholeLabelNote (fixture "qualifier_text_variable_into_path.mdk"),
+    ),
+    (
+      "a text no pattern holds as a path, passed where a pattern is taken, is said with the reason",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "text_dots_pattern_whole_label.mdk"]
+        0
+        ""
+        [
+          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink: the authority it gives is the whole label",
+          "help: write the text without the `..`",
+          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "help: end the text with a `/`",
+        ],
+    ),
+    (
+      "a written whole label, an exact element and a text a pattern holds are not noted",
+      expectAll
+        (map
+          (place =>
+            expectNoWholeLabelNoteAt
+              place
+              (fixture "text_dots_pattern_whole_label.mdk"))
+          ["label.mdk:13:", "label.mdk:14:", "label.mdk:15:"]),
+    ),
+    (
+      "a refusal of the whole label names the text that widened it",
+      expectCheckRejectLine (fixture
+        "text_dots_pattern_whole_label_reject.mdk") [
+        "text_dots_pattern_whole_label_reject.mdk:6:14: performs <Net> where only <Net \"https://a.com/*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "the refusal's help says where the text is and what to write",
+      expectCheckReject (fixture "text_dots_pattern_whole_label_reject.mdk") [
+        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink; if this row comes from there, write the text without the `..`",
+      ],
+    ),
+    (
+      "a variable of another range, whole for another reason, names no text",
+      expectNoWholeLabelNote (fixture "text_dots_other_cause_quiet.mdk"),
+    ),
+    (
+      "a refusal of another label's whole domain is not offered the text",
+      expectRejectNamesNoText (fixture "text_dots_other_label_reject.mdk"),
+    ),
+    (
+      "a text bound read as a path is printed as it is written",
+      expectCheckRejectLine (fixture
+        "text_bound_printed_as_written_reject.mdk") [
+        "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
+        "a `..` after a named directory is not resolved",
       ],
     ),
     (

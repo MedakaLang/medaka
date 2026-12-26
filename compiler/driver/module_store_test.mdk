@@ -615,6 +615,49 @@ test "a check over a store checks an edited module again, and its importers when
         "  | Square\n  | Circle\n"),
   ]
 
+-- A program whose `link` is neither the first module a check of it reads nor its
+-- entry: `base` is below it and `over` between it and `main`.
+stageLadder : String -> <IO> Result String Unit
+stageLadder root = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/base.mdk" "export\nseed : Int\nseed = 1\n"
+  _ <- writeFile "\{root}/link.mdk" (ladderLinkSrc "n + seed")
+  _ <- writeFile
+    "\{root}/over.mdk"
+    "import link.{step}\n\nexport\ntwice : Int -> Int\ntwice n = step (step n)\n"
+  writeFile
+    "\{root}/main.mdk"
+    "import over.{twice}\n\nmain = println (twice 1)\n"
+
+-- `link` of `stageLadder`, [step] the body of its one function.
+ladderLinkSrc : String -> String
+ladderLinkSrc step =
+  "import base.{seed}\n\nexport\nstep : Int -> Int\nstep n = \{step}\n"
+
+test "a module checked alone, where an earlier check read a module before it, leaves its importers served" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let pair _ = do
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    let runs = do
+      _ <- stageLadder root
+      first <- pair ()
+      _ <- writeFile "\{root}/link.mdk" (ladderLinkSrc "n + seed + 1")
+      second <- pair ()
+      third <- pair ()
+      Ok [first, second, third]
+    match runs
+      Err e => fail e
+      Ok checks =>
+        expectAll
+          (map
+            (((modules, writes), (over, plain)) =>
+              expectChecked modules writes over plain)
+            (zip [(4, 3), (2, 1), (1, 0)] checks)))
+
 -- The compiler each version of a module in the check store [store] is keyed
 -- by, as its facts file's header spells it.
 storedCompilers : String -> <IO> List String
@@ -645,37 +688,101 @@ test "a stored module names its compiler by the part of its sources a check runs
       (Err e, _) => fail e
       (_, None) => fail "the compiler's sources could not be read")
 
--- An error in `hub` has its importer checked under it, and neither is written:
--- the store holds what it held, so the source that returns is served.
-test "a check over a store writes no module checked under an import's error" = withScratchDir
+-- The program of `stageCut` checked over a store, then with `hub` edited from
+-- [old] to [new], which gives it an error, then with `hub` as it was.  The
+-- check with the error typechecks [modules] modules.  Whatever it serves it
+-- writes nothing, the store holds what it held, and the source that returns is
+-- served.
+expectErred : Int -> String -> String -> <IO> Expectation
+expectErred modules old new = withScratchDir (dir =>
+  let store = "\{dir}/store"
+  let root = "\{dir}/p"
+  let run = do
+    _ <- stageCut root
+    _ <- checkOver store root
+    held <- Ok (checkedEntries store)
+    _ <- writeFile "\{root}/hub.mdk" (S.replaceAll old new cutHubSrc)
+    erred <- checkOver store root
+    plain <- checkOver "" root
+    after <- Ok (checkedEntries store)
+    _ <- writeFile "\{root}/hub.mdk" cutHubSrc
+    back <- checkOver store root
+    clean <- checkOver "" root
+    Ok (held, erred, plain, after, back, clean)
+  match run
+    Err e => fail e
+    Ok (held, erred, plain, after, back, clean) =>
+      let (Checked code _ _ _) = erred
+      expectAll [
+        labelFail
+          "the edit is in the source"
+          (expectTrue (S.contains old cutHubSrc)),
+        labelFail "the error is one" (expectEqual 1 code),
+        labelFail "with the error" (expectChecked modules 0 erred plain),
+        labelFail "module versions held" (expectEqual held after),
+        labelFail "the source that returns" (expectChecked 1 0 back clean),
+      ])
+
+-- `mid` was recorded against what it reads of `hub`, which an error in the body
+-- of a signed function leaves as it was: `hub` and the entry are checked.
+test "a module with an error leaves its importers served, when what they read of it stands" =
+  expectErred 2 "scale n = n * 2" "scale n = n * \"two\""
+
+-- An importer reads the body of a function that has no signature, so `mid` has
+-- no file under the key it has now and is checked under the error.
+test "a module with an error in what its importers read has them checked under it" =
+  expectErred 3 "bump n = n + 1" "bump n = n + \"one\""
+
+-- `hub` with an exported function that has no signature, its type the element
+-- type of a private reference, which [held] fixes in the body of a function
+-- that has a signature; [count] is the body of an exported `Int`.
+groundHubSrc : String -> String -> String
+groundHubSrc held count =
+  "r = Ref []\n\nground : Unit -> Unit\nground _ = setRef r [\{held}]\n\n"
+    ++ "export\ncount : Int\ncount = \{count}\n\nexport\npeek u = r.value\n"
+
+-- No key holds the body that fixes `peek`'s type, so `mid` has a file under the
+-- key it has now, recorded against a `hub` whose `peek` gave `Int`s.  The check
+-- of `hub` says it is no longer that one, and `mid` is checked: its own error is
+-- reported beside `hub`'s, as a check with no store reports it.
+test "a module with an error and an interface its importers did not read has them checked" = withScratchDir
   (dir =>
     let store = "\{dir}/store"
     let root = "\{dir}/p"
-    let broken =
-      S.replaceAll "scale n = n * 2" "scale n = n * \"two\"" cutHubSrc
     let run = do
-      _ <- stageCut root
-      _ <- checkOver store root
-      held <- Ok (checkedEntries store)
-      _ <- writeFile "\{root}/hub.mdk" broken
-      erred <- checkOver store root
-      plain <- checkOver "" root
-      after <- Ok (checkedEntries store)
-      _ <- writeFile "\{root}/hub.mdk" cutHubSrc
-      back <- checkOver store root
+      _ <- makeDir root
+      _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "1" "0")
+      _ <- writeFile
+        "\{root}/mid.mdk"
+        "import hub.{peek}\n\nexport\nfirsts : Unit -> List Int\nfirsts u = peek u\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import mid.{firsts}\n\nmain = println (display (firsts ()))\n"
+      first <- checkOver store root
       clean <- checkOver "" root
-      Ok (held, erred, plain, after, back, clean)
+      _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "1" "\"x\"")
+      same <- checkOver store root
+      samePlain <- checkOver "" root
+      _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "\"a\"" "\"x\"")
+      moved <- checkOver store root
+      movedPlain <- checkOver "" root
+      Ok (first, clean, same, samePlain, moved, movedPlain)
     match run
       Err e => fail e
-      Ok (held, erred, plain, after, back, clean) =>
-        let (Checked code _ _ _) = erred
+      Ok (first, clean, same, samePlain, moved, movedPlain) =>
+        let (Checked _ _ said _) = moved
         expectAll [
-          labelFail "the error is one" (expectEqual 1 code),
-          labelFail "with the error" (expectChecked 3 0 erred plain),
-          labelFail "module versions held" (expectEqual held after),
-          labelFail "the source that returns" (expectChecked 1 0 back clean),
+          labelFail "nothing held" (expectChecked 3 2 first clean),
+          labelFail
+            "an error, the interface as read"
+            (expectChecked 2 0 same samePlain),
+          labelFail
+            "an error, the interface moved"
+            (expectChecked 3 0 moved movedPlain),
+          labelFail
+            "the importer's error is said"
+            (expectTrue (S.contains "mid.mdk" said)),
         ])
-
 -- A module's warnings come from its file where it is served: they name the
 -- source of the program checked, not the one the file was written for.
 warnHubSrc : String

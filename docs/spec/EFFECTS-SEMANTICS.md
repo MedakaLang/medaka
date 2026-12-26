@@ -383,12 +383,16 @@ bounds in force, as it holds a file operation, by the real file that would run:
   order, and judged by the canonical form of the first executable regular file
   found.
 - An element that is a path is read as a file element is. An exact name is the
-  file `PATH` gives for it, and a pattern `s*` without a `/` is the pattern
-  `d/s*` for each directory `d` of `PATH`. The elements of a declared bound are
-  taken once, when it is entered, so a program that appears earlier in `PATH`
-  afterwards is not the one the bound names. An exact element that is a link
-  admits what the link names; a link in a pattern's directory that leads
-  outside it is refused.
+  file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
+  directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
+  a name holds no `/`, so a file under a directory of `d` is not one of them,
+  whatever that directory is called. A program written as a path is judged
+  by its real file too, so such a pattern admits one whose real file is among
+  those. The elements of a declared bound are taken once, when it is entered,
+  so a program that appears earlier in `PATH` afterwards is not the one the
+  bound names. An exact element that is a link admits what the link names;
+  under a pattern a link is judged by the file it leads to, which must itself
+  be one the pattern admits.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
 - A program written with a trailing `/` is judged as the path it is and then
@@ -458,7 +462,10 @@ and the address is another name. An IPv6 address that holds an IPv4 one
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
-LIBRARY, and each atom must have a `bind` clause for its host. On any other
+LIBRARY, each atom must have a `bind` clause for its host, and each written
+`bind` clause's host must be named by an atom: the binding a target calls is
+then one its row, and so its manifest, names. The atoms are those of every
+row the signature's arrows carry. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
@@ -1081,7 +1088,18 @@ a text label's type (`Db "a/*"` for
 and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
 match of an instance head or a given alike). A pattern-ranging variable
 (`d : String @Store*`) is solved to the least pattern that holds its values in
-both orders, which for `"k/../x"` is the whole label. A row of a text label is
+both orders, which for `"k/../x"` is the whole label. The row then prints the
+label bare, so `check` says which text widened it and why
+(`W-AUTHORITY-WHOLE-LABEL`): at the text, in a binding with no signature or a
+test's body, and in the help of a refusal of the whole label, as for a text
+authority not known where it is used (below). It is said only where a
+pattern-ranging variable took the text. A refusal is offered it as a
+possible cause, by the label the variable's binder writes in its domain
+(`d : String @Store*`): a row that uses the variable at another label is not
+offered it, and where the binder writes no label, or two modules declare
+labels of one name, any label of the order is. A `..` in an append with a
+part that is not a literal, or in an interpolated part, widens the same way
+and is not named. A row of a text label is
 not a value and compares text alone (§2.3), wherever two rows are compared:
 in a function type, under an instance's repeated variable or a given, and as
 an index (`Act <Store "a/*", Store "a/../x">` is `Act <Store "a/*">`). A label
@@ -1133,7 +1151,21 @@ that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
 (`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
 value of a text-indexed type passed to a path label where its index is not yet
-solved (inside a local function) is likewise that label's whole domain. An
+solved (inside a local function), or is never solved (an element of `[]`), is
+likewise that label's whole domain. `check`
+says so at the value (`W-AUTHORITY-WHOLE-LABEL`) in a binding with no
+signature, whose inferred type is the only other place the lost bound shows,
+and in the body of a test or a property, which has no type to show it; a
+signed binding and a method are checked against a written row, which holds the
+label whole or refuses the body. The same is said where an element type makes
+the two one (`each wr (map path ds)`). A refusal of a whole path or program
+label names the binding and the line of such a reading in its module, one in
+the refused binding first and otherwise the earliest in a binding with no
+written type, since a refusal is printed without the warnings: the reading may
+not be where the refused row comes from, and the help says so. Neither is said
+for a path authority that reaches a text label, for a text one that a path
+authority reached first (a cell assigned both), for a text interpolated into a
+path, nor for a reading in another module: each is whole in the same way. An
 annotation that is the argument itself, or the right-hand side of the `let`
 that names it, states the bound again: `wr (p : String @"a/x")` is held to the
 value as text and read at the label as written. Two
@@ -2160,6 +2192,26 @@ refuse. Asking whether a descriptor is a terminal, and of what size
 (`isTerminalFd`, `terminalWidthFd`, `terminalHeightFd`), has no label of its own
 either; only the standard library can name those externs, and `term` charges the
 label of the stream it asks about.
+
+**Linked libraries.** A native program is linked with the C libraries its
+packages declare ([`MANIFEST.md`](MANIFEST.md), `[foreign-libraries]`), those of
+a dependency included, whether or not a module of that package is imported. A
+linked library is foreign code inside the program, and it can run when the
+program is loaded, before `main`. So the manifest `medaka manifest` prints and
+`check-policy` judges holds `FFI "c/<name>"` for each library of that link,
+joined with what the row performs: a program whose row is `<Stdout>` and whose
+dependency declares `z` has the manifest `FFI = "c/z"`, `Stdout = true`, and a
+policy admits it only with an `FFI` grant that holds `"c/z"`. Both verbs name
+the manifest line that asked for the library, and a policy's refusal names the
+libraries whose own element it does not admit. The element names the library
+and not where the linker finds it: a search directory of the root manifest is
+the project's own choice. Both verbs judge one profile, the project's or the
+one `--target` names; under a profile of another backend the program is linked
+with none, and a note names what a native build of the same file would link,
+which the verdict does not cover. `medaka run` links nothing, so `run --policy` judges the row
+alone. The profile a built binary carries is made from the row alone, and the
+kernel takes it after the program is loaded: code a linked library runs at
+load is held by nothing.
 
 **The invocation summary.** The host forces the entry, calls it, and may invoke
 any function value the entry hands back; a function value the host supplies is

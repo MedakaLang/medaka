@@ -177,10 +177,13 @@ the run, and so does valgrind running it. `--no-confine` turns the kernel's
 part off.
 
 A binary made by `medaka build` does the same with no policy. The build puts
-into the binary what `main` is checked to perform, which is what
-`medaka manifest` prints, and the binary gives that to the kernel when it
-starts, before `main` runs. So the kernel holds a built program, the programs
-it starts and the foreign code it calls to the row of its `main`. The rest of
+into the binary what `main` is checked to perform, and the binary gives that
+to the kernel when it starts, before `main` runs. So the kernel holds a built
+program, the programs it starts and the foreign code it calls to the row of
+its `main`. A C library the program is linked with can run code when the
+program is loaded, before any of that: `medaka manifest` shows each such
+library as an `FFI` element and names the `medaka.toml` line that asked for
+it, a dependency's included, and `check-policy` asks the policy for it. The rest of
 this section reads the same for that row and a built program as for a policy
 and a run, with these differences:
 

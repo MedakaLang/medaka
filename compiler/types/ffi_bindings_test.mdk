@@ -14,7 +14,8 @@ import frontend.ast.{
   noDeclLoc,
 }
 import types.ffi_bindings.{
-  FfiDiag(..), ffiDeclarationDiags, ffiGeneratedNameMsg, ffiSymbolSignatureMsg
+  FfiDiag(..), ffiDeclarationDiags, ffiGeneratedNameMsg, ffiSymbolSignatureMsg,
+  ffiUnnamedHostMsg
 }
 
 ffiAtom : TyConOrigin -> EffParamTy -> EffAtomTy
@@ -68,6 +69,42 @@ test "an unknown host clause is the one report, not also an unbound host" =
   expectEqual
     ["T-FFI-UNKNOWN-HOST"]
     (codes (decl "f" [("rust", "g")]) (Some [hostAtom "c"]))
+
+test "a written binding's host is one the row names" = expectAll
+  [
+    expectEqual
+      ["T-FFI-UNNAMED-HOST"]
+      (codes (decl "f" [("c", "g"), ("js", "g")]) (Some [hostAtom "c/lib"])),
+    expectEqual
+      ["T-FFI-UNNAMED-HOST"]
+      (codes (decl "f" [("c", "g"), ("js", "g")]) (Some [hostAtom "js/math"])),
+    expectEqual
+      []
+      (codes
+        (decl "f" [("c", "g"), ("js", "g")])
+        (Some [hostAtom "c", hostAtom "js/math"])),
+    -- A row that names the host no clause binds is that one report.
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (codes (decl "f" [("js", "g")]) (Some [hostAtom "c"])),
+    -- A host bound twice is reported once as unnamed, and as bound twice.
+    expectEqual
+      ["T-FFI-UNNAMED-HOST", "T-FFI-DUPLICATE-HOST"]
+      (codes
+        (decl "f" [("c", "g"), ("js", "g"), ("js", "h")])
+        (Some [hostAtom "c"])),
+    -- An unbound host the row writes twice is one report.
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (codes (decl "f" []) (Some [hostAtom "js", hostAtom "js"])),
+    -- The binding no clause writes is the row's own, and is not judged.
+    expectEqual
+      ["T-FFI-UNBOUND-HOST"]
+      (codes (decl "f" []) (Some [hostAtom "js"])),
+    expectEqual
+      "foreign declaration `f` binds the `js` host, and its result row names only `c`; a target of the `js` host would call the binding under a row that does not say so: add `FFI \"js\"` to the row, or remove the `bind js` line"
+      (ffiUnnamedHostMsg "f" "js" ["c", "c"]),
+  ]
 
 test "a user-declared FFI label is not host-checked" =
   expectEqual

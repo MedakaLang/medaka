@@ -568,12 +568,15 @@ checkedModulePath store owned key =
     "m.mdk"
 
 -- What a check owes its store when its drive ends: `StorePending`'s fields, the
+-- identity the store's files expect of each module that has none
+-- (`interface_files.FactSeed`), the
 -- diagnostics the file of each seeded module carries, and every module before
 -- the entry with its imports, imports first.
 public export data CheckPending = CheckPending {
   cpStore : ModuleStore,
   cpModules : List (LoadedModule, FileKey, String),
   cpSeeded : OrdMap String,
+  cpExpected : OrdMap String,
   cpBodies : OrdMap Unit,
   cpContent : OrdMap String,
   cpCarried : OrdMap (List TcDiag),
@@ -624,6 +627,7 @@ seedCheckStore store inputs owned libraries saved trusted loaded desugared =
     cpStore = store,
     cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
     cpSeeded = found.fsSeeded,
+    cpExpected = found.fsExpected,
     cpBodies = omFromNames read omEmpty,
     cpContent = found.fsContent,
     cpCarried = found.fsCarried,

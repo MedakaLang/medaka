@@ -1,0 +1,4 @@
+(medaka-module-syntax 3 (sources (("" cc222a74d94c8b8902c7a84a809423652b9a9ae617011ac6d08da37ba67cc188))) (compiler "check e884c394e107bec2e03222f127eb4b230dbf43e15ea67c32449bc09f0b6c1b70") (heads 3 1d048abb96bdb9f3ac5a9c4e81660d14364e514e38a8cc8296fbfc40e92a2384) (whole 132 71d200d8ffab1b98ab940769da680c27d48873242f3f141a4910e6e10766e84b) (digest 71d200d8ffab1b98ab940769da680c27d48873242f3f141a4910e6e10766e84b))
+()
+((0 t hello (0 String (("" 2 8 2 14)) 0) ("" 2 0 2 5)) (2 f hello () (38 ("<declaration head>" 0 0 0 0) (0 7)) ("" 3 0 3 5) -1))
+()

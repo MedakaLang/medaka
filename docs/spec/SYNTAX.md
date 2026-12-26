@@ -1624,7 +1624,12 @@ signatures agree; when they disagree, the program is refused naming the symbol a
 both Medaka names.
 
 Each `FFI` atom in the extern's own row must have a binding for its host
-(`T-FFI-UNBOUND-HOST`); a host bound twice is `T-FFI-DUPLICATE-HOST`; a host
+(`T-FFI-UNBOUND-HOST`), and each written `bind` clause's host must be named by
+an `FFI` atom of that row (`T-FFI-UNNAMED-HOST`): a declaration bound to both
+hosts writes `<FFI "c", FFI "js">`, since each target calls its own host's
+binding and the row is what a manifest states. The row is every row the
+signature's arrows carry, since a full call performs them all:
+`Int -> <FFI "c"> Int -> <FFI "js"> Int` names both hosts. A host bound twice is `T-FFI-DUPLICATE-HOST`; a host
 other than `c` or `js` is `T-FFI-UNKNOWN-HOST`. A C symbol is
 `[A-Za-z_][A-Za-z0-9_]*` (`T-FFI-C-SYMBOL`), a JavaScript name
 `[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is

@@ -76,6 +76,8 @@ main =
   println "name pattern: \{searchedStem "ol"}, \{searchedStem "olkit"}"
   println "name pattern, link out: \{searchedStem "leak"}"
   println "name pattern, path: \{searchedStem "../bin/tool"}"
+  println "name pattern, deeper: \{searchedStem "bin/tools/deep"}"
+  println "name pattern, link deeper: \{searchedStem "link"}"
   println "started by: \{startedBy ()}"
   println "missing name: \{missingName ()}"
   println "missing under a pattern: \{missingStem "x"}"

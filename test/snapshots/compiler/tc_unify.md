@@ -1,5 +1,5 @@
 # META
-source_lines=3880
+source_lines=4056
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -28,6 +28,7 @@ stages=DESUGAR,MARK
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   qualRowsAt,
+  WholeLabelRead(..),
   QualTable,
   AbsorptionEvent(..),
   CDeclared(..),
@@ -106,16 +107,16 @@ import types.tc_diag.{
   pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
-  authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
-  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
-  refusalSubject, authorityTermTextIn, closedJoinMismatchMsg,
-  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
-  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp, appendsNumber,
-  interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
-  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
-  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, functionValueHint, typeMismatchMsg,
-  starSpelling
+  authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
+  authorityIndexMsg, authorityOrderMsg, authorityPathRefusal, orderRefusal,
+  orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg, refusalSubject,
+  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
+  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
+  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
+  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
+  shapeMismatchHint, functionValueHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..), orderKey}
 import types.effect_authority.{
@@ -135,6 +136,9 @@ import types.effect_authority.{
   authSub,
   authHolds,
   authTop,
+  authOpenTextVars,
+  authUnknownTextVars,
+  authUnheldTexts,
   authvarDomain,
   authvarId,
   authvarIsPattern,
@@ -229,8 +233,8 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{head, drop, partition, replicate, somes, take}
-import support.ordmap.{omHasKey, omInsert, omLookup}
+import list.{head, drop, findMap, partition, replicate, somes, take}
+import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
 import types.effect_solver as EffectSolver
@@ -406,6 +410,8 @@ unifyQualifiers mctx qa qb =
     Some orders if written a && written b =>
       pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
     _ =>
+      keepWholeLabelCandidate mctx a b
+      keepWholeLabelCandidate mctx b a
       wantAuthority mctx qa qb
       wantAuthority mctx qb qa
 
@@ -1052,9 +1058,169 @@ indexRowEqCheck mctx _ _ l1 l2 =
 -- not exceed the bound, else they escape.  [escaping] = open labels \ bound.
 export
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
-effectLeakCheck _mctx [] _bound = ()
 effectLeakCheck mctx escaping bound =
-  pushTypeError mctx TEffectLeak (effectLeakMsg mctx.mcGraph bound escaping)
+  effectLeakIn mctx mctx.mcCells.currentFn.value escaping bound
+
+-- The same in the binding [fn], for a report made once its body has been
+-- walked.
+export
+effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
+effectLeakIn _mctx _fn [] _bound = ()
+effectLeakIn mctx fn escaping bound =
+  pushTypeErrorHelp
+    mctx
+    TEffectLeak
+    (effectLeakMsg mctx.mcGraph bound escaping)
+    (wholeLabelCause mctx fn escaping)
+
+-- [cell] has taken [lower] as a bound.  Where [cell] is a path or a program
+-- variable and [lower] names a text variable not known when it was solved
+-- (`authUnknownTextVars`), what it took is its domain's top (`authInOrder`),
+-- and the bound the text would have given once known is not kept.  The module
+-- keeps each such place once, with the binding
+-- [fn] it is in: its scope decides whether to warn of it when it closes
+-- (`settleWholeLabelReads`, compiler/types/tc_effects.mdk), and a refusal of
+-- a whole label of that order points at one (`wholeLabelCause`).
+export
+keepWholeLabelRead : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Ref Authvar ->
+  Authority ->
+  Unit
+keepWholeLabelRead mctx fn at cell lower =
+  if isNonEmptyL (authUnknownTextVars (authvarDomain cell) lower) then
+    keepReadAt mctx (readingOf fn at cell)
+
+-- [cell], a pattern-ranging variable whose binder writes [domain], has taken
+-- a text of [lower] that no pattern holds where a path is compared, and
+-- stands for its domain's top (`patternAbove`,
+-- compiler/types/effect_authority.mdk).  The place is kept as a reading is,
+-- with the reason and the label.
+export
+keepUnheldRead : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Ref Authvar ->
+  Authority ->
+  String ->
+  Unit
+keepUnheldRead mctx fn at cell lower domain =
+  let refusal =
+    findMap
+      (pair => authorityPathRefusal (fst pair) (snd pair))
+      (authUnheldTexts lower)
+  let read = readingOf fn at cell
+  match refusal
+    Some why => keepReadAt mctx { read |
+      wrWhy = Some why,
+      wrLabel = binderLabelName domain,
+    }
+    None => ()
+
+-- The label a binder's written domain names (` @Store*` names `Store`), and
+-- none where it writes anything else.
+binderLabelName : String -> String
+binderLabelName domain = match reverseL (splitOnChar '@' domain)
+  written :: _ :: _ => match splitOnChar '*' written
+    name :: _ if plainWord name => name
+    _ => ""
+  _ => ""
+
+plainWord : String -> Bool
+plainWord s = match (splitOnChar ' ' s, splitOnChar '"' s)
+  ([_], [_]) => True
+  _ => False
+
+-- Two qualifiers are about to be made one authority, [upper] above [lower]
+-- for this half.  Variables of two orders that bound each other each take
+-- their own top (`linkCycle`, compiler/types/effect_solver.mdk), which leaves
+-- no open text variable for the solve to find afterwards, so the place is
+-- kept now and is a reading once the variable has taken its top
+-- (`readConfirmed`).
+keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
+keepWholeLabelCandidate mctx (AVar cell) lower
+  | isNonEmptyL (authOpenTextVars (authvarDomain cell) lower) =
+    let read = readingOf mctx.mcCells.currentFn.value mctx.mcLoc cell
+    keepReadAt mctx { read | wrAwaited = Some cell }
+keepWholeLabelCandidate _ _ _ = ()
+
+-- A reading at [at] in the binding [fn] of a variable of [cell]'s domain, as
+-- the solve finds one for a text not known.
+readingOf : String -> Option Loc -> Ref Authvar -> WholeLabelRead
+readingOf fn at cell = WholeLabelRead {
+  wrFn = fn,
+  wrOrder = orderKey (authvarDomain cell),
+  wrLabel = "",
+  wrWhy = None,
+  wrLoc = at,
+  wrDeclared = None,
+  wrAwaited = None,
+}
+
+-- A place the solve found replaces one still waiting on its variable there.
+keepReadAt : ModuleCtx -> WholeLabelRead -> Unit
+keepReadAt mctx read =
+  let (open, reads) = mctx.mcCells.wholeLabelReads.value
+  let key = locKey read.wrLoc
+  match (omLookup key reads, read.wrAwaited)
+    (None, _) =>
+      mctx.mcCells.wholeLabelReads := (key :: open, omInsert key read reads)
+    (Some held, None) if isSome held.wrAwaited =>
+      mctx.mcCells.wholeLabelReads := (open, omInsert key read reads)
+    _ => ()
+
+-- Whether a kept place is a reading: one the solve found is, and one kept
+-- where two qualifiers were equated is once its variable has taken its
+-- domain's top, and is not if it took anything else.  None while that
+-- variable is unsolved.
+export
+readConfirmed : WholeLabelRead -> Option Bool
+readConfirmed read = match read.wrAwaited
+  None => Some True
+  Some cell => match authNorm (AVar cell)
+    AVar _ => None
+    solved => Some (authIsTop solved)
+
+-- The help for a refusal, in the binding [fn], of a path or a program label
+-- performed whole, when a text authority still open was read as a whole label
+-- of that order in the module: a reading in a binding named [fn], else the
+-- one on the earliest line among the bindings with no written type, whose
+-- warning text output does not show beside an error.  A reading in another
+-- binding whose type is written is that type's to answer for.  Empty when
+-- there is none.
+export
+wholeLabelCause : ModuleCtx -> String -> List Atom -> String
+wholeLabelCause mctx fn escaping =
+  let wholes = filter (atom => authIsTop (atomAuth atom)) escaping
+  let names read atom =
+    authOrder (atomAuth atom) == Some read.wrOrder
+      && (read.wrLabel == "" || labelKeyName (atomKey atom) == read.wrLabel)
+  let about read =
+    readConfirmed read == Some True && anyList (names read) wholes
+  let (_, table) = mctx.mcCells.wholeLabelReads.value
+  let reads =
+    filter about (filterMap (key => omLookup key table) (omKeys table))
+  let chosen = match find (read => read.wrFn == fn) reads
+    None =>
+      fold
+        earlierRead
+        None
+        (filter (read => read.wrDeclared /= Some True) reads)
+    own => own
+  match chosen
+    Some read => match read.wrWhy
+      Some why => authorityUnheldCause read.wrFn why read.wrLoc
+      None => authorityWholeLabelCause read.wrFn read.wrOrder read.wrLoc
+    None => ""
+
+earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
+earlierRead None read = Some read
+earlierRead (Some best) read = if lineOf read < lineOf best then Some read else Some best
+  where
+    lineOf r = match r.wrLoc
+      Some (Loc _ line _ _ _) => line
+      None => 0
 
 -- Two CLOSED rows meeting at `unify` must carry the same atoms (#2557).  Neither
 -- has a tail to bind, and `unify` has no expected/actual role to read a direction
@@ -1651,10 +1817,20 @@ authorityFailureMsg mctx name label origin lower upper written =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
-  let hi = ppAuthority ctx cnt upper
+  let hi = ppAuthority ctx cnt (boundAsWritten upper written)
   match origin
     Some callee => residualFailureMsg callee lo hi
     None => boundFailureMsg mctx name label lower lo hi upper written
+
+-- The bound a refusal prints.  [upper] may be a written text bound as a path
+-- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
+-- what the program wrote: as a path, `"https://a.com/*"` has one slash.
+boundAsWritten : Authority -> Option Authority -> Authority
+boundAsWritten upper (Some bound)
+  | authOrder upper == Some "path"
+    && authOrder bound == Some ""
+    && not (authHasVars bound) = bound
+boundAsWritten upper _ = upper
 
 -- What keeps a value within the pattern-ranging binder it was read through.
 -- A path's may be a directory spelled with no `/` at its end, so only a text
@@ -3885,14 +4061,14 @@ unifySourceDomains dyn meeting arity owned actual =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityWholeLabelCause" false) (mem "authorityUnheldCause" false) (mem "locKey" false) (mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authOpenTextVars" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "renderAtomsListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "authTermNames" false) (mem "binderDomainSurface" false) (mem "identOriginFold" false) (mem "EffParamTy" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
@@ -3908,8 +4084,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
@@ -3956,7 +4132,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "unifyIndexInOrder" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
 (DFunDef false "unifyIndexInOrder" ((PVar "mctx") (PVar "label") (PVar "qa") (PVar "qb")) (EMatch (ETuple (EVar "qa") (EVar "qb")) (arm (PTuple (PCon "AVar" (PVar "a")) (PVar "b")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "a")) (EVar "b"))) (arm (PTuple (PVar "a") (PCon "AVar" (PVar "b"))) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PVar "a") (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "wantIndexHalf") (EVar "mctx")) (EVar "label")) (EVar "False")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "wantIndexHalf") (EVar "mctx")) (EVar "label")) (EVar "False")) (EVar "b")) (EVar "a")))))))
 (DTypeSig false "unifyQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
-(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "axesBesidePattern") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
+(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "axesBesidePattern") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "keepWholeLabelCandidate") (EVar "mctx")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "keepWholeLabelCandidate") (EVar "mctx")) (EVar "b")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
 (DTypeSig false "indexOrders" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "indexOrders" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "authOrder") (EVar "a")) (EApp (EVar "authOrder") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "oa")) (PCon "Some" (PVar "ob"))) ((GBool (EBinOp "/=" (EVar "oa") (EVar "ob")))) (EApp (EVar "Some") (ETuple (EVar "oa") (EVar "ob")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "axesBesidePattern" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -4047,8 +4223,32 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "indexRowEqCheck" ((PVar "_mctx") (PList) (PList) PWild PWild) (ELit LUnit))
 (DFunDef false "indexRowEqCheck" ((PVar "mctx") PWild PWild (PVar "l1") (PVar "l2")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EApp (EApp (EVar "indexRowMismatchMsg") (EVar "l1")) (EVar "l2"))))
 (DTypeSig true "effectLeakCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
-(DFunDef false "effectLeakCheck" ((PVar "_mctx") (PList) (PVar "_bound")) (ELit LUnit))
-(DFunDef false "effectLeakCheck" ((PVar "mctx") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bound")) (EVar "escaping"))))
+(DFunDef false "effectLeakCheck" ((PVar "mctx") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EVar "escaping")) (EVar "bound")))
+(DTypeSig true "effectLeakIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit"))))))
+(DFunDef false "effectLeakIn" ((PVar "_mctx") (PVar "_fn") (PList) (PVar "_bound")) (ELit LUnit))
+(DFunDef false "effectLeakIn" ((PVar "mctx") (PVar "fn") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bound")) (EVar "escaping"))) (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))))
+(DTypeSig true "keepWholeLabelRead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))))
+(DFunDef false "keepWholeLabelRead" ((PVar "mctx") (PVar "fn") (PVar "at") (PVar "cell") (PVar "lower")) (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "authUnknownTextVars") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "lower"))) (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (EApp (EApp (EApp (EVar "readingOf") (EVar "fn")) (EVar "at")) (EVar "cell"))) (ELit LUnit)))
+(DTypeSig true "keepUnheldRead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyFun (TyCon "String") (TyCon "Unit"))))))))
+(DFunDef false "keepUnheldRead" ((PVar "mctx") (PVar "fn") (PVar "at") (PVar "cell") (PVar "lower") (PVar "domain")) (EBlock (DoLet false false (PVar "refusal") (EApp (EApp (EVar "findMap") (ELam ((PVar "pair")) (EApp (EApp (EVar "authorityPathRefusal") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "authUnheldTexts") (EVar "lower")))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readingOf") (EVar "fn")) (EVar "at")) (EVar "cell"))) (DoExpr (EMatch (EVar "refusal") (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (ERecordUpdate (EVar "read") ((fa "wrWhy" (EApp (EVar "Some") (EVar "why"))) (fa "wrLabel" (EApp (EVar "binderLabelName") (EVar "domain"))))))) (arm (PCon "None") () (ELit LUnit))))))
+(DTypeSig false "binderLabelName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "binderLabelName" ((PVar "domain")) (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "@"))) (EVar "domain"))) (arm (PCons (PVar "written") (PCons PWild PWild)) () (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "*"))) (EVar "written")) (arm (PCons (PVar "name") PWild) ((GBool (EApp (EVar "plainWord") (EVar "name")))) (EVar "name")) (arm PWild () (ELit (LString ""))))) (arm PWild () (ELit (LString "")))))
+(DTypeSig false "plainWord" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "plainWord" ((PVar "s")) (EMatch (ETuple (EApp (EApp (EVar "splitOnChar") (ELit (LChar " "))) (EVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "s"))) (arm (PTuple (PList PWild) (PList PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "keepWholeLabelCandidate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
+(DFunDef false "keepWholeLabelCandidate" ((PVar "mctx") (PCon "AVar" (PVar "cell")) (PVar "lower")) (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "authOpenTextVars") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "lower"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readingOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "cell"))) (DoExpr (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (ERecordUpdate (EVar "read") ((fa "wrAwaited" (EApp (EVar "Some") (EVar "cell")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "keepWholeLabelCandidate" (PWild PWild PWild) (ELit LUnit))
+(DTypeSig false "readingOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "WholeLabelRead")))))
+(DFunDef false "readingOf" ((PVar "fn") (PVar "at") (PVar "cell")) (ERecordCreate "WholeLabelRead" ((fa "wrFn" (EVar "fn")) (fa "wrOrder" (EApp (EVar "orderKey") (EApp (EVar "authvarDomain") (EVar "cell")))) (fa "wrLabel" (ELit (LString ""))) (fa "wrWhy" (EVar "None")) (fa "wrLoc" (EVar "at")) (fa "wrDeclared" (EVar "None")) (fa "wrAwaited" (EVar "None")))))
+(DTypeSig false "keepReadAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "WholeLabelRead") (TyCon "Unit"))))
+(DFunDef false "keepReadAt" ((PVar "mctx") (PVar "read")) (EBlock (DoLet false false (PTuple (PVar "open") (PVar "reads")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads") "value")) (DoLet false false (PVar "key") (EApp (EVar "locKey") (EFieldAccess (EVar "read") "wrLoc"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "reads")) (EFieldAccess (EVar "read") "wrAwaited")) (arm (PTuple (PCon "None") PWild) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads")) (ETuple (EBinOp "::" (EVar "key") (EVar "open")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "read")) (EVar "reads"))))) (arm (PTuple (PCon "Some" (PVar "held")) (PCon "None")) ((GBool (EApp (EVar "isSome") (EFieldAccess (EVar "held") "wrAwaited")))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads")) (ETuple (EVar "open") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "read")) (EVar "reads"))))) (arm PWild () (ELit LUnit))))))
+(DTypeSig true "readConfirmed" (TyFun (TyCon "WholeLabelRead") (TyApp (TyCon "Option") (TyCon "Bool"))))
+(DFunDef false "readConfirmed" ((PVar "read")) (EMatch (EFieldAccess (EVar "read") "wrAwaited") (arm (PCon "None") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EApp (EVar "authNorm") (EApp (EVar "AVar") (EVar "cell"))) (arm (PCon "AVar" PWild) () (EVar "None")) (arm (PVar "solved") () (EApp (EVar "Some") (EApp (EVar "authIsTop") (EVar "solved"))))))))
+(DTypeSig true "wholeLabelCause" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
+(DFunDef false "wholeLabelCause" ((PVar "mctx") (PVar "fn") (PVar "escaping")) (EBlock (DoLet false false (PVar "wholes") (EApp (EApp (EVar "filter") (ELam ((PVar "atom")) (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom"))))) (EVar "escaping"))) (DoLet false true (PVar "names") (ELam ((PVar "read")) (ELam ((PVar "atom")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "authOrder") (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EVar "Some") (EFieldAccess (EVar "read") "wrOrder"))) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "read") "wrLabel") (ELit (LString ""))) (EBinOp "==" (EApp (EVar "labelKeyName") (EApp (EVar "atomKey") (EVar "atom"))) (EFieldAccess (EVar "read") "wrLabel"))))))) (DoLet false true (PVar "about") (ELam ((PVar "read")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "readConfirmed") (EVar "read")) (EApp (EVar "Some") (EVar "True"))) (EApp (EApp (EVar "anyList") (EApp (EVar "names") (EVar "read"))) (EVar "wholes"))))) (DoLet false false (PTuple PWild (PVar "table")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads") "value")) (DoLet false false (PVar "reads") (EApp (EApp (EVar "filter") (EVar "about")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table")))) (EApp (EVar "omKeys") (EVar "table"))))) (DoLet false false (PVar "chosen") (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "read")) (EBinOp "==" (EFieldAccess (EVar "read") "wrFn") (EVar "fn")))) (EVar "reads")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "fold") (EVar "earlierRead")) (EVar "None")) (EApp (EApp (EVar "filter") (ELam ((PVar "read")) (EBinOp "/=" (EFieldAccess (EVar "read") "wrDeclared") (EApp (EVar "Some") (EVar "True"))))) (EVar "reads")))) (arm (PVar "own") () (EVar "own")))) (DoExpr (EMatch (EVar "chosen") (arm (PCon "Some" (PVar "read")) () (EMatch (EFieldAccess (EVar "read") "wrWhy") (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EApp (EVar "authorityUnheldCause") (EFieldAccess (EVar "read") "wrFn")) (EVar "why")) (EFieldAccess (EVar "read") "wrLoc"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "authorityWholeLabelCause") (EFieldAccess (EVar "read") "wrFn")) (EFieldAccess (EVar "read") "wrOrder")) (EFieldAccess (EVar "read") "wrLoc"))))) (arm (PCon "None") () (ELit (LString "")))))))
+(DTypeSig false "earlierRead" (TyFun (TyApp (TyCon "Option") (TyCon "WholeLabelRead")) (TyFun (TyCon "WholeLabelRead") (TyApp (TyCon "Option") (TyCon "WholeLabelRead")))))
+(DFunDef false "earlierRead" ((PCon "None") (PVar "read")) (EApp (EVar "Some") (EVar "read")))
+(DFunDef false "earlierRead" ((PCon "Some" (PVar "best")) (PVar "read")) (ELetGroup ((lgb "lineOf" (clause ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "wrLoc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EVar "line")) (arm (PCon "None") () (ELit (LInt 0))))))) (EIf (EBinOp "<" (EApp (EVar "lineOf") (EVar "read")) (EApp (EVar "lineOf") (EVar "best"))) (EApp (EVar "Some") (EVar "read")) (EApp (EVar "Some") (EVar "best")))))
 (DTypeSig false "closedRowEqCheck" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
 (DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild () (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "l1")) (EVar "l2")))))))
 (DTypeSig true "effectLeakMsg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
@@ -4150,7 +4350,10 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "reportIndexFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
 (DFunDef false "reportIndexFailure" ((PVar "mctx") (PVar "covering") (PVar "loc") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityIndexMismatch")) (EVar "loc")) (EIf (EVar "covering") (EApp (EApp (EVar "authorityCoverMsg") (EVar "a")) (EVar "b")) (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) () (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders"))) (arm (PCon "None") () (EApp (EApp (EVar "authorityIndexMsg") (EVar "a")) (EVar "b")))))))
 (DTypeSig true "authorityFailureMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "String")))))))))
-(DFunDef false "authorityFailureMsg" ((PVar "mctx") (PVar "name") (PVar "label") (PVar "origin") (PVar "lower") (PVar "upper") (PVar "written")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "upper"))) (DoExpr (EMatch (EVar "origin") (arm (PCon "Some" (PVar "callee")) () (EApp (EApp (EApp (EVar "residualFailureMsg") (EVar "callee")) (EVar "lo")) (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "boundFailureMsg") (EVar "mctx")) (EVar "name")) (EVar "label")) (EVar "lower")) (EVar "lo")) (EVar "hi")) (EVar "upper")) (EVar "written")))))))
+(DFunDef false "authorityFailureMsg" ((PVar "mctx") (PVar "name") (PVar "label") (PVar "origin") (PVar "lower") (PVar "upper") (PVar "written")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EApp (EApp (EVar "boundAsWritten") (EVar "upper")) (EVar "written")))) (DoExpr (EMatch (EVar "origin") (arm (PCon "Some" (PVar "callee")) () (EApp (EApp (EApp (EVar "residualFailureMsg") (EVar "callee")) (EVar "lo")) (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "boundFailureMsg") (EVar "mctx")) (EVar "name")) (EVar "label")) (EVar "lower")) (EVar "lo")) (EVar "hi")) (EVar "upper")) (EVar "written")))))))
+(DTypeSig false "boundAsWritten" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Authority"))))
+(DFunDef false "boundAsWritten" ((PVar "upper") (PCon "Some" (PVar "bound"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "authOrder") (EVar "upper")) (EApp (EVar "Some") (ELit (LString "path")))) (EBinOp "==" (EApp (EVar "authOrder") (EVar "bound")) (EApp (EVar "Some") (ELit (LString ""))))) (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "bound")))) (EVar "bound") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "boundAsWritten" ((PVar "upper") PWild) (EVar "upper"))
 (DTypeSig false "patternExtendAdvice" (TyFun (TyCon "Authority") (TyCon "String")))
 (DFunDef false "patternExtendAdvice" ((PVar "upper")) (EBlock (DoLet false false (PVar "order") (EApp (EVar "orderKey") (EApp (EVar "authDomainTop") (EVar "upper")))) (DoExpr (EIf (EBinOp "==" (EVar "order") (ELit (LString "path"))) (ELit (LString "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end")) (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "use the named argument as it is, since a text appended to it may leave a program's name or a directory")) (ELit (LString "build the value by appending to the named argument, `root ++ suffix`")))))))
 (DTypeSig false "boundFailureMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "String"))))))))))
@@ -4565,14 +4768,14 @@ unifySourceDomains dyn meeting arity owned actual =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityWholeLabelCause" false) (mem "authorityUnheldCause" false) (mem "locKey" false) (mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authOpenTextVars" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "renderAtomsListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "authTermNames" false) (mem "binderDomainSurface" false) (mem "identOriginFold" false) (mem "EffParamTy" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
@@ -4588,8 +4791,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
@@ -4636,7 +4839,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "unifyIndexInOrder" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
 (DFunDef false "unifyIndexInOrder" ((PVar "mctx") (PVar "label") (PVar "qa") (PVar "qb")) (EMatch (ETuple (EVar "qa") (EVar "qb")) (arm (PTuple (PCon "AVar" (PVar "a")) (PVar "b")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "a")) (EVar "b"))) (arm (PTuple (PVar "a") (PCon "AVar" (PVar "b"))) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PVar "a") (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "wantIndexHalf") (EVar "mctx")) (EVar "label")) (EVar "False")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "wantIndexHalf") (EVar "mctx")) (EVar "label")) (EVar "False")) (EVar "b")) (EVar "a")))))))
 (DTypeSig false "unifyQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
-(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "axesBesidePattern") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
+(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "axesBesidePattern") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "keepWholeLabelCandidate") (EVar "mctx")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "keepWholeLabelCandidate") (EVar "mctx")) (EVar "b")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
 (DTypeSig false "indexOrders" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "indexOrders" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "authOrder") (EVar "a")) (EApp (EVar "authOrder") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "oa")) (PCon "Some" (PVar "ob"))) ((GBool (EBinOp "/=" (EVar "oa") (EVar "ob")))) (EApp (EVar "Some") (ETuple (EVar "oa") (EVar "ob")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "axesBesidePattern" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -4727,8 +4930,32 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "indexRowEqCheck" ((PVar "_mctx") (PList) (PList) PWild PWild) (ELit LUnit))
 (DFunDef false "indexRowEqCheck" ((PVar "mctx") PWild PWild (PVar "l1") (PVar "l2")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EApp (EApp (EVar "indexRowMismatchMsg") (EVar "l1")) (EVar "l2"))))
 (DTypeSig true "effectLeakCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
-(DFunDef false "effectLeakCheck" ((PVar "_mctx") (PList) (PVar "_bound")) (ELit LUnit))
-(DFunDef false "effectLeakCheck" ((PVar "mctx") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bound")) (EVar "escaping"))))
+(DFunDef false "effectLeakCheck" ((PVar "mctx") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EVar "escaping")) (EVar "bound")))
+(DTypeSig true "effectLeakIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit"))))))
+(DFunDef false "effectLeakIn" ((PVar "_mctx") (PVar "_fn") (PList) (PVar "_bound")) (ELit LUnit))
+(DFunDef false "effectLeakIn" ((PVar "mctx") (PVar "fn") (PVar "escaping") (PVar "bound")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bound")) (EVar "escaping"))) (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))))
+(DTypeSig true "keepWholeLabelRead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))))
+(DFunDef false "keepWholeLabelRead" ((PVar "mctx") (PVar "fn") (PVar "at") (PVar "cell") (PVar "lower")) (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "authUnknownTextVars") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "lower"))) (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (EApp (EApp (EApp (EVar "readingOf") (EVar "fn")) (EVar "at")) (EVar "cell"))) (ELit LUnit)))
+(DTypeSig true "keepUnheldRead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyFun (TyCon "String") (TyCon "Unit"))))))))
+(DFunDef false "keepUnheldRead" ((PVar "mctx") (PVar "fn") (PVar "at") (PVar "cell") (PVar "lower") (PVar "domain")) (EBlock (DoLet false false (PVar "refusal") (EApp (EApp (EVar "findMap") (ELam ((PVar "pair")) (EApp (EApp (EVar "authorityPathRefusal") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EVar "authUnheldTexts") (EVar "lower")))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readingOf") (EVar "fn")) (EVar "at")) (EVar "cell"))) (DoExpr (EMatch (EVar "refusal") (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (ERecordUpdate (EVar "read") ((fa "wrWhy" (EApp (EVar "Some") (EVar "why"))) (fa "wrLabel" (EApp (EVar "binderLabelName") (EVar "domain"))))))) (arm (PCon "None") () (ELit LUnit))))))
+(DTypeSig false "binderLabelName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "binderLabelName" ((PVar "domain")) (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "@"))) (EVar "domain"))) (arm (PCons (PVar "written") (PCons PWild PWild)) () (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "*"))) (EVar "written")) (arm (PCons (PVar "name") PWild) ((GBool (EApp (EVar "plainWord") (EVar "name")))) (EVar "name")) (arm PWild () (ELit (LString ""))))) (arm PWild () (ELit (LString "")))))
+(DTypeSig false "plainWord" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "plainWord" ((PVar "s")) (EMatch (ETuple (EApp (EApp (EVar "splitOnChar") (ELit (LChar " "))) (EVar "s")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "s"))) (arm (PTuple (PList PWild) (PList PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "keepWholeLabelCandidate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
+(DFunDef false "keepWholeLabelCandidate" ((PVar "mctx") (PCon "AVar" (PVar "cell")) (PVar "lower")) (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "authOpenTextVars") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "lower"))) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readingOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "cell"))) (DoExpr (EApp (EApp (EVar "keepReadAt") (EVar "mctx")) (ERecordUpdate (EVar "read") ((fa "wrAwaited" (EApp (EVar "Some") (EVar "cell")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "keepWholeLabelCandidate" (PWild PWild PWild) (ELit LUnit))
+(DTypeSig false "readingOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "WholeLabelRead")))))
+(DFunDef false "readingOf" ((PVar "fn") (PVar "at") (PVar "cell")) (ERecordCreate "WholeLabelRead" ((fa "wrFn" (EVar "fn")) (fa "wrOrder" (EApp (EVar "orderKey") (EApp (EVar "authvarDomain") (EVar "cell")))) (fa "wrLabel" (ELit (LString ""))) (fa "wrWhy" (EVar "None")) (fa "wrLoc" (EVar "at")) (fa "wrDeclared" (EVar "None")) (fa "wrAwaited" (EVar "None")))))
+(DTypeSig false "keepReadAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "WholeLabelRead") (TyCon "Unit"))))
+(DFunDef false "keepReadAt" ((PVar "mctx") (PVar "read")) (EBlock (DoLet false false (PTuple (PVar "open") (PVar "reads")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads") "value")) (DoLet false false (PVar "key") (EApp (EVar "locKey") (EFieldAccess (EVar "read") "wrLoc"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "reads")) (EFieldAccess (EVar "read") "wrAwaited")) (arm (PTuple (PCon "None") PWild) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads")) (ETuple (EBinOp "::" (EVar "key") (EVar "open")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "read")) (EVar "reads"))))) (arm (PTuple (PCon "Some" (PVar "held")) (PCon "None")) ((GBool (EApp (EVar "isSome") (EFieldAccess (EVar "held") "wrAwaited")))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads")) (ETuple (EVar "open") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "read")) (EVar "reads"))))) (arm PWild () (ELit LUnit))))))
+(DTypeSig true "readConfirmed" (TyFun (TyCon "WholeLabelRead") (TyApp (TyCon "Option") (TyCon "Bool"))))
+(DFunDef false "readConfirmed" ((PVar "read")) (EMatch (EFieldAccess (EVar "read") "wrAwaited") (arm (PCon "None") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EApp (EVar "authNorm") (EApp (EVar "AVar") (EVar "cell"))) (arm (PCon "AVar" PWild) () (EVar "None")) (arm (PVar "solved") () (EApp (EVar "Some") (EApp (EVar "authIsTop") (EVar "solved"))))))))
+(DTypeSig true "wholeLabelCause" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
+(DFunDef false "wholeLabelCause" ((PVar "mctx") (PVar "fn") (PVar "escaping")) (EBlock (DoLet false false (PVar "wholes") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "atom")) (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom"))))) (EVar "escaping"))) (DoLet false true (PVar "names") (ELam ((PVar "read")) (ELam ((PVar "atom")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "authOrder") (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EVar "Some") (EFieldAccess (EVar "read") "wrOrder"))) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "read") "wrLabel") (ELit (LString ""))) (EBinOp "==" (EApp (EVar "labelKeyName") (EApp (EVar "atomKey") (EVar "atom"))) (EFieldAccess (EVar "read") "wrLabel"))))))) (DoLet false true (PVar "about") (ELam ((PVar "read")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "readConfirmed") (EVar "read")) (EApp (EVar "Some") (EVar "True"))) (EApp (EApp (EVar "anyList") (EApp (EVar "names") (EVar "read"))) (EVar "wholes"))))) (DoLet false false (PTuple PWild (PVar "table")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "wholeLabelReads") "value")) (DoLet false false (PVar "reads") (EApp (EApp (EMethodRef "filter") (EVar "about")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table")))) (EApp (EVar "omKeys") (EVar "table"))))) (DoLet false false (PVar "chosen") (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "read")) (EBinOp "==" (EFieldAccess (EVar "read") "wrFn") (EVar "fn")))) (EVar "reads")) (arm (PCon "None") () (EApp (EApp (EApp (EMethodRef "fold") (EVar "earlierRead")) (EVar "None")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "read")) (EBinOp "/=" (EFieldAccess (EVar "read") "wrDeclared") (EApp (EVar "Some") (EVar "True"))))) (EVar "reads")))) (arm (PVar "own") () (EVar "own")))) (DoExpr (EMatch (EVar "chosen") (arm (PCon "Some" (PVar "read")) () (EMatch (EFieldAccess (EVar "read") "wrWhy") (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EApp (EVar "authorityUnheldCause") (EFieldAccess (EVar "read") "wrFn")) (EVar "why")) (EFieldAccess (EVar "read") "wrLoc"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "authorityWholeLabelCause") (EFieldAccess (EVar "read") "wrFn")) (EFieldAccess (EVar "read") "wrOrder")) (EFieldAccess (EVar "read") "wrLoc"))))) (arm (PCon "None") () (ELit (LString "")))))))
+(DTypeSig false "earlierRead" (TyFun (TyApp (TyCon "Option") (TyCon "WholeLabelRead")) (TyFun (TyCon "WholeLabelRead") (TyApp (TyCon "Option") (TyCon "WholeLabelRead")))))
+(DFunDef false "earlierRead" ((PCon "None") (PVar "read")) (EApp (EVar "Some") (EVar "read")))
+(DFunDef false "earlierRead" ((PCon "Some" (PVar "best")) (PVar "read")) (ELetGroup ((lgb "lineOf" (clause ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "wrLoc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EVar "line")) (arm (PCon "None") () (ELit (LInt 0))))))) (EIf (EBinOp "<" (EApp (EVar "lineOf") (EVar "read")) (EApp (EVar "lineOf") (EVar "best"))) (EApp (EVar "Some") (EVar "read")) (EApp (EVar "Some") (EVar "best")))))
 (DTypeSig false "closedRowEqCheck" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
 (DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild () (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "l1")) (EVar "l2")))))))
 (DTypeSig true "effectLeakMsg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
@@ -4830,7 +5057,10 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "reportIndexFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
 (DFunDef false "reportIndexFailure" ((PVar "mctx") (PVar "covering") (PVar "loc") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityIndexMismatch")) (EVar "loc")) (EIf (EVar "covering") (EApp (EApp (EVar "authorityCoverMsg") (EVar "a")) (EVar "b")) (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) () (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders"))) (arm (PCon "None") () (EApp (EApp (EVar "authorityIndexMsg") (EVar "a")) (EVar "b")))))))
 (DTypeSig true "authorityFailureMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "String")))))))))
-(DFunDef false "authorityFailureMsg" ((PVar "mctx") (PVar "name") (PVar "label") (PVar "origin") (PVar "lower") (PVar "upper") (PVar "written")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "upper"))) (DoExpr (EMatch (EVar "origin") (arm (PCon "Some" (PVar "callee")) () (EApp (EApp (EApp (EVar "residualFailureMsg") (EVar "callee")) (EVar "lo")) (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "boundFailureMsg") (EVar "mctx")) (EVar "name")) (EVar "label")) (EVar "lower")) (EVar "lo")) (EVar "hi")) (EVar "upper")) (EVar "written")))))))
+(DFunDef false "authorityFailureMsg" ((PVar "mctx") (PVar "name") (PVar "label") (PVar "origin") (PVar "lower") (PVar "upper") (PVar "written")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EApp (EApp (EVar "boundAsWritten") (EVar "upper")) (EVar "written")))) (DoExpr (EMatch (EVar "origin") (arm (PCon "Some" (PVar "callee")) () (EApp (EApp (EApp (EVar "residualFailureMsg") (EVar "callee")) (EVar "lo")) (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "boundFailureMsg") (EVar "mctx")) (EVar "name")) (EVar "label")) (EVar "lower")) (EVar "lo")) (EVar "hi")) (EVar "upper")) (EVar "written")))))))
+(DTypeSig false "boundAsWritten" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Authority"))))
+(DFunDef false "boundAsWritten" ((PVar "upper") (PCon "Some" (PVar "bound"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "authOrder") (EVar "upper")) (EApp (EVar "Some") (ELit (LString "path")))) (EBinOp "==" (EApp (EVar "authOrder") (EVar "bound")) (EApp (EVar "Some") (ELit (LString ""))))) (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "bound")))) (EVar "bound") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "boundAsWritten" ((PVar "upper") PWild) (EVar "upper"))
 (DTypeSig false "patternExtendAdvice" (TyFun (TyCon "Authority") (TyCon "String")))
 (DFunDef false "patternExtendAdvice" ((PVar "upper")) (EBlock (DoLet false false (PVar "order") (EApp (EVar "orderKey") (EApp (EVar "authDomainTop") (EVar "upper")))) (DoExpr (EIf (EBinOp "==" (EVar "order") (ELit (LString "path"))) (ELit (LString "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end")) (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "use the named argument as it is, since a text appended to it may leave a program's name or a directory")) (ELit (LString "build the value by appending to the named argument, `root ++ suffix`")))))))
 (DTypeSig false "boundFailureMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Authority") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "String"))))))))))

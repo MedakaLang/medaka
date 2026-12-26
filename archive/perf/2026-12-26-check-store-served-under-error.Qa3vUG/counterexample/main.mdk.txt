@@ -1,0 +1,6 @@
+import link.{firsts}
+
+size : String -> Int
+size s = stringLength s
+
+main = println (display (map size (firsts ())))

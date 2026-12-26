@@ -2016,6 +2016,12 @@ place: the root's lines in order, then each dependency's in the order the graph 
 them: nearest the root first, and packages at one distance in the order of their canonical
 paths (PK47).
 
+Each library of the link is an `FFI` element of the program's capability manifest:
+`medaka manifest` prints `FFI = "c/<name>"` for it and `check-policy` asks the policy for
+it, whether or not a row of the program names the library, and both name the manifest line
+that declared it ([`EFFECTS-SEMANTICS.md`](EFFECTS-SEMANTICS.md) §7, "Linked libraries").
+A dependency cannot add a library to a program without the program's manifest saying so.
+
 The libraries of a native `medaka test` of a target are those of `medaka build` for the same
 target: the packages of the target's graph, the root's directories (PK69). A test, doctest or
 property is built as a probe, and a build failure of a probe names the target the user gave,

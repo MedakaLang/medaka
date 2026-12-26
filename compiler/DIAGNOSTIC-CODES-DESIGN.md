@@ -251,6 +251,7 @@ The tables below stay as narrative.
 | `T-FFI-UNBOUND-HOST` | live | extern row names an unbound host |
 | `T-FFI-UNKNOWN-HOST` | live | extern binds an unknown host |
 | `T-FFI-UNLABELLED` | live | extern row missing FFI |
+| `T-FFI-UNNAMED-HOST` | live | extern binds a host its row does not name |
 | `T-FIELD-NOT-IN-ALL-CTORS` | live | field not in all ctors |
 | `T-FIELD-POSITION-DIFFERS` | live | field at different positions |
 | `T-FIELD-TYPE-DIFFERS` | live | field with different types |
@@ -299,6 +300,7 @@ The tables below stay as narrative.
 | `T-UNROUTED-DISPATCH` | live | unrouted dispatch (evidence hole) |
 | `T-UPDATE-MULTI-CTOR` | live | record update on a multi-constructor type |
 | `T-WRITTEN-KIND-MISMATCH` | live | a written type applied to the wrong number of arguments, or whose kind is not the one its position takes |
+| `W-AUTHORITY-WHOLE-LABEL` | live | a text authority not known where it is used reaches a path or program label, which reads it as the whole label, or a text no pattern holds where a path is compared (a `..`) is passed where a pattern is taken; in a binding with no signature or in a test or property body |
 | `W-FFI-LIB-DIR-UNUSED` | live | `medaka build`: a dependency's `[foreign-libraries]` line gives a directory the root manifest does not replace; the directory is not searched, and the note names the root line that would search it (`compiler/driver/link_libraries.mdk`). A warning, so the exit status is unchanged |
 | `W-GUARD-INEXHAUSTIVE` | live | guards may not be exhaustive (exhaust) |
 | `W-INCOMPARABLE-IMPLS` | live | **`⊑`-incomparable impls** (warning) |
@@ -469,6 +471,7 @@ kinds (enumerated from the message families):
 | two externs bind one C symbol at different signatures | `foreign declaration 'b' binds the C symbol 'labs' as 'Float -> Int', but 'a' binds it as 'Int -> Int'; one C symbol is one C function …` (`ffiSymbolSignatureMsg`, `types/ffi_bindings.mdk`). Program-wide: the first declaration checked owns the symbol, and one in another module is named with its module. Signatures are compared by the type heads the marshalling reads, so two that agree are accepted. Located at the later binding (`ebLoc`). Same gating as `T-FFI-UNLABELLED` | `T-FFI-SYMBOL-SIGNATURE` |
 | extern row names no host | `Foreign declaration 'f' names 'FFI' with no host in its result row; the parameter is a host, 'c' or 'js', optionally followed by '/' and a library: write '<FFI "c">' for a C function` (`ffiNoHostMsg`, `types/ffi_bindings.mdk`) — a foreign-call `FFI` atom in a user extern's DECLARATION row whose parameter is not `HOST` or `HOST/LIBRARY` with HOST in {`c`, `js`}: bare `<FFI>`, a library alone (`<FFI "libm">`, fix-it `<FFI "c/libm">`), or a bound's pattern (`<FFI "c*">`, fix-it `<FFI "c">`). Declaration rows only: a bound compares parameters as text, so `"c*"` stays legal there and admits `"c"` and `"c/x"`. Located at the declaration (`edLoc`). Same gating and catalog-name exemption as `T-FFI-UNLABELLED`; a label declared with `effect FFI` is not checked | `T-FFI-NO-HOST` |
 | extern row names an unbound host | `Foreign declaration 'f' names the 'js' host in its result row but has no 'js' binding; add an indented 'bind js "<name>"' line under its signature` (`ffiUnboundHostMsg`) — an `FFI` atom's host is not among the declaration's bindings (`externBindings`). A declaration with no `bind` clause is bound `c` under its Medaka name; a `js` binding is always written. Located at `edLoc` | `T-FFI-UNBOUND-HOST` |
+| extern binds a host its row does not name | `Foreign declaration 'f' binds the 'js' host, and its result row names only 'c'; a target of the 'js' host would call the binding under a row that does not say so: add 'FFI "js"' to the row, or remove the 'bind js' line` (`ffiUnnamedHostMsg`) — a written `bind` clause names a host no `FFI` atom of the declaration's row names. Located at the clause. Not reported beside an unbound or missing host of the same row | `T-FFI-UNNAMED-HOST` |
 | extern binds a host twice | `Foreign declaration 'f' binds the 'c' host more than once; keep one 'bind c' line` (`ffiDuplicateHostMsg`) — two `bind` clauses name one host. Located at the second clause | `T-FFI-DUPLICATE-HOST` |
 | extern binds an unknown host | `Foreign declaration 'f' binds the unknown host 'rust'; a binding names 'c' or 'js'` (`ffiUnknownHostMsg`) — a `bind` clause names a host other than `c` or `js`. Located at the clause | `T-FFI-UNKNOWN-HOST` |
 | extern C symbol not an identifier | `Foreign declaration 'f' binds the C symbol '2fast', which is not a C identifier …` (`ffiCSymbolMsg`) — a `c` binding, written or implied by the Medaka name (`f'` has no C spelling), is not `[A-Za-z_][A-Za-z0-9_]*`. Lexical only: a C keyword is not refused. Located at the binding | `T-FFI-C-SYMBOL` |
@@ -642,6 +645,7 @@ kebab-case; never renumber (append only).
 ### Warnings
 | Code | Source |
 |---|---|
+| `W-AUTHORITY-WHOLE-LABEL` | a text authority read as a whole path or program label, or a text with a `..` that widened a pattern-ranging binder (typecheck `matchWarnings`; `settleWholeLabelReads`) |
 | `W-NONEXHAUSTIVE` | non-exhaustive `match` (typecheck `matchWarnings`) |
 | `W-UNREACHABLE-ALT` | an alternative of an or-pattern arm already covered by an earlier unguarded arm or, in an unguarded arm, an earlier alternative of the same arm (typecheck `matchWarnings`; `checkMatchRedundant`). Reported only when the arm as a whole is reachable; top-level alternatives only |
 | `W-UNREACHABLE-ARM` | unreachable/redundant `match` arm — pattern already covered by an earlier unguarded arm (typecheck `matchWarnings`; `checkMatchRedundant`) |

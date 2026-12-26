@@ -67,6 +67,8 @@ methodEffRetOccs : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, 
 methodRet : Ty -> Ty
 noteArgumentShape : TcEnv -> Param -> AlphaEnv -> Authority -> Expr -> Mono -> Unit
 notePerformSite : TcEnv -> EffRow -> Unit
+noteUnheld : ModuleCtx -> (String, AuthWanted ObligationSite) -> Unit
+noteWholeLabel : ModuleCtx -> AuthWanted ObligationSite -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
 openSiteOf : ModuleCtx -> Map String (List (EffRow, Loc)) -> SummaryFailure ObligationSite -> Option Loc
 openSitesByBinding : ModuleCtx -> Map String (List (EffRow, Loc))
@@ -86,8 +88,10 @@ reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure Obligation
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
+settleWholeLabelReads : ModuleCtx -> (String -> Bool) -> Unit
 signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom, Option String)
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
+wholeLabelNote : WholeLabelRead -> (String, String)
 withinBound : Authority -> Option Authority -> Bool
 writesEffects : ModuleCtx -> Ty -> Bool
