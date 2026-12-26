@@ -57,42 +57,48 @@ containsLabel rel fn needle = match manifestOn rel fn
     else
       expectTextContainsAll [needle] out
 
--- `check-policy` of [fn] under the policy file [policy], written for the case:
--- its exit code and both streams.
-checkUnder : String ->
-  String ->
-  String ->
-  (Int -> String -> <Exec, IO> Expectation) ->
+-- [body] on the path of a file that holds the policy text [policy], written
+-- for the case.
+underPolicy : String ->
+  (String -> <Exec, IO> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-checkUnder rel fn policy grade = withScratchDir (dir =>
+underPolicy policy body = withScratchDir (dir =>
   let path = "\{dir}/policy.toml"
   match writeFile path policy
     Err e => fail "could not write \{path}: \{e}"
-    Ok _ =>
-      let argv = ["check-policy", fixture rel, "--policy", path, "--fn", fn]
-      match spawnBoth argv
-        Err e => fail "could not spawn check-policy on \{rel}: \{e}"
-        Ok (code, out) => grade code out)
+    Ok _ => body path)
+
+checkPolicyArgs : String -> String -> String -> <IO> List String
+checkPolicyArgs rel fn path =
+  ["check-policy", fixture rel, "--policy", path, "--fn", fn]
 
 acceptsPolicy : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-acceptsPolicy rel fn policy = checkUnder rel fn policy (code out =>
-  if code /= 0 then
-    fail "'\{policy}' on \{rel}: exited \{intToString code}: \{out}"
-  else
-    expectTextContainsAll ["accepted. \{fn}"] out)
+acceptsPolicy rel fn policy = underPolicy
+  policy
+  (path => match spawnBoth (checkPolicyArgs rel fn path)
+    Err e => fail "could not spawn check-policy on \{rel}: \{e}"
+    Ok (code, out) =>
+      if code /= 0 then
+        fail "'\{policy}' on \{rel}: exited \{intToString code}: \{out}"
+      else
+        expectTextContainsAll ["accepted. \{fn}"] out)
 
 rejects : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-rejects rel policy fn = checkUnder rel fn policy (code out =>
-  if code /= 1 then
-    fail "'\{policy}' on \{rel}: exited \{intToString code}, want 1: \{out}"
-  else
-    expectTextContainsAll ["rejected. \{fn} requires"] out)
+rejects rel policy fn = underPolicy
+  policy
+  (path => match spawnBoth (checkPolicyArgs rel fn path)
+    Err e => fail "could not spawn check-policy on \{rel}: \{e}"
+    Ok (code, out) =>
+      if code /= 1 then
+        fail "'\{policy}' on \{rel}: exited \{intToString code}, want 1: \{out}"
+      else
+        expectTextContainsAll ["rejected. \{fn} requires"] out)
 
 -- A manifest as a policy file: each table header, the sub-tables' too, is
 -- respelled under the heading a policy grants under, and nothing else changes.
