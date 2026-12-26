@@ -1,0 +1,20 @@
+-- EFFECTS-SEMANTICS §6.9: each goal's result takes the authority of its argument.  That
+-- argument is `nar`'s and the result is the parameter's: one variable, above `"a/*"`.
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+two : a -> a -> a
+two x _ = x
+
+nar : List (String @FileRead "a/*")
+nar = ["a/b"]
+
+joined names = two (conv [1] nar) (two (conv [1] nar) names)
+
+held : List (String @FileRead "a/*") -> List (String @FileRead "a/*")
+held names = joined names
+
+main = println 1

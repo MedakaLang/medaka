@@ -2522,12 +2522,17 @@ public export data ReqWalk =
 -- solving again would.  The
 -- prerequisite walk (`nestedRequireGoals`) records the goals it has followed
 -- (`wmFollowed`).
+--
+-- Where unification takes a variable of a goal to a type with variables of the
+-- instance's head, those are named by the goal's variable and their place in the type
+-- (`wmNames`), so that the goals below are the same ones on every path.
 public export data WalkMemo = WalkMemo {
   wmRoutes : Ref (OrdMap (List RouteWalkEntry)),
   wmJudged : Ref (OrdMap (List (IfaceRef, List Mono))),
   wmSolved : Ref (OrdMap (List SolvedGoalEntry)),
   wmFollowed : Ref (OrdMap (List (IfaceRef, List Mono))),
   wmStopped : Ref Bool,
+  wmNames : Ref (OrdMap Mono),
 }
 
 -- The residuals a solving walk left below one goal, deduplicated (`dedupWalkGoals`).
@@ -2816,6 +2821,8 @@ public export data LocalAbsState = LocalAbsState {
   -- every type variable a generalized local's scheme quantifies: no longer a
   -- monomorphic variable, so no later numeric boundary may ground it (#3516)
   lasQuantified : Ref (OrdMap Unit),
+  -- every effect variable one quantifies: no boundary that closes later may solve it
+  lasQuantifiedRows : Ref (Map Int Unit),
 }
 
 -- ── authority grants (EFFECTS-SEMANTICS §8) ──────────────────────────────────
@@ -2914,7 +2921,7 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 -- outlives the drive that wrote it, and each table is kept by what its key is:
 --   * each drive starts empty occurrence tables (`gsOccs`, `gsGrantOnly`).
 --     A saved module restores the rows under its evidence ordinals;
---   * a variable id or scope ordinal the drive mints afresh (`lasQuantified`,
+--   * a variable id or scope ordinal the drive mints afresh (`lasQuantified`, `lasQuantifiedRows`,
 --     `gsSourceless`, `gsBodies`) and a module's file-bound site (`gsBounds`,
 --     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
 --     served module's sourceless ids and bounds come back with its trees;

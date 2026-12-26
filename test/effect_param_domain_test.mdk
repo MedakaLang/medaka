@@ -266,6 +266,7 @@ test "A method selected by its result judges its super instances' contexts" = ex
     (
       "a super instance that needs an instance at an authority",
       expectCheckReject (fixture "return_method_super_qualifier_reject.mdk") [
+        "return_method_super_qualifier_reject.mdk:22:5: `impl Named (K Int)` must provide its superinterface `Base (K Int)`, whose instance requires `Rank Int (String @FileRead \"a/*\")`",
         "return_method_super_qualifier_reject.mdk:25:13: `impl Rank Int String` is the instance for `Rank Int (String @FileRead \"a/*\")`, and an instance holds only at the type its head writes, which carries no authority",
       ],
     ),
@@ -303,7 +304,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a parametric impl's body: a head with a row variable alone, the instance dispatch selects",
       expectCheckReject (fixture "open_goal_impl_body_reject.mdk") [
         "open_goal_impl_body_reject.mdk:33:15: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`",
-        "open_goal_impl_body_reject.mdk:36:19: `impl Pick a (Unit -> <Stdout> Int)` is the instance for `Pick b (Unit -> Int)`",
+        "open_goal_impl_body_reject.mdk:36:18: performs <Stdout> where only <> is allowed",
         "open_goal_impl_body_reject.mdk:48:14: `impl Names a (List String)` is the instance for `Names b (List (String @FileRead \"a/*\"))`",
       ],
     ),
@@ -374,6 +375,51 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "the same goals at the instances' own rows and authority",
       expectCheckAccept (fixture "group_settled_goal_accept.mdk"),
+    ),
+    (
+      "a row solved from an instance is the value's, and reaches no `<>` slot",
+      expectCheckReject (fixture "head_row_solved_reject.mdk") [
+        "head_row_solved_reject.mdk:79:13: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:84:2: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:91:16: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:93:34: no impl of Same for Int (Unit -> <Stdout | e> Int) (Unit -> Int)",
+        "head_row_solved_reject.mdk:99:13: `impl Same a b b` is the instance for `Same c (Unit -> <Stdout | e> Int) (Unit -> Int)`",
+        "head_row_solved_reject.mdk:102:9: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:107:16: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:110:11: performs <Stdout> where only <> is allowed",
+        "head_row_solved_reject.mdk:115:10: `impl Rank Int (Unit -> <Stdout> Int)` is the instance for `Rank Int (Unit -> Int)`",
+        "head_row_solved_reject.mdk:121:10: `impl Rank String (Unit -> Int)` is the instance for `Rank String (Unit -> <Stdout> Int)`",
+      ],
+    ),
+    (
+      "a goal's unsolved authority is solved from its given",
+      expectCheckAccept (fixture "given_authority_solved.mdk"),
+    ),
+    (
+      "that authority is the given's",
+      expectCheckReject (fixture "given_authority_solved_reject.mdk") [
+        "given_authority_solved_reject.mdk:9:9: `held` reaches \"b/*\" where its declared bound admits only \"c/*\"",
+      ],
+    ),
+    (
+      "goals joined with a parameter share one authority",
+      expectCheckAccept (fixture "goal_authority_joined.mdk"),
+    ),
+    (
+      "that shared authority covers what each goal gives it",
+      expectCheckReject (fixture "goal_authority_joined_reject.mdk") [
+        "goal_authority_joined_reject.mdk:18:13: `held` reaches (\"a/*\" | \"b/*\") where its declared bound admits only \"b/*\"",
+      ],
+    ),
+    (
+      "a local helper's authorities that bound each other are its caller's",
+      expectCheckAccept (fixture "local_cycle_authority.mdk"),
+    ),
+    (
+      "a local helper's authority is held to its caller's bound",
+      expectCheckReject (fixture "local_cycle_authority_reject.mdk") [
+        "local_cycle_authority_reject.mdk:7:39: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+      ],
     ),
     (
       "a goal whose evidence is its verdict's instance is held to that instance",

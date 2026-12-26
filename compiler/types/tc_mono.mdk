@@ -51,6 +51,7 @@ import types.effect_authority.{
   Authority(..),
   Authvar(..),
   authEqual,
+  authHasVars,
   authSub,
   authIsTop,
   authJoinAll,
@@ -113,6 +114,11 @@ effectCells mono cells = match normalize mono
   TQual a _ => effectCells a cells
   TAuth _ => cells
   _ => cells
+
+-- Whether a row of [mono] is still a variable.
+export
+hasOpenRow : Mono -> Bool
+hasOpenRow mono = not (IdMap.isEmpty (effectCells mono IdMap.empty))
 
 effectRowCells : EffRow -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
 effectRowCells row cells =
@@ -1583,6 +1589,40 @@ matchEqR _ _ _ = False
 matchEqAuth : Authority -> Authority -> Bool
 matchEqAuth a b = authEqual a b
 
+-- `matchEqMono` with a row or an authority still a variable free to become the other's.
+export
+matchEqOpenMono : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
+matchEqOpenMono subst a0 b0 = match (cohResolve subst a0, cohResolve subst b0)
+  (TApp f1 a1, TApp f2 a2) =>
+    matchEqOpenMono subst f1 f2 && matchEqOpenMono subst a1 a2
+  (TFun a1 r1 b1, TFun a2 r2 b2) =>
+    matchEqOpenMono subst a1 a2
+      && matchEqOpenRow r1 r2
+      && matchEqOpenMono subst b1 b2
+  (TEff r1, TEff r2) => matchEqOpenRow r1 r2
+  (TAuth q1, TAuth q2) => matchEqOpenAuth q1 q2
+  (TQual a q1, TQual b q2) => matchEqOpenAuth q1 q2 && matchEqOpenMono subst a b
+  (TQual a q, b) => (authIsTop q || authHasVars q) && matchEqOpenMono subst a b
+  (a, TQual b q) => (authIsTop q || authHasVars q) && matchEqOpenMono subst a b
+  (a, b) => matchEqR subst a b
+
+matchEqOpenRow : EffRow -> EffRow -> Bool
+matchEqOpenRow a b = matchEqRow a b || rowOpensTo a b && rowOpensTo b a
+
+-- Whether every atom of the first row is one of the second's, or can become one.
+rowOpensTo : EffRow -> EffRow -> Bool
+rowOpensTo from to = match rowFlat to
+  (_, _ :: _) => True
+  (atoms, []) =>
+    allList
+      (x => match findAtom (atomKey x) atoms
+        Some y => matchEqOpenAuth (atomAuth x) (atomAuth y)
+        None => False)
+      (fst (rowFlat from))
+
+matchEqOpenAuth : Authority -> Authority -> Bool
+matchEqOpenAuth a b = matchEqAuth a b || authHasVars a || authHasVars b
+
 -- Whether a type carries a qualifier anywhere.
 export
 monoHasQualifier : Mono -> Bool
@@ -1950,11 +1990,28 @@ matchTyMono headTy resultMono =
 -- matchTyMono term for term: `zipL [t] [m] == [(t, m)]`.
 export
 matchTyMonos : List Ty -> List Mono -> Option (List (String, Mono))
-matchTyMonos pats goals
+matchTyMonos pats goals = matchTyMonosBy matchEqMono pats goals
+
+-- `matchTyMonos` where a repeated variable may stand at two types whose rows or
+-- authorities can still become the same (`matchEqOpenMono`).
+export
+matchTyMonosOpen : List Ty -> List Mono -> Option (List (String, Mono))
+matchTyMonosOpen pats goals = matchTyMonosBy matchEqOpenMono pats goals
+
+-- `matchTyMonos` with rows and authorities left out.
+export
+matchTyMonosShape : List Ty -> List Mono -> Option (List (String, Mono))
+matchTyMonosShape pats goals = matchTyMonosBy (_ => cohEqMono) pats goals
+
+matchTyMonosBy : (Ref (List (Int, Mono)) -> Mono -> Mono -> Bool) ->
+  List Ty ->
+  List Mono ->
+  Option (List (String, Mono))
+matchTyMonosBy equal pats goals
   | listLen pats /= listLen goals = None
   | otherwise =
     let subst = Ref []
-    matchOneSided matchStep eqStr (matchEqMono subst) (zipL pats goals) []
+    matchOneSided matchStep eqStr (equal subst) (zipL pats goals) []
 
 -- Does an impl whose head vector is [itys] (arg-0 pattern [hty]) match the goal
 -- vector [goals]?  When the caller recovered the interface's FULL param monos the

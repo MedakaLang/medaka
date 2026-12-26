@@ -1,0 +1,32 @@
+-- The instance the group's other goals leave is read with the types that instance gave
+-- the goal, whichever of the module's instances is declared first.
+quiet : Unit -> <> Int
+quiet () = 7
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv String (Unit -> <e> Int) (Unit -> <Stdout> Int) where
+  conv _ _ = loud
+
+impl Conv Int (Unit -> <e> Int) (Unit -> <e> Int) where
+  conv _ x = x
+
+kept : Unit -> <> Int
+kept () =
+  let z = conv [1] quiet
+  z ()
+
+taken : Unit -> <Stdout> Int
+taken () =
+  let z = conv [""] quiet
+  z ()
+
+main =
+  println (kept ())
+  println (taken ())

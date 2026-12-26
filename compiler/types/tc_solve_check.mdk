@@ -79,7 +79,13 @@ import types.tc_types.{
   ScopedScheme,
   siteFor,
 }
+import types.effect_authority.{Authority(..), authvarId}
+import types.effect_rows.{EffRow(..), Effvar, effvarId}
 import types.tc_mono.{
+  authCellsIn,
+  authRoots,
+  effectCells,
+  effectRoots,
   locSpanKey,
   headsUnifier,
   isUnboundTvar,
@@ -93,6 +99,7 @@ import types.tc_mono.{
   declaredOblArgId,
   dedupI,
   findTvarInMono,
+  hasOpenRow,
   headTyconMono,
   isBareTyvarMono,
   locEq,
@@ -142,7 +149,10 @@ import types.tc_env.{
   ceMethodTyAt,
   dispatchTyparams,
   ieHeadCandidateExists,
+  ieRowInst,
+  ieRowOrd,
   ieRowTys,
+  instRefSeq,
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
@@ -184,6 +194,7 @@ import types.tc_solve_givens.{
   registerSlotPredGivens,
 }
 import types.tc_solve_entail.{
+  reqWalkMemo,
   determinedGoalInstance,
   goalCandidates,
   goalHeadCon,
@@ -195,7 +206,7 @@ import types.tc_solve_entail.{
   reqWalkEnter,
   reqWalkStart,
   rowCountsFor,
-  rowHeadMatches,
+  rowHeadMatchesShape,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
   selectableHead,
@@ -216,6 +227,7 @@ import types.tc_solve.{
   builtinClassPresent,
   determinationCandidates,
   givenReachable,
+  reachableGivens,
   givenRulesOut,
   enclosingVarIds,
   fileDeterminedRow,
@@ -919,13 +931,15 @@ tiedSurvivors gctx members guard base =
 -- marks, before its [members] generalize: the settle sequence of a top-level group
 -- (DICT-SEMANTICS §6.3 D1), at the level just exited.  [disposition] says what becomes
 -- of its `Num` variables.  D3 clause 3 reads the same goals, the variables of an
--- enclosing binder held rigid.
+-- enclosing binder held rigid.  The sequence's one step comes back, to be taken again
+-- once the goals' rows are solved.
 export
 settleLocalBoundary : DynCtx ->
   (Int -> NumBoundaryDisposition) ->
   List Mono ->
   Int ->
   Int ->
+  Unit ->
   Unit
 settleLocalBoundary dyn disposition members oblN0 callN0 =
   let mctx = dyn.dcModule
@@ -957,6 +971,7 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     nbGuard = guard,
   }
   settle ()
+  settle
 
 -- The variables a goal rests on once no local boundary has anything left to do with it
 -- (`wRest`): none for a closed one, and its one variable where a closed local quantifies
@@ -970,7 +985,10 @@ goalRestsOn mctx o =
   let args = uOblArgs mctx.mcGraph o
   let read = numObligIds o ++ flatMap monoUnboundIds (oblDispatchMonos o)
   match flatMap monoVarCells args
-    [] if isNonEmptyL args && monoVectorClosed args && isEmptyL read => Some []
+    [] if isNonEmptyL args
+      && monoVectorClosed args
+      && not (anyList hasOpenRow args)
+      && isEmptyL read => Some []
     cell :: more =>
       let id = tyvarId cell
       if allList (c => tyvarId c == id) more
@@ -2020,7 +2038,13 @@ reportUndeterminedGoal : ModuleCtx ->
   Unit
 reportUndeterminedGoal mctx rigidIds window iface args scope loc =
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
-    [] => reportUndeterminedNoImpl mctx iface args loc
+    [] =>
+      reportUndeterminedNoImpl
+        mctx
+        (reachableGivens mctx rigidIds iface args scope)
+        iface
+        args
+        loc
     unifying => reportIfMany mctx rigidIds window iface args scope loc unifying
 
 reportIfMany : ModuleCtx ->
@@ -2043,34 +2067,41 @@ reportIfMany mctx rigidIds window iface args scope loc unifying =
 
 -- Files the instance [row] a verdict reached for a goal it leaves open, so the goal's
 -- route and its hold read the instance the verdict counted, with the goals of its own
--- boundary, rather than count again without them (`determinedGoalInstance`).  One that
--- the goal does not take as it stands is the hold's to judge.
+-- boundary, rather than count again without them (`determinedGoalInstance`).  One whose
+-- head the goal differs from in a row or an authority alone is filed for the hold to
+-- refuse.
 noteVerdictRow : ModuleCtx -> IfaceRef -> List Mono -> ImplRow -> Unit
 noteVerdictRow mctx iface args row =
-  if rowHeadMatches args row
+  if rowHeadMatchesShape args row
     && isNone (determinedGoalInstance mctx iface args) then
     fileDeterminedRow mctx row args
 
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal, each variable rendered
--- as `_`.
+-- as `_`.  [givens] are the predicates in scope the goal could still become.
 export
 reportUndeterminedNoImpl : ModuleCtx ->
+  List (List Mono) ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   Unit
-reportUndeterminedNoImpl mctx iface args loc =
-  undeterminedNoImpl mctx iface args loc
+reportUndeterminedNoImpl mctx givens iface args loc =
+  undeterminedNoImpl mctx givens iface args loc
   -- The report explains the goal's variables, so a later check of the same goal
   -- does not print it again with letters.
   poisonVars mctx (flatMap monoUnboundIds args)
 
-undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
-undeterminedNoImpl mctx iface [a] loc =
+undeterminedNoImpl : ModuleCtx ->
+  List (List Mono) ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  Unit
+undeterminedNoImpl mctx _ iface [a] loc =
   let shown =
     if isUnboundTvar a then [a] else withHoles mctx.mcGraph (_ => True) [a]
   pushUndeterminedNoImpl mctx iface loc [a] shown
-undeterminedNoImpl mctx iface args loc
+undeterminedNoImpl mctx givens iface args loc
   | malformedImplAnswers mctx iface args = noteMalformedImplAnswer mctx loc
   | otherwise =
     pushTypeErrorOnceAt
@@ -2080,6 +2111,7 @@ undeterminedNoImpl mctx iface args loc
       (undeterminedNoImplMsg
         mctx.mcGraph
         (ifaceLabelHere mctx iface)
+        (map (typesHere mctx) givens)
         (typesHere mctx args))
 
 -- The verdict on a boundary's goals that determination left open, once the
@@ -2324,14 +2356,24 @@ withHoles gctx open args =
 
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL`, undetermined vector: each variable renders
 -- as `_`, since a letter would read as a name the program wrote.
-undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String
-undeterminedNoImplMsg gctx iface args =
+undeterminedNoImplMsg : GraphCtx ->
+  String ->
+  List (List Mono) ->
+  List Mono ->
+  String
+undeterminedNoImplMsg gctx iface givens args =
   let shown = withHoles gctx (_ => True) args
   let positions = indexed args
   let fixed = filterList (p => monoClosed (snd p)) positions
   let open = filterList (p => not (monoClosed (snd p))) positions
   let head = "no impl of \{iface} for \{ppPredArgsShared shown}"
-  if isNonEmptyL fixed && allList (p => isBareTyvarMono (snd p)) open then
+  if isNonEmptyL givens then
+    let stated =
+      join
+        " and "
+        (map (given => "`\{iface} \{ppPredArgsShared given}`") givens)
+    "\{head}; \{stated} is in scope, but nothing here makes `_` the type it has there, so annotate this use with that type"
+  else if isNonEmptyL fixed && allList (p => isBareTyvarMono (snd p)) open then
     let has =
       join
         " and "
@@ -2481,7 +2523,12 @@ settleWrittenGoal mctx liveIds hw =
     let rows = goalRows mctx iface args
     if goalIsOpen ctx args then
       if isEmptyL (goalCandidates mctx omEmpty args rows) then
-        reportUndeterminedNoImpl mctx iface args o.loc
+        reportUndeterminedNoImpl
+          mctx
+          (reachableGivens mctx ctx.wcRigid iface args o.uoScope)
+          iface
+          args
+          o.loc
       else if mentionsDeclared ctx args
         && not (undeterminedGoalExempt mctx iface args o.uoScope)
         && isEmptyL (goalCandidates mctx ctx.wcRigid args rows)
@@ -2713,9 +2760,7 @@ checkSuperGoalReqs sx univ walk iface args loc scope =
 -- supers, is not entered: the construction's ladder tries givens before instances.  Any
 -- other super goal is a selection, whatever its arguments are (constructed, arrows or
 -- variables alone), and is entered when an instance matches it.  One no instance
--- matches is the impl declaration's error (`checkImplSuperContexts`): the
--- declaration's existence match (`superHeadCovers`) holds the head variables rigid and
--- binds a repeated impl variable consistently, as `implMatchesU` does here.
+-- matches is the impl declaration's error (`checkImplSuperContexts`).
 superGoalsEntered : ModuleCtx ->
   ImplUniverse ->
   ReqWalk ->
@@ -2903,11 +2948,29 @@ holdDeterminedGoal : GoalWindow ->
 holdDeterminedGoal window below sx univ walk iface args loc scope =
   let mctx = sx.sxModule
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
+  match evidenceRow mctx walk rigidIds window iface args scope
+    Some (row, reached) =>
+      holdReachedRow below sx univ walk iface reached loc scope row
+    None => ()
+
+-- The one instance the goal [iface args] reaches, the variables in [rigidIds] held, and
+-- the goal at the types the unification with its head gave its variables, on the walk
+-- [walk] that reached it.
+export
+evidenceRow : ModuleCtx ->
+  ReqWalk ->
+  OrdMap Unit ->
+  GoalWindow ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (ImplRow, List Mono)
+evidenceRow mctx walk rigidIds window iface args scope =
   let rows = goalRows mctx iface args
   if goalIsProjection args rows then
-    ()
+    None
   else match goalCandidates mctx rigidIds args rows
-    [] => ()
+    [] => None
     unifying =>
       -- A determination that committed the goal weighed it with its boundary's others,
       -- which are not all in [window]; the row it took is the goal's evidence.
@@ -2916,36 +2979,52 @@ holdDeterminedGoal window below sx univ walk iface args loc scope =
         None => verdictReach mctx rigidIds window iface args scope unifying
       match reach
         ReachOne row =>
-          holdReachedRow
-            below
-            sx
-            univ
-            walk
-            iface
-            (argsReaching mctx row unifying args)
-            loc
-            scope
-            row
-        ReachNone | ReachMany => ()
+          Some (row, argsReaching mctx walk rigidIds row unifying args)
+        ReachNone | ReachMany => None
 
 -- [args] at the types the unification that reached [row] gave their variables.
 -- The unification held the declared variables rigid and answers with their
 -- stand-ins, which are the variables again here.
 argsReaching : ModuleCtx ->
+  ReqWalk ->
+  OrdMap Unit ->
   ImplRow ->
   List (ImplRow, List (Int, Mono)) ->
   List Mono ->
   List Mono
-argsReaching mctx (ImplRow id _ _ _ _ _ _) unifying args =
-  match filterList (cand => implRowId (fst cand) == id) unifying
+argsReaching mctx walk rigidIds row unifying args =
+  match filterList (cand => isImplRow row (fst cand)) unifying
     (_, subst) :: _ =>
       let scratch = Ref subst
       let cells = flatMap monoVarCells args
-      let declared = sigCellsOf mctx.mcCells.declaredSigVarIds.value cells
-      let reached = map (cohApply scratch >> unrigidSig declared) args
-      let named = fold (nameHeadVar scratch) [] cells
-      map (substMono mctx.mcGraph named [] []) reached
+      let declared = sigCellsOf rigidIds cells
+      namedOnWalk
+        mctx.mcGraph
+        walk
+        args
+        scratch
+        (map (cohApply scratch >> unrigidSig declared) args)
     [] => args
+
+-- [monos] with the names [walk] gives the variables that [scratch], the unification of
+-- the goal [args] with a freshened head, brought into them (`wmNames`).
+export
+namedOnWalk : GraphCtx ->
+  ReqWalk ->
+  List Mono ->
+  Ref (List (Int, Mono)) ->
+  List Mono ->
+  List Mono
+namedOnWalk gctx walk args scratch monos =
+  let cells = flatMap monoVarCells args
+  let bare = fold (nameHeadVar scratch) [] cells
+  let names =
+    headNames
+      walk
+      args
+      (map (cell => (tyvarId cell, cohApply scratch (TVar cell))) cells)
+      bare
+  map (substMono gctx names.hnTypes names.hnRows names.hnAuths) monos
 
 -- [named] with the variable [cell] reaches named by [cell], when no earlier
 -- variable of the goal names it.  A variable the unification only renamed is
@@ -2961,8 +3040,81 @@ nameHeadVar scratch named cell = match cohApply scratch (TVar cell)
     (tyvarId head, TVar cell) :: named
   _ => named
 
-implRowId : ImplRow -> Int
-implRowId (ImplRow id _ _ _ _ _ _) = id
+-- The names a walk gives the variables of a freshened head, by kind.
+data HeadNames = HeadNames {
+  hnTypes : List (Int, Mono),
+  hnRows : List (Int, Ref Effvar),
+  hnAuths : List (Int, Authority),
+}
+
+-- The names of the head's variables in the types [reached] gives the variables of the
+-- goal [args], each by its variable of the goal and its place there (`wmNames`).  Those
+-- in [bare] have the goal's own variables for names.
+headNames : ReqWalk ->
+  List Mono ->
+  List (Int, Mono) ->
+  List (Int, Mono) ->
+  HeadNames
+headNames walk args reached bare =
+  let own = idSetOf (flatMap monoTyvarIds args) IdMap.empty
+  let ownRows = fold (ids arg => effectRoots arg ids) IdMap.empty args
+  let ownAuths = fold (ids arg => authRoots arg ids) IdMap.empty args
+  let named names id = isSome (lookupAssocI id names)
+  let nameAt at kind place fresh =
+    walkName walk "\{intToString at}\{kind}\{intToString place}" fresh
+  let typeName at names (place, cell) =
+    let id = tyvarId cell
+    if IdMap.has id own || named names id then
+      names
+    else
+      (id, nameAt at "t" place (TVar cell)) :: names
+  let rowName at names (place, cell) =
+    let id = effvarId cell
+    if IdMap.has id ownRows || named names id then
+      names
+    else match nameAt at "r" place (TEff (EffRow [] (Some cell)))
+      TEff (EffRow _ (Some name)) => (id, name) :: names
+      _ => names
+  let authName at names (place, cell) =
+    let id = authvarId cell
+    if IdMap.has id ownAuths || named names id then
+      names
+    else match nameAt at "a" place (TAuth (AVar cell))
+      TAuth name => (id, name) :: names
+      _ => names
+  fold
+    (names (at, mono) => HeadNames {
+      hnTypes = fold (typeName at) names.hnTypes (indexed (monoVarCells mono)),
+      hnRows =
+        fold
+          (rowName at)
+          names.hnRows
+          (indexed (IdMap.values (effectCells mono IdMap.empty))),
+      hnAuths =
+        fold
+          (authName at)
+          names.hnAuths
+          (indexed (IdMap.values (authCellsIn mono IdMap.empty))),
+    })
+    HeadNames { hnTypes = bare, hnRows = [], hnAuths = [] }
+    (filterList (r => not (isBareTyvarMono (snd r))) reached)
+
+-- The name [walk] has given at [key], or [fresh], which becomes it.
+walkName : ReqWalk -> String -> Mono -> Mono
+walkName walk key fresh =
+  let names = (reqWalkMemo walk).wmNames
+  match omLookup key names.value
+    Some name => name
+    None =>
+      names := omInsert key fresh names.value
+      fresh
+
+-- Whether two rows are one impl.  The rows of one module share its ordinal, and the
+-- sequence number tells them apart.
+isImplRow : ImplRow -> ImplRow -> Bool
+isImplRow a b =
+  ieRowOrd a == ieRowOrd b
+    && instRefSeq (ieRowInst a) == instRefSeq (ieRowInst b)
 
 -- The walk of a goal whose instance its verdict reached: the head's rows and
 -- qualifiers, the instance's context, and the supers', as `checkNestedReqs`

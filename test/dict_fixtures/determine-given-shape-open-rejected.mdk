@@ -1,0 +1,12 @@
+-- DICT-SEMANTICS §3: a given fixes no type of a goal.  Nothing gives the second argument
+-- of `P2` its type, and the report names the constraint that has the goal's shape.
+data P2 a b = P2 a b
+
+interface Conv a b where
+  conv : a -> b
+
+first : Conv a (P2 String Int) => a -> String
+first x = match conv x
+  P2 s _ => s
+
+main = println 1

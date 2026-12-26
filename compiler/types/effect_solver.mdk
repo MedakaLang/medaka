@@ -1066,7 +1066,9 @@ outsideAuth scope outward cell = match !cell
 -- Solve the scope's owned variables, keeping residual-eligible ones open.
 -- Local variables go first, with every quantifiable one held back, so a local
 -- choice between two quantified authorities (a callee's instantiated binder)
--- takes its least solution in terms of them; eligibility is then decided on
+-- takes its least solution in terms of them.  A local that a quantifiable one bounds on
+-- both sides is that one, not a join with its other lower bounds, so those are linked
+-- before.  Eligibility is then decided on
 -- what remains, and a quantifiable variable that is not eligible is solved as
 -- any owned variable is.  Solving those no joined bound reaches can leave another
 -- eligible, so eligibility is decided again before a joined bound fixes any.  Returns
@@ -1077,11 +1079,13 @@ solveOwnedStaged : SummaryScope c ->
   (Int -> Authority -> Authority) ->
   Map Int (List Int)
 solveOwnedStaged scope rigid roles widen =
-  let quantifiable = roles.rlQuantified ()
   let outward = withoutRigid rigid roles.rlOutward
   let holding held =
     ownedSolve scope rigid outward held (internalAuth roles) widen
   let wanteds = reverseL scope.essAuthorities.value
+  linkOwnedCycles scope rigid outward
+  -- read once the cycles are linked: the variable that stands for one may be a local
+  let quantifiable = roles.rlQuantified ()
   solveAuthorities (holding quantifiable) wanteds
   if M.isEmpty quantifiable then
     M.empty
@@ -1102,11 +1106,7 @@ eligibleAuths : SummaryScope c ->
   Map Int Unit ->
   Map Int (List Int)
 eligibleAuths scope rigid roles outward =
-  linkCycles
-    (cell =>
-      ownedFlexibleAuth scope rigid cell
-        && not (M.has (authvarId cell) outward))
-    scope.essAuthorities.value
+  linkOwnedCycles scope rigid outward
   residualEligible
     scope
     (roles.rlQuantified ())
@@ -1491,6 +1491,15 @@ linkCycle rep others =
     retainAuthAt M.empty oldest rep
     if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
     each (cell => linkAuthvar cell (AVar rep)) others
+
+-- `linkCycles` over the variables [scope] may solve, the quantifiable ones included.
+linkOwnedCycles : SummaryScope c -> Map Int Unit -> Map Int Unit -> Unit
+linkOwnedCycles scope rigid outward =
+  linkCycles
+    (cell =>
+      ownedFlexibleAuth scope rigid cell
+        && not (M.has (authvarId cell) outward))
+    scope.essAuthorities.value
 
 -- Link the variables of [owned] that the unjoined bounds of [wanteds] make equal, and
 -- solve none.
@@ -1958,6 +1967,82 @@ outerLeavesInto scope (cell :: rest) acc = outerLeavesInto
   scope
   rest
   (if outerLeaf scope cell then M.insert (effvarId cell) () acc else acc)
+
+-- The rows each unsolved row must cover, as the relations held when it was read say:
+-- each beside the atoms the row it is under writes already.  A row under two unsolved
+-- rows together is under neither here.
+export data RowBounds = RowBounds (Ref (Map Int (List (List Atom, EffRow))))
+
+export
+rowBounds : SummarySolver c -> RowBounds
+rowBounds solver =
+  let under bounds lower upper = match rowFlat upper
+    (atoms, [cell]) => addBounds (effvarId cell) [(atoms, lower)] bounds
+    _ => bounds
+  let related relations bounds =
+    fold (acc rel => under acc rel.esrLower rel.esrUpper) bounds relations
+  match solver.essStack.value
+    [] => RowBounds (Ref (related solver.essRootRows.value M.empty))
+    scope :: _ =>
+      let inBodies =
+        M.foldWithKey
+          (acc id node =>
+            addBounds id (map (row => ([], row)) node.esnLowers.value) acc)
+          M.empty
+          scope.essNodes.value
+      RowBounds (Ref (related scope.essRelations.value inBodies))
+
+addBounds : Int ->
+  List (List Atom, EffRow) ->
+  Map Int (List (List Atom, EffRow)) ->
+  Map Int (List (List Atom, EffRow))
+addBounds id rows bounds = M.insert id (rows ++ boundsAt id bounds) bounds
+
+boundsAt : Int -> Map Int (List (List Atom, EffRow)) -> List (List Atom, EffRow)
+boundsAt id bounds = option [] identity (M.get id bounds)
+
+-- The unsolved row [cell] is now `<atoms | tail>`, which covers what it had to.
+export
+boundsMoved : RowBounds -> Ref Effvar -> List Atom -> Ref Effvar -> Unit
+boundsMoved (RowBounds bounds) cell atoms tail =
+  let moved =
+    map
+      ((written, row) => (atomsUnion written atoms, row))
+      (boundsAt (effvarId cell) bounds.value)
+  if isNonEmptyL moved then
+    bounds := addBounds (effvarId tail) moved bounds.value
+
+-- The atoms and the unsolved rows [cell] must cover, through every row between.
+export
+coveredBy : RowBounds ->
+  (List Atom -> List Atom -> List Atom) ->
+  Ref Effvar ->
+  (List Atom, List (Ref Effvar))
+coveredBy (RowBounds bounds) escape start = go M.empty [] [] [start]
+  where
+    go _ atoms cells [] = (atoms, cells)
+    go seen atoms cells (cell :: rest)
+      | M.has (effvarId cell) seen = go seen atoms cells rest
+      | otherwise =
+        let below =
+          map
+            ((written, row) => match rowFlat row
+              (own, tails) => (escape own written, tails))
+            (boundsAt (effvarId cell) bounds.value)
+        go
+          (M.insert (effvarId cell) () seen)
+          (fold (acc b => atomsUnion acc (fst b)) atoms below)
+          (flatMap snd below ++ cells)
+          (flatMap snd below ++ rest)
+
+-- Whether the unsolved row [cell] is the innermost open scope's to solve.
+export
+ownsRow : SummarySolver c -> Ref Effvar -> Bool
+ownsRow solver cell = match solver.essStack.value
+  scope :: _ => match !cell
+    EUnbound _ _ => not (outerLeaf scope cell)
+    _ => False
+  [] => False
 
 -- Moving one obligation also moves its flexible endpoints. Follow the connected
 -- constraint component before solving anything locally, so a sibling bound on

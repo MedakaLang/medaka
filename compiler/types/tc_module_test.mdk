@@ -841,7 +841,7 @@ bar = 1
 
 test "settling a closed body with nothing recorded raises no error" =
   let m = fresh ()
-  settleClosedBody m (tconBuiltin "Unit") 0 0 0
+  settleClosedBody m (tconBuiltin "Unit") 0 0 0 (_ => ())
   expectEqual [] (codesOf m)
 
 -- Runs in a carry of [prev], the caller's record, in its graph record with a fresh

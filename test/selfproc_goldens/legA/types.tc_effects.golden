@@ -19,7 +19,9 @@ checkIndexOnlyGo : ModuleCtx -> String -> Option Loc -> List String -> Unit
 checkMethodEffVarRigidity : ModuleCtx -> String -> List Mono -> List (String, List Kind) -> Ty -> List (String, Ref Effvar) -> Bool -> List String -> Option Loc -> Unit
 checkUndeterminedRetEffVars : ModuleCtx -> List Decl -> Unit
 checkUndeterminedRetEffVarsDecl : ModuleCtx -> Decl -> Unit
+closeLocalBoundary : DynCtx -> (Int -> NumBoundaryDisposition) -> List (Bool, Mono) -> Int -> Int -> Map Int (List AuthResidual)
 closeModuleRows : ModuleCtx -> List (String, Scheme) -> List (String, Scheme) -> Unit
+closeValueScope : DynCtx -> List (Bool, Mono) -> Map Int (List AuthResidual)
 collectProducedSummary : ModuleCtx -> List EffRow -> EffRow
 concreteAtom : Atom -> Bool
 declaredArgEffNames : ModuleCtx -> Ty -> List String
@@ -43,7 +45,6 @@ extensionBase : Expr -> Option Expr
 failureBound : SummaryFailure ObligationSite -> Option Authority
 finishEffectContract : DynCtx -> EffectContract -> Unit
 finishEffectSummaryScopeKeeping : ModuleCtx -> Option GroupCtx -> ScopeRoles -> Map Int Unit -> Map Int (Ref Effvar) -> Map Int (List AuthResidual)
-finishValueEffectsKeeping : DynCtx -> List (Bool, Mono) -> Map Int (List AuthResidual)
 flushPendingEscapes : ModuleCtx -> Option GroupCtx -> Unit
 freshEffectSummary : ModuleCtx -> Unit -> EffRow
 indexOnlyEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
@@ -86,6 +87,7 @@ reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure Obligation
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
+settleValueJoins : DynCtx -> List (Bool, Mono) -> Unit
 signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom, Option String)
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String

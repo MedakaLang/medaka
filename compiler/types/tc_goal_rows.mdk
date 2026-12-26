@@ -1,0 +1,432 @@
+-- The open rows of a boundary's goals, solved from the evidence each goal takes
+-- (EFFECTS-SEMANTICS §6.9).  Selection compares no rows, so a goal can take its one
+-- instance, or the one predicate its context states, while a row of its type is still a
+-- variable.  The evidence holds at its own rows alone, so such a variable is solved from
+-- them as a type variable is from the head's types, before the boundary's scope takes
+-- the least solution of what is left.
+--
+-- Nothing is selected or refused here.  A row that is closed, declared or another
+-- boundary's is left as it is, and the checker holds every goal to its evidence once
+-- the rows are solved: a goal this leaves apart from its evidence is refused there.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor any of `tc_shadow`,
+-- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
+-- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
+
+import list.{partition, zip}
+import map as IdMap
+import map.{Map}
+import support.ordmap.{OrdMap}
+import support.util.{
+  allList, anyList, filterList, isEmptyL, isNonEmptyL, listLen
+}
+import types.effect_authority.{authNorm, authVars}
+import types.effect_rows.{
+  Atom, EffRow(..), Effvar(..), atomAuth, atomKey, effvarId, findAtom, rowFlat
+}
+import types.effect_solver as EffectSolver
+import types.evidence.{ScopeId}
+import types.repr.{IfaceRef, Mono(..), Tyvar(..), normalize}
+import types.tc_decls.{implHeadScope}
+import types.tc_mono.{
+  cohEqMono, effectCells, effectRoots, effvarLevel, monoUnboundIds, peelQual,
+  qualifierDebtsOf, rowOfMembers, tyvarId
+}
+import types.tc_solve.{
+  goalWindowOf, noteWalkGoalFollowed, posedByLocalUses, reqToObligation,
+  uOblArgs, walkGoalFollowed, withDeclaredVars
+}
+import types.tc_solve_check.{evidenceRow}
+import types.tc_solve_entail.{
+  directSuperGoals, heldRowReqs, reqWalkEnter, reqWalkStart, wantQualifierDebts
+}
+import types.tc_solve_givens.{ifaceVectorsAt}
+import types.tc_state.{mctxAtIfSome}
+import types.tc_types.{
+  GoalWindow, HeadUse(..), ImplRow(..), ModuleCtx, QualifierDebt(..),
+  ReqStep(..), ReqWalk, SiteCtx(..), UObligation, siteFor
+}
+import types.tc_unify.{
+  atomsEscape, bindRow, enterLevel, exitLevel, freshEffvarAt, isRigidCell,
+  lowerRowLevels
+}
+
+-- What a boundary may do with the rows of its goals.
+--   [rbRigid]: the type variables no type will replace, as determination holds them.
+--   [rbOwns]: whether an unsolved row belongs to the boundary.
+--   [rbHeld]: the owned rows its members' types leave to their uses, given whether the
+--     goal has a type variable left.  The row a head writes is not taken for one; a row
+--     equated with another of the same goal is, as improvement binds a type variable
+--     there.
+--   [rbOuter]: the enclosing boundary's level.  A goal still to be decided there leaves
+--     its open rows to it.
+export data RowBoundary = RowBoundary {
+  rbRigid : OrdMap Unit,
+  rbOwns : Ref Effvar -> Bool,
+  rbHeld : Bool -> Map Int Unit,
+  rbOuter : Option Int,
+}
+
+-- The rows of a scope still open, which owns every unsolved row made in it that no
+-- signature declares and no closed local's scheme quantifies.
+export
+scopeRows : ModuleCtx ->
+  OrdMap Unit ->
+  Option Int ->
+  (Bool -> Map Int Unit) ->
+  RowBoundary
+scopeRows mctx rigidIds outer held =
+  let solver = mctx.mcCells.effectSummaries
+  let quantified = mctx.mcGraph.graphRun.localAbs.lasQuantifiedRows
+  RowBoundary {
+    rbRigid = rigidIds,
+    rbOwns =
+      cell =>
+        EffectSolver.ownsRow solver cell
+          && not (isRigidCell mctx cell)
+          && not (IdMap.has (effvarId cell) quantified.value),
+    rbHeld = held,
+    rbOuter = outer,
+  }
+
+-- The unsolved rows the callers of a group choose by its arguments, as
+-- `groupArgUnboundIds` gives its type variables: those in an argument position of some
+-- member's type and in the type of every member.
+export
+groupArgRows : List Mono -> Map Int Unit
+groupArgRows members =
+  let inArgs = fold (ids member => argRows member ids) IdMap.empty members
+  fold
+    (ids member =>
+      let own = effectRoots member IdMap.empty
+      IdMap.filterWithKey (id _ => IdMap.has id own) ids)
+    inArgs
+    members
+
+argRows : Mono -> Map Int Unit -> Map Int Unit
+argRows member ids = match normalize member
+  TFun a _ b => argRows b (effectRoots a ids)
+  _ => ids
+
+-- The unsolved rows of the types of [members].
+export
+memberRows : List Mono -> Map Int Unit
+memberRows members =
+  fold (ids member => effectRoots member ids) IdMap.empty members
+
+-- The rows a module's end owns: those of [ids], which no scheme of it quantifies.
+export
+moduleRows : Map Int Unit -> OrdMap Unit -> RowBoundary
+moduleRows ids rigidIds = RowBoundary {
+  rbRigid = rigidIds,
+  rbOwns = cell => IdMap.has (effvarId cell) ids,
+  rbHeld = _ => IdMap.empty,
+  rbOuter = None,
+}
+
+-- Solves the open rows of the goals [obls] that [boundary] owns.
+export
+settleGoalRows : ModuleCtx -> RowBoundary -> List UObligation -> Unit
+settleGoalRows mctx boundary obls =
+  let argsOf o = map normalize (uOblArgs mctx.mcGraph o)
+  match filterList (o => anyList (hasOwnRow boundary) (argsOf o)) obls
+    [] => ()
+    open =>
+      let solving = RowSolving {
+        rsBoundary = boundary,
+        rsWindow = goalWindowOf mctx.mcGraph obls,
+        rsBounds = EffectSolver.rowBounds mctx.mcCells.effectSummaries,
+        rsImagined = IdMap.empty,
+      }
+      each
+        (o =>
+          settleRowsAt
+            { siteFor (mctxAtIfSome o.loc mctx) | sxSite = o.loc }
+            solving
+            (reqWalkStart ())
+            o.uoScope
+            (o.pred.iface, argsOf o))
+        open
+
+-- [rsImagined]: rows of heads that unification with a goal's open type variables brought
+-- in.  Nothing gives those variables the types, so such a row solves none.
+data RowSolving = RowSolving {
+  rsBoundary : RowBoundary,
+  rsWindow : GoalWindow,
+  rsBounds : EffectSolver.RowBounds,
+  rsImagined : Map Int Unit,
+}
+
+hasOwnRow : RowBoundary -> Mono -> Bool
+hasOwnRow boundary mono = isNonEmptyL (ownRowCells boundary mono)
+
+ownRowCells : RowBoundary -> Mono -> List (Ref Effvar)
+ownRowCells boundary mono =
+  filterList boundary.rbOwns (IdMap.values (effectCells mono IdMap.empty))
+
+-- The goal [iface args], then what its instance requires and its supers, which are
+-- held at the rows this gives the goal.
+settleRowsAt : SiteCtx ->
+  RowSolving ->
+  ReqWalk ->
+  ScopeId ->
+  (IfaceRef, List Mono) ->
+  Unit
+settleRowsAt sx solving walk scope (iface, args) =
+  let mctx = sx.sxModule
+  if anyList (hasOwnRow solving.rsBoundary) args
+    && not
+      (posedByLocalUses
+        mctx.mcGraph
+        (flatMap monoUnboundIds args)) then match reqWalkEnter walk iface args
+    ReqOn next if not (walkGoalFollowed next iface args) =>
+      noteWalkGoalFollowed next iface args
+      settleEntered sx solving (walk, next) scope iface args
+    _ => ()
+
+settleEntered : SiteCtx ->
+  RowSolving ->
+  (ReqWalk, ReqWalk) ->
+  ScopeId ->
+  IfaceRef ->
+  List Mono ->
+  Unit
+settleEntered sx solving (walk, entered) scope iface args =
+  let mctx = sx.sxModule
+  let boundary = solving.rsBoundary
+  let rigidIds = withDeclaredVars mctx boundary.rbRigid args
+  let stated =
+    filterList (sameShape args) (ifaceVectorsAt mctx iface args scope)
+  match (
+    stated,
+    evidenceRow mctx walk rigidIds solving.rsWindow iface args scope,
+  )
+    ([given], None) =>
+      each
+        ((evidence, goal) => takeRows sx solving args evidence goal)
+        (zip given args)
+    ([], Some (row, reached)) =>
+      let own = fold (ids arg => effectRoots arg ids) IdMap.empty args
+      let minted =
+        IdMap.filterWithKey
+          (id _ => not (IdMap.has id own))
+          (memberRows reached)
+      let inside =
+        { solving | rsImagined = IdMap.union minted solving.rsImagined }
+      takeHeadRows sx inside row reached
+      let (ImplRow _ _ _ tys reqs _ _) = row
+      let below = match heldRowReqs ReadsHead sx iface tys reqs reached
+        Some (subst, held) => map (reqToObligation mctx subst) held
+        None => []
+      each (settleRowsAt sx inside entered scope) below
+      let supers =
+        filterMap
+          ((sup, vector) => map (goals => (sup, goals)) vector)
+          (directSuperGoals mctx.mcGraph iface reached)
+      each (settleRowsAt sx inside walk scope) supers
+    ([], None) => match boundary.rbOuter
+      Some level if isNonEmptyL (flatMap monoUnboundIds args) =>
+        let typed = boundary.rbHeld True
+        each
+          (cell =>
+            if not (IdMap.has (effvarId cell) typed) then
+              lowerRowLevels level (EffRow [] (Some cell)))
+          (flatMap (ownRowCells boundary) args)
+      _ => ()
+    _ => ()
+
+-- Whether a predicate in scope is the goal but for the rows and authorities of its
+-- types.
+sameShape : List Mono -> List Mono -> Bool
+sameShape args vector =
+  listLen args == listLen vector
+    && all (pair => cohEqMono (fst pair) (snd pair)) (zip args vector)
+
+-- The rows of [row]'s head at the goal [args], which it has the shape of.  A variable of
+-- the head is one type, so where it is repeated the goal's types there are equated, rows
+-- and authorities included.
+takeHeadRows : SiteCtx -> RowSolving -> ImplRow -> List Mono -> Unit
+takeHeadRows sx solving (ImplRow _ _ _ tys _ _ _) args =
+  let boundary = solving.rsBoundary
+  -- minted inside the boundary's level, so that a row of the goal linked to one of these
+  -- keeps its level
+  enterLevel sx.sxModule ()
+  let (_, headSig, heads) = implHeadScope sx.sxModule tys
+  exitLevel sx.sxModule ()
+  let headRows =
+    fold
+      (ids (_, cell) => IdMap.insert (effvarId cell) () ids)
+      IdMap.empty
+      headSig.svRows
+  let bound = Ref IdMap.empty
+  let takes = determinedRow sx.sxModule solving args
+  let ofHead cell = IdMap.has (effvarId cell) headRows
+  let equate head goal =
+    -- a row variable an earlier position bound reads as the goal's row there, so
+    -- meeting it again equates two rows of the goal
+    equateRows
+      sx
+      solving
+      (cell => ofHead cell || boundary.rbOwns cell)
+      (if readsGoal ofHead head then boundary.rbOwns else takes)
+      head
+      goal
+  let go head goal = match (peelQual head, peelQual goal)
+    (TVar cell, _) => match IdMap.get (tyvarId cell) bound.value
+      Some earlier => equateTypes sx solving earlier goal
+      None => bound := IdMap.insert (tyvarId cell) goal bound.value
+    (TApp h1 h2, TApp g1 g2) =>
+      go h1 g1
+      go h2 g2
+    (TFun h1 hr h2, TFun g1 gr g2) =>
+      go h1 g1
+      equate hr gr
+      go h2 g2
+    (TEff hr, TEff gr) => equate hr gr
+    _ => ()
+  each ((head, goal) => go head goal) (zip heads args)
+
+-- Whether a row of a head already names a row of the goal.
+readsGoal : (Ref Effvar -> Bool) -> EffRow -> Bool
+readsGoal ofHead row = anyList (cell => not (ofHead cell)) (snd (rowFlat row))
+
+-- An unsolved row of the goal [args] the boundary may solve from what a head or a given
+-- writes at its position.  A row that must cover one its callers choose, or an enclosing
+-- binder's, is theirs with it: solving it would fix that one.
+determinedRow : ModuleCtx -> RowSolving -> List Mono -> Ref Effvar -> Bool
+determinedRow mctx solving args =
+  let boundary = solving.rsBoundary
+  let held = boundary.rbHeld (isNonEmptyL (flatMap monoUnboundIds args))
+  let isOwn cell = boundary.rbOwns cell && not (IdMap.has (effvarId cell) held)
+  cell =>
+    isOwn cell
+      && allList
+        (below => isOwn below || isBodyRow mctx below)
+        (snd (coveredRow mctx solving.rsBounds cell))
+
+-- Whether [cell] is the row a body of the boundary performs, still being gathered.
+isBodyRow : ModuleCtx -> Ref Effvar -> Bool
+isBodyRow mctx cell =
+  let solver = mctx.mcCells.effectSummaries
+  isSummary cell
+    && EffectSolver.hasSummaryScope solver
+    && EffectSolver.isOwnedSummary solver (EffRow [] (Some cell))
+
+coveredRow : ModuleCtx ->
+  EffectSolver.RowBounds ->
+  Ref Effvar ->
+  (List Atom, List (Ref Effvar))
+coveredRow mctx bounds cell =
+  EffectSolver.coveredBy bounds (atomsEscape mctx.mcGraph) cell
+
+-- The rows of a given at the goal's.
+takeRows : SiteCtx -> RowSolving -> List Mono -> Mono -> Mono -> Unit
+takeRows sx solving args evidence goal =
+  walkRows
+    (equateRows
+      sx
+      solving
+      (_ => False)
+      (determinedRow sx.sxModule solving args))
+    evidence
+    goal
+
+-- Two types of one goal that must be one type.
+equateTypes : SiteCtx -> RowSolving -> Mono -> Mono -> Unit
+equateTypes sx solving left right =
+  let owns = solving.rsBoundary.rbOwns
+  walkRows (equateRows sx solving owns owns) left right
+  wantQualifierDebts sx (qualifierDebtsOf [left] [right])
+
+-- [act] on each pair of rows at one position of the two types.
+walkRows : (EffRow -> EffRow -> Unit) -> Mono -> Mono -> Unit
+walkRows act left0 right0 = go left0 right0
+  where
+    go left right = match (peelQual left, peelQual right)
+      (TApp l1 l2, TApp r1 r2) =>
+        go l1 r1
+        go l2 r2
+      (TFun l1 lr l2, TFun r1 rr r2) =>
+        go l1 r1
+        act lr rr
+        go l2 r2
+      (TEff lr, TEff rr) => act lr rr
+      _ => ()
+
+-- Solves the unsolved tails of two rows that must be one row, where one solution makes
+-- them so: [takesLeft] and [takesRight] are the tails of each that may be solved.
+-- Where no such tail is left on a side that lacks an atom, the rows differ, and are
+-- left to differ; so is a tail that must cover an atom its solution would not, whose
+-- goal the checker refuses by the instance.
+equateRows : SiteCtx ->
+  RowSolving ->
+  (Ref Effvar -> Bool) ->
+  (Ref Effvar -> Bool) ->
+  EffRow ->
+  EffRow ->
+  Unit
+equateRows sx solving takesLeft takesRight left right =
+  let mctx = sx.sxModule
+  let (atomsL, cellsL) = rowFlat left
+  let (atomsR, cellsR) = rowFlat right
+  let onlyL = cellsApart cellsL cellsR
+  let onlyR = cellsApart cellsR cellsL
+  let isApart cell =
+    isSummary cell || IdMap.has (effvarId cell) solving.rsImagined
+  if not (anyList isApart (onlyL ++ onlyR)) then
+    let lackR = lackingAtoms mctx atomsL atomsR
+    let lackL = lackingAtoms mctx atomsR atomsL
+    let (openL, fixedL) = partition takesLeft onlyL
+    let (openR, fixedR) = partition takesRight onlyR
+    let solve cell atoms cells =
+      let needed = fst (coveredRow mctx solving.rsBounds cell)
+      if isNonEmptyL cells
+        || isEmptyL (atomsEscape mctx.mcGraph needed atoms) then
+        match cells
+          [tail] => EffectSolver.boundsMoved solving.rsBounds cell atoms tail
+          _ => ()
+        bindRow cell (rowOfMembers mctx.mcGraph atoms cells)
+    match (openL, openR)
+      ([cell], _) if isEmptyL lackR && isEmptyL fixedL => solve cell lackL onlyR
+      ([], [cell]) if isEmptyL lackL && isEmptyL fixedR =>
+        solve cell lackR onlyL
+      ([l], [r]) =>
+        let shared = freshEffvarAt mctx.mcGraph (effvarLevel r)
+        EffectSolver.registerExistential mctx.mcCells.effectSummaries shared
+        solve l lackL (shared :: fixedR)
+        solve r lackR (shared :: fixedL)
+      _ => ()
+    wantQualifierDebts sx (sharedAtomDebts atomsL atomsR)
+
+cellsApart : List (Ref Effvar) -> List (Ref Effvar) -> List (Ref Effvar)
+cellsApart cells others =
+  filterList
+    (cell => not (anyList (other => effvarId cell == effvarId other) others))
+    cells
+
+isSummary : Ref Effvar -> Bool
+isSummary cell = match !cell
+  ESummary _ _ _ => True
+  _ => False
+
+-- The atoms of [atoms] that [others] do not cover.  A label both rows carry at an
+-- authority still open is no atom apart: its authorities are equated.
+lackingAtoms : ModuleCtx -> List Atom -> List Atom -> List Atom
+lackingAtoms mctx atoms others =
+  filterList
+    (atom => match findAtom (atomKey atom) others
+      Some other => not (isOpenAtom atom || isOpenAtom other)
+      None => True)
+    (atomsEscape mctx.mcGraph atoms others)
+
+isOpenAtom : Atom -> Bool
+isOpenAtom atom = isNonEmptyL (authVars (authNorm (atomAuth atom)))
+
+sharedAtomDebts : List Atom -> List Atom -> List QualifierDebt
+sharedAtomDebts atoms others =
+  filterMap
+    (atom => match findAtom (atomKey atom) others
+      Some other if isOpenAtom atom || isOpenAtom other =>
+        Some (QualifierSame (atomAuth atom) (atomAuth other))
+      _ => None)
+    atoms

@@ -26,6 +26,7 @@ import types.tc_types.{
   PendingEscape(..),
   Kind,
   ModuleCtx,
+  NumBoundaryDisposition,
   ObligationSite,
   OpenEffectScope(..),
   ScopedMember,
@@ -47,7 +48,6 @@ import types.tc_mono.{
   newEffvarId,
   peelQual,
   rowTailId,
-  schemeIds,
   tyAppSpine,
   liveTailId,
   anyContainsI,
@@ -72,7 +72,8 @@ import types.tc_diag_text.{
   indexEagerMsg,
   locWithin,
 }
-import types.tc_state.{mctxAt, wMark, wSnapshot}
+import types.tc_goal_rows.{groupArgRows, memberRows, scopeRows, settleGoalRows}
+import types.tc_state.{mctxAt, wLive, wMark, wSnapshot}
 import types.tc_env.{
   appliedKinds,
   declGradedScope,
@@ -98,6 +99,8 @@ import types.tc_unify.{
   effectLeakCheck,
   effectLeakMsg,
   effectSiteKey,
+  enterLevel,
+  exitLevel,
   freshEffvarAt,
   freshVar,
   producedSlotCovariants,
@@ -113,7 +116,7 @@ import types.tc_decls_types.{
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleScopeQualifiers
+  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
 }
 import types.effect_authority.{
   Authority(..),
@@ -375,24 +378,23 @@ quantifyingMembers members =
     Map.empty
     (indexed members)
 
--- Close a local binding scope over [members]: whether each generalizes, and
--- its type.  Joins recorded in the scope are decided first when a member
--- generalizes, since its type must not generalize over an undecided join;
--- otherwise they belong to the enclosing scope, where later uses of the
--- alternatives can still shape them.  Everything the close reads (roots,
--- quantifiable authorities) is taken after that.
-export
-finishValueEffectsKeeping : DynCtx ->
-  List (Bool, Mono) ->
-  Map Int (List AuthResidual)
-finishValueEffectsKeeping dyn generalizing =
-  let members =
-    map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
+-- The joins recorded in a local binding scope over members, given whether each
+-- generalizes and its type.  They are decided when a member generalizes, since its type
+-- must not generalize over an undecided join; otherwise they belong to the enclosing
+-- scope, where later uses of the alternatives can still shape them.
+settleValueJoins : DynCtx -> List (Bool, Mono) -> Unit
+settleValueJoins dyn generalizing =
   let level = dyn.dcModule.mcCells.currentLevel.value
   if anyList fst generalizing then
     settlePendingJoins dyn level
   else
     postponePendingJoins dyn.dcModule level
+
+-- Closes the scope itself: the roots and the quantifiable authorities are read here.
+closeValueScope : DynCtx -> List (Bool, Mono) -> Map Int (List AuthResidual)
+closeValueScope dyn generalizing =
+  let members =
+    map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
   let monos = map snd members
   finishEffectSummaryScopeKeeping
     dyn.dcModule
@@ -403,6 +405,37 @@ finishValueEffectsKeeping dyn generalizing =
       (acc mono => borrowedEffectCells dyn.dcModule mono acc)
       Map.empty
       monos)
+
+-- Close a local binding scope and its level, with the goals recorded in it since the two
+-- marks: each goal is settled while the scope can still solve a row, since a goal's open
+-- row is the one its evidence was built at (EFFECTS-SEMANTICS §6.9), and the scope then
+-- takes the least solution of the others.  The goals are settled once more between the
+-- two, where a row solved from one can decide another; a row's least solution decides none.
+export
+closeLocalBoundary : DynCtx ->
+  (Int -> NumBoundaryDisposition) ->
+  List (Bool, Mono) ->
+  Int ->
+  Int ->
+  Map Int (List AuthResidual)
+closeLocalBoundary dyn disposition generalizing oblN0 callN0 =
+  let mctx = dyn.dcModule
+  let members = map snd generalizing
+  settleValueJoins dyn generalizing
+  exitLevel mctx ()
+  let settle = settleLocalBoundary dyn disposition members oblN0 callN0
+  let held goalIsOpen =
+    if goalIsOpen then memberRows members else groupArgRows members
+  settleGoalRows
+    mctx
+    (scopeRows mctx omEmpty (Some mctx.mcCells.currentLevel.value) held)
+    (wLive mctx mctx.mcCells.implObls oblN0
+      ++ wLive mctx mctx.mcCells.obls callN0)
+  settle ()
+  enterLevel mctx ()
+  let residuals = closeValueScope dyn generalizing
+  exitLevel mctx ()
+  residuals
 
 -- A local binding carries no signature of its own.
 localRole : Bool -> BindingRole
@@ -1206,11 +1239,13 @@ registerLocalAbsIf mctx name lscope sch slotsOver =
 -- never the scheme's own variables.  Grounding one would fix the local at one
 -- type behind every use and select one dictionary for two predicates (#3516).
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
-recordLocalQuantified gctx sch = match schemeIds sch
-  [] => ()
-  ids =>
-    let st = gctx.graphRun.localAbs
+recordLocalQuantified gctx (Forall ids rows _ _ _ _) =
+  let st = gctx.graphRun.localAbs
+  if isNonEmptyL ids then
     st.lasQuantified := omFromNames (map intToString ids) st.lasQuantified.value
+  if isNonEmptyL rows then
+    st.lasQuantifiedRows :=
+      fold (acc id => IdMap.insert id () acc) st.lasQuantifiedRows.value rows
 
 -- Inside a body that collects them (`dcPerformSites`), each variable tail of the
 -- row a call runs, with the span of the call: [env] is located at the call.

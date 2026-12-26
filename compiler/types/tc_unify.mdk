@@ -290,6 +290,7 @@ exitLevel mctx _ =
 -- #821: a rigid method effect variable (its cell id is in the current impl
 -- body's rigid set) must never be identified with another tail; two such tails
 -- meeting in an ambient row JOIN instead.
+export
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
 isRigidCell mctx cell =
   IdMap.has (effvarId cell) mctx.mcCells.rigidEffvarsRef.value
@@ -626,6 +627,7 @@ headRowName watch cell =
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
 -- to that binding, so no inner scope quantifies what it holds.
+export
 bindRow : Ref Effvar -> EffRow -> Unit
 bindRow cell row =
   lowerRowLevels (effvarLevel cell) row

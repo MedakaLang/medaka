@@ -15,12 +15,12 @@ checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> 
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> Map String Loc -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
-checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> EffectContract -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
+checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> EffectContract -> Option Loc -> List Pat -> Expr -> Unit -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
-checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
+checkSuperInstanceContext : ModuleCtx -> SuperCheck -> ImplEnv -> IfaceRef -> List Mono -> Unit
 cohCandidates : CohEntry -> Map String CohFile -> List CohImpl
 cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohEntryOf : (Int, CohImpl) -> CohEntry
@@ -83,7 +83,6 @@ implHeadParametric : Decl -> Bool
 implHeadTypeVarRoots : List (String, Mono) -> List (String, Int)
 implHeadVarRoots : List (String, Mono) -> List (String, HeadVarRoot)
 implHeadVars : ImplBodySite -> List (String, Mono)
-implRowMatchesSuper : TabKey -> String -> List Ty -> ImplRow -> Bool
 implSlotKinds : ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> List (Option Kind, Ty)
 inferDefaultBodies : TcEnv -> List Decl -> Unit
 inferDefaultClauses : TcEnv -> IfaceRef -> (List String, Ty, List (String, List Kind)) -> String -> List FunClause -> Unit
@@ -129,12 +128,8 @@ requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
 rootsMergedInto : Map String HeadVarRoot -> List (String, HeadVarRoot) -> Map String Unit
 scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)
-substParams : List String -> List (String, Ty) -> List Ty
-superHeadCovers : List Ty -> List Ty -> Bool
-superHeadStep : Ty -> Ty -> MStep String Ty Ty
-superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
 superNamed : SuperCheck -> Ref TypeNames
-superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
+superRowHolds : SiteCtx -> ImplEnv -> SuperCheck -> IfaceRef -> List Mono -> Bool
 typeDeclLocs : List Decl -> Map String Loc
 typeVarNames : List (String, Mono) -> List (Int, String)
 uOblIsDecidableNow : GraphCtx -> UObligation -> Bool

@@ -2522,7 +2522,7 @@ judgeMainUse mctx pose scheme =
   pose tau
   recordSchemeCallObligations mctx id (optionOr [] context) subst
   exitLevel mctx ()
-  settleClosedBody mctx (tconBuiltin "Unit") oblMark callMark dictMark
+  settleClosedBody mctx (tconBuiltin "Unit") oblMark callMark dictMark (_ => ())
   checkCallObligationsU
     mctx
     False

@@ -1,0 +1,25 @@
+argRows : Mono -> Map Int Unit -> Map Int Unit
+cellsApart : List (Ref Effvar) -> List (Ref Effvar) -> List (Ref Effvar)
+coveredRow : ModuleCtx -> RowBounds -> Ref Effvar -> (List Atom, List (Ref Effvar))
+determinedRow : ModuleCtx -> RowSolving -> List Mono -> Ref Effvar -> Bool
+equateRows : SiteCtx -> RowSolving -> (Ref Effvar -> Bool) -> (Ref Effvar -> Bool) -> EffRow -> EffRow -> Unit
+equateTypes : SiteCtx -> RowSolving -> Mono -> Mono -> Unit
+groupArgRows : List Mono -> Map Int Unit
+hasOwnRow : RowBoundary -> Mono -> Bool
+isBodyRow : ModuleCtx -> Ref Effvar -> Bool
+isOpenAtom : Atom -> Bool
+isSummary : Ref Effvar -> Bool
+lackingAtoms : ModuleCtx -> List Atom -> List Atom -> List Atom
+memberRows : List Mono -> Map Int Unit
+moduleRows : Map Int Unit -> Map String Unit -> RowBoundary
+ownRowCells : RowBoundary -> Mono -> List (Ref Effvar)
+readsGoal : (Ref Effvar -> Bool) -> EffRow -> Bool
+sameShape : List Mono -> List Mono -> Bool
+scopeRows : ModuleCtx -> Map String Unit -> Option Int -> (Bool -> Map Int Unit) -> RowBoundary
+settleEntered : SiteCtx -> RowSolving -> (ReqWalk, ReqWalk) -> ScopeId -> IfaceRef -> List Mono -> Unit
+settleGoalRows : ModuleCtx -> RowBoundary -> List UObligation -> Unit
+settleRowsAt : SiteCtx -> RowSolving -> ReqWalk -> ScopeId -> (IfaceRef, List Mono) -> Unit
+sharedAtomDebts : List Atom -> List Atom -> List QualifierDebt
+takeHeadRows : SiteCtx -> RowSolving -> ImplRow -> List Mono -> Unit
+takeRows : SiteCtx -> RowSolving -> List Mono -> Mono -> Mono -> Unit
+walkRows : (EffRow -> EffRow -> Unit) -> Mono -> Mono -> Unit

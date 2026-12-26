@@ -77,6 +77,7 @@ funArity : Mono -> Int
 groupArgUnboundIds : List Mono -> List Int
 hasDupI : List Int -> Bool
 hasHeadTycon : Mono -> Bool
+hasOpenRow : Mono -> Bool
 headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 headMonoNode : Mono -> Mono
 headTyNode : Ty -> Ty
@@ -110,12 +111,18 @@ lookupBy : (a -> a -> Bool) -> a -> List (a, b) -> Option b
 matchCol0Type : Mono -> Option TabKey
 matchEqAuth : Authority -> Authority -> Bool
 matchEqMono : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
+matchEqOpenAuth : Authority -> Authority -> Bool
+matchEqOpenMono : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
+matchEqOpenRow : EffRow -> EffRow -> Bool
 matchEqR : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
 matchEqRow : EffRow -> EffRow -> Bool
 matchOneSided : (a -> b -> MStep c a b) -> (c -> c -> Bool) -> (b -> b -> Bool) -> List (a, b) -> List (c, b) -> Option (List (c, b))
 matchStep : Ty -> Mono -> MStep String Ty Mono
 matchTyMono : Ty -> Mono -> Option (List (String, Mono))
 matchTyMonos : List Ty -> List Mono -> Option (List (String, Mono))
+matchTyMonosBy : (Ref (List (Int, Mono)) -> Mono -> Mono -> Bool) -> List Ty -> List Mono -> Option (List (String, Mono))
+matchTyMonosOpen : List Ty -> List Mono -> Option (List (String, Mono))
+matchTyMonosShape : List Ty -> List Mono -> Option (List (String, Mono))
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeSubstPreferConcrete : List (String, Mono) -> List (String, Mono) -> List (String, Mono)
 minLevelOf : List (Ref Effvar) -> Int
@@ -179,6 +186,7 @@ rowAuthSame : Authority -> Authority -> Bool
 rowKey : EffRow -> String
 rowMintedBefore : Int -> EffRow -> Bool
 rowOfMembers : GraphCtx -> List Atom -> List (Ref Effvar) -> EffRow
+rowOpensTo : EffRow -> EffRow -> Bool
 rowSame : EffRow -> EffRow -> Bool
 rowTailId : EffRow -> List Int
 rowTailIdsOnto : EffRow -> List Int -> List Int

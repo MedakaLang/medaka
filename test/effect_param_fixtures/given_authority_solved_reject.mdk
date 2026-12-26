@@ -1,0 +1,14 @@
+-- EFFECTS-SEMANTICS §6.9: the authority a goal takes from a given is the given's, so a
+-- result bounded elsewhere is refused.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+interface Conv a b where
+  conv : a -> b
+
+held : Conv a (Dir "b/*" Int) => a -> String @FileRead "c/*"
+held x = match conv x
+  Dir s n =>
+    let _ = n + 1
+    s
+
+main = println 1
