@@ -1,0 +1,13 @@
+#!/bin/sh
+BIN=${BIN:-/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ch/medaka}
+D=${D:-/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/attack-heads3/r}; rm -rf $D; mkdir -p $D/p $D/store; cd $D/p
+printf 'export\nx : Int\nx = 1\n\nexport\ny : Int\ny = 2\n' > p.mdk
+printf 'export\nx : String\nx = "q"\n\nexport\ny : String\ny = "s"\n' > q.mdk
+printf 'import p.{x}\nimport q.{y}\n\nexport\nf : Int -> Int\nf n = n\n' > foo.mdk
+printf 'import foo.*\n\nexport\nt : Int\nt = x + f 1\n' > foo_test.mdk
+printf 'import foo_test.{t}\n\nmain = println t\n' > all_test.mdk
+chk() { MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$D/store timeout 120 $BIN check all_test.mdk; echo "store rc=$?"; }
+ref() { MEDAKA_NO_CHECK_STORE=1 timeout 120 $BIN check all_test.mdk; echo "no-store rc=$?"; }
+chk; chk
+printf 'import p.{y}\nimport q.{x}\n\nexport\nf : Int -> Int\nf n = n\n' > foo.mdk
+ref; chk; chk

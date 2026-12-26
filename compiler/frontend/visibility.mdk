@@ -34,6 +34,16 @@ import frontend.ast.{
   qualifiedLocal,
 }
 import list.{head, last}
+import support.name_index.{
+  NameIndex,
+  NameSet,
+  niEmpty,
+  niFromPairs,
+  niLookup,
+  nsEmpty,
+  nsFromNames,
+  nsHas,
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -347,14 +357,14 @@ public export data ModuleExports = ModuleExports {
   -- membership lists above hold (what `isPubExp` asks), `ctorTypes` maps each
   -- exported constructor to its type (first type wins, as `expTypeCtors` is
   -- scanned).  Only `indexExports` fills them, and both constructors go through it.
-  nameSet : OrdMap Unit,
-  ctorTypes : OrdMap String,
+  nameSet : NameSet,
+  ctorTypes : NameIndex String,
   -- The member sets of the three namespaces an import's bound names are narrowed
   -- against (`expCtors` but a `newtype`'s, `expTypes`, `expInterfaces`), so that
   -- narrowing builds no set per import path.  Filled by `indexExports` only.
-  ctorSet : OrdMap Unit,
-  typeSet : OrdMap Unit,
-  ifaceSet : OrdMap Unit,
+  ctorSet : NameSet,
+  typeSet : NameSet,
+  ifaceSet : NameSet,
   -- `originsByName` of the three origin lists: each exported constructor, type
   -- and interface name to its distinct declaring modules.  Every import of the
   -- module reads them, so they are built once here.  Filled by `indexExports` only.
@@ -369,8 +379,8 @@ public export data ModuleExports = ModuleExports {
   -- What every import of the module asks while it collects the names it binds:
   -- `valueSet` is `expValues` as a set, `ownerSet` is `expTypes` and `expCtors`
   -- (the owners a field owner row may name).  Filled by `indexExports` only.
-  valueSet : OrdMap Unit,
-  ownerSet : OrdMap Unit,
+  valueSet : NameSet,
+  ownerSet : NameSet,
 }
 -- public type → its exported ctors
 -- (field, owner type/ctor)
@@ -403,7 +413,7 @@ findExports mid known = omLookup mid known
 -- imported_names is_pub); `nameSet` is that union.
 export
 isPubExp : ModuleExports -> String -> Bool
-isPubExp exp n = omHasKey n exp.nameSet
+isPubExp exp n = nsHas n exp.nameSet
 
 -- Fill the derived indexes from the export lists.  Every ModuleExports is built
 -- through here (`coreExports`, `buildExportsWith`), so a consumer never sees an
@@ -417,30 +427,28 @@ isPubExp exp n = omHasKey n exp.nameSet
 indexExports : ModuleExports -> ModuleExports
 indexExports exp = { exp |
   nameSet =
-    omFromNames
+    nsFromNames
       (exp.expValues
         ++ exp.expTypes
         ++ exp.expCtors
         ++ exp.expInterfaces
-        ++ exp.expEffects)
-      omEmpty,
+        ++ exp.expEffects),
   ctorTypes =
-    omFromPairs
+    niFromPairs
       (reverseL
         (flatMap
           (r => map (c => (c, r.tcType)) r.tcCtors)
-          (newtypesLast exp exp.expTypeCtors)))
-      omEmpty,
-  ctorSet = omFromNames (importableCtors exp) omEmpty,
-  typeSet = omFromNames exp.expTypes omEmpty,
-  ifaceSet = omFromNames exp.expInterfaces omEmpty,
+          (newtypesLast exp exp.expTypeCtors))),
+  ctorSet = nsFromNames (importableCtors exp),
+  typeSet = nsFromNames exp.expTypes,
+  ifaceSet = nsFromNames exp.expInterfaces,
   ctorDeclarers = originsByName exp.expCtorOrigins,
   typeDeclarers = originsByName exp.expTypeOrigins,
   ifaceDeclarers = originsByName exp.expIfaceOrigins,
   labelDeclarers = originsByName exp.expEffectOrigins,
   ctorsByType = groupedCtors exp.expTypeCtors,
-  valueSet = omFromNames exp.expValues omEmpty,
-  ownerSet = omFromNames (exp.expTypes ++ exp.expCtors) omEmpty,
+  valueSet = nsFromNames exp.expValues,
+  ownerSet = nsFromNames (exp.expTypes ++ exp.expCtors),
 }
 
 -- The rows of [exp]'s `newtype`s after every other: a constructor an import can
@@ -528,7 +536,7 @@ declKindIn name dexp
 -- declared.
 export
 typeOfCtor : String -> ModuleExports -> Option String
-typeOfCtor name exp = omLookup name exp.ctorTypes
+typeOfCtor name exp = niLookup name exp.ctorTypes
 
 -- (declaring module, type) for each constructor [name] an import of [exp] can
 -- bind, read from the declaring module's own surface, which [declarer] answers:
@@ -539,7 +547,7 @@ ctorHomesOn : (String -> Option ModuleExports) ->
   String ->
   List (String, String)
 ctorHomesOn declarer exp name
-  | omHasKey name exp.ctorSet =
+  | nsHas name exp.ctorSet =
     filterMap
       (d => do
         dexp <- if d == exp.modId then Some exp else declarer d
@@ -569,8 +577,8 @@ isNewtypeExport name exp = contains name (map snd exp.expNewtypeCtors)
 export
 bindsNonCtorExport : ModuleExports -> String -> Bool
 bindsNonCtorExport exp name =
-  omHasKey name exp.typeSet
-    || omHasKey name exp.ifaceSet
+  nsHas name exp.typeSet
+    || nsHas name exp.ifaceSet
     || omHasKey name exp.labelDeclarers
 
 export
@@ -687,7 +695,7 @@ expandMemberNames : ModuleExports -> UseMember -> List ExpandedMember
 expandMemberNames exp (m@(UseMember name False _ _))
   | bindsNonCtorExport exp name = [memberEntry m]
   -- the empty arms are the refusals; see expandMemberErrs
-  | omHasKey name exp.ctorSet = []
+  | nsHas name exp.ctorSet = []
   | otherwise = match newtypeTypeOfCtor name exp
     Some _ => []
     None => match lookupAssoc name exp.expAbstractCtors
@@ -705,8 +713,7 @@ expandMemberNames exp (m@(UseMember name True loc _))
   | otherwise =
     let ctors = optionOr [] (typeCtorHomesOf name exp)
     let spelled =
-      if omHasKey name exp.ctorSet
-        && not (anyList (c => fst c == name) ctors) then
+      if nsHas name exp.ctorSet && not (anyList (c => fst c == name) ctors) then
         [(name, ctorHomes exp name)]
       else
         []
@@ -722,7 +729,7 @@ ctorHomes exp name = optionOr [exp.modId] (omLookup name exp.ctorDeclarers)
 export
 isLabelOnly : String -> ModuleExports -> Bool
 isLabelOnly name exp =
-  omHasKey name exp.labelDeclarers && not (omHasKey name exp.typeSet)
+  omHasKey name exp.labelDeclarers && not (nsHas name exp.typeSet)
 
 -- ── what an import binds ───────────────────────────────────────────────────
 -- The one definition of the spellings an import binds, read by resolve's
@@ -907,9 +914,9 @@ useBaseName _ n = n
 -- An `export import m.*` chain grows both with depth, so membership is a set
 -- lookup.
 export
-filterNsInSetFor : UsePath -> OrdMap Unit -> List String -> List String
+filterNsInSetFor : UsePath -> NameSet -> List String -> List String
 filterNsInSetFor path domain names =
-  filterList (n => omHasKey (useBaseName path n) domain) names
+  filterList (n => nsHas (useBaseName path n) domain) names
 
 -- Each name's distinct declaring modules, in first-row order, from (name,
 -- declaring module) rows.
@@ -976,18 +983,18 @@ coreImports = indexExports ModuleExports {
   expAbstractCtors = [],
   unexportedNames = _ => [],
   expNewtypeCtors = [],
-  nameSet = omEmpty,
-  ctorTypes = omEmpty,
-  ctorSet = omEmpty,
-  typeSet = omEmpty,
-  ifaceSet = omEmpty,
+  nameSet = nsEmpty,
+  ctorTypes = niEmpty,
+  ctorSet = nsEmpty,
+  typeSet = nsEmpty,
+  ifaceSet = nsEmpty,
   ctorDeclarers = omEmpty,
   typeDeclarers = omEmpty,
   ifaceDeclarers = omEmpty,
   labelDeclarers = omEmpty,
   ctorsByType = omEmpty,
-  valueSet = omEmpty,
-  ownerSet = omEmpty,
+  valueSet = nsEmpty,
+  ownerSet = nsEmpty,
 }
 
 -- The names core declares and does not export.  The typechecker's schemes hold
@@ -1719,18 +1726,18 @@ buildSurface view coreExp known modId prog ifaceVals =
     expNewtypeCtors = newtypeCtors,
     expAbstractCtors = directUnder view nsAbstractCtors prog,
     unexportedNames = _ => unexportedUnder view prog,
-    nameSet = omEmpty,
-    ctorTypes = omEmpty,
-    ctorSet = omEmpty,
-    typeSet = omEmpty,
-    ifaceSet = omEmpty,
+    nameSet = nsEmpty,
+    ctorTypes = niEmpty,
+    ctorSet = nsEmpty,
+    typeSet = nsEmpty,
+    ifaceSet = nsEmpty,
     ctorDeclarers = omEmpty,
     typeDeclarers = omEmpty,
     ifaceDeclarers = omEmpty,
     labelDeclarers = omEmpty,
     ctorsByType = omEmpty,
-    valueSet = omEmpty,
-    ownerSet = omEmpty,
+    valueSet = nsEmpty,
+    ownerSet = nsEmpty,
   }
 
 -- The `T(..)` rows [paths] carry.  A wildcard's row loses the constructors an explicit

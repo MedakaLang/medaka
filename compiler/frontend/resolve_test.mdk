@@ -58,13 +58,11 @@ import frontend.resolve.{
   dbName,
   filterNsInSetFor,
   buildFieldOwnerIndex,
-  fieldOwnerIndexOver,
   findExports,
   hintableUnboundNames,
   withStdlibExports,
   mapOriginsInDecl,
   importNamesIn,
-  indexOwners,
   importedNamesMM,
   usePathsOf,
   fileDriveName,
@@ -134,7 +132,9 @@ import frontend.visibility.{
   useModId,
 }
 import ir.sexp.{exprSexp, programToSexp}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omKeys, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import hash_map as HM
+import support.name_index.{nsFromNames}
 import support.util.{contains, dedup, filterList, lookupAssoc, preludeModuleId}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
@@ -1702,7 +1702,7 @@ importNamesFromScratch ns path =
       let (bound, _) = importedNamesMM (_ => None) path exp
       filterNsInSetFor
         path
-        (omFromNames (exportsIn ns exp) omEmpty)
+        (nsFromNames (exportsIn ns exp))
         (map (sp => sp.spName) bound)
 
 importPathsOf : String -> List UsePath
@@ -3696,7 +3696,8 @@ test "reusing a library check preserves project and entry body diagnostics" =
   let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
   let walk =
     { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
-  let checked = resolveGraphWithCheckedLibraries ["a", "b", "entry"] walk graph
+  let checked =
+    resolveGraphWithCheckedLibraries ["a", "b", "entry"] [] walk graph
   expectEqual
     [
       ("a", []),
@@ -3705,6 +3706,18 @@ test "reusing a library check preserves project and entry body diagnostics" =
       ("entry", ["unbound variable `absent`"]),
     ]
     (snd (programView checked))
+
+-- A check's store stands for a module's bodies whatever the module may name:
+-- the store keeps a module under the answer of the check that wrote it.
+test "a stored check stands for a module's bodies, trusted or not, and never for the entry's" =
+  let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
+  let walk =
+    { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
+  let stored =
+    resolveGraphWithCheckedLibraries [] ["a", "b", "entry"] walk graph
+  expectEqual
+    [("a", []), ("b", []), ("c", []), ("entry", ["unbound variable `absent`"])]
+    (snd (programView stored))
 
 test "a checked library keeps its import errors and its public method exports" =
   let base = desugar (parse """
@@ -3751,7 +3764,7 @@ interface Hidden a where
       "reused body check",
       expectEqual
         want
-        (view (resolveGraphWithCheckedLibraries ["lib"] walk graph)),
+        (view (resolveGraphWithCheckedLibraries ["lib"] [] walk graph)),
     ),
   ]
 
@@ -3839,7 +3852,7 @@ test "library check reuse still reports orphan signatures in projects, test sibl
     rwTrusted = ["bit", "bit_test", "entry"],
     rwSibling = bitSibling,
   }
-  let resolved = resolveGraphWithCheckedLibraries (map fst graph) walk graph
+  let resolved = resolveGraphWithCheckedLibraries (map fst graph) [] walk graph
   let errors = [orphanMessage "orphan"]
   expectEqual
     [("bit", []), ("bit_test", errors), ("project", errors), ("entry", errors)]
@@ -4171,34 +4184,21 @@ flip GT = Lt
 flip o = o
 """)))
 
--- The owners [m] holds for each field the rows below name, and its keys.
-ownersIn : OrdMap (List (String, String)) ->
-  (List String, List (Option (List (String, String))))
-ownersIn m = (omKeys m, map (f => omLookup f m) ["x", "y", "z", "w"])
-
--- A field two modules' records share keeps its owners in row order, whichever
--- part of the rows the shared index was built from.
-test "a field owner index built over a shared prefix is the index of all the rows" =
-  let core = [
+-- A field several records share keeps its owners in row order, and a field no
+-- row names has none.
+test "a field owner index lists a shared field's owners in row order" =
+  let index = buildFieldOwnerIndex [
     ("x", ("Point", "core")),
     ("y", ("Point", "core")),
     ("x", ("Vec", "core")),
+    ("x", ("Pixel", "")),
+    ("y", ("Late", "m")),
   ]
-  let own = [("x", ("Pixel", "")), ("z", ("Pixel", "")), ("y", ("Late", "m"))]
-  expectEach
-    (map
-      ((name, base, rest) => (
-        name,
-        expectEqual
-          (ownersIn (buildFieldOwnerIndex (base ++ rest)))
-          (ownersIn (fieldOwnerIndexOver (indexOwners base omEmpty) rest)),
-      ))
-      [
-        ("prefix and rows", core, own),
-        ("no prefix", [], own),
-        ("no rows", core, []),
-        ("the same rows twice", core, core),
-      ])
+  expectEqual (map (f => HM.get f index) ["x", "y", "w"]) [
+    Some [("Point", "core"), ("Vec", "core"), ("Pixel", "")],
+    Some [("Point", "core"), ("Late", "m")],
+    None,
+  ]
 
 -- The `(line, column, end line, end column)` and message of each
 -- R-UNKNOWN-INTERFACE error of [src].

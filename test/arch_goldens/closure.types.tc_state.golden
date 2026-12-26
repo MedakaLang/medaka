@@ -2,6 +2,7 @@ frontend.ast
 frontend.exhaust
 frontend.route
 support.diag_codes
+support.name_index
 support.opcount
 support.ordmap
 support.path

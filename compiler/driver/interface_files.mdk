@@ -6,7 +6,7 @@ import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostTextAt, canonicalOrSelf}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs,
-  omKeys
+  omKeys, omDelete
 }
 import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
@@ -543,8 +543,12 @@ shippedModuleParser : (String -> <IO> Unit) ->
   Option PreludeInputs ->
   <IO> ModuleParser
 shippedModuleParser notice inputs =
-  let read = partReader (_ => WholePart) notice inputs
+  let read = partReader (_ => WholePart) notice inputs sourcePart
   path src => map snd (read path src)
+
+-- A module parsed from its source: the whole.
+sourcePart : String -> String -> <IO> Result ParseError (SyntaxPart, List Decl)
+sourcePart _ src = map (decls => (WholePart, decls)) (parseLocatedResult src)
 
 -- The saved syntax of the parse [decls] under [key].  This is the one writer of
 -- the file, so the heads a load reads are the heads `servedHeads` cuts of the
@@ -552,61 +556,104 @@ shippedModuleParser notice inputs =
 export
 savedSyntaxFile : InterfaceKey -> List Decl -> String
 savedSyntaxFile key decls =
-  encodeModuleDecls
-    key
-    (filter (decl => not (isEmpty (declUseIds decl))) decls)
-    (declHeads isDriverPin decls)
-    decls
+  encodeModuleDecls key (importsOf decls) (declHeads isDriverPin decls) decls
 
--- What a load that reads parts leaves for the load that may follow it: the
--- path of each module it gave in part, and each module it gave whole, by
--- path, with the text it was given for.
+-- `savedSyntaxFile` with an empty whole part, for a keeper whose readers take
+-- the heads or the imports and parse the source for the rest (a check's store,
+-- `driver.module_store`).
+export
+savedHeadsFile : InterfaceKey -> List Decl -> String
+savedHeadsFile key decls =
+  encodeModuleDecls key (importsOf decls) (declHeads isDriverPin decls) []
+
+importsOf : List Decl -> List Decl
+importsOf decls = filter (decl => not (isEmpty (declUseIds decl))) decls
+
+-- What a load that reads parts leaves for the load that may follow it: each
+-- module it gave in part and each module it gave whole, by path, with the text
+-- it was given for.  What it gave whole is the parser's own result, before the
+-- loader rewrites imports per package.
 public export data PartLoad = PartLoad {
-  plPartial : Ref (List String),
+  plPartial : Ref (OrdMap (String, List Decl)),
   plWhole : Ref (OrdMap (String, List Decl)),
 }
 
 export
 newPartLoad : Unit -> PartLoad
-newPartLoad _ = PartLoad { plPartial = Ref [], plWhole = Ref omEmpty }
+newPartLoad _ = PartLoad { plPartial = Ref omEmpty, plWhole = Ref omEmpty }
+
+-- The paths of the modules [state]'s loads gave in part.
+export
+partialPaths : PartLoad -> List String
+partialPaths state = omKeys !state.plPartial
+
+-- The heads a keeper other than the stdlib holds of the module at a path with
+-- a source text, if it holds them (`driver.module_store.storedHeads`).
+export type StoredHeads = String -> String -> <IO> Option (List Decl)
+
+export
+noStoredHeads : StoredHeads
+noStoredHeads _ _ = None
 
 -- `stdlibModuleParser` for a load that reads [part] of the saved syntax of each
 -- stdlib module but the one at [entry], which it reads whole, as it does a
--- module with no fresh saved syntax, from its source.  What it gave is noted
--- in [state].  What the loader itself reads of a module is its imports, which
--- every part holds.
+-- module with no fresh saved syntax, from its source.  A load of heads takes
+-- those [stored] holds of any other module but the entry.  What it gave is
+-- noted in [state].  What the loader itself reads of a module is its imports,
+-- which every part holds.
 export
 stdlibPartParser : SyntaxPart ->
+  StoredHeads ->
   String ->
   PartLoad ->
   (String -> <IO> Unit) ->
   PreludeInputs ->
   <IO> ModuleParser
-stdlibPartParser part entry state notice inputs =
+stdlibPartParser part stored entry state notice inputs =
   let entryFile = canonicalOrSelf entry
+  let unsaved path src = match part
+    HeadsPart if canonicalOrSelf path /= entryFile => match stored path src
+      Some heads => Ok (HeadsPart, heads)
+      None => sourcePart path src
+    _ => sourcePart path src
   let read =
     partReader
       (file => if file == entryFile then WholePart else part)
       notice
       (Some inputs)
+      unsaved
   path src => match read path src
     Err e => Err e
     Ok (WholePart, decls) =>
       state.plWhole := omInsert path (src, decls) !state.plWhole
       Ok decls
     Ok (ImportsPart | HeadsPart, decls) =>
-      state.plPartial := path :: !state.plPartial
+      state.plPartial := omInsert path (src, decls) !state.plPartial
       Ok decls
 
 -- The parser of the load that follows a part load, of the same sources
--- (`readAsLoaded`): a module the first load gave whole is given again as it
--- was, so the entry and every module outside the stdlib is parsed once, and
--- [whole] reads the rest.
+-- (`readAsLoaded`): a module an earlier load gave whole is given again as it
+-- was, so the entry and every module with no saved syntax is parsed once; a
+-- module given in part is given so again when [keep] holds of its path; and
+-- [whole] reads the rest, which are noted as given whole.
+export
+loadAfter : PartLoad -> (String -> Bool) -> ModuleParser -> ModuleParser
+loadAfter state keep whole path src = match omLookup path !state.plWhole
+  Some (text, decls) if text == src => Ok decls
+  _ => match omLookup path !state.plPartial
+    Some (text, decls) if keep path && text == src => Ok decls
+    _ =>
+      map
+        (decls =>
+          state.plPartial := omDelete path !state.plPartial
+          state.plWhole := omInsert path (src, decls) !state.plWhole
+          decls)
+        (whole path src)
+
+-- `loadAfter` that keeps no module in part.
 export
 wholeAfter : PartLoad -> ModuleParser -> ModuleParser
-wholeAfter state whole path src = match omLookup path !state.plWhole
-  Some (text, decls) if text == src => Ok decls
-  _ => whole path src
+wholeAfter state = loadAfter state (_ => False)
 
 -- [notice], given each line once: a program loaded a second time has each of
 -- its stale files noticed by both loads.
@@ -623,21 +670,20 @@ noticeOnce notice =
 partReader : (String -> SyntaxPart) ->
   (String -> <IO> Unit) ->
   Option PreludeInputs ->
+  (String -> String -> <IO> Result ParseError (SyntaxPart, List Decl)) ->
   <IO> (String -> String -> <IO> Result ParseError (SyntaxPart, List Decl))
-partReader partOf notice inputs =
-  let source =
-    _ src => map (decls => (WholePart, decls)) (parseLocatedResult src)
+partReader partOf notice inputs unsaved =
+  let enabled = not (interfacesDisabled ())
   match inputs
-    Some prelude if prelude.pnCompiler /= ""
-      && not
-        (interfacesDisabled ()) => match canonicalizePath prelude.pnStdlibDir
-      Err _ => source
+    Some prelude if enabled
+      && prelude.pnCompiler /= "" => match canonicalizePath prelude.pnStdlibDir
+      Err _ => unsaved
       Ok root =>
         path src =>
           match savedSyntax partOf notice root prelude.pnCompiler path src
             Some read => Ok read
-            None => source path src
-    _ => source
+            None => unsaved path src
+    _ => unsaved
 
 savedSyntax : (String -> SyntaxPart) ->
   (String -> <IO> Unit) ->
@@ -963,9 +1009,17 @@ servedHeads inputs served loaded =
 headedOf : DriveInputs -> ServedLibraries -> List LoadedDecls -> OrdMap Unit
 headedOf inputs served loaded =
   let seeded = omFromNames served.slIds omEmpty
+  headedAmong inputs (mid => omHasKey mid seeded) loaded
+
+-- The modules of [loaded] the drive of [inputs] serves, given the modules
+-- [eligible] holds of: those a file was seeded for under the identities its
+-- imports have now.
+export
+headedAmong : DriveInputs -> (String -> Bool) -> List LoadedDecls -> OrdMap Unit
+headedAmong inputs eligible loaded =
   let capture = captureModulesOf inputs None
   headedModules
-    (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
+    (mid => eligible mid && fileServable inputs.diSibling capture mid)
     (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
 
 -- `servedHeads` of the whole program, from [loaded] as `stdlibPartParser`
@@ -1028,6 +1082,7 @@ servedHeadsUnlessProfile inputs served loaded = match !selectedProfile
 
 -- [loaded] with each module but the last that [heads] names given as its heads,
 -- unless [already] says the module at its path was read as them.
+export
 headsBefore : (String -> Bool) ->
   (String -> Bool) ->
   List LoadedDecls ->
@@ -1161,6 +1216,7 @@ seedFilesFrom source inputs owned loaded =
 emptySeed : SeedState
 emptySeed = SeedState {
   sdSeeded = omEmpty,
+  sdAgreeing = omEmpty,
   sdCarried = omEmpty,
   sdHigh = 0,
   sdVerdicts = [],
@@ -1203,16 +1259,17 @@ seedStoredFactFiles : (FileKey -> String) ->
   PreludeInputs ->
   OrdMap Unit ->
   OrdMap String ->
+  OrdMap String ->
   List LoadedDecls ->
   List (String, List Decl) ->
   <IO> FactSeed
-seedStoredFactFiles base inputs owned libraries loaded desugared =
+seedStoredFactFiles base inputs owned libraries saved loaded desugared =
   let mods = filterMap loadedModuleOf (initList loaded)
   let declarations = omFromPairs desugared omEmpty
   let observed among mid decls =
     (if omHasKey mid owned then "stdlib\n" else "")
       ++ observedUnminted among mid decls
-  let (content, keys) = observedFileKeys observed inputs declarations mods
+  let (content, keys) = observedFileKeys saved observed inputs declarations mods
   let keyed = filter ((m, _) => not (omHasKey m.lmId libraries)) (zip mods keys)
   let done =
     seedModulesAfter
@@ -1222,6 +1279,7 @@ seedStoredFactFiles base inputs owned libraries loaded desugared =
       keyed
   FactSeed {
     fsSeeded = done.sdSeeded,
+    fsAgreeing = done.sdAgreeing,
     fsContent = content,
     fsCarried = done.sdCarried,
     fsKeyed = keyed,
@@ -1234,6 +1292,7 @@ seedStoredFactFiles base inputs owned libraries loaded desugared =
 -- module before the entry with its imports, imports first.
 public export data FactSeed = FactSeed {
   fsSeeded : OrdMap String,
+  fsAgreeing : OrdMap String,
   fsContent : OrdMap String,
   fsCarried : OrdMap (List TcDiag),
   fsKeyed : List (LoadedModule, FileKey),
@@ -1265,7 +1324,7 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
   let declarations = omFromPairs desugared omEmpty
   let (content, keys) =
     if cutoff then
-      observedFileKeys observedDecls inputs declarations mods
+      observedFileKeys omEmpty observedDecls inputs declarations mods
     else
       (omEmpty, moduleFileKeys inputs mods)
   let keyed = zip mods keys
@@ -1278,18 +1337,20 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
 -- `moduleFileKeys` with each import named by the declarations its importers
 -- read, and each module's digest of those declarations, [observed] giving
 -- their text.
-observedFileKeys : (OrdMap Unit -> String -> List Decl -> String) ->
+observedFileKeys : OrdMap String ->
+  (OrdMap Unit -> String -> List Decl -> String) ->
   PreludeInputs ->
   OrdMap (List Decl) ->
   List LoadedModule ->
   (OrdMap String, List FileKey)
-observedFileKeys observed inputs declarations mods =
+observedFileKeys saved observed inputs declarations mods =
   let among = omFromNames (omKeys declarations) omEmpty
   let digests =
     map
-      (m => match omLookup m.lmId declarations
-        Some decls => sha256Hex (observed among m.lmId decls)
-        None => loadedSourceDigest m.lmPath m.lmSource)
+      (m => match (omLookup m.lmId saved, omLookup m.lmId declarations)
+        (Some digest, _) => digest
+        (_, Some decls) => sha256Hex (observed among m.lmId decls)
+        _ => loadedSourceDigest m.lmPath m.lmSource)
       mods
   let keys =
     fileKeysFromDigests
@@ -1389,6 +1450,7 @@ isStdlibModule stdlibDir owned (mid, path, _) =
 -- high-water of the files read, and each module's verdict, newest first.
 data SeedState = SeedState {
   sdSeeded : OrdMap String,
+  sdAgreeing : OrdMap String,
   sdCarried : OrdMap (List TcDiag),
   sdHigh : Int,
   sdVerdicts : List (String, FileVerdict),
@@ -1458,9 +1520,25 @@ seedDecoded source join st m key beside text (Observed own imports) =
             _ => own,
         }
         seedModuleInterfaces [mi]
+        -- The drive serves the module when each import has the identity its
+        -- files were recorded against (`receiverKey`).
+        let agrees =
+          all
+            (i => match omLookup i imports
+              Some ident => omLookup i st.sdSeeded == Some ident
+              None => True)
+            m.lmImports
         withVerdict
           { st |
             sdSeeded = omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+            sdAgreeing =
+              if agrees then
+                omInsert
+                  m.lmId
+                  (observedMark (Observed own imports))
+                  st.sdAgreeing
+              else
+                st.sdAgreeing,
             sdCarried = omInsert m.lmId carried st.sdCarried,
             sdHigh = max st.sdHigh high,
           }
@@ -1503,6 +1581,30 @@ libraryIdentitiesOf maker inputs mods =
 -- identity it was recorded under and that of each import it was checked
 -- against.
 export data Observed = Observed String (OrdMap String)
+
+-- One line that two `Observed` share only when they are equal.
+observedMark : Observed -> String
+observedMark (Observed own imports) =
+  sha256Hex
+    (joinNl
+      (own
+        :: map
+          (i => "\{i} \{optionOr "" (omLookup i imports)}")
+          (omKeys imports)))
+
+-- The mark of what the files at [base] record, when they record the module
+-- against the identities its imports have now, as [identity] gives them.  A module checked again to the identity
+-- it had keeps the files of its earlier check, which name other imports.
+export
+recordedNow : (String -> Option String) -> String -> <IO> Option String
+recordedNow identity base =
+  flatMap
+    ((Observed own imports) =>
+      if all (i => identity i == omLookup i imports) (omKeys imports) then
+        Some (observedMark (Observed own imports))
+      else
+        None)
+    (readObserved base)
 
 -- The file beside the stored files at [base] that holds their `Observed`.
 export

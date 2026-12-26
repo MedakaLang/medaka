@@ -1,5 +1,5 @@
 # META
-source_lines=169
+source_lines=197
 stages=DESUGAR,MARK
 # SOURCE
 import json.{Json(..), jArray, jObject, parse}
@@ -171,6 +171,34 @@ test "array decoding evaluates left to right and stops at the first failure" =
     expectEqual (Err (DecodeError [Index 32769] (CustomFailure "stop"))) actual,
     expectEqual 32770 !seen,
   ]
+
+test "a decode error displays as its message" =
+  expectEqual
+    "$[\"age\"]: expected integer, found string"
+    (display (DecodeError [Field "age"] (Expected "integer" "string")))
+
+test "members decodes an object's pairs in stored order, with the key in an error's path" = expectAll
+  [
+    expectEqual
+      (Ok [("b", 2), ("a", 1)])
+      (D.decode (D.members D.int) (jObject [("b", JInt 2), ("a", JInt 1)])),
+    expectEqual (Ok []) (D.decode (D.members D.int) (jObject [])),
+    expectEqual
+      (Err (DecodeError [Field "a"] (Expected "integer" "string")))
+      (D.decode
+        (D.members D.int)
+        (jObject [("b", JInt 2), ("a", JString "x")])),
+    expectEqual
+      (Err (DecodeError [] (Expected "object" "array")))
+      (D.decode (D.members D.int) (jArray [])),
+  ]
+
+test "a large object decodes without exhausting the evaluator stack" =
+  let input = JObject (arrayMakeWith 50000 (i => (intToString i, JInt i)))
+  expectOkThen
+    (pairs =>
+      expectEqual (50000, Some ("49999", 49999)) (length pairs, last pairs))
+    (mapErr D.errorMessage (D.decode (D.members D.int) input))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
@@ -201,6 +229,9 @@ test "array decoding evaluates left to right and stops at the first failure" =
 (DTypeSig false "checkedElement" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyCon "Int")))))
 (DFunDef false "checkedElement" ((PVar "seen") (PVar "j")) (EBlock (DoLet false false (PVar "expected") (EUnOp "!" (EVar "seen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "+" (EVar "expected") (ELit (LInt 1))))) (DoExpr (EMatch (EVar "j") (arm (PCon "JInt" (PVar "n")) () (EIf (EBinOp "/=" (EVar "n") (EVar "expected")) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "out of order"))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 32769))) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "stop"))))) (EApp (EVar "Ok") (EVar "n"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "expected integer"))))))))))
 (DTest false "array decoding evaluates left to right and stops at the first failure" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoLet false false (PVar "actual") (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "checkedElement") (EVar "seen")) (EVar "j")))))) (EVar "input"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 32769))))) (EApp (EVar "CustomFailure") (ELit (LString "stop")))))) (EVar "actual")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32770))) (EUnOp "!" (EVar "seen"))))))))
+(DTest false "a decode error displays as its message" (EApp (EApp (EVar "expectEqual") (ELit (LString "$[\"age\"]: expected integer, found string"))) (EApp (EVar "display") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "age"))))) (EApp (EApp (EVar "Expected") (ELit (LString "integer"))) (ELit (LString "string")))))))
+(DTest false "members decodes an object's pairs in stored order, with the key in an error's path" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "b")) (ELit (LInt 2))) (ETuple (ELit (LString "a")) (ELit (LInt 1)))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "b")) (EApp (EVar "JInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "a"))))) (EApp (EApp (EVar "Expected") (ELit (LString "integer"))) (ELit (LString "string")))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "b")) (EApp (EVar "JInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a")) (EApp (EVar "JString") (ELit (LString "x")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EApp (EVar "Expected") (ELit (LString "object"))) (ELit (LString "array")))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jArray") (EListLit)))))))
+(DTest false "a large object decodes without exhausting the evaluator stack" (EBlock (DoLet false false (PVar "input") (EApp (EVar "JObject") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (ETuple (EApp (EVar "intToString") (EVar "i")) (EApp (EVar "JInt") (EVar "i"))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "pairs")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (EApp (EVar "Some") (ETuple (ELit (LString "49999")) (ELit (LInt 49999)))))) (ETuple (EApp (EVar "length") (EVar "pairs")) (EApp (EVar "last") (EVar "pairs")))))) (EApp (EApp (EVar "mapErr") (EVar "D.errorMessage")) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EVar "input")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
@@ -231,3 +262,6 @@ test "array decoding evaluates left to right and stops at the first failure" =
 (DTypeSig false "checkedElement" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyCon "Int")))))
 (DFunDef false "checkedElement" ((PVar "seen") (PVar "j")) (EBlock (DoLet false false (PVar "expected") (EUnOp "!" (EVar "seen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "+" (EVar "expected") (ELit (LInt 1))))) (DoExpr (EMatch (EVar "j") (arm (PCon "JInt" (PVar "n")) () (EIf (EBinOp "/=" (EVar "n") (EVar "expected")) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "out of order"))))) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 32769))) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "stop"))))) (EApp (EVar "Ok") (EVar "n"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (ELit (LString "expected integer"))))))))))
 (DTest false "array decoding evaluates left to right and stops at the first failure" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "input") (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (EApp (EVar "JInt") (EVar "i")))))) (DoLet false false (PVar "actual") (EApp (EApp (EVar "D.decode") (EApp (EVar "D.list") (EApp (EVar "D.DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "checkedElement") (EVar "seen")) (EVar "j")))))) (EVar "input"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Index") (ELit (LInt 32769))))) (EApp (EVar "CustomFailure") (ELit (LString "stop")))))) (EVar "actual")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 32770))) (EUnOp "!" (EVar "seen"))))))))
+(DTest false "a decode error displays as its message" (EApp (EApp (EVar "expectEqual") (ELit (LString "$[\"age\"]: expected integer, found string"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "age"))))) (EApp (EApp (EVar "Expected") (ELit (LString "integer"))) (ELit (LString "string")))))))
+(DTest false "members decodes an object's pairs in stored order, with the key in an error's path" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "b")) (ELit (LInt 2))) (ETuple (ELit (LString "a")) (ELit (LInt 1)))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "b")) (EApp (EVar "JInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit (EApp (EVar "Field") (ELit (LString "a"))))) (EApp (EApp (EVar "Expected") (ELit (LString "integer"))) (ELit (LString "string")))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "b")) (EApp (EVar "JInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a")) (EApp (EVar "JString") (ELit (LString "x")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EApp (EVar "Expected") (ELit (LString "object"))) (ELit (LString "array")))))) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EApp (EVar "jArray") (EListLit)))))))
+(DTest false "a large object decodes without exhausting the evaluator stack" (EBlock (DoLet false false (PVar "input") (EApp (EVar "JObject") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 50000))) (ELam ((PVar "i")) (ETuple (EApp (EVar "intToString") (EVar "i")) (EApp (EVar "JInt") (EVar "i"))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "pairs")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (EApp (EVar "Some") (ETuple (ELit (LString "49999")) (ELit (LInt 49999)))))) (ETuple (EApp (EMethodRef "length") (EVar "pairs")) (EApp (EVar "last") (EVar "pairs")))))) (EApp (EApp (EVar "mapErr") (EVar "D.errorMessage")) (EApp (EApp (EVar "D.decode") (EApp (EVar "D.members") (EVar "D.int"))) (EVar "input")))))))

@@ -75,11 +75,21 @@ import frontend.visibility.{
   valueDeclsByName,
   valueOriginRows,
 }
+import support.name_index.{
+  NameIndex,
+  NameSet,
+  niEmpty,
+  niFromPairs,
+  niHasKey,
+  niLookup,
+  niPairs,
+  nsFromNames,
+  nsHas,
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
-  omFromPairs,
   omHasKey,
   omInsert,
   omKeys,
@@ -163,16 +173,16 @@ public export data NameCollision = NameCollision {
 -- module's own declarations and imports bind in each namespace `spaces` lists,
 -- so a consumer that asks only the value ladder builds none.
 export data NameScope = NameScope {
-  scBound : OrdMap NameBinding,
+  scBound : NameIndex NameBinding,
   scImporters : OrdMap (List String),
   scCollisions : List NameCollision,
-  scPrelude : OrdMap NameBinding,
+  scPrelude : NameIndex NameBinding,
   scPreludeCtors : OrdMap NameBinding,
   scPreludeSpaces : List (Ns, OrdMap NameBinding),
-  scExterns : OrdMap Unit,
+  scExterns : NameSet,
   scAliases : OrdMap (List AliasSurface),
-  scSpaces : Ref (Option (List (Ns, OrdMap SpaceRow))),
-  scSpacesOf : Unit -> List (Ns, OrdMap SpaceRow),
+  scSpaces : Ref (Option (List (Ns, NameIndex SpaceRow))),
+  scSpacesOf : Unit -> List (Ns, NameIndex SpaceRow),
 }
 
 -- The value declarations of one import under a module alias, by exported name,
@@ -206,10 +216,10 @@ data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 -- held as the set of their names) and the language's own constructors, type heads and
 -- effect labels (builtin).
 export data PreludeNames = PreludeNames {
-  pnBindings : OrdMap NameBinding,
+  pnBindings : NameIndex NameBinding,
   pnCtors : OrdMap NameBinding,
   pnSpaces : List (Ns, OrdMap NameBinding),
-  pnExterns : OrdMap Unit,
+  pnExterns : NameSet,
 }
 
 -- The names the language provides itself, which the resolve stage owns: its
@@ -238,7 +248,7 @@ preludeNamesOf externs builtins prelude = PreludeNames {
       preludeNsBindings NsEffect builtins.bnLabels prelude.expEffectOrigins,
     ),
   ],
-  pnExterns = externs,
+  pnExterns = nsFromNames (omKeys externs),
 }
 
 -- The scope of the module keyed [key] from its declarations, its import
@@ -270,13 +280,12 @@ nameScopeWith key prelude prog surfaces =
   let binds = flatMap surfaceBinds surfaces
   let explicit = rungTargets RungExplicit binds
   let wild = rungTargets RungWild binds
-  -- Each inner rung is inserted over the outer one, so it answers.
-  let imported =
-    fold
-      (insertRung RungExplicit)
-      (fold (insertRung RungWild) omEmpty wild)
-      explicit
-  let bound = omFromPairs own imported
+  -- The last pair of a name wins, so each inner rung follows the outer one.
+  let bound =
+    niFromPairs
+      (map (rungPair RungWild) wild
+        ++ map (rungPair RungExplicit) explicit
+        ++ own)
   let importers =
     fold insertImporters (fold insertImporters omEmpty wild) explicit
   NameScope {
@@ -300,8 +309,8 @@ nameScopeWith key prelude prog surfaces =
 export
 preludeBinds : PreludeNames -> String -> Bool
 preludeBinds prelude n =
-  omHasKey n prelude.pnBindings
-    || omHasKey n prelude.pnExterns
+  niHasKey n prelude.pnBindings
+    || nsHas n prelude.pnExterns
     || omHasKey n prelude.pnCtors
     || any ((_, names) => omHasKey n names) prelude.pnSpaces
 
@@ -325,7 +334,7 @@ ownCollisions prog = ownCollisionsOf (ownWalkOf prog)
 -- The binding of bare [n], if any rung binds it.
 export
 bareBinding : NameScope -> String -> Option NameBinding
-bareBinding scope n = match omLookup n scope.scBound
+bareBinding scope n = match niLookup n scope.scBound
   Some b => Some b
   None => preludeBinding scope n
 
@@ -333,13 +342,13 @@ bareBinding scope n = match omLookup n scope.scBound
 -- catalog's extern.
 preludeBinding : NameScope -> String -> Option NameBinding
 preludeBinding scope n =
-  orElseWith (omLookup n scope.scPrelude) (_ => catalogBinding scope n)
+  orElseWith (niLookup n scope.scPrelude) (_ => catalogBinding scope n)
 
 -- The binding of [n] as a name of the runtime catalog, at the prelude rung, when
 -- the catalog declares it.
 catalogBinding : NameScope -> String -> Option NameBinding
 catalogBinding scope n =
-  if omHasKey n scope.scExterns then
+  if nsHas n scope.scExterns then
     map (i => Bound RungPrelude i) (mkIdent NsValue (OriginModule "runtime") n)
   else
     None
@@ -389,13 +398,14 @@ namespaceBinding scope ns spelling = match spaceRow scope ns spelling
 export
 spellingsIn : NameScope -> Ns -> List String
 spellingsIn scope ns =
-  let imported = optionOr omEmpty (lookup ns (spaceTablesOf scope))
+  let imported = optionOr niEmpty (lookup ns (spaceTablesOf scope))
   let prelude =
     if ns == NsCtor then
       scope.scPreludeCtors
     else
       optionOr omEmpty (lookup ns scope.scPreludeSpaces)
-  omKeys imported ++ filter (n => not (omHasKey n imported)) (omKeys prelude)
+  map fst (niPairs imported)
+    ++ filter (n => not (niHasKey n imported)) (omKeys prelude)
 
 -- The value a constructor-reading spelling names when no constructor space
 -- answers it: a capitalised extern is a value (`extern Ref`), declared by the
@@ -459,7 +469,7 @@ ambiguousSpaceImporters scope ns spelling = do
     _ => Some (spaceImporters row)
 
 valueImporters : NameScope -> String -> List String
-valueImporters scope n = match omLookup n scope.scBound
+valueImporters scope n = match niLookup n scope.scBound
   Some (Bound RungOwn _) => []
   Some (Ambiguous RungOwn _) => []
   Some _ => optionOr [] (omLookup n scope.scImporters)
@@ -684,8 +694,8 @@ bringNew known mid ts =
 targetsOf : String -> OrdMap (List Brought) -> List Brought
 targetsOf n m = optionOr [] (omLookup n m)
 
-insertRung : NameRung -> OrdMap NameBinding -> RungRow -> OrdMap NameBinding
-insertRung rung m (RungRow n ts) = omInsert n (rungBinding rung ts) m
+rungPair : NameRung -> RungRow -> (String, NameBinding)
+rungPair rung (RungRow n ts) = (n, rungBinding rung ts)
 
 insertImporters : OrdMap (List String) -> RungRow -> OrdMap (List String)
 insertImporters m (RungRow n ts) = omInsert n (map (b => b.brModule) ts) m
@@ -695,10 +705,10 @@ rungBinding rung [b] = Bound rung b.brTarget
 rungBinding rung ts = Ambiguous rung (map (b => b.brTarget) ts)
 
 -- An explicit import of a name the module declares, at the import member.
-importClashes : OrdMap NameBinding -> List ImportBind -> List NameCollision
+importClashes : NameIndex NameBinding -> List ImportBind -> List NameCollision
 importClashes bound binds =
   flatMap
-    (b => match (b.ibRung, omLookup b.ibName bound, b.ibTargets)
+    (b => match (b.ibRung, niLookup b.ibName bound, b.ibTargets)
       (RungExplicit, Some (Bound RungOwn _), _ :: _) => [ownClash b]
       (RungExplicit, Some (Ambiguous RungOwn (_ :: _)), _ :: _) => [ownClash b]
       _ => [])
@@ -753,9 +763,9 @@ data SpaceRow = SpaceRow { srRung : NameRung, srBrought : List Brought }
 spaceRow : NameScope -> Ns -> String -> Option SpaceRow
 spaceRow scope ns spelling = do
   rows <- lookup ns (spaceTablesOf scope)
-  omLookup spelling rows
+  niLookup spelling rows
 
-spaceTablesOf : NameScope -> List (Ns, OrdMap SpaceRow)
+spaceTablesOf : NameScope -> List (Ns, NameIndex SpaceRow)
 spaceTablesOf scope = match !scope.scSpaces
   Some tables => tables
   None =>
@@ -778,7 +788,7 @@ data SpaceImport = SpaceImport {
 spaceTables : String ->
   List Decl ->
   List ImportedSurface ->
-  List (Ns, OrdMap SpaceRow)
+  List (Ns, NameIndex SpaceRow)
 spaceTables key prog surfaces =
   let imports = filterMap spaceImport surfaces
   map (ns => (ns, spaceTable key ns prog imports)) spaces
@@ -801,7 +811,7 @@ spaceImport _ = None
 -- the same name, which is credited to its declaring module.  An explicit row
 -- answers over a wildcard row of its spelling, and an own declaration over
 -- both.
-spaceTable : String -> Ns -> List Decl -> List SpaceImport -> OrdMap SpaceRow
+spaceTable : String -> Ns -> List Decl -> List SpaceImport -> NameIndex SpaceRow
 spaceTable key ns prog imports =
   let binds = flatMap (spaceBinds ns) imports
   let explicit = importRows (filter (b => b.ibRung == RungExplicit) binds)
@@ -811,7 +821,9 @@ spaceTable key ns prog imports =
     srRung = RungOwn,
     srBrought = [Brought { brTarget = ownIdent key ns n, brModule = key }],
   }
-  fold (m n => omInsert n (ownRow n) m) imported (ownSpaceNames ns prog)
+  niFromPairs
+    (entries
+      (fold (m n => omInsert n (ownRow n) m) imported (ownSpaceNames ns prog)))
 
 importRows : List ImportBind -> OrdMap SpaceRow
 importRows binds = fold addMerged (fold addSingle omEmpty binds) binds
@@ -1060,9 +1072,9 @@ dottedNameLoc (Loc file _ _ endLine endCol) n =
 
 -- Whether [exp] exports [n] in [ns].
 exportsIn : Ns -> ModuleExports -> String -> Bool
-exportsIn NsCtor exp n = omHasKey n exp.ctorSet
-exportsIn NsType exp n = omHasKey n exp.typeSet
-exportsIn NsIface exp n = omHasKey n exp.ifaceSet
+exportsIn NsCtor exp n = nsHas n exp.ctorSet
+exportsIn NsType exp n = nsHas n exp.typeSet
+exportsIn NsIface exp n = nsHas n exp.ifaceSet
 exportsIn NsEffect exp n = contains n exp.expEffects
 exportsIn _ _ _ = False
 
@@ -1124,9 +1136,11 @@ preludeNsBindings ns builtins origins =
 
 -- The first origin of a prelude name answers; import ambiguity is handled by
 -- the separate explicit and wildcard rungs.
-preludeBindings : ModuleExports -> OrdMap NameBinding
+preludeBindings : ModuleExports -> NameIndex NameBinding
 preludeBindings prelude =
-  firstOriginBindings (_ d => classify d) (valueOriginRows prelude)
+  niFromPairs
+    (entries
+      (firstOriginBindings (_ d => classify d) (valueOriginRows prelude)))
 
 -- ── the declaring module of each constructor head ───────────────────────────
 -- The walks that write into each constructor or record head of a pattern, a

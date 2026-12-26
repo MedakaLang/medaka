@@ -23,11 +23,11 @@ import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
   stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, wholeAfter,
-  PartLoad(..), loadsStdlibModule, packageSourceDigests, preludeSourceHash,
-  staleLinesReported
+  noStoredHeads, partialPaths, loadsStdlibModule, packageSourceDigests,
+  preludeSourceHash, staleLinesReported
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
-import support.ordmap.{omEmpty, omKeys}
+import support.ordmap.{omKeys}
 import frontend.resolve.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
@@ -61,11 +61,12 @@ import driver.loader.{
 import driver.front_gate.{loadFailureDiag, loadFailureText}
 import driver.diagnostics.{
   stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
-  ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
-  flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
-  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
-  mainEntryError, relDiagTriple, sourceReadDiag, withModulesHelp
+  FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules,
+  ppDiagCliLines, ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..),
+  Severity(..), flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes,
+  siblingPairsOf, siblingPairsAt, readFileSafe, diagIsError, diagIsWarn,
+  residualOrGeneric, mainEntryError, relDiagTriple, sourceReadDiag,
+  withModulesHelp
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -292,8 +293,9 @@ export
 runRunCmd : Bool -> List String -> <IO, FFI "c"> Unit
 runRunCmd = runInvocation UserRun
 
--- The text of the policy file at [path]; a run given one it cannot read
--- stops here.
+-- The text of the policy file at [path]; a run or a `check-policy` given one
+-- it cannot read stops here.
+export
 readPolicyFile : String -> <IO> String
 readPolicyFile path = match readFile path
   Ok text => text
@@ -438,6 +440,20 @@ remarkPolicy entry policy =
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
     (policyRemarks absolute entry policy
       ++ machineRemarks absolute (machinePlaces ()) policy)
+
+-- Prints what a run under [policy] would say of the policy's own text and of
+-- its keys, for a verb that judges the program in [modules] and does not run
+-- it: `policyRemarks` and `labelRemarks`.  What a run says of this install
+-- and of the files it loaded is the run's to say.
+export
+remarkJudged : String -> List (String, List Decl) -> RunPolicy -> <IO> Unit
+remarkJudged entry modules policy =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  each
+    (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
+    (policyRemarks absolute (Some entry) policy ++ labelRemarks modules policy)
 
 -- Prints what `loadedRemarks` says about [paths], the files the program was
 -- loaded from, without its [entry], which `policyRemarks` speaks of.
@@ -624,6 +640,7 @@ prepareInvocation invocation sourcesMatch argv =
         if cacheable && isSome (runCacheDir ()) && replayedRun () then
           stdlibPartParser
             (if isSome policy then HeadsPart else ImportsPart)
+            noStoredHeads
             target
             parts
             notice
@@ -708,7 +725,7 @@ prepareInvocation invocation sourcesMatch argv =
         Some kept => _ => runKept confine progArgs kept
         None =>
           let modsWithPath =
-            if isEmpty !parts.plPartial then
+            if isEmpty (partialPaths parts) then
               probed
             else
               loadWith
@@ -761,7 +778,7 @@ prepareInvocation invocation sourcesMatch argv =
                 fiCoreSrc = csrc,
                 fiPolicy =
                   if drove == ServeStdlib then
-                    CheckServedLibraries seeded omEmpty
+                    CheckServedLibraries seeded noStoredModules
                   else
                     NeverDriveRejected,
                 fiProgram = program,

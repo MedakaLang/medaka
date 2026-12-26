@@ -54,7 +54,8 @@ import types.tc_types.{
   UObligation(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
-import map.{Map}
+import map.{Map, entries}
+import support.name_index.{niFromPairs}
 import support.ordmap.{
   omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys,
   omLookup, OrdMap
@@ -883,11 +884,11 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- A key the scope binds to several declarations has no entry and is reported only
   -- where it is written (`reportAmbiguousAliasUse`, L10(b)).
   mctx.mcCells.methodAliasEntriesRef :=
-    aliasQualifiedMethodEntries mctx mid prog omEmpty
+    niFromPairs (entries (aliasQualifiedMethodEntries mctx mid prog omEmpty))
   -- #1386: the ORIGIN name behind each of those alias-qualified keys, from the
   -- same rows, in the same module scope, on the same line as the supply they
   -- accompany — `originMethodName`'s source.
-  mctx.mcCells.aliasMethodOriginsRef := omFromPairs aliasSpellings omEmpty
+  mctx.mcCells.aliasMethodOriginsRef := niFromPairs aliasSpellings
   -- Module arm: copy the seven persistent DATA-universe accumulators (prior modules'
   -- public data + ctor env, each minted exactly once) into the `freshModuleCtx`-wiped
   -- working refs, then register ONLY this module's `prog0` as a transient FRONT

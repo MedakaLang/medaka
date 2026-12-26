@@ -133,6 +133,27 @@ test "another module reads every element of an effect's set" =
       (expectNotEqual (declared "\"m\", \"1\"") (declared "\"m\", \"2\"")),
   ]
 
+-- `export` may stand on a definition whose signature does not carry it, and
+-- the definition of a signed function is no part of what is read.
+test "a function exported where it is defined is read as an exported one" =
+  let rest = "\nexport\nz = 1\n"
+  let onClause = seen "f : Int -> Int\nexport f x = x\n\{rest}"
+  expectAll [
+    labelFail
+      "against the same function kept private"
+      (expectNotEqual (seen "f : Int -> Int\nf x = x\n\{rest}") onClause),
+    labelFail
+      "its type"
+      (expectNotEqual
+        (seen "f : Int -> Bool\nexport f x = x > 0\n\{rest}")
+        onClause),
+    labelFail
+      "its body"
+      (expectEqual
+        (seen "f : Int -> Int\nexport f x = x + 0\n\{rest}")
+        onClause),
+  ]
+
 test "another module reads no name the module keeps to itself" = expectAll [
   labelFail
     "a new private function"
@@ -187,6 +208,22 @@ test "a test sibling reads the names the module keeps to itself" = expectAll [
     "the sibling's text holds the importer's"
     (expectNotEqual (seenBySibling observedSource) (seen observedSource)),
 ]
+
+-- A sibling sees the names its subject imports for its own bodies, so which
+-- module gives each is read by it and by no other importer.
+test "a test sibling reads the names its subject imports for itself" =
+  let subject first second =
+    "import p.{\{first}}\nimport q.{\{second}}\n\nexport\nf : Int -> Int\nf n = n\n"
+  expectAll [
+    labelFail
+      "the sibling"
+      (expectNotEqual
+        (seenBySibling (subject "x" "y"))
+        (seenBySibling (subject "y" "x"))),
+    labelFail
+      "another importer"
+      (expectEqual (seen (subject "x" "y")) (seen (subject "y" "x"))),
+  ]
 
 -- `observedParts`: the same text with the signatures that are read by name
 -- taken out of it.

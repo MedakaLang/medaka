@@ -1,7 +1,8 @@
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
 import frontend.parse_hints.{
   prescanDiagnostic, matchContinuationHint, rawLiteralAfterDot,
-  letMutRemovedMsg, isLineEndTok, isBracketOpenTok, isBracketCloseTok
+  rawStringEndedEarly, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
+  isBracketCloseTok
 }
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
@@ -5869,8 +5870,12 @@ mkLocated : String ->
   ParseError
 mkLocated src index toks offs ends kind pos =
   let srcLen = stringLength src
-  match rawLiteralAfterDot src toks offs pos
-    Some lit =>
+  match (
+    rawStringEndedEarly src index toks offs (() => ends),
+    rawLiteralAfterDot src toks offs pos,
+  )
+    (Some early, _) => ParseError early
+    (None, Some lit) =>
       ParseError
         (locateTokenDiagnostic
           index
@@ -5880,7 +5885,7 @@ mkLocated src index toks offs ends kind pos =
           srcLen
           RawStringAfterDot
           lit)
-    None =>
+    (None, None) =>
       let said = leadingColonKind src toks offs srcLen kind pos
       ParseError (locateTokenDiagnostic index toks offs ends srcLen said pos)
 
@@ -6030,7 +6035,7 @@ prescanErrorWithEnds : String ->
   Option ParseError
 prescanErrorWithEnds src index toks offs ends =
   stageBump "parse.prescan"
-  map ParseError (prescanDiagnostic index toks offs ends (stringLength src))
+  map ParseError (prescanDiagnostic src index toks offs ends (stringLength src))
 
 -- `prescanError` over the `tokenizeWithOffsetPairs` shape that `fmt` holds.
 export

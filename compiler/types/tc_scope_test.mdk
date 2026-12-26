@@ -29,9 +29,9 @@ import frontend.ast.{
   mkIdent,
 }
 import frontend.parser.{parse}
-import support.ordmap.{
-  omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
-}
+import map.{entries}
+import support.name_index.{niFromPairs}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..)}
 import types.tc_decls.{declEnvModulesFrom}
@@ -598,9 +598,9 @@ occurrenceCodes : String -> ModuleCtx -> List String
 occurrenceCodes k m =
   let prog = readerProg m
   m.mcCells.methodAliasEntriesRef :=
-    aliasQualifiedMethodEntries m "user" prog omEmpty
+    niFromPairs (entries (aliasQualifiedMethodEntries m "user" prog omEmpty))
   m.mcCells.aliasMethodOriginsRef :=
-    omFromPairs (aliasMethodSpellings m.mcGraph "user" prog) omEmpty
+    niFromPairs (aliasMethodSpellings m.mcGraph "user" prog)
   reportAmbiguousAliasUse m k
   typeCodes m
 

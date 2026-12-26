@@ -15,6 +15,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `char.mdk` | ASCII `Char -> Bool` predicates for the lexer, parser and lsp | `isSp`, `isTab` |
 | `path.mdk` | POSIX path string operations, and `hostText`, the host's error text without its token for a message the CLI prints | `dirOf`, `joinPath`, `hostText` |
 | `ordmap.mdk` | `OrdMap a`, a transparent alias for `Map String a`, with String-keyed helpers | `omEmpty`, `omInsert`, `omLookup` |
+| `name_index.mdk` | `NameIndex a` and `NameSet`: a hash map and a hash set keyed by name, built from a list once and only read; enumeration is sorted by name | `niFromPairs`, `niLookup`, `nsFromNames`, `nsHas` |
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
 | `manifest.mdk` | The one reader of a `medaka.toml` text: its lines (headers, keys, refused lines, each with its line number), read through `stdlib/toml.mdk`; it knows TOML and not the schema, and the `[target]` profile accessor lives here, not in `stdlib/toml.mdk` | `readManifestText`, `readManifestAt`, `targetProfile` |
 | `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot); `test` goes into no project from inside another | `expandLintTarget`, `expandTestTarget` |

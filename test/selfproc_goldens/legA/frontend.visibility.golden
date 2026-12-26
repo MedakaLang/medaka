@@ -49,7 +49,7 @@ fieldOwnerKey : (String, (String, String)) -> String
 fieldOwnersOf : List Decl -> List (String, String)
 filterInSet : Map String Unit -> List String -> List String
 filterNotIn : Map String Unit -> List String -> List String
-filterNsInSetFor : UsePath -> Map String Unit -> List String -> List String
+filterNsInSetFor : UsePath -> NameSet -> List String -> List String
 findExports : String -> Map String ModuleExports -> Option ModuleExports
 fullExportsOf : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 groupedCtors : List TypeCtors -> Map String (List (String, List String))
