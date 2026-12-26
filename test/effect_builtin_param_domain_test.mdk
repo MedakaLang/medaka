@@ -1835,3 +1835,10 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
   "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
 ]
+
+test "a mismatch inside an argument built for a bounded parameter names the parameter" = expectCheckReject
+  (fixture "argument_part_mismatch_reject.mdk")
+  [
+    "argument_part_mismatch_reject.mdk:10:21: type mismatch: String vs Bool; this is in an argument where `takeList` takes `List (String @FileRead \"cfg/*\")`",
+    "argument_part_mismatch_reject.mdk:11:25: type mismatch: String vs Bool; this is in an argument where `takePair` takes `(Int, List (String @FileRead \"cfg/*\"))`",
+  ]

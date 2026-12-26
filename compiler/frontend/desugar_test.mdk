@@ -359,6 +359,34 @@ test "a newtype derives what a one-field data does" =
         ))
       ["data", "newtype"])
 
+test "a type whose field applies a parameter derives nothing, and says so at each name" =
+  let reported =
+    src => match parseLocatedResult src
+      Ok decls => Ok (map fst (checkDerives decls))
+      Err _ => Err "does not parse"
+  let derived =
+    src => match parseLocatedResult src
+      Ok decls => Ok (length (desugar decls))
+      Err _ => Err "does not parse"
+  let applied = "data Q f a = Q (f Int) a deriving (Eq, Debug)\n"
+  expectAll
+    [
+      expectEqual
+        (Ok [
+          "cannot derive `Eq` for `Q`: a field applies the parameter `f` to arguments, and a derived impl asks `Eq` of each parameter alone; write `impl Eq (Q …)` by hand, with a `requires` on that field's type",
+          "cannot derive `Debug` for `Q`: a field applies the parameter `f` to arguments, and a derived impl asks `Debug` of each parameter alone; write `impl Debug (Q …)` by hand, with a `requires` on that field's type",
+        ])
+        (reported applied),
+      -- No impl is generated, so nothing reports the impl's own head.
+      expectEqual (Ok 1) (derived applied),
+      expectEqual (Ok 1) (derived "newtype W f = W (f Int) deriving (Eq)\n"),
+      -- A parameter a field only passes on is no such parameter.
+      expectEqual (Ok []) (reported "data P a = P (List a) deriving (Eq)\n"),
+      expectEqual
+        (Ok True)
+        (map (> 1) (derived "data P a = P (List a) deriving (Eq)\n")),
+    ]
+
 -- ── guard rows that share a miss ──────────────────────────────────────────
 
 -- Rows of two qualifiers each, over a miss large enough to stand in one place.

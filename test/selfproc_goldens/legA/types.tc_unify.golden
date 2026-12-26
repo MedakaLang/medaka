@@ -4,6 +4,7 @@ applicationRowTyped : DynCtx -> Mono -> Mono -> Mono -> EffRow
 appliedVarIfaces : ModuleCtx -> Mono -> Mono -> Option (Mono, Mono, List String)
 argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
 argumentNote : DynCtx -> Mono -> Mono -> Option String
+argumentPartText : Option String -> String -> String
 argumentText : Option String -> String -> String -> String
 atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
 atomHolding : EffLabel -> List Authority -> Option Atom
