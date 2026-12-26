@@ -50,7 +50,7 @@ import types.tc_state.{
   wSnapshot,
   wWindow,
 }
-import types.publish.{TcDiag(..), tcMsg}
+import types.publish.{TcDiag(..), Behind(..), tcMsg}
 import types.tc_types.{
   ModuleCtx(..),
   Windowed(..),
@@ -83,13 +83,13 @@ otherLoc : Option Loc
 otherLoc = Some (Loc "probe.mdk" 7 1 7 4)
 
 errorAt : String -> TcDiag
-errorAt msg = TcDiag TTypeMismatch 1 None msg None None
+errorAt msg = TcDiag TTypeMismatch 1 None msg None None TcAlone
 
 errorMessages : ModuleCtx -> List String
 errorMessages m =
   map
     (d => match d
-      TcDiag _ _ _ msg _ _ => msg)
+      TcDiag _ _ _ msg _ _ _ => msg)
     (wAll m.mcCells.typeErrors)
 
 -- Law: the items pushed since a mark are exactly the window after it.  The window's order

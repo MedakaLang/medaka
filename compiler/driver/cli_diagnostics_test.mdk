@@ -1341,7 +1341,7 @@ prints files expected = withScratchDir
 
 -- ── one report for one fault, in one module ───────────────────────────────
 
-test "each use of a type without an impl is reported, and each is mended by the one impl" =
+test "the uses of a type without an impl are one report for each interface, and mended by the one impl" =
   let program =
     deriving' =>
       only
@@ -1362,10 +1362,8 @@ main =
     (
       "without",
       expectSameLines (program "") [
-        "error: main.mdk:8:11: no impl of Debug for Foo",
-        "error: main.mdk:9:11: no impl of Debug for Foo",
-        "error: main.mdk:10:11: no impl of Eq for Foo",
-        "error: main.mdk:11:11: no impl of Eq for Foo",
+        "error: main.mdk:8:11: no impl of Debug for Foo, and again on line 9",
+        "error: main.mdk:10:11: no impl of Eq for Foo, and again on line 11",
       ],
     ),
     ("with", checks (program " deriving (Eq, Debug)") []),
@@ -1405,10 +1403,8 @@ c = (name + "a", name + "b")
 main = println "x"
 """)
   [
-    "error: main.mdk:13:17: no impl of Num for String",
-    "error: main.mdk:13:5: no impl of Num for String",
     "error: main.mdk:11:6: no impl of Num for String",
-    "error: main.mdk:5:26: no impl of Num for String",
+    "error: main.mdk:5:26: no impl of Num for String, and again on line 13",
   ]
 
 test "a do block of Unit statements is one error, and each such block has its own" = checks
@@ -2039,9 +2035,7 @@ h w = andThen w (x => W x)
 main = println "x"
 """)
   [
-    "error: main.mdk:15:6: no impl of Thenable for W",
-    "error: main.mdk:11:7: no impl of Thenable for W",
-    "error: main.mdk:5:7: no impl of Thenable for W",
+    "error: main.mdk:5:7: no impl of Thenable for W, and again on lines 11 and 15",
   ]
 
 test "a cycle of private aliases is reported where it stands, and in no other module" =

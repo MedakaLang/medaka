@@ -236,16 +236,17 @@ findingRuleOf f = f.rule
 
 export
 diagCodeOf : Diag -> String
-diagCodeOf (Diag _ code _ _ _ _) = diagIdText code
+diagCodeOf (Diag _ code _ _ _ _ _) = diagIdText code
 
 promoteDiags : List String -> List Diag -> List Diag
 promoteDiags [] diags = diags
 promoteDiags names diags = map (d => promoteDiag names d) diags
 
 promoteDiag : List String -> Diag -> Diag
-promoteDiag names (Diag sev code msg loc help fix)
-  | contains (diagIdText code) names = Diag SevError code msg loc help fix
-  | otherwise = Diag sev code msg loc help fix
+promoteDiag names (Diag sev code msg loc help fix others)
+  | contains (diagIdText code) names =
+    Diag SevError code msg loc help fix others
+  | otherwise = Diag sev code msg loc help fix others
 
 -- ── writing ─────────────────────────────────────────────────────────────────
 

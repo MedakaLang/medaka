@@ -291,6 +291,7 @@ emptyImplEnv = ImplEnv {
   ieOwned = M.empty,
   ieScope = ScopeAll,
   ieMalformedHeads = False,
+  ieWrongCount = [],
 }
 
 export
@@ -983,7 +984,7 @@ freshModuleCells seed mid = ModuleCells {
   determinedRowsRef = Ref Map.empty,
   declaredSigVarIds = Ref omEmpty,
   tupleCallCandidates = Ref [],
-  numlitVarLocs = Ref [],
+  numlitVarLocs = Ref Map.empty,
   numlitRanges = Ref [],
   wideLitRanges = Ref [],
   patLitPending = Ref [],
@@ -994,7 +995,7 @@ freshModuleCells seed mid = ModuleCells {
   indexDiscardsHeld = Ref [],
   fieldReadsHeld = Ref [],
   numlitOpen = Ref M.empty,
-  numlitOpLocs = Ref [],
+  numlitOpLocs = Ref Map.empty,
   numlitCtxTags = Ref M.empty,
   localBindRefs = Ref [],
   localSchemesOut = Ref [],

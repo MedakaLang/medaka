@@ -4,7 +4,7 @@
 
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
-import types.publish.{TcDiag(..), tcCode, tcMsg}
+import types.publish.{TcDiag(..), Behind(..), tcCode, tcMsg}
 import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
 import types.tc_diag_text.{
   aliasArityMsg, ambiguousFieldDeclsMsg, backticked, calleeSpelling,
@@ -192,21 +192,30 @@ test "writtenDiag strips a renamed binder's suffix from message and help, and ke
       "x$m$d$3$lb has type Int"
       (Some "rename y$m$d$12$lb")
       None
+      TcAlone
   let written = writtenDiag raw
   expectAll [
     expectEqual "x has type Int" (tcMsg written),
     expectEqual "T-TYPE-MISMATCH" (codeText (tcCode written)),
     expectEqual (Some "rename y") (match written
-      TcDiag _ _ _ _ help _ => help),
+      TcDiag _ _ _ _ help _ _ => help),
     expectEqual
       "x$m$a$lb and y$m$$lb"
       (tcMsg
         (writtenDiag
-          (TcDiag TTypeMismatch 1 None "x$m$a$lb and y$m$$lb" None None))),
+          (TcDiag
+            TTypeMismatch
+            1
+            None
+            "x$m$a$lb and y$m$$lb"
+            None
+            None
+            TcAlone))),
     expectEqual
       "cost$5 and $x"
       (tcMsg
-        (writtenDiag (TcDiag TTypeMismatch 1 None "cost$5 and $x" None None))),
+        (writtenDiag
+          (TcDiag TTypeMismatch 1 None "cost$5 and $x" None None TcAlone))),
   ]
 
 test "locKey spells a located site and is empty without one" = expectAll [

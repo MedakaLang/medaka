@@ -699,7 +699,7 @@ discardFixes t =
   let m = scoped ()
   pushDiscardedValueError m t (ELoc (Loc "f.mdk" 3 2 3 3) (EVar "x"))
   map
-    ((TcDiag _ _ _ _ _ fix) => map snd fix)
+    ((TcDiag _ _ _ _ _ fix _) => map snd fix)
     (reverse (wAll m.mcCells.typeErrors))
 
 stdlibExpectation : Mono
@@ -1418,7 +1418,7 @@ test "the elements of an array literal and the bounds of a range are checked" = 
 
 -- The help of a diagnostic.
 tcHelp : TcDiag -> Option String
-tcHelp (TcDiag _ _ _ _ h _) = h
+tcHelp (TcDiag _ _ _ _ h _ _) = h
 
 -- The diagnostics checkWideLiterals pushes for one literal, as (message, help).
 wideDiags : Mono -> String -> Int -> Int -> Sign -> List (String, Option String)

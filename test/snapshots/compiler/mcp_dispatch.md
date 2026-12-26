@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
 import driver.diagnostics.{
   CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
-  checkJsonFileParts, diagIsError, sourceCheckFiles
+  checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
 }
 import frontend.ast.{ImplSource(..), Loc(..)}
 import frontend.lexer.{tokenizeWithOffsetPairs}
@@ -479,7 +479,7 @@ errorPart checked place =
   else
     let reason =
       "the program has \{counted checked.ckObserved.obErrors "error" "errors"}, and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors"
-    let over = filter (errorCovers place) checked.ckErrors
+    let over = filter (errorCovers place) (flatMap eachPlace checked.ckErrors)
     (
       "Note: \{reason}." :: map errorLine over,
       [
@@ -496,14 +496,14 @@ errorPart checked place =
     )
 
 errorCovers : Place -> Diag -> Bool
-errorCovers place (Diag _ _ _ loc _ _) = match loc
+errorCovers place (Diag _ _ _ loc _ _ _) = match loc
   Some (Loc _ line col endLine endCol) =>
     let at = (place.plLine, place.plCol)
     (line, col) <= at && at < (endLine, endCol)
   None => False
 
 errorLine : Diag -> String
-errorLine (Diag _ _ message _ _ _) = "error here: \{message}"
+errorLine (Diag _ _ message _ _ _ _) = "error here: \{message}"
 
 spanOf : SitePlace -> Option Loc
 spanOf (AtToken at) = Some at
@@ -891,7 +891,7 @@ implJson sources facts =
         WrittenImpl _ => []))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "sourceCheckFiles" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "eachPlace" false) (mem "sourceCheckFiles" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
@@ -967,11 +967,11 @@ implJson sources facts =
 (DFunDef false "listField" (PWild (PList)) (EListLit))
 (DFunDef false "listField" ((PVar "name") (PVar "items")) (EListLit (ETuple (EVar "name") (EApp (EVar "jArray") (EVar "items")))))
 (DTypeSig false "errorPart" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
-(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoLet false false (PVar "over") (EApp (EApp (EVar "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EFieldAccess (EVar "checked") "ckErrors"))) (DoExpr (ETuple (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
+(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoLet false false (PVar "over") (EApp (EApp (EVar "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))) (DoExpr (ETuple (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
 (DTypeSig false "errorCovers" (TyFun (TyCon "Place") (TyFun (TyCon "Diag") (TyCon "Bool"))))
-(DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "errorLine" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "errorLine" ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "error here: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))
+(DFunDef false "errorLine" ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "error here: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))
 (DTypeSig false "spanOf" (TyFun (TyCon "SitePlace") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "spanOf" ((PCon "AtToken" (PVar "at"))) (EApp (EVar "Some") (EVar "at")))
 (DFunDef false "spanOf" ((PCon "InNotation" (PVar "at"))) (EVar "at"))
@@ -1077,7 +1077,7 @@ implJson sources facts =
 (DFunDef false "implJson" ((PVar "sources") (PVar "facts")) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "head")) (EApp (EVar "JString") (EFieldAccess (EVar "facts") "implHead"))) (ETuple (ELit (LString "module")) (EApp (EVar "JString") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule"))))) (EApp (EApp (EVar "listField") (ELit (LString "requires"))) (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "facts") "implRequires")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PTuple (PVar "uri") (PVar "range"))) (EBinOp "::" (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "r")) (EListLit (ETuple (ELit (LString "range")) (EVar "r"))))) (EVar "range"))))) (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "implSource") (arm (PCon "DerivedImpl" PWild) () (EListLit (ETuple (ELit (LString "derived")) (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "WrittenImpl" PWild) () (EListLit))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "sourceCheckFiles" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "eachPlace" false) (mem "sourceCheckFiles" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
@@ -1153,11 +1153,11 @@ implJson sources facts =
 (DFunDef false "listField" (PWild (PList)) (EListLit))
 (DFunDef false "listField" ((PVar "name") (PVar "items")) (EListLit (ETuple (EVar "name") (EApp (EVar "jArray") (EVar "items")))))
 (DTypeSig false "errorPart" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
-(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoLet false false (PVar "over") (EApp (EApp (EMethodRef "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EFieldAccess (EVar "checked") "ckErrors"))) (DoExpr (ETuple (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
+(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoLet false false (PVar "over") (EApp (EApp (EMethodRef "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))) (DoExpr (ETuple (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
 (DTypeSig false "errorCovers" (TyFun (TyCon "Place") (TyFun (TyCon "Diag") (TyCon "Bool"))))
-(DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "errorLine" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "errorLine" ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "error here: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))
+(DFunDef false "errorLine" ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "error here: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))
 (DTypeSig false "spanOf" (TyFun (TyCon "SitePlace") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "spanOf" ((PCon "AtToken" (PVar "at"))) (EApp (EVar "Some") (EVar "at")))
 (DFunDef false "spanOf" ((PCon "InNotation" (PVar "at"))) (EVar "at"))

@@ -52,7 +52,7 @@ import types.target_profile.{hostLabels}
 import support.display_text.{displayText}
 import support.char.{isHexDigit}
 import support.manifest.{tomlQuoted}
-import support.util.{editDistance, lookupAssoc, endsWith, contains}
+import support.util.{typoWithin, lookupAssoc, endsWith, contains}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -222,7 +222,7 @@ labelRemarks modules policy =
 labelRemark : List String -> String -> String
 labelRemark bare key =
   let label = snd (splitKey key)
-  let near = find (name => editDistance name label <= 2) bare
+  let near = find (name => isSome (typoWithin 2 name label)) bare
   let meant = match near
     Some name if name /= key => "; did you mean `\{name}`?"
     _ => ""

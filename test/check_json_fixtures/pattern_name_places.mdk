@@ -7,15 +7,15 @@ inMatch s = match s
   Circel r => r
   Square s => s
 
-inClause (Circel r) = r
+inClause (Cirlce r) = r
 
 inGuard o
-  | Some (Circel r) <- o = r
+  | Some (Cricle r) <- o = r
   | otherwise = 0
 
-inLambda = (Circel r) => r
+inLambda = (Cirvle r) => r
 
-inIfLet o = if let Circel r = o then r else 0
+inIfLet o = if let Circke r = o then r else 0
 
 inField p = match p
   Point { px, pz = 1 } => px

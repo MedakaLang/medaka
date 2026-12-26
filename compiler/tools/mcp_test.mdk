@@ -407,3 +407,28 @@ test "a call out of time makes the checks its file needs, counts the others, and
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
+
+test "a name mistyped on three lines is counted once and has a line for each place" =
+  let source =
+    "f : Int -> Int\nf rate = rato\n\ng : Int -> Int\ng rate = rato + rato\n"
+  let result = checked [("source", JString source)]
+  let text = textOf result
+  let places =
+    flatMap
+      (elements "diagnostics")
+      (option [] (elements "files") (get "structuredContent" result))
+  expectEach [
+    ("one error", expectTrue (contains "1 error." text)),
+    ("not three", expectFalse (contains "3 errors" text)),
+    ("every place", expectEqual 3 (length places)),
+    (
+      "all but the first name it",
+      expectEqual
+        [False, True, True]
+        (map (d => isSome (get "repeatOf" d)) places),
+    ),
+    (
+      "a repeat says so",
+      expectTrue (contains "(the mistake at 2:9 again)" text),
+    ),
+  ]

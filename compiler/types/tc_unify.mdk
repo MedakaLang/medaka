@@ -98,9 +98,11 @@ import types.tc_state.{
   currentScopeStore,
 }
 import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
+import frontend.ast_walk.{firstExprLoc}
 import types.tc_diag.{
   firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
+  pushTypeErrorHelp, pushTypeErrorOncePerExpr, recordOncePerBinding,
+  recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
   authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
@@ -203,7 +205,9 @@ import types.registry.{HeadKey(..)}
 import map.{Map}
 import types.effect_domain.{Param(..)}
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{
+  ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), frozenClash
+}
 import types.effect_values.{
   ValueJoinOps(..),
   joinProduced,
@@ -1505,14 +1509,13 @@ unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
 -- still flows through that arm.
 unifyN dyn t1 t2
   | spineHeadsClash t1 t2 = typeMismatch dyn t1 t2
--- (#1098, #1121): the VARIANCE gate.  `a1` is the partial spine, so
--- the number of `TApp` nodes already in `a1` is `b1`'s positional index.  When
--- the head's recorded polarity at that index is not `PCo`, an effect row inside
+-- (#1098, #1121): the VARIANCE gate.  When the head's recorded polarity at an
+-- argument's index is not `PCo`, an effect row inside
 -- the argument must be EQUAL rather than merely compatible — see
 -- `paramVarianceGuard`, which unifies the argument.
 unifyN dyn (TApp a1 b1) (TApp a2 b2) =
-  unifyIn dyn a1 a2
-  paramVarianceGuard dyn a1 b1 b2
+  let slots = unifyHeads dyn a1 a2
+  paramVarianceGuard dyn slots b1 b2
 unifyN dyn (TFun a1 r1 b1) (TFun a2 r2 b2) =
   unifyIn dyn a1 a2
   unifyRow dyn r1 r2
@@ -1534,6 +1537,19 @@ unifyN dyn a (TQual b qb) =
   wantAuthority dyn.dcModule (authTop (authDomainTop qb)) qb
   unifyIn dyn a b
 unifyN dyn a b = typeMismatch dyn a b
+
+-- [a1] and [a2], the applied parts of two spines whose heads do not clash, equated from
+-- the head out.  The answer is the polarities still open above them
+-- (`openSlotPolarities`), read once at the head after it is solved.
+unifyHeads : DynCtx -> Mono -> Mono -> Option (List Polarity)
+unifyHeads dyn a1 a2 = match (normalize a1, normalize a2)
+  (TApp c1 d1, TApp c2 d2) =>
+    let slots = unifyHeads dyn c1 c2
+    paramVarianceGuard dyn slots d1 d2
+    map (drop 1) slots
+  (h1, h2) =>
+    unifyN dyn h1 h2
+    openSlotPolarities dyn.dcModule h1
 
 -- A value of type [source] bound at type [target]: a declared parameter, a
 -- match scrutinee, a call's result.  A variable takes the source verbatim,
@@ -2039,11 +2055,10 @@ writtenIndexSlots _ _ = []
 -- equality is the only symmetric sound rule.
 -- A covariant slot nested inside a non-covariant one is unified in the copy the
 -- outer slot set, so it stays non-covariant.
-paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
-paramVarianceGuard dyn hd b1 b2
-  | monoSlotNonCovariant dyn.dcModule hd =
-    unifyIn { dyn | dcNonCovariant = True } b1 b2
-  | otherwise = unifyIn dyn b1 b2
+paramVarianceGuard : DynCtx -> Option (List Polarity) -> Mono -> Mono -> Unit
+paramVarianceGuard dyn slots b1 b2 = match nextSlot slots
+  SlotCovariant => unifyIn dyn b1 b2
+  SlotFixed | SlotUnseen => unifyIn { dyn | dcNonCovariant = True } b1 b2
 
 -- The ONE read of the polarity table, and the place the WRITE-CHANNEL SEED
 -- lives.  `Ref` and `Array` are the two mutable primitives (`stdlib/runtime.mdk`
@@ -2223,14 +2238,7 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
       TMethodMismatch
       "method `\{mname}` has type \{written} but its interface declares \{declared}"
   None => match dyn.dcTupleCall
-    Some (help, fix) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        fix
+    Some (help, fix) => pushMismatchOncePerExpr dyn a b (Some help) fix
     None => typeMismatchReportJoin dyn a b
 
 -- A mismatch inside the join of an `if` with no `else` branch is that `if`'s
@@ -2240,30 +2248,11 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
 typeMismatchReportJoin : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportJoin dyn a b = match dyn.dcJoin
   Some JoinElselessIf =>
-    pushTypeErrorHelpFixAt
-      dyn.dcModule
-      TTypeMismatch
-      dyn.dcModule.mcLoc
-      (mismatchHere dyn.dcModule a b)
-      elselessIfHelp
-      None
+    pushMismatchOncePerExpr dyn a b (Some elselessIfHelp) None
   Some JoinAppend if appendsNumber a b =>
-    pushTypeErrorHelpFixAt
-      dyn.dcModule
-      TTypeMismatch
-      dyn.dcModule.mcLoc
-      (mismatchHere dyn.dcModule a b)
-      interpolateHelp
-      None
+    pushMismatchOncePerExpr dyn a b (Some interpolateHelp) None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
-    (None, Some help) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        None
+    (None, Some help) => pushMismatchOncePerExpr dyn a b (Some help) None
     _ => typeMismatchReportRest dyn a b
 
 -- One side is an unsolved variable applied to arguments (`m Unit`), the other a
@@ -2302,54 +2291,61 @@ ifacesConstrainingVar mctx id =
 -- calls that clash the same way are two diagnostics.
 typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportRest dyn a b = match activeDo dyn
-  Some doCtx => typeMismatchInDo dyn.dcModule a b doCtx
+  Some doCtx => typeMismatchInDo dyn a b doCtx
   None => match firstTupleCallHint dyn.dcModule [a, b]
     -- P0-16: one side is a tuple-call residual (e.g. `z : Int; z = add(1, 2)`
     -- → `Type mismatch: Int vs (a, b) -> (a, b)`) — append the call-syntax hint.
-    Some (help, fix) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        fix
+    Some (help, fix) => pushMismatchOncePerExpr dyn a b (Some help) fix
     None =>
       match sameSpellingHint dyn.dcModule.mcCells.currentModuleRef.value a b
-        Some help =>
-          pushTypeErrorHelp
-            dyn.dcModule
-            TTypeMismatch
-            (mismatchHere dyn.dcModule a b)
-            help
-        None => match (
-          argumentNote dyn a b,
-          orElseOpt
-            (shapeMismatchHint a b)
-            (orElseOpt (importedCalleeHelp dyn) (functionValueHint a b)),
-        )
-          (Some note, Some help) =>
-            pushTypeErrorHelp
-              dyn.dcModule
-              TTypeMismatch
-              "\{mismatchHere dyn.dcModule a b}; \{note}"
-              help
-          (None, Some help) =>
-            pushTypeErrorHelp
-              dyn.dcModule
-              TTypeMismatch
-              (mismatchHere dyn.dcModule a b)
-              help
-          (Some note, None) =>
-            pushTypeError
-              dyn.dcModule
-              TTypeMismatch
-              "\{mismatchHere dyn.dcModule a b}; \{note}"
-          (None, None) =>
-            pushTypeError
-              dyn.dcModule
-              TTypeMismatch
-              (mismatchHere dyn.dcModule a b)
+        Some help => pushMismatch dyn a b None (Some help)
+        None =>
+          let help =
+            orElseOpt
+              (shapeMismatchHint a b)
+              (orElseOpt (importedCalleeHelp dyn) (functionValueHint a b))
+          pushMismatch dyn a b (argumentNote dyn a b) help
+
+-- Reports that [a], the type wanted, and [b] are not one, once for each binding, place
+-- and text.  A [note] follows the two types in the message.
+pushMismatch : DynCtx -> Mono -> Mono -> Option String -> Option String -> Unit
+pushMismatch dyn a b note help =
+  let clause = option "" (n => "; \{n}") note
+  recordOncePerBinding dyn.dcModule (mismatchDiag dyn a b clause help None)
+
+-- The same, once for each expression.
+pushMismatchOncePerExpr : DynCtx ->
+  Mono ->
+  Mono ->
+  Option String ->
+  Option (Loc, String) ->
+  Unit
+pushMismatchOncePerExpr dyn a b help fix =
+  pushTypeErrorOncePerExpr dyn.dcModule (mismatchDiag dyn a b "" help fix)
+
+mismatchDiag : DynCtx ->
+  Mono ->
+  Mono ->
+  String ->
+  Option String ->
+  Option (Loc, String) ->
+  TcDiag
+mismatchDiag dyn a b clause help fix =
+  let place = match dyn.dcArgument
+    Some (WholeArgument call slot arg) if not (generatedHead dyn.dcCallee) =>
+      Some
+        (ArgumentPlace {
+          apCall = firstExprLoc call, apWanted = slot, apGiven = arg
+        })
+    _ => None
+  TcDiag
+    TTypeMismatch
+    1
+    dyn.dcModule.mcLoc
+    "\{mismatchHere dyn.dcModule a b}\{clause}"
+    help
+    fix
+    (TcClash (frozenClash (Mismatched a b place)))
 
 -- The mismatch is inside an argument and the slot it fills: the pair reported is
 -- a part of each (`List` and `Array`), which does not say what the argument is.
@@ -2357,7 +2353,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
 -- and at a head desugar wrote, whose argument is not one the program wrote.
 argumentNote : DynCtx -> Mono -> Mono -> Option String
 argumentNote dyn a b = match dyn.dcArgument
-  Some (slot, Some arg) =>
+  Some (WholeArgument _ slot arg) =>
     let whole = (ppMono slot, ppMono arg)
     let part = (ppMono a, ppMono b)
     if generatedHead dyn.dcCallee
@@ -2368,7 +2364,7 @@ argumentNote dyn a b = match dyn.dcArgument
       let (takes, given) = mismatchSides (typeScopeHere dyn.dcModule) slot arg
       Some (argumentText dyn.dcCallee takes given)
   -- A part of an argument, held to its slot before the argument has a type.
-  Some (slot, None) =>
+  Some (PartOfArgument slot) =>
     let takes = ppMono slot
     if generatedHead dyn.dcCallee || takes == ppMono a || takes == ppMono b then
       None
@@ -2405,7 +2401,7 @@ importedCalleeHelp dyn = do
   name <- dyn.dcCallee
   let cells = dyn.dcModule.mcCells
   let decls = match cells.methodScopeCtxRef.value
-    Some (ds, _) => ds
+    Some (ds, _, _) => ds
     None => []
   let plain =
     omLookup name cells.currentImportOriginsRef.value == Some name
@@ -2431,11 +2427,11 @@ importDeclNames _ _ = False
 -- a mismatch inside a do-lowered chain: if it is the monad-shape (`m b`) vs
 -- non-monad obligation, retarget to the tailored "do requires a monad" error;
 -- otherwise fall back to the plain mismatch (the loc stays the do-block's).
-typeMismatchInDo : ModuleCtx -> Mono -> Mono -> DoCtx -> Unit
-typeMismatchInDo mctx a b doCtx
+typeMismatchInDo : DynCtx -> Mono -> Mono -> DoCtx -> Unit
+typeMismatchInDo dyn a b doCtx
   | monoIsApp (normalize a) /= monoIsApp (normalize b) =
-    recordDoMonadError mctx doCtx
-  | otherwise = pushTypeError mctx TTypeMismatch (mismatchHere mctx a b)
+    recordDoMonadError dyn.dcModule doCtx
+  | otherwise = pushMismatch dyn a b None None
 
 -- This push site routes through `recordTypeError` like every other push, so this
 -- path's detection reaches the counter too.  (The counter is not equal to the
@@ -2451,7 +2447,8 @@ recordDoMonadError mctx doCtx =
       (Some doCtx.doLoc)
       (if doCtx.doDeferred then deferRequiresMonadMsg else doRequiresMonadMsg)
       None
-      None)
+      None
+      TcAlone)
 
 -- ── generalization & instantiation ────────────────────────────────────────
 -- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
@@ -2548,15 +2545,16 @@ variableEscaped outer m = match normalize m
 
 export
 freeGenVars : Int -> Mono -> List Int
-freeGenVars lvl t = match normalize t
-  TVar cell => if tyvarLevel cell > lvl then [tyvarId cell] else []
-  TCon _ _ => []
-  TRigid _ => []
-  TApp a b => freeGenVars lvl a ++ freeGenVars lvl b
-  TFun a _ b => freeGenVars lvl a ++ freeGenVars lvl b
-  TEff _ => []
-  TAuth _ => []
-  TQual a _ => freeGenVars lvl a
+freeGenVars lvl t0 = before t0 []
+  where
+    -- The variables of [t], in order, before [later]: a spine nests to the left.
+    before t later = match normalize t
+      TVar cell =>
+        if tyvarLevel cell > lvl then tyvarId cell :: later else later
+      TApp a b => before a (before b later)
+      TFun a _ b => before a (before b later)
+      TQual a _ => before a later
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => later
 
 export
 instantiate : ModuleCtx -> Scheme -> Mono
@@ -3665,10 +3663,12 @@ monoSlotNonCovariant mctx hd = match slotVariance mctx hd
 data SlotVariance = SlotCovariant | SlotFixed | SlotUnseen
 
 slotVariance : ModuleCtx -> Mono -> SlotVariance
-slotVariance mctx hd = match openSlotPolarities mctx hd
-  Some (PCo :: _) => SlotCovariant
-  Some (_ :: _) => SlotFixed
-  Some [] | None => SlotUnseen
+slotVariance mctx hd = nextSlot (openSlotPolarities mctx hd)
+
+nextSlot : Option (List Polarity) -> SlotVariance
+nextSlot (Some (PCo :: _)) = SlotCovariant
+nextSlot (Some (_ :: _)) = SlotFixed
+nextSlot (Some [] | None) = SlotUnseen
 
 -- The polarities of the slots still open above [head], the next one applied
 -- first, or None when the head has no variance the checker can read: a type

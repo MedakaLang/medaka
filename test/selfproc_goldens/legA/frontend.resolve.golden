@@ -1,6 +1,7 @@
 abstractlyExportedTypes : ModuleExports -> List String
 addCtorDeclarers : String -> List String -> Map String (Map String Unit) -> Map String (Map String Unit)
 addIfaceMethods : String -> List String -> Map String String -> Map String String
+againOnLines : List Int -> String
 aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
@@ -29,7 +30,7 @@ bareCtorImport : (String -> Option ModuleExports) -> ModuleExports -> String -> 
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
 bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String
-bestOfPool : SugQuery -> List SugCand -> Option String
+bestOfPool : SugQuery -> SugPool -> Option String
 binderPlaces : Pat -> List (String, Option Loc)
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 bitsAtMost : Int -> Int -> Bool
@@ -40,6 +41,7 @@ buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (
 builtInEffects : List String
 builtinNames : BuiltinNames
 builtinTypeNames : List String
+chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
 charMask : Int -> String -> Int
 charMaskGo : Int -> Array Char -> Int -> Int -> Int
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
@@ -137,6 +139,7 @@ duplicateTypeParams : Option Loc -> List String -> List ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope
+errorsBefore : List ResError -> List ResError -> List ResError
 expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMember -> List ResError
 exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
@@ -186,6 +189,7 @@ ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> Li
 implArityErrors : List ImplMethod -> List ResError
 implClauseArities : List ImplMethod -> Map String (List (Int, Option Loc))
 importChoices : String -> List String -> Option String
+importHelp : List String -> List String -> Option String
 importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
@@ -253,6 +257,7 @@ methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
 methodValueCollisions : NameScope -> List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 missingMember : Env -> Scope -> ModuleExports -> String -> String -> String -> Option Loc -> ResError
+mistakeOf : ResError -> ResError
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
@@ -280,6 +285,9 @@ orBinderErrors : Option Loc -> List Pat -> List ResError
 orChoices : List String -> String
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
+otherNames : ResError -> List ResError -> List String
+otherPlaces : ResError -> String
+otherPlacesOf : ResError -> List ResError -> String
 ownClasses : TrustClass -> TrustClasses
 ownDeclOf : String -> Decl -> Option OwnDecl
 ownDeclText : Option OwnDecl -> String
@@ -330,6 +338,7 @@ reopenedGroupErrors : List (String, Option Loc) -> List ResError
 repeatShared : Env -> String -> List String -> List String
 repeatedBinders : Map String Unit -> List (String, Option Loc) -> List (String, Option Loc)
 repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatsOf : ResError -> List (ResError, Option String)
 resErrorAroundName : ResError -> Bool
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
@@ -337,6 +346,7 @@ resErrorDidYouMean : ResError -> Option (String, String)
 resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
+resErrorName : ResError -> Option String
 resErrorSexp : ResError -> String
 resErrorText : ResError -> String
 resImportHelp : ResError -> Option String
@@ -395,6 +405,7 @@ sigEntryOf : Decl -> List (String, Option Loc)
 signedMember : IfaceMethod -> Option String
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
+someOf : Int -> (a -> String) -> List a -> String
 spannedLine : Loc -> Option Int
 spellImports : (String -> String) -> ResError -> ResError
 splitDotted : String -> (String, String)
@@ -436,18 +447,18 @@ stampTyHead : List String -> (Ns -> String -> Option NameRef) -> Ty -> (Ty, Bool
 stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 startsUpper : String -> Bool
-storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
+storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
 stringPrefixNote : String -> String
 stringPrefixes : List String
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand
-sugCtorPool : Env -> List SugCand
-sugPoolOf : List String -> List SugCand
+sugCtorPool : Env -> SugPool
+sugPoolOf : List String -> SugPool
 sugQueryOf : String -> SugQuery
 sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
-sugRejectsName : SugQuery -> String -> Int -> Bool -> Bool
-sugTypePool : Env -> List SugCand
-sugValuePool : Env -> List SugCand
+sugRejectsName : SugQuery -> String -> Bool
+sugTypePool : Env -> SugPool
+sugValuePool : Env -> SugPool
 suggestCtor : Env -> String -> Option String
 suggestCtorFuzzy : Env -> String -> Option String
 suggestExportName : ModuleExports -> String -> Option String

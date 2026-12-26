@@ -71,6 +71,7 @@ import driver.diagnostics.{
   Diag(..),
   DiagId(..),
   diagIdIsSyntax,
+  eachPlace,
   Severity(..),
   mkDiag,
   fileFront,
@@ -375,7 +376,7 @@ wholeDocRange src =
 diagsToJson : String -> List Diag -> List Json
 diagsToJson src diags =
   let index = indexSource src
-  map (diagnosticJsonOr index (wholeDocRange src)) diags
+  map (diagnosticJsonOr index (wholeDocRange src)) (flatMap eachPlace diags)
 
 -- ── document store accessor (request handlers) ──────────────────────────────
 -- Look up an open document's source by uri.  Request handlers (formatting/
@@ -2031,9 +2032,9 @@ packageFaults entry dependency results =
     results
 
 atEntry : String -> Bool -> Diag -> List Diag
-atEntry entry _ (Diag _ (Coded RPackageManifest) msg _ _ _) =
+atEntry entry _ (Diag _ (Coded RPackageManifest) msg _ _ _ _) =
   [mkDiag SevError RPackageManifest msg (Some (Loc entry 1 0 1 0))]
-atEntry entry True (Diag _ (Coded RModuleLoad) msg _ _ _) =
+atEntry entry True (Diag _ (Coded RModuleLoad) msg _ _ _ _) =
   [mkDiag SevError RModuleLoad msg (Some (Loc entry 1 0 1 0))]
 atEntry _ _ _ = []
 
@@ -2511,7 +2512,8 @@ publishShown docs texts xs0 = go xs0
     go ((uri, ds) :: rest) =
       let diagnostics = match shownText docs texts uri ds
         Some text => shownJson docs uri text ds
-        None => map (diagnosticWithRange (jRange 0 0 0 0)) ds
+        None =>
+          map (diagnosticWithRange (jRange 0 0 0 0)) (flatMap eachPlace ds)
       let params =
         jObject [("uri", JString uri), ("diagnostics", jArray diagnostics)]
       writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
@@ -2544,12 +2546,12 @@ shownJson docs uri text ds = match docsSnapshot uri docs
             (wholeDocRange text)
             d
             (parseErrorDiagnostic e))
-        ds
+        (flatMap eachPlace ds)
     Ok _ => diagsToJson text ds
   _ => diagsToJson text ds
 
 isSyntaxDiag : Diag -> Bool
-isSyntaxDiag (Diag _ code _ _ _ _) = diagIdIsSyntax code
+isSyntaxDiag (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
 
 -- Extract a textDocument/{didOpen,didChange} uri + text and publish.
 -- didOpen:   params.textDocument.{uri,text}

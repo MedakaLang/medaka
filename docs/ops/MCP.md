@@ -142,6 +142,9 @@ a tool error. The server continues handling subsequent requests.
   read it.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
+- **One mistake is counted once.** One that shows at several places has a line and a
+  diagnostic for each, with its own `fix`. Those after the first have `repeatOf`, the range
+  of the first, and end `(the mistake at <line:col> again)`; no count includes them.
 - **A name nothing binds is answered with its import.** The compiler's own help names
   the modules it loaded and the library's. For a value, a type or a constructor that
   only a module of the project the file does not import declares, the project's index

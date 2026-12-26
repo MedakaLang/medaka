@@ -75,8 +75,8 @@ bindTo : Pat -> Expr -> List DoStmt
 binderDomainP : Token -> Token -> ParserE <> (Option EffAtomTy)
 blockOrExpr : List DoStmt -> Expr
 blockWord : Token -> String
-braceItems : String -> ParserE <> Expr
-braceItemsFor : String -> Token -> ParserE <> Expr
+braceFor : String -> Token -> Token -> ParserE <> Expr
+braceItems : String -> ParserE <> (Int, KvItem) -> ParserE <> Expr
 braceKind : List KvItem -> BraceKind
 braceOf : String -> BraceKind -> (List a -> Expr) -> (KvItem -> Option a) -> List (Int, KvItem) -> ParserE <> Expr
 bracketIndexRest : Expr -> Expr -> Token -> ParserE <> Expr
@@ -298,7 +298,6 @@ letIdentExprRest : String -> Loc -> List Pat -> Token -> ParserE <> Expr
 letIdentRest : String -> Loc -> List Pat -> Expr -> ParserE <> DoStmt
 letInFor : Token -> ParserE <> Unit
 letKind : Token -> ParserE <> DoStmt
-letNeedsInMsg : Token -> String -> String
 letPat : ParserE <> DoStmt
 letPatExpr : ParserE <> Expr
 letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)
@@ -306,6 +305,8 @@ letRecExpr : ParserE <> Expr
 letRecStmt : ParserE <> DoStmt
 letStmtAt : Loc -> DoStmt -> DoStmt
 letTailFor : Pat -> Expr -> Token -> ParserE <> DoStmt
+letValue : ParserE <> Expr
+letWithoutBody : Token -> Option String
 listAfterComma : Expr -> Token -> ParserE <> Expr
 listFor : Token -> ParserE <> Expr
 listRest : Expr -> Token -> ParserE <> Expr
@@ -324,7 +325,7 @@ memberAliasName : ParserE <> String
 memberAliasNameFor : Token -> ParserE <> String
 memberAliasOrNot : Int -> String -> Bool -> ParserE <> UseMember
 misplacedItemMsg : String -> BraceKind -> KvItem -> String
-missingOperandMsg : Token -> String
+missingOperandMsg : Token -> Token -> String
 missingWhereIfaceMsg : ParseDiagnosticKind
 missingWhereImplMsg : ParseDiagnosticKind
 mixedByteBoundMsg : String
@@ -512,7 +513,6 @@ pipeTailFor : Token -> ParserE <> (List String)
 placeOfToken : ParseContext -> Int -> OpPlace
 placedAt : ParseContext -> Int -> PR Pat -> PR Pat
 plainName : Expr -> Option String
-postfixChain : Expr -> ParserE <> Expr
 postfixTail : Expr -> ParserE <> Expr
 postfixTailR : Expr -> ParseContext -> Int -> PR Expr
 prescanError : String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> Array Int -> Option ParseError
@@ -625,6 +625,7 @@ unplaced : Loc
 unrecordSoleStmt : List DoStmt -> ParserE <> Unit
 updateAssigns : Expr -> List PathAssign -> ParserE <> (List FieldAssign)
 updateBase : ParserE <> Expr -> ParserE <> Expr
+updateBaseFrom : Int -> ParserE <> Expr -> ParserE <> Expr
 upperAtomRest : String -> Token -> ParserE <> Pat
 upperBrace : String -> ParserE <> Expr
 upperNameFor : String -> Token -> ParserE <> String
@@ -634,7 +635,7 @@ upperPatRest : String -> Token -> ParserE <> Pat
 upperQualFor : String -> Token -> Token -> ParserE <> String
 upperQualTail : String -> ParserE <> String
 upperTail : String -> Token -> ParserE <> Expr
-variantUpdateTail : String -> ParserE <> Expr
+variantUpdateTail : String -> ParserE <> Expr -> ParserE <> Expr
 variantsRest : ParserE <> (List ParsedCtor)
 variantsRestFor : Token -> ParserE <> (List ParsedCtor)
 whereBindRest : String -> List Pat -> Token -> ParserE <> (String, List Pat, Expr)

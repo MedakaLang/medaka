@@ -153,7 +153,7 @@ namesAlone (TestDiagnosticError triples) =
     errors => all isNameDiag errors
 
 isNameDiag : Diag -> Bool
-isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
+isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -194,7 +194,7 @@ isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
 (DFunDef false "namesAlone" ((PCon "TestSetupError" PWild)) (EVar "False"))
 (DFunDef false "namesAlone" ((PCon "TestDiagnosticError" (PVar "triples"))) (EMatch (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild PWild (PVar "ds"))) (EVar "ds"))) (EVar "triples"))) (arm (PList) () (EVar "False")) (arm (PVar "errors") () (EApp (EApp (EVar "all") (EVar "isNameDiag")) (EVar "errors")))))
 (DTypeSig false "isNameDiag" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isNameDiag" ((PCon "Diag" PWild (PVar "ident") PWild PWild PWild PWild)) (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "ident")) (ELit (LString "resolve"))))
+(DFunDef false "isNameDiag" ((PCon "Diag" PWild (PVar "ident") PWild PWild PWild PWild PWild)) (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "ident")) (ELit (LString "resolve"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -235,4 +235,4 @@ isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
 (DFunDef false "namesAlone" ((PCon "TestSetupError" PWild)) (EVar "False"))
 (DFunDef false "namesAlone" ((PCon "TestDiagnosticError" (PVar "triples"))) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild PWild (PVar "ds"))) (EVar "ds"))) (EVar "triples"))) (arm (PList) () (EVar "False")) (arm (PVar "errors") () (EApp (EApp (EDictApp "all") (EVar "isNameDiag")) (EVar "errors")))))
 (DTypeSig false "isNameDiag" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isNameDiag" ((PCon "Diag" PWild (PVar "ident") PWild PWild PWild PWild)) (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "ident")) (ELit (LString "resolve"))))
+(DFunDef false "isNameDiag" ((PCon "Diag" PWild (PVar "ident") PWild PWild PWild PWild PWild)) (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "ident")) (ELit (LString "resolve"))))

@@ -622,7 +622,7 @@ inlang-driver-native-tests:
 ## import closure, but nothing else runs `medaka test` on it, so
 ## without this step the memo assertions would never execute.
 inlang-frontend-resolve:
-	./medaka test compiler/frontend/resolve.mdk
+	./medaka test compiler/frontend/resolve.mdk compiler/frontend/resolve_repeats_test.mdk
 
 inlang-frontend-lexer-test:
 	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk

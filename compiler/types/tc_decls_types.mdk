@@ -1152,20 +1152,20 @@ checkSuperKinds mctx sc prog name own methods xs0 = go xs0
   where
     go [] = ()
     go ((Super { superHead = sh, superParams = sps, superOrigin = so, superLoc = loc }) :: rest) =
+      -- The scan of [prog] is last: only a mismatch needs it.
       if not (reportIfaceArity mctx sc so sh loc (listLen sps))
+        && not (kindsAgree so sh sps)
         && declaresIface prog sh then
-        let subKinds = map (p => optionOr KType (lookupAssoc p own)) sps
-        let superKinds = optionOr [] (sc.ksIfaces so sh)
-        if not
-          (allList
-            (pair => kindEq (fst pair) (snd pair))
-            (zipL subKinds superKinds)) then
-          pushTypeErrorOnceAt
-            mctx
-            TEffectKindMismatch
-            (firstIfaceMethodLoc methods)
-            (requiresKindMsg name sh)
+        pushTypeErrorOnceAt
+          mctx
+          TEffectKindMismatch
+          (firstIfaceMethodLoc methods)
+          (requiresKindMsg name sh)
       go rest
+    kindsAgree so sh sps =
+      let subKinds = map (p => optionOr KType (lookupAssoc p own)) sps
+      let superKinds = optionOr [] (sc.ksIfaces so sh)
+      allList (pair => kindEq (fst pair) (snd pair)) (zipL subKinds superKinds)
 
 declaresIface : List Decl -> String -> Bool
 declaresIface [] _ = False

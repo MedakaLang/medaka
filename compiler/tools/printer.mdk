@@ -1705,13 +1705,15 @@ mapKvDoc k v =
   Cat kD (Cat (text " => ") (printExpr precTop v))
 
 -- An interpolated expression breaks only where its own syntax does: a `match`
--- keeps its arms on their lines, and everything else stays on the literal's.
+-- keeps its arms on their lines, and everything else stays on the literal's.  The
+-- outermost one flattens those nested in it.
 interpPartDoc : InterpPart -> Doc
 interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
   let saved = !inHoleRef
   inHoleRef := True
-  let d = flatDoc (printExpr precTop e)
+  let printed = printExpr precTop e
+  let d = if saved then printed else flatDoc printed
   inHoleRef := saved
   Cat (text "\\{") (Cat d (text "}"))
 

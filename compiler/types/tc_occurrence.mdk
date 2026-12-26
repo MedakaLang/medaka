@@ -57,6 +57,7 @@ import types.tc_types.{
   ValueScheme,
 }
 import types.tc_mono.{
+  locSpanKey,
   argMentions,
   funArity,
   isMonoScheme,
@@ -1684,7 +1685,8 @@ recordNumlitRange mctx a n =
 recordNumlitLoc : ModuleCtx -> Mono -> Unit
 recordNumlitLoc mctx a = match mctx.mcLoc
   Some l =>
-    mctx.mcCells.numlitVarLocs := (a, l) :: mctx.mcCells.numlitVarLocs.value
+    mctx.mcCells.numlitVarLocs :=
+      IdMap.insert (locSpanKey l) () mctx.mcCells.numlitVarLocs.value
     mctx.mcCells.numlitOpen :=
       IdMap.insert (rootIdOf a) (LitAt l) mctx.mcCells.numlitOpen.value
   None => ()
@@ -1702,7 +1704,10 @@ markNumlitOpTaint mctx m =
     None => ()
     Some lits =>
       mctx.mcCells.numlitOpLocs :=
-        litLocList lits ++ mctx.mcCells.numlitOpLocs.value
+        fold
+          (spans l => IdMap.insert (locSpanKey l) () spans)
+          mctx.mcCells.numlitOpLocs.value
+          (litLocList lits)
       mctx.mcCells.numlitOpen := IdMap.delete id mctx.mcCells.numlitOpen.value
 
 -- #11 soundness (native obligation hole, plain check path): a constrained binding used

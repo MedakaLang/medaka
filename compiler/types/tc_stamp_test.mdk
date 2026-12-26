@@ -11,7 +11,7 @@ import list.{drop, reverse, sort, take}
 import frontend.ast.{Attr(..), Decl(..), Loc(..)}
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty, omFromNames}
-import types.publish.{TcDiag(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), tcCode}
 import types.tc_diag.{pushTypeError}
 import types.tc_test_support.{codesOf, fresh}
 import types.tc_types.{DrainFinding(..), GraphCtx(..)}
@@ -246,7 +246,7 @@ deadVerdict : TcDiag -> DrainFinding
 deadVerdict = verdictFinding "mod" False
 
 test "a verdict finding carries its module, its diagnostic and its liveness, and is a verdict" =
-  let d = TcDiag TUnknownField 1 None "msg" None None
+  let d = TcDiag TUnknownField 1 None "msg" None None TcAlone
   let f = liveVerdict d
   expectAll [
     expectEqual "mod" f.dfModule,

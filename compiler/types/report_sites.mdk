@@ -1,0 +1,109 @@
+-- report_sites: where one error text was reported, and whether a new report of it stands
+-- in the expression of an earlier one.
+--
+-- Spec: DIAGNOSTIC-CODES-DESIGN.md; ERROR-QUALITY.md.
+
+import frontend.ast.{Loc(..)}
+import map.{Map}
+import map as M
+
+-- A report's span with that of the expression it is part of.  Two reports stand in one
+-- expression when either span holds the other, or when their expressions are one.  An
+-- unlocated report may stand in any.
+export type ReportSite = Option (Loc, Loc)
+
+-- The start or end of a span in its file.
+type Place = (String, Int, Int)
+
+-- PERF: a new report is asked against all the earlier ones of its text, so they are kept
+-- ordered.  Among spans none of which holds another, starts and ends grow together:
+-- of those that start no later than a point the last one reaches furthest, and of those
+-- that start no earlier the first one ends soonest.  One look at each map answers.
+export data ReportSites = ReportSites {
+  -- the end of each located span that no other reported one holds, by its start
+  rsOuter : Map Place Place,
+  -- the end of each that holds no other, by its start
+  rsInner : Map Place Place,
+  -- the expressions the spans are part of
+  rsWholes : Map (Place, Place) Unit,
+  rsUnlocated : Bool,
+}
+
+export
+noSites : ReportSites
+noSites = ReportSites {
+  rsOuter = M.empty,
+  rsInner = M.empty,
+  rsWholes = M.empty,
+  rsUnlocated = False,
+}
+
+export
+addSite : ReportSite -> ReportSites -> ReportSites
+addSite None sites = { sites | rsUnlocated = True }
+addSite (Some (at, whole)) sites =
+  let (from, to) = placesOf at
+  ReportSites {
+    rsOuter =
+      if holderIn sites.rsOuter from to then
+        sites.rsOuter
+      else
+        M.insert from to (dropHeld from to sites.rsOuter),
+    rsInner =
+      if heldIn sites.rsInner from to then
+        sites.rsInner
+      else
+        M.insert from to (dropHolders from to sites.rsInner),
+    rsWholes = M.insert (placesOf whole) () sites.rsWholes,
+    rsUnlocated = sites.rsUnlocated,
+  }
+
+-- Whether [site] stands in one expression with some site of [sites].
+export
+sharesSite : ReportSite -> ReportSites -> Bool
+sharesSite None sites = sites.rsUnlocated || not (M.isEmpty sites.rsWholes)
+sharesSite (Some (at, whole)) sites =
+  let (from, to) = placesOf at
+  sites.rsUnlocated
+    || holderIn sites.rsOuter from to
+    || heldIn sites.rsInner from to
+    || M.has (placesOf whole) sites.rsWholes
+
+placesOf : Loc -> (Place, Place)
+placesOf (Loc file line col endLine endCol) =
+  ((file, line, col), (file, endLine, endCol))
+
+fileOf : Place -> String
+fileOf (file, _, _) = file
+
+-- Whether a span of [spans] holds the one from [from] to [to].
+holderIn : Map Place Place -> Place -> Place -> Bool
+holderIn spans from to = isSome (holder spans from to)
+
+holder : Map Place Place -> Place -> Place -> Option Place
+holder spans from to = match M.getAtMost from spans
+  Some (start, end) if fileOf end == fileOf to && end >= to => Some start
+  _ => None
+
+-- Whether the span from [from] to [to] holds one of [spans].
+heldIn : Map Place Place -> Place -> Place -> Bool
+heldIn spans from to = isSome (held spans from to)
+
+held : Map Place Place -> Place -> Place -> Option Place
+held spans from to = match M.getAtLeast from spans
+  Some (start, end) if fileOf end == fileOf to && end <= to => Some start
+  _ => None
+
+dropHeld : Place -> Place -> Map Place Place -> Map Place Place
+dropHeld from to = go
+  where
+    go spans = match held spans from to
+      Some start => go (M.delete start spans)
+      None => spans
+
+dropHolders : Place -> Place -> Map Place Place -> Map Place Place
+dropHolders from to = go
+  where
+    go spans = match holder spans from to
+      Some start => go (M.delete start spans)
+      None => spans

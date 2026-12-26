@@ -3,8 +3,7 @@ import support.util.{
   dedupBy,
   lenKey,
   lenKey4,
-  editDistance,
-  typoDistance,
+  typoWithin,
   splitNl,
   joinNl,
   parseDecChecked,
@@ -14,7 +13,7 @@ import support.util.{
   sortUniqS,
 }
 import support.char.{containsWord}
-import list.{take}
+import list.{unique}
 import array
 import test.{expectAll, expectEqual, expectNotEqual}
 
@@ -63,7 +62,7 @@ prop "composite keys distinguish delimiter-collision pairs by construction" (a :
 prop "line split and join round-trip arbitrary text including final newlines" (text : String) =
   joinNl (splitNl text) == text
 
--- Exhaustive edit scripts provide an oracle independent of the rolling DP rows.
+-- The cost by the definition: every way to edit [xs] into [ys].
 scriptDistance : List Char -> List Char -> Int
 scriptDistance [] ys = length ys
 scriptDistance xs [] = length xs
@@ -73,21 +72,30 @@ scriptDistance (x :: xs) (y :: ys) =
   let insert = 1 + scriptDistance (x :: xs) ys
   min replace (min delete insert)
 
-prop "edit distance equals the minimum cost of independent edit scripts" (a : String) (b : String) =
-  let xs = take 4 (toList (stringToChars a))
-  let ys = take 4 (toList (stringToChars b))
-  editDistance
-      (stringFromChars (arrayFromList xs))
-      (stringFromChars (arrayFromList ys))
-    == scriptDistance xs ys
+-- Each word one exchange of neighbouring letters away from [xs].
+neighbourSwaps : List Char -> List (List Char)
+neighbourSwaps (x :: y :: rest) =
+  (y :: x :: rest) :: map (x :: _) (neighbourSwaps (y :: rest))
+neighbourSwaps _ = []
 
-prop "edit distance is symmetric, bounded and satisfies the triangle inequality" (a : String) (b : String) (c : String) =
-  let ab = editDistance a b
-  ab == editDistance b a
-    && ab >= abs (stringLength a - stringLength b)
-    && ab <= max (stringLength a) (stringLength b)
-    && ab <= editDistance a c + editDistance c b
-    && editDistance a a == 0
+wordsOver : List Char -> Int -> List (List Char)
+wordsOver _ 0 = [[]]
+wordsOver letters n =
+  [] :: flatMap (word => map (:: word) letters) (wordsOver letters (n - 1))
+
+test "typoWithin is the least edit script, or a neighbour swap, up to its limit" =
+  let spelling word = stringFromChars (arrayFromList word)
+  let words = unique (wordsOver ['a', 'b', 'λ'] 4)
+  let least xs ys =
+    if xs /= ys && elem ys (neighbourSwaps xs) then 1 else scriptDistance xs ys
+  let isWrong (xs, ys, limit) =
+    let want = if least xs ys <= limit then Some (least xs ys) else None
+    typoWithin limit (spelling xs) (spelling ys) /= want
+  let cases =
+    flatMap
+      (xs => flatMap (ys => map (limit => (xs, ys, limit)) [0..=3]) words)
+      words
+  expectEqual [] (filter isWrong cases)
 
 prop "decimal parsing round-trips nonnegative integers with zeros and separators" (raw : Int) =
   let n = abs raw
@@ -98,12 +106,13 @@ prop "decimal parsing round-trips nonnegative integers with zeros and separators
 
 test "edit scripts and composite keys cover Unicode and embedded delimiters" = expectAll
   [
-    expectEqual 1 (editDistance "λ魚" "λ猫"),
-    expectEqual 2 (editDistance "" "λ魚"),
-    expectEqual 3 (editDistance "kitten" "sitting"),
-    expectEqual 1 (typoDistance "srot" "sort"),
-    expectEqual 2 (typoDistance "srto" "sort"),
-    expectEqual 1 (typoDistance "sor" "sort"),
+    expectEqual (Some 1) (typoWithin 2 "λ魚" "λ猫"),
+    expectEqual (Some 2) (typoWithin 2 "" "λ魚"),
+    expectEqual (Some 3) (typoWithin 3 "kitten" "sitting"),
+    expectEqual None (typoWithin 2 "kitten" "sitting"),
+    expectEqual (Some 1) (typoWithin 2 "srot" "sort"),
+    expectEqual (Some 2) (typoWithin 2 "srto" "sort"),
+    expectEqual (Some 1) (typoWithin 2 "sor" "sort"),
     expectNotEqual (lenKey "ab" ++ lenKey "c") (lenKey "a" ++ lenKey "bc"),
     expectNotEqual (lenKey "a|b" ++ lenKey "c") (lenKey "a" ++ lenKey "b|c"),
     expectEqual "2:λ魚" (lenKey "λ魚"),

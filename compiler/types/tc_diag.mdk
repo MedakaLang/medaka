@@ -59,9 +59,13 @@ import types.tc_types.{
 import list.{findMap, lookup, reverse}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
+import types.publish.{Behind(..), Clash(..), frozenClash}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
 import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
+import types.report_sites.{
+  ReportSite, ReportSites, addSite, noSites, sharesSite
+}
 import types.tc_diag_text.{
   appliedArgs,
   listElementHint,
@@ -74,7 +78,6 @@ import types.tc_diag_text.{
   msgAtKey,
   noImplAdvice,
   noImplFoundMsg,
-  sharesExpr,
   startKey,
   noImplImportAdvice,
   otherIfaceNote,
@@ -136,7 +139,7 @@ recordTypeError mctx raw =
 -- What the type-error trace says of [d]: its code, then the binding, the span and
 -- the message.
 tracedError : ModuleCtx -> TcDiag -> (String, String)
-tracedError mctx (TcDiag code _ at msg _ _) =
+tracedError mctx (TcDiag code _ at msg _ _ _) =
   let binding = match mctx.mcCells.currentFn.value
     "" => "-"
     name => name
@@ -152,7 +155,7 @@ tracedError mctx (TcDiag code _ at msg _ _) =
 
 -- Enters [d] in the two indexes the duplicate tests read.
 indexTypeError : ModuleCtx -> TcDiag -> Unit
-indexTypeError mctx (TcDiag _ _ at msg help _) =
+indexTypeError mctx (TcDiag _ _ at msg help _ _) =
   let key = helpedKey msg help
   mctx.mcCells.typeErrorMsgSetRef :=
     mctx.mcCells.typeErrorMsgSetRef.value
@@ -161,8 +164,7 @@ indexTypeError mctx (TcDiag _ _ at msg help _) =
   mctx.mcCells.typeErrorSitesRef :=
     omInsert
       key
-      (reportSite mctx at
-        :: optionOr [] (omLookup key mctx.mcCells.typeErrorSitesRef.value))
+      (addSite (reportSite mctx at) (sitesOf mctx key))
       mctx.mcCells.typeErrorSitesRef.value
 
 -- Runs [k], which elaborates declarations of earlier modules in the record of
@@ -213,6 +215,11 @@ leavingEarlierErrors mctx k =
         (filter (d => not (saidEarlier d)) (reverse added))
       result
 
+-- Where the text [key] (`helpedKey`) was reported.
+sitesOf : ModuleCtx -> String -> ReportSites
+sitesOf mctx key =
+  optionOr noSites (omLookup key mctx.mcCells.typeErrorSitesRef.value)
+
 -- The counter's ONLY incrementing statement, so "an error was
 -- detected" is written in one place whether or not the diagnostic is stored.
 -- Called from `recordTypeError` (stored) and from all three dedup short-circuits
@@ -259,7 +266,9 @@ pushTypeError mctx code msg = pushTypeErrorAt mctx code None msg
 export
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelp mctx code msg help =
-  recordOncePerBinding mctx (TcDiag code 1 mctx.mcLoc msg (helpText help) None)
+  recordOncePerBinding
+    mctx
+    (TcDiag code 1 mctx.mcLoc msg (helpText help) None TcAlone)
 
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  `None` falls back to the enclosing construct's span.
@@ -268,7 +277,7 @@ pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorAt mctx code loc msg =
   recordOncePerBinding
     mctx
-    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg None None)
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg None None TcAlone)
 
 -- The same diagnostic at the same span is one diagnostic: a default body
 -- checked generically and again as each instance's copy, two checks deriving one
@@ -277,8 +286,9 @@ pushTypeErrorAt mctx code loc msg =
 -- span and the text: an unlocated diagnostic is never folded, and a probe
 -- that parses without location state (every span degenerate and equal)
 -- still keeps one report per binding.
+export
 recordOncePerBinding : ModuleCtx -> TcDiag -> Unit
-recordOncePerBinding mctx (d@(TcDiag code _ at msg help _)) =
+recordOncePerBinding mctx (d@(TcDiag code _ at msg help _ _)) =
   let key =
     "\{code}\t\{mctx.mcCells.currentFn.value}\t\{locKey at}\t\{helpedKey msg help}"
   if isSome at && omHasKey key mctx.mcCells.typeErrorKeySetRef.value then
@@ -302,7 +312,7 @@ pushTypeErrorOnce mctx code msg =
   recordUnlessSeen
     mctx
     (omHasKey msg mctx.mcCells.typeErrorMsgSetRef.value)
-    (TcDiag code 1 mctx.mcLoc msg None None)
+    (TcDiag code 1 mctx.mcLoc msg None None TcAlone)
 
 -- The dedup funnel: record [d] unless [seen] says its duplicate is already in the
 -- channel, in which case only the detection counter moves.
@@ -327,7 +337,7 @@ pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorOnceAt mctx code loc msg =
   pushTypeErrorOncePerExpr
     mctx
-    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg None None)
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg None None TcAlone)
 
 -- Like `pushTypeErrorOnceAt`, but the place is the span alone, so a span inside
 -- another is a second diagnostic too.  For messages that describe one site's own fault.
@@ -346,23 +356,28 @@ pushTypeErrorHelpOncePerSite : ModuleCtx ->
   String ->
   Unit
 pushTypeErrorHelpOncePerSite mctx code loc msg help =
-  let at = orElseLoc loc mctx.mcLoc
-  recordUnlessSeen
+  recordOncePerSite
     mctx
-    (alreadyReportedAt mctx msg at)
-    (TcDiag code 1 at msg (helpText help) None)
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) None TcAlone)
+
+export
+recordOncePerSite : ModuleCtx -> TcDiag -> Unit
+recordOncePerSite mctx d =
+  recordUnlessSeen mctx (alreadyReportedAt mctx (tcMsg d) (tcLoc d)) d
 
 -- A `T-AMBIGUOUS-INSTANCE` is one diagnostic per span, however many checks judge
 -- the goal there: the boundary, the module's obligation check and the selector each
 -- reach the same verdict on it.  Its text does not identify it, since the short
 -- message names only the interface, so two goals at two spans are two diagnostics.
 -- Of two messages at one span the one that names the goal and its candidates
--- ([namesGoal]) is kept.  An unlocated one folds on its text.
+-- ([goal], a `AmbiguousGoal`) is kept.  An unlocated one folds on its text.
 export
-pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
-pushAmbiguityAt mctx namesGoal loc msg =
+pushAmbiguityAt : ModuleCtx -> Option Clash -> Option Loc -> String -> Unit
+pushAmbiguityAt mctx goal loc msg =
   let at = orElseLoc loc mctx.mcLoc
   let code = TAmbiguousInstance
+  let namesGoal = isSome goal
+  let behind = option TcAlone (TcClash << frozenClash) goal
   if isNone at then
     pushTypeErrorOnce mctx code msg
   else
@@ -371,7 +386,7 @@ pushAmbiguityAt mctx namesGoal loc msg =
       None =>
         mctx.mcCells.ambiguitySitesRef :=
           omInsert site namesGoal mctx.mcCells.ambiguitySitesRef.value
-        recordTypeError mctx (TcDiag code 1 at msg None None)
+        recordTypeError mctx (TcDiag code 1 at msg None None behind)
       Some named =>
         if namesGoal && not named then
           mctx.mcCells.ambiguitySitesRef :=
@@ -379,7 +394,7 @@ pushAmbiguityAt mctx namesGoal loc msg =
           replaceAmbiguityAt
             mctx
             site
-            (writtenDiag (TcDiag code 1 at msg None None))
+            (writtenDiag (TcDiag code 1 at msg None None behind))
         else
           noteTypeErrorDetected mctx ()
 
@@ -420,23 +435,21 @@ pushBoundaryAmbiguity mctx rigidIds args loc iface heads =
     noteTypeErrorDetected mctx ()
   else
     reported := fold (m i => IdMap.insert i () m) reported.value ids
-    pushAmbiguityAt mctx False loc (boundaryAmbiguityMsg iface args ids heads)
+    pushAmbiguityAt mctx None loc (boundaryAmbiguityMsg iface args ids heads)
 
 -- One diagnostic per message, help and expression.  Two spans are two mistakes unless
 -- one holds the other: an operator and the literal under it, or a call and the call that
 -- is its argument, pose one failing goal between them (`x + 1` at a `String`), and so do
 -- the parts of one expression (`noteExprPart`).  An unlocated report cannot be told from
 -- another, so it folds with any.
+export
 pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit
-pushTypeErrorOncePerExpr mctx (d@(TcDiag _ _ at msg help _)) =
-  let reported =
-    optionOr
-      []
-      (omLookup (helpedKey msg help) mctx.mcCells.typeErrorSitesRef.value)
-  recordUnlessSeen mctx (anyList (sharesExpr (reportSite mctx at)) reported) d
+pushTypeErrorOncePerExpr mctx (d@(TcDiag _ _ at msg help _ _)) =
+  let reported = sitesOf mctx (helpedKey msg help)
+  recordUnlessSeen mctx (sharesSite (reportSite mctx at) reported) d
 
 -- A report's span with that of the expression it is part of.
-reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
+reportSite : ModuleCtx -> Option Loc -> ReportSite
 reportSite mctx = map (at => (at, wholeExprOf mctx at))
 
 -- Notes that the span [part] poses its goals together with [whole], a span that stands
@@ -475,23 +488,17 @@ pushTypeErrorHelpFixAt : ModuleCtx ->
 pushTypeErrorHelpFixAt mctx code loc msg help fix =
   pushTypeErrorOncePerExpr
     mctx
-    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) fix)
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) fix TcAlone)
 
 -- One diagnostic per message and help, wherever it stands: the literals of one join
 -- (`numlitMismatchPush`, compiler/types/tc_solve_check.mdk) share their cause.
 export
-pushTypeErrorHelpOnceAt : ModuleCtx ->
-  DiagCode ->
-  Option Loc ->
-  String ->
-  String ->
-  Unit
-pushTypeErrorHelpOnceAt mctx code loc msg help0 =
-  let help = helpText help0
+recordOncePerHelp : ModuleCtx -> TcDiag -> Unit
+recordOncePerHelp mctx (d@(TcDiag _ _ _ msg help _ _)) =
   recordUnlessSeen
     mctx
     (omHasKey (helpedKey msg help) mctx.mcCells.typeErrorSitesRef.value)
-    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg help None)
+    d
 
 -- surface-site lookup: does [m] (a type appearing in a no-impl / mismatch error)
 -- equal a recorded tuple-call residual?  Compared by normalized rendering — the
@@ -599,6 +606,7 @@ implModules mctx iface arg =
 -- Either side owned by the program leaves a remedy of `noImplAdvice` open.
 -- The prelude is the stdlib's whatever the driver knows of the other modules.
 -- A type or interface with no resolved identity is taken as the program's.
+export
 stdlibOwnsModule : GraphCtx -> String -> Bool
 stdlibOwnsModule gctx mid =
   mid == preludeModuleId || omHasKey mid gctx.config.value.tcStdlibOwned
@@ -639,7 +647,7 @@ export
 writtenIfaceHere : ModuleCtx -> IfaceRef -> WrittenIface
 writtenIfaceHere mctx iface = match mctx.mcCells.methodScopeCtxRef.value
   None => WrittenIface { wiName = iface.irName, wiImport = None }
-  Some (decls, ord) =>
+  Some (_, imports, ord) =>
     let rows =
       filterList
         (r => (ceRowIface r).irName == iface.irName)
@@ -656,7 +664,7 @@ writtenIfaceHere mctx iface = match mctx.mcCells.methodScopeCtxRef.value
         ivCarries = carriedBy (filterList isIt rows),
         ivOther = carriedBy others,
       }
-      decls
+      imports
       iface.irName
 
 -- Whether the module [mid] declares the interface of [row] or re-exports it, which
@@ -877,12 +885,12 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
   -- P0-16: the un-implementable type IS a tuple-call residual (e.g. `println
   -- (add(1, 2))` → `No impl of Display for ((Int, Int) -> (Int, Int))`) — append
   -- the "call with spaces, not parentheses" hint + machine fix.
-  Some (help, fix) => pushTypeErrorHelpFixAt mctx TNoImpl loc msg help fix
-  None => match noImplHelp mctx iface args
-    Some hint => pushTypeErrorHelpFixAt mctx TNoImpl loc msg hint None
-    None =>
-      pushTypeErrorOncePerExpr
-        mctx
-        (TcDiag TNoImpl 1 (orElseLoc loc mctx.mcLoc) msg None None)
+  Some (help, fix) => push (Some help) fix
+  None => push (noImplHelp mctx iface args) None
   where
     msg = noImplFoundMsg (ifaceLabelHere mctx iface) (typesHere mctx shown)
+    lacks = TcClash (frozenClash (MissingImpl iface.irName args))
+    push help fix =
+      pushTypeErrorOncePerExpr
+        mctx
+        (TcDiag TNoImpl 1 (orElseLoc loc mctx.mcLoc) msg help fix lacks)

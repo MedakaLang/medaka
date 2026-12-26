@@ -14,7 +14,7 @@ loadFault : String -> Diag
 loadFault msg = mkDiag SevError RModuleLoad msg None
 
 messageOf : Diag -> String
-messageOf (Diag _ _ msg _ _ _) = msg
+messageOf (Diag _ _ msg _ _ _ _) = msg
 
 -- Publications with each diagnostic shown as its message.
 shown : List (String, List Diag) -> List (String, List String)

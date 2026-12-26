@@ -93,7 +93,7 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, PubScheme, TcDiag(..)}
+import types.publish.{ModDiags, PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -168,14 +168,25 @@ locNode (Loc file a b c d) =
   tagged "loc" [SAtom file, intNode a, intNode b, intNode c, intNode d]
 
 diagNode : TcDiag -> SExp
-diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
-  SAtom (codeText code),
-  intNode severity,
-  optionSExp locNode loc,
-  SAtom message,
-  optionSExp SAtom help,
-  optionSExp (pairSExp locNode SAtom) fix,
-]
+diagNode (TcDiag code severity loc message help fix behind) =
+  tagged
+    "tcdiag"
+    ([
+        SAtom (codeText code),
+        intNode severity,
+        optionSExp locNode loc,
+        SAtom message,
+        optionSExp SAtom help,
+        optionSExp (pairSExp locNode SAtom) fix,
+      ]
+      ++ placesNodes behind)
+
+-- The other places of a folded report.  The types of a clash are for the fold of the
+-- module's own check, which is over, so they are not kept.
+placesNodes : Behind -> List SExp
+placesNodes (TcAlsoAt clause others) = [SAtom clause, listSExp diagNode others]
+placesNodes (TcClash _) = []
+placesNodes TcAlone = []
 
 -- The carried block's line: none for no diagnostics.
 export
@@ -298,7 +309,7 @@ observedInterfaceText mi =
       ]))
 
 stickyNode : TcDiag -> SExp
-stickyNode (TcDiag code severity _ message _ _) =
+stickyNode (TcDiag code severity _ message _ _ _) =
   SList [SAtom (codeText code), intNode severity, SAtom message]
 
 -- The identity of a module whose declarations as an importer reads them have
@@ -415,17 +426,27 @@ decLoc path (SList [SAtom "loc", f, a, b, c, d]) = do
 decLoc path node = misfit path [("loc", 5)] node
 
 decDiag : Reader TcDiag
-decDiag path (SList [SAtom "tcdiag", c, s, l, m, h, f]) = do
-  name <- expectAtom (at path "tcdiag" 1) c
-  code <- match codeOfText name
-    Some known => Ok known
-    None => refuse (at path "tcdiag" 1) c "not a live diagnostic code"
-  severity <- atomInt (at path "tcdiag" 2) s
-  loc <- optionOfSExp decLoc (at path "tcdiag" 3) l
-  message <- expectAtom (at path "tcdiag" 4) m
-  help <- optionOfSExp expectAtom (at path "tcdiag" 5) h
-  fix <- optionOfSExp (pairOfSExp decLoc expectAtom) (at path "tcdiag" 6) f
-  Ok (TcDiag code severity loc message help fix)
+decDiag path (SList ((SAtom "tcdiag") :: c :: s :: l :: m :: h :: f :: places)) =
+  do
+    name <- expectAtom (at path "tcdiag" 1) c
+    code <- match codeOfText name
+      Some known => Ok known
+      None => refuse (at path "tcdiag" 1) c "not a live diagnostic code"
+    severity <- atomInt (at path "tcdiag" 2) s
+    loc <- optionOfSExp decLoc (at path "tcdiag" 3) l
+    message <- expectAtom (at path "tcdiag" 4) m
+    help <- optionOfSExp expectAtom (at path "tcdiag" 5) h
+    fix <- optionOfSExp (pairOfSExp decLoc expectAtom) (at path "tcdiag" 6) f
+    behind <- match places
+      [] => Ok TcAlone
+      [clause, others] =>
+        map2
+          TcAlsoAt
+          (expectAtom (at path "tcdiag" 7) clause)
+          (listOfSExp decDiag (at path "tcdiag" 8) others)
+      _ =>
+        refuse path (SList places) "expected no places, or a clause and a list"
+    Ok (TcDiag code severity loc message help fix behind)
 decDiag path node = misfit path [("tcdiag", 6)] node
 
 decModDiags : Reader ModDiags

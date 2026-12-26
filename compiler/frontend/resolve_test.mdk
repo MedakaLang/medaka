@@ -788,11 +788,17 @@ test "an unbound name that is a library module's id is answered with that module
 test "no name has two answers in the alias tables, and no answer is itself a row" =
   let prelude = haskellValueAliases ++ foreignValueAliases
   let written = map fst prelude ++ map fst libraryRenames
-  let answers = map snd prelude ++ map (row => fst (snd row)) libraryRenames
-  expectAll [
-    expectEqual (sort written) (sort (unique written)),
-    expectEqual [] (filter (name => elem name answers) written),
-  ]
+  let preludeNames = map snd prelude
+  let libraryNames = map (row => fst (snd row)) libraryRenames
+  expectAll
+    [
+      expectEqual (sort written) (sort (unique written)),
+      expectEqual [] (filter (name => elem name preludeNames) written),
+      -- `string.contains` is an answer, and `contains` of a list is a prelude row.
+      expectEqual
+        []
+        (filter (name => elem name libraryNames) (map fst libraryRenames)),
+    ]
 
 test "an import of a prelude name says the name needs no import" =
   expectEqual

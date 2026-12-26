@@ -1,5 +1,5 @@
 # META
-source_lines=275
+source_lines=269
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-unused-param: a function, method or `prop` parameter that no use in its clause resolves to. Rename it `_name` to say it is unused.
@@ -20,7 +20,6 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import frontend.parser.{
-  DeclPos,
   Positions(..),
   declPosEndLine,
   declPosLine,
@@ -104,17 +103,22 @@ ruleUnusedParam _ _ facts pos prog =
     let text = FileText {
       names = memoNew (_ => namesOf fs),
       interpolates = memoNew (_ => holdsText "${" facts.ffSrc),
+      declEnds = memoNew (_ =>
+        M.fromList
+          (map
+            (d => (declPosLine d, declPosEndLine d))
+            (reverse (positionsDecls pos)))),
     }
     flatMap
-      (b =>
-        paramFinding facts text pos (optionOr [] (M.get b.binderId sites)) b)
+      (b => paramFinding facts text (optionOr [] (M.get b.binderId sites)) b)
       unused
 
--- What the fix of every finding first asks of the whole file: the names it has, and
--- whether it writes a `${` at all.
+-- What the fix of every finding asks of the whole file: the names it has, whether it
+-- writes a `${` at all, and the last line of each top-level declaration by its first.
 data FileText = FileText {
   names : Memo (OrdMap Unit),
   interpolates : Memo Bool,
+  declEnds : Memo (Map Int Int),
 }
 
 -- [backwards], the sites in reverse, under the binder the scope model resolves each
@@ -155,40 +159,30 @@ clauseNameSites : FunClause -> List NameSite
 clauseNameSites (FunClause ps _) = flatMap patNameSites ps
 
 -- One finding per unused parameter, at its binder token.  [mine] are its sites.
-paramFinding : FileFacts ->
-  FileText ->
-  Positions ->
-  List NameSite ->
-  Binder ->
-  List Finding
-paramFinding facts text pos mine b = [
+paramFinding : FileFacts -> FileText -> List NameSite -> Binder -> List Finding
+paramFinding facts text mine b = [
   Finding {
     rule = ruleNameUnusedParam,
     message =
       "parameter '\{b.binderName}' is never used. Rename it to '_\{b.binderName}' to mark it intentionally unused",
     severity = SevWarning,
     loc = Some b.binderSpan,
-    fix = fixLater (_ => paramFix facts text (declLines pos b) b mine),
+    fix = fixLater (_ => paramFix facts text (declLines text b) b mine),
   },
 ]
 
 -- The first and last line of the top-level declaration that holds the binder.
-declLines : Positions -> Binder -> (Int, Int)
-declLines pos b =
+declLines : FileText -> Binder -> (Int, Int)
+declLines text b =
   let line = locLine b.binderSpan
-  optionOr
-    (1, maxLine)
-    (find
-      (r => fst r <= line && line <= snd r)
-      (map declPosRange (positionsDecls pos)))
+  match M.getAtMost line (memoGet text.declEnds)
+    Some (first, last) if line <= last => (first, last)
+    _ => (1, maxLine)
 
 -- Past any line a source can have, so a binder no declaration holds is checked
 -- against the whole file.
 maxLine : Int
 maxLine = 1073741824
-
-declPosRange : DeclPos -> (Int, Int)
-declPosRange d = (declPosLine d, declPosEndLine d)
 
 -- The fix of every site of the binder.  An unused as-binder that is only ever
 -- written as one drops its `x@`.  Otherwise the sites are renamed.  No fix when
@@ -284,7 +278,7 @@ siteKind (NameSite _ _ kind) = kind
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "holdsText") (mem "length" false "strLength") (mem "sliceClamped" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -295,8 +289,8 @@ siteKind (NameSite _ _ kind) = kind
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedParam")) (fa "summary" (ELit (LString "a function, method or `prop` parameter that nothing in its clause uses"))) (fa "doc" (ELit (LString "A parameter that no use in its clause resolves to is dead weight, and a reader cannot tell it from one that matters. Renaming it `_name` says it is intentionally unused, and a name starting with `_` is not reported. Function, impl-method, interface-default, `prop`, `where` and top-level `let rec` clause parameters are checked; the parameters of a `let rec` written inside a block, and lambda, `let`, match-arm and `do`-bind binders, are not. The fix renames every place the binder is written (each alternative of an or-pattern names it). An unused as-binder `x@p` is not renamed: the fix drops `x@` and keeps the pattern. The rename is only suggested, not applied, when `_name` is already used in the declaration, and for a record pun, where renaming the binder would rename the field: the suggestion then reads `field = _name`.\n\nBefore:\n  area w h = w * 2\nAfter:\n  area w _h = w * 2"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleUnusedParam")) (EVar "None")))
 (DTypeSig false "ruleUnusedParam" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleUnusedParam" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "unused") (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BParam")))) (EApp (EVar "unusedBinders") (EVar "fs")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "unused")) (EListLit) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EApp (EVar "sitesByBinder") (EVar "fs")) (EApp (EVar "reverse") (EApp (EApp (EVar "flatMap") (EVar "declNameSites")) (EVar "prog")))) (EVar "M.empty"))) (DoLet false false (PVar "text") (ERecordCreate "FileText" ((fa "names" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "namesOf") (EVar "fs"))))) (fa "interpolates" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "holdsText") (ELit (LString "${"))) (EFieldAccess (EVar "facts") "ffSrc")))))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "paramFinding") (EVar "facts")) (EVar "text")) (EVar "pos")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "sites")))) (EVar "b")))) (EVar "unused"))))))))
-(DData Private "FileText" () ((variant "FileText" (ConNamed (field "names" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "interpolates" (TyApp (TyCon "Memo") (TyCon "Bool")))))) ())
+(DFunDef false "ruleUnusedParam" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "unused") (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BParam")))) (EApp (EVar "unusedBinders") (EVar "fs")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "unused")) (EListLit) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EApp (EVar "sitesByBinder") (EVar "fs")) (EApp (EVar "reverse") (EApp (EApp (EVar "flatMap") (EVar "declNameSites")) (EVar "prog")))) (EVar "M.empty"))) (DoLet false false (PVar "text") (ERecordCreate "FileText" ((fa "names" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "namesOf") (EVar "fs"))))) (fa "interpolates" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "holdsText") (ELit (LString "${"))) (EFieldAccess (EVar "facts") "ffSrc"))))) (fa "declEnds" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))) (EApp (EVar "reverse") (EApp (EVar "positionsDecls") (EVar "pos"))))))))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EVar "paramFinding") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "sites")))) (EVar "b")))) (EVar "unused"))))))))
+(DData Private "FileText" () ((variant "FileText" (ConNamed (field "names" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "interpolates" (TyApp (TyCon "Memo") (TyCon "Bool"))) (field "declEnds" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Int"))))))) ())
 (DTypeSig false "sitesByBinder" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "NameSite"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "NameSite")))))))
 (DFunDef false "sitesByBinder" ((PVar "fs") (PVar "backwards") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "site") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "fs")) (EApp (EVar "siteLoc") (EVar "site"))) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "b") "binderId")) (EBinOp "::" (EVar "site") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "acc"))))) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "backwards")) (EVar "acc0"))))
 (DTypeSig false "declNameSites" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "NameSite"))))
@@ -312,14 +306,12 @@ siteKind (NameSite _ _ kind) = kind
 (DFunDef false "bindNameSites" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "clauseNameSites")) (EVar "clauses")))
 (DTypeSig false "clauseNameSites" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "clauseNameSites" ((PCon "FunClause" (PVar "ps") PWild)) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
-(DTypeSig false "paramFinding" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyCon "Binder") (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "paramFinding" ((PVar "facts") (PVar "text") (PVar "pos") (PVar "mine") (PVar "b")) (EListLit (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameUnusedParam")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "parameter '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' is never used. Rename it to '_"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' to mark it intentionally unused")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EFieldAccess (EVar "b") "binderSpan"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "paramFix") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "declLines") (EVar "pos")) (EVar "b"))) (EVar "b")) (EVar "mine")))))))))
-(DTypeSig false "declLines" (TyFun (TyCon "Positions") (TyFun (TyCon "Binder") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "declLines" ((PVar "pos") (PVar "b")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 1)) (EVar "maxLine"))) (EApp (EApp (EVar "find") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "fst") (EVar "r")) (EVar "line")) (EBinOp "<=" (EVar "line") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EVar "map") (EVar "declPosRange")) (EApp (EVar "positionsDecls") (EVar "pos"))))))))
+(DTypeSig false "paramFinding" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyCon "Binder") (TyApp (TyCon "List") (TyCon "Finding")))))))
+(DFunDef false "paramFinding" ((PVar "facts") (PVar "text") (PVar "mine") (PVar "b")) (EListLit (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameUnusedParam")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "parameter '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' is never used. Rename it to '_"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' to mark it intentionally unused")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EFieldAccess (EVar "b") "binderSpan"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "paramFix") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "declLines") (EVar "text")) (EVar "b"))) (EVar "b")) (EVar "mine")))))))))
+(DTypeSig false "declLines" (TyFun (TyCon "FileText") (TyFun (TyCon "Binder") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "declLines" ((PVar "text") (PVar "b")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))) (DoExpr (EMatch (EApp (EApp (EVar "M.getAtMost") (EVar "line")) (EApp (EVar "memoGet") (EFieldAccess (EVar "text") "declEnds"))) (arm (PCon "Some" (PTuple (PVar "first") (PVar "last"))) ((GBool (EBinOp "<=" (EVar "line") (EVar "last")))) (ETuple (EVar "first") (EVar "last"))) (arm PWild () (ETuple (ELit (LInt 1)) (EVar "maxLine")))))))
 (DTypeSig false "maxLine" (TyCon "Int"))
 (DFunDef false "maxLine" () (ELit (LInt 1073741824)))
-(DTypeSig false "declPosRange" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "declPosRange" ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))
 (DTypeSig false "paramFix" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyApp (TyCon "Option") (TyCon "Fix"))))))))
 (DFunDef false "paramFix" ((PVar "facts") (PVar "text") (PVar "range") (PVar "b") (PVar "mine")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "b") "binderName")) (DoLet false false (PVar "hasPun") (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SitePun")))) (EVar "mine"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteLoc") (EVar "s")) (EFieldAccess (EVar "b") "binderSpan")))) (EVar "mine"))) (EApp (EVar "not") (EApp (EApp (EVar "all") (EApp (EVar "exactName") (EVar "name"))) (EVar "mine")))) (EBinOp "&&" (EApp (EVar "memoGet") (EFieldAccess (EVar "text") "interpolates")) (EApp (EApp (EApp (EVar "shellMentions") (EVar "facts")) (EVar "range")) (EVar "name")))) (EVar "None") (EIf (EApp (EApp (EVar "all") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SiteAs")))) (EVar "mine")) (EApp (EApp (EVar "dropAsFix") (EApp (EVar "factLines") (EVar "facts"))) (EVar "mine")) (EIf (EBinOp "||" (EVar "hasPun") (EApp (EApp (EApp (EApp (EVar "collides") (EVar "text")) (EApp (EVar "factScopes") (EVar "facts"))) (EVar "range")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Suggest")) (EVar "name")) (EVar "mine"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Safe")) (EVar "name")) (EVar "mine")))))))))
 (DTypeSig false "shellMentions" (TyFun (TyCon "FileFacts") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -349,7 +341,7 @@ siteKind (NameSite _ _ kind) = kind
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "holdsText") (mem "length" false "strLength") (mem "sliceClamped" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -360,8 +352,8 @@ siteKind (NameSite _ _ kind) = kind
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedParam")) (fa "summary" (ELit (LString "a function, method or `prop` parameter that nothing in its clause uses"))) (fa "doc" (ELit (LString "A parameter that no use in its clause resolves to is dead weight, and a reader cannot tell it from one that matters. Renaming it `_name` says it is intentionally unused, and a name starting with `_` is not reported. Function, impl-method, interface-default, `prop`, `where` and top-level `let rec` clause parameters are checked; the parameters of a `let rec` written inside a block, and lambda, `let`, match-arm and `do`-bind binders, are not. The fix renames every place the binder is written (each alternative of an or-pattern names it). An unused as-binder `x@p` is not renamed: the fix drops `x@` and keeps the pattern. The rename is only suggested, not applied, when `_name` is already used in the declaration, and for a record pun, where renaming the binder would rename the field: the suggestion then reads `field = _name`.\n\nBefore:\n  area w h = w * 2\nAfter:\n  area w _h = w * 2"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleUnusedParam")) (EVar "None")))
 (DTypeSig false "ruleUnusedParam" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleUnusedParam" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "unused") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BParam")))) (EApp (EVar "unusedBinders") (EVar "fs")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "unused")) (EListLit) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EApp (EVar "sitesByBinder") (EVar "fs")) (EApp (EVar "reverse") (EApp (EApp (EDictApp "flatMap") (EVar "declNameSites")) (EVar "prog")))) (EVar "M.empty"))) (DoLet false false (PVar "text") (ERecordCreate "FileText" ((fa "names" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "namesOf") (EVar "fs"))))) (fa "interpolates" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "holdsText") (ELit (LString "${"))) (EFieldAccess (EVar "facts") "ffSrc")))))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "paramFinding") (EVar "facts")) (EVar "text")) (EVar "pos")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "sites")))) (EVar "b")))) (EVar "unused"))))))))
-(DData Private "FileText" () ((variant "FileText" (ConNamed (field "names" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "interpolates" (TyApp (TyCon "Memo") (TyCon "Bool")))))) ())
+(DFunDef false "ruleUnusedParam" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "unused") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BParam")))) (EApp (EVar "unusedBinders") (EVar "fs")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "unused")) (EListLit) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EApp (EVar "sitesByBinder") (EVar "fs")) (EApp (EVar "reverse") (EApp (EApp (EDictApp "flatMap") (EVar "declNameSites")) (EVar "prog")))) (EVar "M.empty"))) (DoLet false false (PVar "text") (ERecordCreate "FileText" ((fa "names" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "namesOf") (EVar "fs"))))) (fa "interpolates" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "holdsText") (ELit (LString "${"))) (EFieldAccess (EVar "facts") "ffSrc"))))) (fa "declEnds" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))) (EApp (EVar "reverse") (EApp (EVar "positionsDecls") (EVar "pos"))))))))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EVar "paramFinding") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "sites")))) (EVar "b")))) (EVar "unused"))))))))
+(DData Private "FileText" () ((variant "FileText" (ConNamed (field "names" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "interpolates" (TyApp (TyCon "Memo") (TyCon "Bool"))) (field "declEnds" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Int"))))))) ())
 (DTypeSig false "sitesByBinder" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "NameSite"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "NameSite")))))))
 (DFunDef false "sitesByBinder" ((PVar "fs") (PVar "backwards") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "site") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "fs")) (EApp (EVar "siteLoc") (EVar "site"))) (arm (PCon "Some" (PVar "b")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "b") "binderId")) (EBinOp "::" (EVar "site") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "b") "binderId")) (EVar "acc"))))) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "backwards")) (EVar "acc0"))))
 (DTypeSig false "declNameSites" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "NameSite"))))
@@ -377,14 +369,12 @@ siteKind (NameSite _ _ kind) = kind
 (DFunDef false "bindNameSites" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "clauseNameSites")) (EVar "clauses")))
 (DTypeSig false "clauseNameSites" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "clauseNameSites" ((PCon "FunClause" (PVar "ps") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
-(DTypeSig false "paramFinding" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyCon "Binder") (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "paramFinding" ((PVar "facts") (PVar "text") (PVar "pos") (PVar "mine") (PVar "b")) (EListLit (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameUnusedParam")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "parameter '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' is never used. Rename it to '_"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' to mark it intentionally unused")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EFieldAccess (EVar "b") "binderSpan"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "paramFix") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "declLines") (EVar "pos")) (EVar "b"))) (EVar "b")) (EVar "mine")))))))))
-(DTypeSig false "declLines" (TyFun (TyCon "Positions") (TyFun (TyCon "Binder") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "declLines" ((PVar "pos") (PVar "b")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 1)) (EVar "maxLine"))) (EApp (EApp (EDictApp "find") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "fst") (EVar "r")) (EVar "line")) (EBinOp "<=" (EVar "line") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EMethodRef "map") (EVar "declPosRange")) (EApp (EVar "positionsDecls") (EVar "pos"))))))))
+(DTypeSig false "paramFinding" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyFun (TyCon "Binder") (TyApp (TyCon "List") (TyCon "Finding")))))))
+(DFunDef false "paramFinding" ((PVar "facts") (PVar "text") (PVar "mine") (PVar "b")) (EListLit (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameUnusedParam")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "parameter '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' is never used. Rename it to '_"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "binderName"))) (ELit (LString "' to mark it intentionally unused")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EApp (EVar "Some") (EFieldAccess (EVar "b") "binderSpan"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "paramFix") (EVar "facts")) (EVar "text")) (EApp (EApp (EVar "declLines") (EVar "text")) (EVar "b"))) (EVar "b")) (EVar "mine")))))))))
+(DTypeSig false "declLines" (TyFun (TyCon "FileText") (TyFun (TyCon "Binder") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "declLines" ((PVar "text") (PVar "b")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))) (DoExpr (EMatch (EApp (EApp (EVar "M.getAtMost") (EVar "line")) (EApp (EVar "memoGet") (EFieldAccess (EVar "text") "declEnds"))) (arm (PCon "Some" (PTuple (PVar "first") (PVar "last"))) ((GBool (EBinOp "<=" (EVar "line") (EVar "last")))) (ETuple (EVar "first") (EVar "last"))) (arm PWild () (ETuple (ELit (LInt 1)) (EVar "maxLine")))))))
 (DTypeSig false "maxLine" (TyCon "Int"))
 (DFunDef false "maxLine" () (ELit (LInt 1073741824)))
-(DTypeSig false "declPosRange" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "declPosRange" ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))
 (DTypeSig false "paramFix" (TyFun (TyCon "FileFacts") (TyFun (TyCon "FileText") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyApp (TyCon "Option") (TyCon "Fix"))))))))
 (DFunDef false "paramFix" ((PVar "facts") (PVar "text") (PVar "range") (PVar "b") (PVar "mine")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "b") "binderName")) (DoLet false false (PVar "hasPun") (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SitePun")))) (EVar "mine"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteLoc") (EVar "s")) (EFieldAccess (EVar "b") "binderSpan")))) (EVar "mine"))) (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EApp (EVar "exactName") (EVar "name"))) (EVar "mine")))) (EBinOp "&&" (EApp (EVar "memoGet") (EFieldAccess (EVar "text") "interpolates")) (EApp (EApp (EApp (EVar "shellMentions") (EVar "facts")) (EVar "range")) (EVar "name")))) (EVar "None") (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SiteAs")))) (EVar "mine")) (EApp (EApp (EVar "dropAsFix") (EApp (EVar "factLines") (EVar "facts"))) (EVar "mine")) (EIf (EBinOp "||" (EVar "hasPun") (EApp (EApp (EApp (EApp (EVar "collides") (EVar "text")) (EApp (EVar "factScopes") (EVar "facts"))) (EVar "range")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Suggest")) (EVar "name")) (EVar "mine"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Safe")) (EVar "name")) (EVar "mine")))))))))
 (DTypeSig false "shellMentions" (TyFun (TyCon "FileFacts") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Bool")))))

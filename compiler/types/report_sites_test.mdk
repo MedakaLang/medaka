@@ -1,0 +1,57 @@
+-- Tests of `types.report_sites`: a new report shares an expression with an earlier one when
+-- one of the two spans holds the other, or when both are part of one expression.
+
+import frontend.ast.{Loc(..)}
+import test.{expectAll, expectFalse, expectTrue}
+import types.report_sites.{ReportSite, addSite, noSites, sharesSite}
+
+spanOn : Int -> Int -> Int -> Loc
+spanOn line from to = Loc "a.mdk" line from line to
+
+alone : Int -> Int -> ReportSite
+alone from to = Some (spanOn 1 from to, spanOn 1 from to)
+
+partOf : (Int, Int) -> (Int, Int) -> ReportSite
+partOf (from, to) (wholeFrom, wholeTo) =
+  Some (spanOn 1 from to, spanOn 1 wholeFrom wholeTo)
+
+-- The rule read off one pair of sites.
+pairShares : ReportSite -> ReportSite -> Bool
+pairShares None _ = True
+pairShares _ None = True
+pairShares (Some (a, wholeA)) (Some (b, wholeB)) =
+  wholeA == wholeB || holds a b || holds b a
+
+holds : Loc -> Loc -> Bool
+holds (Loc f l c el ec) (Loc g m d em ed) =
+  f == g && (l, c) <= (m, d) && (em, ed) <= (el, ec)
+
+-- A site from three numbers: a span of an odd or even start, some of them in a larger
+-- expression.
+siteFrom : (Int, Int, Int) -> ReportSite
+siteFrom (a, b, c) =
+  let from = abs a % 20
+  let to = from + abs b % 6
+  if c % 3 == 0 then partOf (from, to) (0, 40 + abs c % 5) else alone from to
+
+prop "asking all the sites at once is asking each of them" (rows : List (Int, Int, Int)) (new : (Int, Int, Int)) =
+  let sites = map siteFrom rows
+  let one = siteFrom new
+  sharesSite one (fold (acc s => addSite s acc) noSites sites)
+    == any (pairShares one) sites
+
+test "nested spans and parts of one expression share a site, neighbours do not" =
+  let sites = addSite (partOf (4, 8) (0, 20)) (addSite (alone 30 40) noSites)
+  expectAll [
+    expectTrue (sharesSite (alone 32 35) sites),
+    expectTrue (sharesSite (alone 25 45) sites),
+    expectTrue (sharesSite (partOf (10, 12) (0, 20)) sites),
+    expectFalse (sharesSite (alone 10 12) sites),
+    expectFalse (sharesSite (alone 38 44) sites),
+  ]
+
+test "a report with no place shares a site with any other" = expectAll [
+  expectFalse (sharesSite None noSites),
+  expectTrue (sharesSite None (addSite (alone 1 2) noSites)),
+  expectTrue (sharesSite (alone 1 2) (addSite None noSites)),
+]

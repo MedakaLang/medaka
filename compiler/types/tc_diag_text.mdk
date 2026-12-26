@@ -81,10 +81,10 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{filterMap, findMap, take}
-import string.{trimLeft, splitOnce}
+import list.{filterMap, findMap, last, take}
+import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
-import types.publish.{TcDiag(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), tcCode}
 import support.util.{
   anyList,
   contains,
@@ -533,7 +533,7 @@ stickyDiagsInPushOrder diags = dedupBy tcDiagGoalKey (reverseL diags)
 
 export
 tcDiagGoalKey : (String, TcDiag) -> String
-tcDiagGoalKey (mid, TcDiag code _ loc msg _ _) =
+tcDiagGoalKey (mid, TcDiag code _ loc msg _ _ _) =
   "\{mid}|\{code}|\{locGoalKey loc}|\{msg}"
 
 export
@@ -738,6 +738,15 @@ typeMismatchMsg : TypeScope -> Mono -> Mono -> String
 typeMismatchMsg scope a b =
   let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
+
+-- The help for a mismatch of `Int` with `Float` at [n], an `Int` of the module [mid] that
+-- another imports.  A module that its file's path names is called by the file.
+export
+exportedIntHelp : String -> String -> String
+exportedIntHelp n mid =
+  let file = optionOr mid (last (split "/" mid))
+  let bare = optionOr n (last (split "." n))
+  "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
 
 -- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
@@ -2379,23 +2388,12 @@ locKey (Some (Loc file line col _ _)) =
   "\{file}:\{intToString line}:\{intToString col}"
 
 -- Is the second span inside the first, or the same one?
---
--- PERF: asked of every pair of reports with one text, so the positions are compared
--- without building pairs of them.
 export
 locWithin : Loc -> Loc -> Bool
 locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
   (l1 < la || l1 == la && c1 <= ca)
     && (lb < l2 || lb == l2 && cb <= c2)
     && outerFile == file
-
--- Whether two reports, each a span with that of the expression it is part of, stand in
--- one expression.  An unlocated one may stand in any.
-export
-sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
-sharesExpr (Some (a, wholeA)) (Some (b, wholeB)) =
-  locWithin a b || locWithin b a || wholeA == wholeB
-sharesExpr _ _ = True
 
 -- Spans with different keys differ.
 export
@@ -2426,8 +2424,8 @@ dropRenameSuffixes (a :: rest) = "\{a}$\{dropRenameSuffixes rest}"
 -- A diagnostic as the user reads it: binder names as written.
 export
 writtenDiag : TcDiag -> TcDiag
-writtenDiag (TcDiag code sev loc msg help fix) =
-  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix
+writtenDiag (TcDiag code sev loc msg help fix behind) =
+  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix behind
 
 export
 findTupleCand : String ->
@@ -2447,7 +2445,7 @@ prependDiagOpt : DiagCode ->
   List TcDiag
 prependDiagOpt _ _ _ None ds = ds
 prependDiagOpt code sev help (Some msg) ds =
-  writtenDiag (TcDiag code sev None msg help None) :: ds
+  writtenDiag (TcDiag code sev None msg help None TcAlone) :: ds
 
 -- prepend the global coherence conflict, when there is one, to a module's errors.
 export
