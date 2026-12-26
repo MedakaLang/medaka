@@ -1419,19 +1419,46 @@ freshStrSeg prog bytes =
           (WasmData (strSegNameW i))
           DataDecl
           (progFnCtx prog).origin)
+      registerW
+        emit
+        (declareSymbol
+          (WasmGlobal (stringGlobalW i))
+          GlobalDecl
+          (progFnCtx prog).origin)
       i
+
+-- the global that holds the string of segment [i], without its `$`
+stringGlobalW : Int -> String
+stringGlobalW i = WN.wasmName (WN.WStringGlobal i)
 
 -- the name of string segment [i], without its `$`
 strSegNameW : Int -> String
 strSegNameW i = "strseg_" ++ intToString i
 
--- `$strseg_<i>` read by a body
-strSegRefW : Prog -> Int -> String
-strSegRefW prog i =
-  registerW
-    (progEmit prog)
-    (checkRef (WasmData (strSegNameW i)) (progFnCtx prog).origin)
-  "$" ++ strSegNameW i
+-- the globals of the string literals, and the instructions of `$__init` that fill them
+stringGlobalLines : WasmEmit -> List String
+stringGlobalLines emit =
+  map
+    ((i, _) =>
+      "  (global $\{stringGlobalW i} (mut (ref null $str)) (ref.null $str))")
+    (sortSegsByIdx !emit.stringSegments)
+
+stringInitLines : WasmEmit -> List String
+stringInitLines emit =
+  flatMap
+    ((i, bytes) => [
+      "    i32.const \{intToString (utf8CountW bytes)}",
+      "    i32.const 0",
+      "    i32.const \{intToString (listLen bytes)}",
+      "    array.new_data $u8arr $\{strSegNameW i}",
+      "    struct.new $str",
+      "    global.set $\{stringGlobalW i}",
+    ])
+    (sortSegsByIdx !emit.stringSegments)
+
+-- the code points of a valid UTF-8 text: its bytes but the continuation ones
+utf8CountW : List Int -> Int
+utf8CountW bytes = listLen (filterList (b => b < 128 || b >= 192) bytes)
 
 -- the `strSegIds` key of a payload: its byte values, comma-separated.  Distinct byte
 -- lists give distinct keys (a comma follows every value but the last, and only the
@@ -1790,6 +1817,15 @@ hoistConstW prog ty initBody =
 staticStringCap : Int
 staticStringCap = 256
 
+-- The longest string, in bytes, whose constant spelling is no longer than the code that
+-- would fill its global.
+shortStringCap : Int
+shortStringCap = 8
+
+-- the instructions of a constant expression as the text of a global's initializer
+constantLinesW : List String -> String
+constantLinesW ins = "\n    " ++ joinWith "\n    " ins ++ "\n  "
+
 -- Whether [ins] is allowed in a global initializer: constants, `struct.new`,
 -- `array.new_fixed`, and a read of an earlier hoisted (immutable) global.
 staticOpOk : String -> Bool
@@ -1813,7 +1849,7 @@ emitStaticRef prog env d x =
   let ins = emitRefExpr prog env d x
   emit.inStatic := False
   if all staticOpOk ins then
-    hoistConstW prog "eq" ("\n    " ++ joinWith "\n    " ins ++ "\n  ")
+    hoistConstW prog "eq" (constantLinesW ins)
   else if any (i => startsWith "array.new_fixed $u8arr" i) ins then
     emitRefExpr prog env d x
   else
@@ -2534,6 +2570,7 @@ emitRefProgram prog plan groups =
       (map
         ((id, path) => (id, strBytesW path))
         (identityW (progEmit prog)).orderedFiles)
+  let startLines = emitRefStart prog plan
   let dataSegs = emitDataSegs (progEmit prog)
   -- S-4: the capture-free closure globals (wConstClos), accumulated during fn / impl /
   -- default / init body emission.  Bound HERE, after every body-emit binding above, for
@@ -2553,12 +2590,14 @@ emitRefProgram prog plan groups =
             ++ elemDecl
             ++ globals
             ++ constClosGlobals
+            ++ stringGlobalLines (progEmit prog)
             ++ fns
             ++ implFns
             ++ lifted
             ++ runtime
             ++ dataSegs
             ++ initLines
+            ++ startLines
             ++ trapMsgRt
             ++ [")"]))
     defects => Err defects
@@ -2862,7 +2901,13 @@ emitRefInit prog plan groups =
     ++ ["  )"]
     ++ entryExports
     ++ moduleFns
-    ++ ["  (func $__init"]
+
+-- The module's `start`.  Its string literals are every one the bodies emitted so far
+-- read, so it is written after all of them.
+emitRefStart : Prog -> EmitPlan -> List String
+emitRefStart prog plan =
+  ["  (func $__init"]
+    ++ stringInitLines (progEmit prog)
     ++ map
       (row =>
         "    "
@@ -2871,7 +2916,7 @@ emitRefInit prog plan groups =
             CallValueW
             (moduleInitW row.module)
             0)
-      rows
+      (initialisedModules plan.globalInit)
     ++ ["  )", "  (start $__init)"]
 
 emitRefModuleInit : Prog -> OrdMap CBind -> ModuleInit -> List String
@@ -4872,24 +4917,25 @@ emitLitRef _ (LU64 hi lo) =
 -- an `I64` literal's halves are its two's complement pattern, spelled the same way.
 emitLitRef _ (LI64 hi lo) =
   ["i64.const 0x" ++ u64HalvesHex hi lo, "struct.new $i64"]
--- W6: a String literal is a §3.3 `$str` boxed value.  Its UTF-8 bytes go in a
--- passive data segment (the §11-preferred non-const-array init), read at run time by
--- `array.new_data`; the cached cp_count is computed at emit time (UTF-8 codepoint
--- count == source Char count).  Stack: push cp_count (i32), build the byte array via
--- array.new_data, then struct.new $str.
+-- A String literal is one `$str` the whole module shares: strings are immutable and
+-- have no identity.  A short one is a constant global.  The bytes of a longer one are
+-- a passive data segment, whose `array.new_data` is not a constant expression, so
+-- `$__init` fills its global before any other code runs.
 emitLitRef prog (LString s) =
   let bytes = strBytesW s
-  let cpc = stringLength s
   let n = listLen bytes
-  if !(progEmit prog).inStatic && n <= staticStringCap then
-    ["i32.const " ++ intToString cpc]
-      ++ map (b => "i32.const " ++ intToString b) bytes
-      ++ [
-        "array.new_fixed $u8arr " ++ intToString n,
-        "struct.new $str",
-      ]
+  let constant =
+    map (k => "i32.const " ++ intToString k) (stringLength s :: bytes)
+      ++ ["array.new_fixed $u8arr " ++ intToString n, "struct.new $str"]
+  if n <= shortStringCap then
+    hoistConstW prog "$str" (constantLinesW constant)
+  else if !(progEmit prog).inStatic && n <= staticStringCap then
+    constant
   else
-    emitLitStrData prog bytes cpc n
+    [
+      globalW prog "global.get" ("$" ++ stringGlobalW (freshStrSeg prog bytes)),
+      "ref.as_non_null",
+    ]
 
 -- W6: a Char literal is its Unicode codepoint as an i31 immediate (matching the
 -- native rep: a Char is a tagged codepoint, not a boxed string).  `LChar` carries a
@@ -4899,16 +4945,6 @@ emitLitRef _ (LChar c) = [
   "ref.i31",
 ]
 
-emitLitStrData : Prog -> List Int -> Int -> Int -> List String
-emitLitStrData prog bytes cpc n =
-  let seg = freshStrSeg prog bytes
-  [
-    "i32.const " ++ intToString cpc,
-    "i32.const 0",
-    "i32.const " ++ intToString n,
-    "array.new_data $u8arr " ++ strSegRefW prog seg,
-    "struct.new $str",
-  ]
 -- ── W6 UTF-8 codec (compiler-local; mirrors llvm_emit.strBytes/utf8Bytes — the
 -- no-stdlib rule forbids importing `string`, so the codec is duplicated here). ──
 -- the raw UTF-8 bytes of a string, in order.

@@ -233,10 +233,18 @@ export class ExitSignal extends Error {
 // meanwhile.  That needs both halves of the API, and an entry called through
 // `WebAssembly.promising`: V8 traps (SuspendError) on any call to a Suspending import
 // from an entry that was not, whatever the import returns.  So only runProgram, whose
-// entry is promising whenever JSPI is present, installs the Suspending forms
+// entry is promising for a module that `maySuspend`, installs the Suspending forms
 // (`host.importsFor`); every other caller of `mdk_main` gets the synchronous ones.
 export function jspiAvailable() {
   return typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+}
+
+// Whether `module` imports one of the Suspending forms in `imports`.  A module that does
+// not is entered as an ordinary export: under a promising entry the guest is on a stack of
+// its own, and each host call pays for a switch to the engine's and back.
+function maySuspend(module, imports) {
+  return WebAssembly.Module.imports(module)
+    .some((i) => imports[i.module]?.[i.name] instanceof WebAssembly.Suspending);
 }
 
 // The import for host key `key` of slice `capability` whose JS side `fn` answers with a
@@ -1723,8 +1731,9 @@ export function makeImports(profile, opts) { return createHost(profile, opts).im
 
 // Initialization failures reject creation; invocation failures use runProgram's
 // outcomes. A refused overlapping entry has not entered the guest.
-// With JSPI present the entry is `WebAssembly.promising(mdk_main)`, awaited, so the
-// imports from `host.importsFor(true)` may suspend it.  A suspended run settles the
+// With JSPI present the entry of a module that may suspend is
+// `WebAssembly.promising(mdk_main)`, awaited, so the imports from
+// `host.importsFor(true)` may suspend it.  A suspended run settles the
 // same ways a synchronous one ends: an `exit` after a resumption rejects with its
 // ExitSignal and a trap with its RuntimeError, both caught below after a flush.  The
 // start function runs during instantiation and is never promising, but it runs only
@@ -1739,7 +1748,7 @@ export async function createProgramSession(wasm, host, opts = {}) {
       throw new OldEntryShape(opts.oldEntryMessage
         || 'this module was built by an older compiler: its start function runs main itself; rebuild it');
     checkImportKeys(module, host);
-    const promising = jspiAvailable();
+    const promising = jspiAvailable() && maySuspend(module, host.importsFor(true));
     const instance = await WebAssembly.instantiate(module, host.importsFor(promising));
     const main = instance.exports.mdk_main;
     entry = typeof main === 'function' ? (promising ? WebAssembly.promising(main) : main) : () => {};
