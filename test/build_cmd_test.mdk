@@ -9,7 +9,9 @@
    Runs under `medaka test --native`: it spawns `medaka build`, runs the
    produced binaries, and writes fixture-scratch files. -}
 
-import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
+import test_process.{
+  boundedVerbSeconds, medakaBin, underRoot, boundedVerb, withScratchDir
+}
 import compiler_cli_test_support.{
   boundedInTree, emitterBin, fixtureIn, fixtureStems, writeTree
 }
@@ -555,6 +557,41 @@ test "unit build: a trap inlined from another unit names the line a whole build 
           ("overflow", row "scaled" 1 ["sitelib.mdk:17:"]),
           ("fallen-through match", row "tagOf" 1 ["sitelib.mdk:21:"]),
         ])
+
+-- A library with an unread table (`unreadtable`) beside [last].
+unreadLib : String -> String
+unreadLib last =
+  "export\nf : Int -> Int\nf x = x + 1\n\ntable : Array Char\ntable = stringToChars \"unreadtable\"\n\nzero : Int\nzero = 0\n\n\{last}\n"
+
+unreadMain : String
+unreadMain = "import lib.{f}\n\nmain = println (f 41)\n"
+
+unreadBuilds : String ->
+  String ->
+  ((String, String) -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+unreadBuilds work last check = match writeTree work [
+  ("lib.mdk", unreadLib last),
+  ("main.mdk", unreadMain),
+]
+  Err e => fail e
+  Ok () => match bothBuilds work "\{work}/main.mdk"
+    Err e => fail e
+    Ok builds => check builds
+
+test "a whole build leaves out an unread table, and prints what a unit build prints" = withScratchDir
+  (work => unreadBuilds work "last = [| 1, 2 |]" ((whole, units) => expectAll [
+    sameRun [] 0 [] whole units,
+    match boundedVerbSeconds 60 "grep" ["-c", "unreadtable", whole]
+      Ok (1, _, _) => pass
+      Ok (code, _, err) =>
+        fail "the literal is in the whole build (grep \{debug code}) \{err}"
+      Err e => fail "could not run grep: \{e}",
+  ]))
+
+test "an unread value that fails stops a whole build and a unit build alike" = withScratchDir
+  (work => unreadBuilds work "last = [| 1, 10 / zero |]" ((whole, units) =>
+    sameRun [] 1 ["E-DIV-ZERO"] whole units))
 
 occLib : String
 occLib =
