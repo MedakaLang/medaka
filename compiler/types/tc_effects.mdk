@@ -621,8 +621,7 @@ declaredRowNames : Option GroupCtx -> String -> TypeNames
 declaredRowNames group fn =
   let declared = do
     ctx <- group
-    vars <- lookupAssoc fn ctx.gcDeclared
-    Some vars.value
+    lookupAssoc fn ctx.gcDeclared
   typeNamesOf (filterMap declaredRowName (optionOr [] declared))
 
 declaredRowName : (String, Mono) -> Option (Int, String)
