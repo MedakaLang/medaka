@@ -7,6 +7,7 @@
 import frontend.ast.{
   Decl(..),
   Ty(..),
+  EffParamTy(..),
   TyConOrigin(..),
   DataVis(..),
   Variant(..),
@@ -179,6 +180,7 @@ public export data PlanErrorReason =
   | PENoFiniteValue
   | PEUnusableArbitrary
   | PEInaccessibleConstructors
+  | PEBounded
 
 -- Keep the property and the parameter separate: request runners must turn a
 -- planning failure into a per-law capability result, never an evaluator panic.
@@ -201,6 +203,8 @@ reasonText PEUnusableArbitrary =
   "Arbitrary instance cannot be selected for this carrier"
 reasonText PEInaccessibleConstructors =
   "constructors are not visible to this property"
+reasonText PEBounded =
+  "a generated value is within no bound, and the type is written at one; write the type without the bound and build the bounded value in the body, or give the type an `Arbitrary` instance"
 
 -- One row per nominal declaration and one per Arbitrary decision.  The maps are
 -- built once for the whole loaded graph, then queried by identity rather than
@@ -467,11 +471,20 @@ planForGo env propName param ty0 = go ty0
     go (TyTuple ts) = map GTuple (planMany env propName param ts)
     go (ty@(TyFun _ _)) = Err (PlanError propName param ty PEFunction "")
     go (TyNamed _ t _) = go t
-    go (TyQual t _ _) = go t
+    -- A structural draw honours no bound, so a value written at one is not
+    -- made: a parameter's own type, or a field of a constructor the draw
+    -- would fill.
+    go (ty@(TyQual t qualifier _))
+      | all isWholeQualifier qualifier = go t
+      | otherwise = Err (PlanError propName param ty PEBounded "")
     go (TyConstrained _ t) = go t
     go ty = match headKey ty
       None => Err (PlanError propName param ty PEUnsupportedType "")
       Some key => planNominal env propName param key (planArgs ty)
+
+isWholeQualifier : EffParamTy -> Bool
+isWholeQualifier EPTop = True
+isWholeQualifier _ = False
 
 -- An alias is planned as the type it stands for, its parameters replaced by the
 -- arguments it was given.  The checker rejects a recursive alias before any
