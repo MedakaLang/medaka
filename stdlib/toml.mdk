@@ -77,6 +77,7 @@ import string.{
 }
 import char.{isAlphaNumAscii, isDigit}
 import char as Char
+import string as Str
 import int as Int
 import core.{Display}
 
@@ -142,6 +143,15 @@ stripCommentStep arr i n q esc acc c = go q
       | c == '\'' = keep InLiteral False
       | c == '#' = stringFromChars (arrayFromList (reverse acc))
       | otherwise = keep NoQuote False
+
+-- The first control character in a line's comment that TOML does not allow
+-- there, if any.  Few lines hold a control character at all, so the comment is
+-- looked for only in those.
+commentControl : String -> Option Char
+commentControl l
+  | Str.any isRawControl l =
+    Str.find isRawControl (drop (stringLength (stripComment l)) l)
+  | otherwise = None
 
 -- ── String value parser ──────────────────────────────────────────────────────
 
@@ -868,19 +878,32 @@ parseKvScalar : String -> String -> Result String (String, TomlValue)
 parseKvScalar tok key
   | tok == "true" = Ok (key, TBool True)
   | tok == "false" = Ok (key, TBool False)
+  | hasLeadingZero tok = Err (unsupportedMsg key tok (unreadForm tok))
   | otherwise = match Int.parse tok
     Some n => Ok (key, TInt n)
     None => Err (unsupportedMsg key tok (unreadForm tok))
+
+-- Whether `tok` is an integer written with a zero before its other digits,
+-- which TOML does not allow.
+hasLeadingZero : String -> Bool
+hasLeadingZero tok =
+  let chars = stringToChars (withoutSign tok)
+  isCharAt '0' chars 0 && digitAt chars 1 && all isDigit chars
+
+withoutSign : String -> String
+withoutSign tok =
+  if startsWith "+" tok || startsWith "-" tok then drop 1 tok else tok
 
 -- Why an unquoted token that is no boolean and no integer in range is not
 -- read, by the TOML form it has.
 unreadForm : String -> String
 unreadForm tok =
-  let body =
-    if startsWith "+" tok || startsWith "-" tok then drop 1 tok else tok
+  let body = withoutSign tok
   let chars = stringToChars body
   if startsWith "'" tok then
     "a literal string is not read; write it in double quotes, escaping each \\ and \""
+  else if hasLeadingZero tok then
+    "an integer has no leading zeros in TOML; quote it to carry its text"
   else if digitAt chars 0 && all isDigit chars then
     "an integer outside -4611686018427387904 to 4611686018427387903 is not read"
   else if startsWith "0x" body
@@ -1013,7 +1036,7 @@ qualifyKey section key
 -- array of tables stands for that array's last element, so after `[[s]]` the
 -- header `[s.t]` names `s.0.t`, and `[[s.u]]` the array `s.0.u`.  The last
 -- segment is the header's own name and is never an element.
-inLastElement : String -> List (String, Int) -> String
+inLastElement : String -> Map String Int -> String
 inLastElement name counts = go (nameSegments name) ""
   where
     go [] before = before
@@ -1024,17 +1047,11 @@ inLastElement name counts = go (nameSegments name) ""
       go rest (if seen > 0 then "\{here}.\{seen - 1}" else here)
 
 -- How many `[[name]]` elements have been opened so far, per table name.
-seenCount : String -> List (String, Int) -> Int
-seenCount _ [] = 0
-seenCount name ((k, c) :: rest)
-  | k == name = c
-  | otherwise = seenCount name rest
+seenCount : String -> Map String Int -> Int
+seenCount name counts = optionOr 0 (get name counts)
 
-bumpCount : String -> List (String, Int) -> List (String, Int)
-bumpCount name [] = [(name, 1)]
-bumpCount name ((k, c) :: rest)
-  | k == name = (k, c + 1) :: rest
-  | otherwise = (k, c) :: bumpCount name rest
+bumpCount : String -> Map String Int -> Map String Int
+bumpCount name counts = insertWith (+) name 1 counts
 
 -- A message about the line `n` of the document, counted from 1.
 atLine : Int -> String -> String
@@ -1046,11 +1063,17 @@ atLine n msg = "line \{n}: \{msg}"
 parseLinesAcc : Int ->
   List String ->
   String ->
-  List (String, Int) ->
+  Map String Int ->
   List Header ->
   List Entry ->
   Result String (List Header, List Entry)
 parseLinesAcc _ [] _ _ headers acc = Ok (reverse headers, reverse acc)
+parseLinesAcc ln (l :: _) _ _ _ _
+  | (Some c) <- commentControl l =
+    Err
+      (atLine
+        ln
+        "raw control character \{describeChar c} in a comment is not allowed in TOML")
 parseLinesAcc ln (l :: ls) section counts headers acc =
   let trimmed = trimAscii (stripComment l)
   if trimmed == "" then
@@ -1094,6 +1117,7 @@ repeatReason : List Header -> List Entry -> Option String
 repeatReason headers entries = orElseWith (orElseWith (repeatedTable
   headers
   Map.empty
+  Map.empty
   Map.empty) (_ =>
   firstRepeat entries Map.empty)) (_ =>
   keyAsTable headers (keyLines entries Map.empty))
@@ -1134,25 +1158,55 @@ firstRepeat ((ln, name, _) :: rest) seen = match get name seen
   None => firstRepeat rest (insert name ln seen)
 
 -- `tables` and `arrays` map the names opened so far with `[…]` and with
--- `[[…]]` to the line of their first opening.  The top-level table (`[ ]`) is
--- no name, so opening it again defines nothing twice; a key repeated under it
--- is a repeated key.
-repeatedTable : List Header -> Map String Int -> Map String Int -> Option String
-repeatedTable [] _ _ = None
-repeatedTable ((HTable _ "") :: rest) tables arrays =
-  repeatedTable rest tables arrays
-repeatedTable ((HTable ln name) :: rest) tables arrays = match get name arrays
-  Some first => Some (tableAndArray name ln first)
-  None => match get name tables
-    Some first => Some (tableTwice name (enclosingArray name arrays) ln first)
-    None => repeatedTable rest (insert name ln tables) arrays
-repeatedTable ((HArrayTable ln name) :: rest) tables arrays =
-  match get name tables
+-- `[[…]]` to the line of their first opening, and `holders` each name that a
+-- longer header makes a table, as `[a.b]` makes `a` one, to that line.  The
+-- top-level table (`[ ]`) is no name, so opening it again defines nothing
+-- twice; a key repeated under it is a repeated key.
+repeatedTable : List Header ->
+  Map String Int ->
+  Map String Int ->
+  Map String Int ->
+  Option String
+repeatedTable [] _ _ _ = None
+repeatedTable ((HTable _ "") :: rest) tables arrays holders =
+  repeatedTable rest tables arrays holders
+repeatedTable ((HTable ln name) :: rest) tables arrays holders =
+  match get name arrays
     Some first => Some (tableAndArray name ln first)
-    None => repeatedTable rest tables (if has name arrays then
-      arrays
-    else
-      insert name ln arrays)
+    None => match get name tables
+      Some first => Some (tableTwice name (enclosingArray name arrays) ln first)
+      None =>
+        repeatedTable
+          rest
+          (insert name ln tables)
+          arrays
+          (withHolders ln name holders)
+repeatedTable ((HArrayTable ln name) :: rest) tables arrays holders
+  | has name arrays = repeatedTable rest tables arrays holders
+  | otherwise = match get name tables
+    Some first => Some (tableAndArray name ln first)
+    None => match get name holders
+      Some first => Some (holderAndArray name ln first)
+      None =>
+        repeatedTable
+          rest
+          tables
+          (insert name ln arrays)
+          (withHolders ln name holders)
+
+-- `holders` with every table that holds the table `name`, each mapped to the
+-- first line that makes it one.
+withHolders : Int -> String -> Map String Int -> Map String Int
+withHolders ln name = go (nameSegments name) ""
+  where
+    go [] _ holders = holders
+    go [_] _ holders = holders
+    go (segment :: rest) before holders =
+      let here = qualifyKey before segment
+      go rest here (if has here holders then
+        holders
+      else
+        insert here ln holders)
 
 -- The array of tables whose element holds the table `name`: the shortest run
 -- of its leading segments that `[[…]]` opens.
@@ -1199,6 +1253,12 @@ tableAndArray name ln first =
   atLine
     ln
     "'\{name}' is opened both as a table (`[\{name}]`) and as an array of tables (`[[\{name}]]`) (first on line \{first}); a TOML document uses one form for a name"
+
+holderAndArray : String -> Int -> Int -> String
+holderAndArray name ln first =
+  atLine
+    ln
+    "'\{name}' is opened as an array of tables (`[[\{name}]]`), but the header on line \{first} makes it a table; a TOML document uses one form for a name"
 
 -- The keys and values the entries hold, without their lines: an inline
 -- table's own name holds no value.
@@ -1253,7 +1313,7 @@ readDocument s
       (atLine
         1
         "the document starts with a byte order mark (U+FEFF), which an editor does not show and TOML does not allow; save the file without it")
-  | otherwise = parseLinesAcc 1 (lines s) "" [] [] []
+  | otherwise = parseLinesAcc 1 (lines s) "" Map.empty [] []
 
 {- | The tables a document opens, in the order written, named as `parse`
    qualifies their keys: `[a]` is `"a"` and the `i`-th `[[g]]` is `"g.i"`.
@@ -1266,10 +1326,10 @@ readDocument s
    Ok ["step.0", "step.1"] -}
 export
 tableNames : String -> Result String (List String)
-tableNames s = map (read => headerNames [] (fst read)) (readOnce s)
+tableNames s = map (read => headerNames Map.empty (fst read)) (readOnce s)
 
 -- Each header's name, an array table's with its index, in the order written.
-headerNames : List (String, Int) -> List Header -> List String
+headerNames : Map String Int -> List Header -> List String
 headerNames _ [] = []
 headerNames counts ((HTable _ name) :: rest) = name :: headerNames counts rest
 headerNames counts ((HArrayTable _ name) :: rest) =

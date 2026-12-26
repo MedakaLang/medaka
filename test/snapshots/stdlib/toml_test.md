@@ -1,5 +1,5 @@
 # META
-source_lines=1498
+source_lines=1562
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -1500,6 +1500,70 @@ test "a malformed array of inline tables is refused" = expectEach [
       (parse "a = [{ b = 1 }] x"),
   ),
 ]
+
+test "an integer has no leading zeros" = expectEach [
+  (
+    "zeros before it",
+    expectErrContains
+      "an integer has no leading zeros in TOML"
+      (parse "a = 007"),
+  ),
+  (
+    "after a sign",
+    expectErrContains
+      "an integer has no leading zeros in TOML"
+      (parse "a = -01"),
+  ),
+  (
+    "zero itself",
+    expectEqual
+      (Ok (Toml [("a", TInt 0), ("b", TInt 0), ("c", TInt 10)]))
+      (parse "a = 0\nb = -0\nc = +10"),
+  ),
+]
+
+test "a control character in a comment is refused" = expectEach [
+  (
+    "after a value",
+    expectEqual
+      (Err
+        "line 2: raw control character U+0001 in a comment is not allowed in TOML")
+      (parse "a = 1\nb = 2 # x\u{1}"),
+  ),
+  (
+    "on a line of its own",
+    expectErrContains "raw control character U+007f" (parse "#\u{7f}"),
+  ),
+  ("a tab is allowed", expectEqual (Ok (Toml [])) (parse "#\ta")),
+]
+
+test "a table that a longer header made is no array of tables" = expectEach [
+  (
+    "its parent",
+    expectEqual
+      (Err
+        "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")
+      (parse "[a.b]\nx = 1\n[[a]]\ny = 2"),
+  ),
+  (
+    "the holder of an array of tables",
+    expectErrContains
+      "the header on line 1 makes it a table"
+      (parse "[[a.b]]\n[[a]]"),
+  ),
+  (
+    "the array first",
+    expectEqual
+      (Ok (Toml [("a.0.y", TInt 2), ("a.0.b.x", TInt 1)]))
+      (parse "[[a]]\ny = 2\n[a.b]\nx = 1"),
+  ),
+  (
+    "a table after it",
+    expectEqual
+      (Ok (Toml [("a.b.x", TInt 1), ("a.y", TInt 2)]))
+      (parse "[a.b]\nx = 1\n[a]\ny = 2"),
+  ),
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
@@ -1595,6 +1659,9 @@ test "a malformed array of inline tables is refused" = expectEach [
 (DTest false "a leading byte order mark is refused by name" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 1: the document starts with a byte order mark"))) (EApp (EVar "parse") (ELit (LString "﻿[a]\nk = 1\n")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "byte order mark"))) (EApp (EVar "parseKeepingRepeats") (ELit (LString "﻿k = 1\n")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "byte order mark"))) (EApp (EVar "tableNames") (ELit (LString "﻿[a]\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TString") (ELit (LString "﻿")))))))) (EApp (EVar "parse") (ELit (LString "k = \"﻿\"\n")))))))
 (DTest false "an array of inline tables reads as an array of tables does" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parse") (ELit (LString "[s]\n[[s.a]]\nb = 1\n[[s.a]]\nc = [\"d\"]")))) (EApp (EVar "parse") (ELit (LString "[s]\na = [{ b = 1 }, { c = [\"d\"] }]"))))) (ETuple (ELit (LString "a comma may end it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = [ {b = 1} , ] # c"))))) (ETuple (ELit (LString "in an inline table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.0.c")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.d")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = [{ c = 1 }], d = 2 }"))))) (ETuple (ELit (LString "an empty table takes its number")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.1.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = [{}, { b = 1 }]"))))))))
 (DTest false "a malformed array of inline tables is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a table and a string")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: array for key 'a' holds inline tables and an item that is none (it starts with '\"')")))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }, \"c\"]"))))) (ETuple (ELit (LString "no comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected ',' or ']' in array, found: '{'")))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 } { b = 2 }]"))))) (ETuple (ELit (LString "not closed")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 1: array for key 'a' is not closed on its line"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 },"))))) (ETuple (ELit (LString "a later element")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'a' is written as a key on line 1 and as the table `a` on line 2"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }]\n[[a]]\nc = 2"))))) (ETuple (ELit (LString "text after it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "trailing content after value for key 'a': x"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }] x"))))))))
+(DTest false "an integer has no leading zeros" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "zeros before it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = 007"))))) (ETuple (ELit (LString "after a sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = -01"))))) (ETuple (ELit (LString "zero itself")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "b")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "c")) (EApp (EVar "TInt") (ELit (LInt 10)))))))) (EApp (EVar "parse") (ELit (LString "a = 0\nb = -0\nc = +10"))))))))
+(DTest false "a control character in a comment is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "after a value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: raw control character U+0001 in a comment is not allowed in TOML")))) (EApp (EVar "parse") (ELit (LString "a = 1\nb = 2 # x\u{01}"))))) (ETuple (ELit (LString "on a line of its own")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+007f"))) (EApp (EVar "parse") (ELit (LString "#"))))) (ETuple (ELit (LString "a tab is allowed")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "#\ta"))))))))
+(DTest false "a table that a longer header made is no array of tables" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "its parent")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[[a]]\ny = 2"))))) (ETuple (ELit (LString "the holder of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "the header on line 1 makes it a table"))) (EApp (EVar "parse") (ELit (LString "[[a.b]]\n[[a]]"))))) (ETuple (ELit (LString "the array first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.y")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a.0.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\ny = 2\n[a.b]\nx = 1"))))) (ETuple (ELit (LString "a table after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.y")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[a]\ny = 2"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
@@ -1690,3 +1757,6 @@ test "a malformed array of inline tables is refused" = expectEach [
 (DTest false "a leading byte order mark is refused by name" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 1: the document starts with a byte order mark"))) (EApp (EVar "parse") (ELit (LString "﻿[a]\nk = 1\n")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "byte order mark"))) (EApp (EVar "parseKeepingRepeats") (ELit (LString "﻿k = 1\n")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "byte order mark"))) (EApp (EVar "tableNames") (ELit (LString "﻿[a]\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TString") (ELit (LString "﻿")))))))) (EApp (EVar "parse") (ELit (LString "k = \"﻿\"\n")))))))
 (DTest false "an array of inline tables reads as an array of tables does" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "two tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "parse") (ELit (LString "[s]\n[[s.a]]\nb = 1\n[[s.a]]\nc = [\"d\"]")))) (EApp (EVar "parse") (ELit (LString "[s]\na = [{ b = 1 }, { c = [\"d\"] }]"))))) (ETuple (ELit (LString "a comma may end it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = [ {b = 1} , ] # c"))))) (ETuple (ELit (LString "in an inline table")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.0.c")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.d")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "a = { b = [{ c = 1 }], d = 2 }"))))) (ETuple (ELit (LString "an empty table takes its number")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.1.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a = [{}, { b = 1 }]"))))))))
 (DTest false "a malformed array of inline tables is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a table and a string")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: array for key 'a' holds inline tables and an item that is none (it starts with '\"')")))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }, \"c\"]"))))) (ETuple (ELit (LString "no comma")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 1: expected ',' or ']' in array, found: '{'")))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 } { b = 2 }]"))))) (ETuple (ELit (LString "not closed")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "line 1: array for key 'a' is not closed on its line"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 },"))))) (ETuple (ELit (LString "a later element")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "'a' is written as a key on line 1 and as the table `a` on line 2"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }]\n[[a]]\nc = 2"))))) (ETuple (ELit (LString "text after it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "trailing content after value for key 'a': x"))) (EApp (EVar "parse") (ELit (LString "a = [{ b = 1 }] x"))))))))
+(DTest false "an integer has no leading zeros" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "zeros before it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = 007"))))) (ETuple (ELit (LString "after a sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = -01"))))) (ETuple (ELit (LString "zero itself")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "b")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "c")) (EApp (EVar "TInt") (ELit (LInt 10)))))))) (EApp (EVar "parse") (ELit (LString "a = 0\nb = -0\nc = +10"))))))))
+(DTest false "a control character in a comment is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "after a value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: raw control character U+0001 in a comment is not allowed in TOML")))) (EApp (EVar "parse") (ELit (LString "a = 1\nb = 2 # x\u{01}"))))) (ETuple (ELit (LString "on a line of its own")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+007f"))) (EApp (EVar "parse") (ELit (LString "#"))))) (ETuple (ELit (LString "a tab is allowed")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "#\ta"))))))))
+(DTest false "a table that a longer header made is no array of tables" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "its parent")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[[a]]\ny = 2"))))) (ETuple (ELit (LString "the holder of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "the header on line 1 makes it a table"))) (EApp (EVar "parse") (ELit (LString "[[a.b]]\n[[a]]"))))) (ETuple (ELit (LString "the array first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.y")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a.0.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\ny = 2\n[a.b]\nx = 1"))))) (ETuple (ELit (LString "a table after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.y")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[a]\ny = 2"))))))))

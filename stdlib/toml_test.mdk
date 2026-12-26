@@ -1496,3 +1496,67 @@ test "a malformed array of inline tables is refused" = expectEach [
       (parse "a = [{ b = 1 }] x"),
   ),
 ]
+
+test "an integer has no leading zeros" = expectEach [
+  (
+    "zeros before it",
+    expectErrContains
+      "an integer has no leading zeros in TOML"
+      (parse "a = 007"),
+  ),
+  (
+    "after a sign",
+    expectErrContains
+      "an integer has no leading zeros in TOML"
+      (parse "a = -01"),
+  ),
+  (
+    "zero itself",
+    expectEqual
+      (Ok (Toml [("a", TInt 0), ("b", TInt 0), ("c", TInt 10)]))
+      (parse "a = 0\nb = -0\nc = +10"),
+  ),
+]
+
+test "a control character in a comment is refused" = expectEach [
+  (
+    "after a value",
+    expectEqual
+      (Err
+        "line 2: raw control character U+0001 in a comment is not allowed in TOML")
+      (parse "a = 1\nb = 2 # x\u{1}"),
+  ),
+  (
+    "on a line of its own",
+    expectErrContains "raw control character U+007f" (parse "#\u{7f}"),
+  ),
+  ("a tab is allowed", expectEqual (Ok (Toml [])) (parse "#\ta")),
+]
+
+test "a table that a longer header made is no array of tables" = expectEach [
+  (
+    "its parent",
+    expectEqual
+      (Err
+        "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")
+      (parse "[a.b]\nx = 1\n[[a]]\ny = 2"),
+  ),
+  (
+    "the holder of an array of tables",
+    expectErrContains
+      "the header on line 1 makes it a table"
+      (parse "[[a.b]]\n[[a]]"),
+  ),
+  (
+    "the array first",
+    expectEqual
+      (Ok (Toml [("a.0.y", TInt 2), ("a.0.b.x", TInt 1)]))
+      (parse "[[a]]\ny = 2\n[a.b]\nx = 1"),
+  ),
+  (
+    "a table after it",
+    expectEqual
+      (Ok (Toml [("a.b.x", TInt 1), ("a.y", TInt 2)]))
+      (parse "[a.b]\nx = 1\n[a]\ny = 2"),
+  ),
+]
