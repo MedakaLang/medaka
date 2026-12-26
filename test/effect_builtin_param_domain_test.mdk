@@ -1806,3 +1806,32 @@ test "a local whose right-hand side performs keeps one type" = expectCheckReject
   [
     "let_performing_reference_two_types_reject.mdk:16:41: type mismatch: Int vs String",
   ]
+
+-- An interface method's type is read in alias normal form, the alias's
+-- arguments substituted into its right-hand side, and a function's in the
+-- alias's own scope.  Both mean one type.
+test "an alias with an authority parameter means in a method what it means in a function" = expectAll
+  [
+    expectCheckAccept (fixture "alias_authority_method_accept.mdk"),
+    expectVerbExitStartsWith
+      "manifest"
+      [fixture "alias_authority_method_accept.mdk"]
+      0
+      "[package.capabilities]\nFileRead = \"cfg/*\"\nStdout = true\n",
+  ]
+
+test "the bound an alias gives a method is held" = expectCheckReject (fixture
+  "alias_authority_method_reject.mdk") [
+  "alias_authority_method_reject.mdk:20:15: performs <FileRead \"other/a\"> where only <FileRead \"cfg/*\"> is allowed",
+  "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
+  "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
+  "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+  "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:31:42: the alias `Under` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
+  "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
+]

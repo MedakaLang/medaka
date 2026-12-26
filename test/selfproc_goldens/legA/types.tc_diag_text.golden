@@ -288,6 +288,9 @@ undeclaredImplPrerequisiteMsg : String -> String -> String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
+unplacedParam : String -> String -> String
+unplacedParamMsg : String -> String -> String
+unplacedParamProblem : String -> Option String
 unqualified : Mono -> Mono
 unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String

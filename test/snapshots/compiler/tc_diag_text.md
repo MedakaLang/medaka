@@ -1,5 +1,5 @@
 # META
-source_lines=2478
+source_lines=2502
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -86,7 +86,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, take}
-import string.{trimLeft}
+import string.{trimLeft, splitOnce}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -1101,8 +1101,30 @@ joinDomainMsg ns =
 
 export
 nameNotAuthorityMsg : String -> String
-nameNotAuthorityMsg n =
-  "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
+nameNotAuthorityMsg n = match unplacedParamProblem n
+  Some problem => problem
+  None =>
+    "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
+
+-- The name an alias's `Authority` parameter has in the alias's expansion
+-- until its argument is written in its place, `Reads.p`.  No binder can have
+-- it, so a parameter the expansion cannot place is bound by nothing in the
+-- signature the alias is written in, whatever that signature names, and is
+-- reported as what it is.  A message that prints a type holding one shows
+-- the name as it stands.
+export
+unplacedParam : String -> String -> String
+unplacedParam alias p = "\{alias}.\{p}"
+
+-- What is wrong with [n] when it is such a name.
+export
+unplacedParamProblem : String -> Option String
+unplacedParamProblem n =
+  map ((alias, p) => unplacedParamMsg p alias) (splitOnce "." n)
+
+unplacedParamMsg : String -> String -> String
+unplacedParamMsg p alias =
+  "the alias `\{alias}` cannot take this argument for its parameter `\{p}` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `\{p}` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"
 
 -- ppTy's own TyRow rendering (below, in the AST pretty-printer section) isn't
 -- visible yet at this point in the file, so render the row body directly with
@@ -1176,8 +1198,10 @@ authorityTermAsTypeMsg p =
 
 export
 typeVarAsAuthorityMsg : String -> String -> String
-typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+typeVarAsAuthorityMsg n l = match unplacedParamProblem n
+  Some problem => problem
+  None =>
+    "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
@@ -2490,7 +2514,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "trimLeft" false) (mem "splitOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -2766,7 +2790,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "joinDomainMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDomainMsg" ((PVar "ns")) (EBinOp "++" (EBinOp "++" (ELit (LString "the joined qualifier ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EApp (EApp (EVar "map") (EVar "EPName")) (EVar "ns"))))) (ELit (LString " joins authorities from different domains; qualify by authorities of one label's domain"))))
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))
+(DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))))
+(DTypeSig true "unplacedParam" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))
+(DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "alias") (PVar "p"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "n"))))
+(DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unplacedParamMsg" ((PVar "p") (PVar "alias")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alias `")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "` cannot take this argument for its parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "rowKindMismatchMsg" ((PVar "labels") (PVar "tail")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString "> is written at a type-argument position that is not row-kinded; write an ordinary type here"))))
 (DTypeSig true "rowUnderRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
@@ -2787,7 +2817,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -3211,7 +3241,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "trimLeft" false) (mem "splitOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -3487,7 +3517,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "joinDomainMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDomainMsg" ((PVar "ns")) (EBinOp "++" (EBinOp "++" (ELit (LString "the joined qualifier ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EApp (EApp (EMethodRef "map") (EVar "EPName")) (EVar "ns"))))) (ELit (LString " joins authorities from different domains; qualify by authorities of one label's domain"))))
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))
+(DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))))
+(DTypeSig true "unplacedParam" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))
+(DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "alias") (PVar "p"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "n"))))
+(DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unplacedParamMsg" ((PVar "p") (PVar "alias")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alias `")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "` cannot take this argument for its parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "rowKindMismatchMsg" ((PVar "labels") (PVar "tail")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString "> is written at a type-argument position that is not row-kinded; write an ordinary type here"))))
 (DTypeSig true "rowUnderRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
@@ -3508,7 +3544,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))
