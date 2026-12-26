@@ -237,7 +237,7 @@ jsPathKeys : List String
 jsPathKeys = ["mdk_path_reset", "mdk_path_push"]
 
 jsResultKeys : List String
-jsResultKeys = ["mdk_result_len", "mdk_result_byte"]
+jsResultKeys = ["mdk_result_len", "mdk_result_word"]
 
 -- a declared bound pushes its grant, a cons list of $str elements
 noteFileBound : DemandAcc -> DemandAcc
@@ -1350,9 +1350,11 @@ selectWasmBin ctx str env op l r tag =
     "u64"
   else if (isArithOp op || isCmpOp op) && tag == "I64" then
     "i64"
-  else if isArithOp op && tag == "Int" then
+  else if (isArithOp op || isCmpOp op) && tag == "Int" || isCmpOp op && isWordTag tag then
     -- the stamp decides, whatever the operands' own binders say
     "int"
+  else if isCmpOp op && tag == "String" then
+    "string"
   else if (isArithOp op || isCmpOp op)
     && (tag == "Float"
       || cexprStamp ctx env l == RTFloat
@@ -1366,6 +1368,11 @@ selectWasmBin ctx str env op l r tag =
     "value-" ++ op
   else
     "int"
+
+-- A comparison stamped with one of these reads both operands as machine integers:
+-- an `Int`-shaped value whose order and equality are its word's.
+isWordTag : String -> Bool
+isWordTag tag = tag == "Char" || tag == "Bool" || isTaggedFixedHead tag
 
 hBind : WasmTypeContext ->
   Bool ->
@@ -1495,6 +1502,8 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
           need acc "valueEqRuntimeLines"
         else if branch == "compare-number" then
           need acc "valueCmpNumRuntimeLines"
+        else if branch == "string" then
+          need acc "strSearchRuntimeLines"
         else
           acc
       let acc =
@@ -2044,8 +2053,14 @@ helperManifestWith _ _ _ "ioRuntimeLines" =
     ["mdk_write_byte"]
 helperManifestWith _ _ _ "ioStrRuntimeLines" =
   helperFunctions
-    [("mdk_print_str", 1), ("mdk_print_strln", 1), ("mdk_int_to_str", 1)]
-    ["mdk_write_byte"]
+    [
+      ("mdk_u8_word", 2),
+      ("mdk_print_bytes", 1),
+      ("mdk_print_str", 1),
+      ("mdk_print_strln", 1),
+      ("mdk_int_to_str", 1),
+    ]
+    ["mdk_write_words", "mdk_write_byte"]
 helperManifestWith _ _ _ "strLeafRuntimeLines" =
   helperFunctions
     [
@@ -2081,7 +2096,7 @@ helperManifestWith _ _ _ "valueEqRuntimeLines" =
       ("mdk_value_gt", 2),
       ("mdk_value_ge", 2),
     ]
-    ["mdk_str_compare", "mdk_unbox_int"]
+    ["mdk_str_cmp", "mdk_str_eq", "mdk_unbox_int"]
 helperManifestWith _ _ _ "valueAddRuntimeLines" =
   valueArithManifest "add" ["mdk_int_add"]
 helperManifestWith _ _ _ "valueSubRuntimeLines" =
@@ -2154,6 +2169,8 @@ helperManifestWith _ _ _ "strSearchRuntimeLines" =
       ("mdk_str_count_occ", 2),
       ("mdk_str_find_from", 3),
       ("mdk_str_last_index_of", 2),
+      ("mdk_str_eq", 2),
+      ("mdk_str_cmp", 2),
       ("mdk_str_compare", 2),
     ]
     ["mdk_cp_count", "mdk_bytes_match_at"]
@@ -2197,7 +2214,7 @@ helperManifestWith _ _ _ "byteBlockRuntimeLines" =
       ("mdk_sha_block", 4),
       ("mdk_sha256", 1),
     ]
-    ["mdk_unbox_int", "mdk_u8_to_str_lossy", "mdk_write_byte"]
+    ["mdk_unbox_int", "mdk_u8_to_str_lossy", "mdk_print_bytes"]
 helperManifestWith _ _ _ "charFromCodeRuntimeLines" =
   helperFunctions [("mdk_char_from_code", 1)] []
 helperManifestWith _ _ _ "charClassRuntimeLines" =
@@ -2222,8 +2239,8 @@ helperManifestWith _ _ _ "ioPushGrantMoreLines" =
   helperFunctions [("mdk_push_grant_more", 1)] ["mdk_grant_push"]
 helperManifestWith _ _ _ "ioResultLines" =
   helperFunctions
-    [("mdk_io_result_bytes", 0), ("mdk_io_result_to_str", 0)]
-    ["mdk_result_len", "mdk_result_byte", "mdk_u8_to_str_lossy"]
+    [("mdk_io_result_bytes", 1), ("mdk_io_result_to_str", 0)]
+    ["mdk_result_len", "mdk_result_word", "mdk_u8_to_str_lossy"]
 helperManifestWith _ _ _ "ioRefusedPanicLines" =
   helperFunctions
     [("mdk_refused_panic", 0), ("mdk_err_u8arr", 1)]
@@ -2337,7 +2354,7 @@ helperManifestWith _ _ _ "ioReadAllLines" =
 helperManifestWith _ _ _ "ioReadAllBytesLines" =
   helperFunctions
     [("mdk_read_all_bytes_io", 0)]
-    ["mdk_read_all", "mdk_result_len", "mdk_result_byte"]
+    ["mdk_read_all", "mdk_io_result_bytes"]
 helperManifestWith _ _ _ "ioReadExactlyLines" =
   helperFunctions
     [("mdk_read_exactly_io", 1)]
@@ -2353,11 +2370,11 @@ helperManifestWith _ _ _ "jsffiArrayLines" =
       ("mdk_jsffi_result_i64", 1),
       ("mdk_jsffi_copy_back", 2),
     ]
-    ["mdk_unbox_int", "mdk_path_push", "mdk_result_byte", "mdk_box_int"]
+    ["mdk_unbox_int", "mdk_path_push", "mdk_result_word", "mdk_box_int"]
 helperManifestWith _ _ _ "jsffiResultStrLines" =
   helperFunctions
     [("mdk_jsffi_result_str", 1)]
-    ["mdk_result_len", "mdk_result_byte", "mdk_u8_to_str_lossy"]
+    ["mdk_io_result_bytes", "mdk_u8_to_str_lossy"]
 helperManifestWith _ _ _ "ioArgsLines" =
   helperFunctions
     [("mdk_arg_to_str", 1), ("mdk_args_io", 0)]
@@ -2369,7 +2386,7 @@ helperManifestWith _ _ _ "writeFileBytesLines" =
 helperManifestWith _ _ _ "osEntropyLines" =
   helperFunctions
     [("mdk_os_entropy_io", 1)]
-    ["mdk_os_entropy", "mdk_refused_panic", "mdk_result_len", "mdk_result_byte"]
+    ["mdk_os_entropy", "mdk_refused_panic", "mdk_io_result_bytes"]
 helperManifestWith _ _ _ "copyFileLines" =
   helperFunctions
     [("mdk_copy_file_io", 4)]
@@ -2381,7 +2398,7 @@ helperManifestWith _ _ _ "copyFileLines" =
 helperManifestWith _ _ _ "readFileBytesLines" =
   helperFunctions
     [("mdk_read_file_bytes_io", 2)]
-    (grantedPathCalls ["mdk_read_file", "mdk_result_len", "mdk_result_byte"])
+    (grantedPathCalls ["mdk_read_file", "mdk_io_result_bytes"])
 helperManifestWith _ _ _ "floatStrLines" =
   helperFunctions
     [("mdk_string_to_float", 1)]
@@ -2495,7 +2512,7 @@ helperNamedUses _ "closApplyLines" =
   [(WasmType "argarr", 23), (WasmType "clos", 9), (WasmType "codety", 3)]
 helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
-  [(WasmType "str", 5), (WasmType "u8arr", 6)]
+  [(WasmType "str", 5), (WasmType "u8arr", 7)]
 helperNamedUses _ "strLeafRuntimeLines" =
   [(WasmType "str", 52), (WasmType "u8arr", 81)]
 helperNamedUses _ "strConcatRuntimeLines" =
@@ -2511,7 +2528,7 @@ helperNamedUses _ "floatRuntimeLines" =
 helperNamedUses _ "hashFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "randomFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "strSearchRuntimeLines" =
-  [(WasmType "C_Some", 4), (WasmType "str", 21), (WasmType "u8arr", 14)]
+  [(WasmType "C_Some", 4), (WasmType "str", 27), (WasmType "u8arr", 18)]
 helperNamedUses _ "strToIntRuntimeLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "strReverseRuntimeLines" =
@@ -2598,7 +2615,7 @@ helperNamedUses _ "ioReadLineLines" = [(WasmType "C_Some", 1)]
 helperNamedUses _ "ioReadExactlyLines" = [(WasmType "C_Some", 1)]
 helperNamedUses _ "jsffiArrayLines" = [(WasmType "arr", 4)]
 helperNamedUses _ "jsffiResultStrLines" =
-  [(WasmType "str", 1), (WasmType "u8arr", 3)]
+  [(WasmType "str", 1)]
 helperNamedUses _ "ioArgsLines" =
   [(WasmType "C_Cons", 1), (WasmType "str", 1), (WasmType "u8arr", 3)]
 helperNamedUses _ "writeFileBytesLines" = [
@@ -2607,7 +2624,7 @@ helperNamedUses _ "writeFileBytesLines" = [
   (WasmType "arr", 2),
   (WasmType "str", 1),
 ]
-helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3)]
+helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3), (WasmType "u8arr", 2)]
 helperNamedUses _ "copyFileLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 2),
@@ -2621,6 +2638,7 @@ helperNamedUses _ "readFileBytesLines" = [
   (WasmType "C_Ok", 1),
   (WasmType "arr", 3),
   (WasmType "str", 1),
+  (WasmType "u8arr", 2),
 ]
 helperNamedUses _ "floatStrLines" = [
   (WasmType "C_Some", 1),
@@ -2655,7 +2673,8 @@ helperNamedUses _ "hashRuntimeLines" = []
 helperNamedUses _ "floatRemRuntimeLines" = []
 helperNamedUses _ "charClassRuntimeLines" = []
 helperNamedUses _ "ioReadAllLines" = []
-helperNamedUses _ "ioReadAllBytesLines" = [(WasmType "arr", 3)]
+helperNamedUses _ "ioReadAllBytesLines" =
+  [(WasmType "arr", 3), (WasmType "u8arr", 2)]
 helperNamedUses _ "ioExecutablePathLines" = []
 helperNamedUses _ "stderrWordLines" = []
 helperNamedUses _ "trapIntRuntimeLines" = []
@@ -2702,7 +2721,7 @@ jsResultUses _ = []
 helperDependencies : Bool -> String -> List String
 helperDependencies _ "appendRuntimeLines" = ["strLeafRuntimeLines"]
 helperDependencies _ "byteBlockRuntimeLines" =
-  ["ioByteImportLines", "ioRuntimeLines", "utf8LossyRuntimeLines"]
+  ["ioRuntimeLines", "ioStrRuntimeLines", "utf8LossyRuntimeLines"]
 helperDependencies _ "floatRuntimeLines" = ["floatFmtImportLines"]
 helperDependencies _ "hashFloatRuntimeLines" = ["hashRuntimeLines"]
 helperDependencies _ "intRuntimeLines" =
@@ -2772,7 +2791,8 @@ helperDependencies _ "ioWriteFileLines" =
 helperDependencies _ "ioWriteFileModeLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ "jsffiArrayLines" = ["ioRuntimeLines"]
-helperDependencies _ "jsffiResultStrLines" = ["utf8LossyRuntimeLines"]
+helperDependencies _ "jsffiResultStrLines" =
+  ["ioResultLines", "utf8LossyRuntimeLines"]
 helperDependencies _ "osEntropyLines" = ["ioRefusedPanicLines"]
 helperDependencies _ "randomFloatRuntimeLines" = ["rngRuntimeLines"]
 helperDependencies _ "copyFileLines" =
@@ -2846,26 +2866,26 @@ helperHostKeys "ioPushPathLines" = ["mdk_path_push", "mdk_path_reset"]
 helperHostKeys "ioPushPathMoreLines" = ["mdk_path_push"]
 helperHostKeys "ioReadAllLines" = ["mdk_read_all"]
 helperHostKeys "ioReadAllBytesLines" =
-  ["mdk_read_all", "mdk_result_byte", "mdk_result_len"]
+  ["mdk_read_all"]
 helperHostKeys "ioReadExactlyLines" = ["mdk_read_exactly"]
 helperHostKeys "ioReadFileLines" = ["mdk_read_file"]
 helperHostKeys "ioReadLineLines" = ["mdk_read_line"]
 helperHostKeys "ioRemoveDirLines" = ["mdk_remove_dir"]
 helperHostKeys "ioRemoveFileLines" = ["mdk_remove_file"]
 helperHostKeys "ioRenameLines" = ["mdk_grant_push", "mdk_rename"]
-helperHostKeys "ioResultLines" = ["mdk_result_byte", "mdk_result_len"]
+helperHostKeys "ioResultLines" = ["mdk_result_word", "mdk_result_len"]
 helperHostKeys "ioStatFileLines" = ["mdk_stat_field", "mdk_stat_file"]
+helperHostKeys "ioStrRuntimeLines" = ["mdk_write_words"]
 helperHostKeys "ioWriteFileLines" =
   ["mdk_write_file", "mdk_write_file_push", "mdk_write_file_reset"]
 helperHostKeys "ioWriteFileModeLines" =
   ["mdk_write_file_mode", "mdk_write_file_push", "mdk_write_file_reset"]
-helperHostKeys "jsffiArrayLines" = ["mdk_path_push", "mdk_result_byte"]
-helperHostKeys "jsffiResultStrLines" = ["mdk_result_byte", "mdk_result_len"]
+helperHostKeys "jsffiArrayLines" = ["mdk_path_push", "mdk_result_word"]
 helperHostKeys "rngRuntimeLines" = ["mdk_rng_seed"]
 helperHostKeys "osEntropyLines" =
-  ["mdk_os_entropy", "mdk_result_byte", "mdk_result_len"]
+  ["mdk_os_entropy"]
 helperHostKeys "readFileBytesLines" =
-  ["mdk_read_file", "mdk_result_byte", "mdk_result_len"]
+  ["mdk_read_file"]
 helperHostKeys "stderrByteImportLines" = ["mdk_write_err_byte"]
 helperHostKeys "writeFileBytesLines" =
   ["mdk_write_file_commit", "mdk_write_file_push", "mdk_write_file_reset"]
@@ -2919,12 +2939,12 @@ helperTypes "ioWriteFileLines" = ["C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "ioWriteFileModeLines" = ["C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "jsffiArrayLines" = ["arr"]
 helperTypes "jsffiResultStrLines" = ["str", "u8arr"]
-helperTypes "osEntropyLines" = ["arr"]
-helperTypes "ioReadAllBytesLines" = ["arr"]
+helperTypes "osEntropyLines" = ["arr", "u8arr"]
+helperTypes "ioReadAllBytesLines" = ["arr", "u8arr"]
 helperTypes "randomFloatRuntimeLines" = ["float"]
 helperTypes "copyFileLines" =
   ["C_Err", "C_Ok", "T_Result", "arr", "str", "u8arr"]
-helperTypes "readFileBytesLines" = ["C_Err", "C_Ok", "arr", "str"]
+helperTypes "readFileBytesLines" = ["C_Err", "C_Ok", "arr", "str", "u8arr"]
 helperTypes "stderrRuntimeLines" = ["str", "u8arr"]
 helperTypes "strCodecRuntimeLines" = ["arr", "str", "u8arr"]
 helperTypes "strConcatRuntimeLines" = ["C_Cons", "str", "u8arr"]
@@ -3025,6 +3045,8 @@ hostImportSigOf key =
 
 hostImportAbiOf : String -> Option (List String, Option String)
 hostImportAbiOf "mdk_write_byte" = Some (["i32"], None)
+hostImportAbiOf "mdk_write_words" =
+  Some (["i32", "i32", "i32", "i32", "i32"], None)
 hostImportAbiOf "mdk_write_err_byte" = Some (["i32"], None)
 hostImportAbiOf "mdk_float_fmt" = Some (["f64"], Some "i32")
 hostImportAbiOf "mdk_float_fmt_byte" = Some (["i32"], Some "i32")
@@ -3066,7 +3088,7 @@ hostImportAbiOf "mdk_args_count" = Some ([], Some "i32")
 hostImportAbiOf "mdk_arg_len" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_arg_byte" = Some (["i32", "i32"], Some "i32")
 hostImportAbiOf "mdk_result_len" = Some ([], Some "i32")
-hostImportAbiOf "mdk_result_byte" = Some (["i32"], Some "i32")
+hostImportAbiOf "mdk_result_word" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_write_file_reset" = Some ([], None)
 hostImportAbiOf "mdk_write_file_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_write_file_commit" = Some ([], Some "i32")

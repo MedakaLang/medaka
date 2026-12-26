@@ -38,7 +38,7 @@
 // (`args` and `exit` carry no effect label in stdlib/runtime.mdk).
 const PATH_KEYS = ['mdk_path_reset', 'mdk_path_push'];
 const GRANT_KEYS = ['mdk_grant_reset', 'mdk_grant_push'];
-const RESULT_KEYS = ['mdk_result_len', 'mdk_result_byte'];
+const RESULT_KEYS = ['mdk_result_len', 'mdk_result_word'];
 const MATH_KEYS = [
   'mdk_cbrt', 'mdk_exp', 'mdk_log', 'mdk_log2', 'mdk_log10',
   'mdk_sin', 'mdk_cos', 'mdk_tan', 'mdk_asin', 'mdk_acos', 'mdk_atan',
@@ -47,7 +47,7 @@ const MATH_KEYS = [
 // `externs` names the stdlib/runtime.mdk externs a slice that a profile can withhold
 // serves, keyless slices included: the names a program calls to reach it.
 export const SLICES = {
-  stdout: { needs: ['Stdout'], keys: ['mdk_write_byte'], externs: ['putStr'] },
+  stdout: { needs: ['Stdout'], keys: ['mdk_write_byte', 'mdk_write_words'], externs: ['putStr'] },
   stderr: { needs: ['Stderr'], keys: ['mdk_write_err_byte'], externs: ['ePutStr'] },
   floatfmt: { needs: [], keys: ['mdk_float_fmt', 'mdk_float_fmt_byte', 'mdk_float_fixed', 'mdk_float_fixed_byte', 'mdk_float_sig', 'mdk_float_sig_byte'] },
   math: { needs: [], keys: MATH_KEYS },
@@ -159,7 +159,7 @@ export const WASM_GAP_EXTERNS = [];
 // The extern a key serves, for a withheld slice's message.  medaka_host_test.mjs asserts
 // every key of a withholdable slice has a row naming one of that slice's `externs`.
 export const KEY_EXTERN = {
-  mdk_write_byte: 'putStr', mdk_write_err_byte: 'ePutStr',
+  mdk_write_byte: 'putStr', mdk_write_words: 'putStr', mdk_write_err_byte: 'ePutStr',
   mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_path_entry_exists: 'pathEntryExists', mdk_canonicalize_path: 'canonicalizePath',
   mdk_write_file_reset: 'writeFileBytes', mdk_write_file_push: 'writeFileBytes',
   mdk_write_file_commit: 'writeFileBytes', mdk_write_file: 'writeFile', mdk_append_file: 'appendFile',
@@ -174,7 +174,7 @@ export const KEY_EXTERN = {
   mdk_args_count: 'args', mdk_arg_len: 'args', mdk_arg_byte: 'args', mdk_exit: 'exit',
   mdk_wall_time_sec: 'wallTimeSec', mdk_monotonic_sec: 'monotonicSec', mdk_sleep_ms: 'sleepMs',
   mdk_fetch_text: 'fetchText',
-  mdk_result_len: 'readFile/getEnv result', mdk_result_byte: 'readFile/getEnv result',
+  mdk_result_len: 'readFile/getEnv result', mdk_result_word: 'readFile/getEnv result',
 };
 
 // The IPv4 address a URL's host is read as when the URL does not spell that address:
@@ -907,6 +907,38 @@ export function bufferSink() {
   return sink;
 }
 
+// The bytes one stream holds until they are delivered.
+class ByteBuffer {
+  constructor() { this.bytes = new Uint8Array(256); this.length = 0; }
+  room(n) {
+    if (this.length + n <= this.bytes.length) return;
+    const grown = new Uint8Array(Math.max(this.bytes.length * 2, this.length + n));
+    grown.set(this.bytes);
+    this.bytes = grown;
+  }
+  push(b) { this.room(1); this.bytes[this.length++] = b; }
+  // The first `n` bytes, at most sixteen, of four words, low byte first; whether one
+  // is a newline.
+  pushWords(n, a, b, c, d) {
+    const count = Math.min(n, 16);
+    this.room(16);
+    const to = this.bytes;
+    const at = this.length;
+    to[at] = a; to[at + 1] = a >> 8; to[at + 2] = a >> 16; to[at + 3] = a >> 24;
+    to[at + 4] = b; to[at + 5] = b >> 8; to[at + 6] = b >> 16; to[at + 7] = b >> 24;
+    if (count > 8) {
+      to[at + 8] = c; to[at + 9] = c >> 8; to[at + 10] = c >> 16; to[at + 11] = c >> 24;
+      to[at + 12] = d; to[at + 13] = d >> 8; to[at + 14] = d >> 16; to[at + 15] = d >> 24;
+    }
+    this.length = at + count;
+  }
+  hasNewlineFrom(at) {
+    for (let i = at; i < this.length; i++) if (this.bytes[i] === 10) return true;
+    return false;
+  }
+  view() { return this.bytes.subarray(0, this.length); }
+}
+
 // ── the host ─────────────────────────────────────────────────────────────────
 // The import closures read the host's fields at call time, so a caller may swap
 // `vfs`, `args`, `getEnv` and `sink` between runs of one instance (compile.mjs keeps
@@ -943,7 +975,7 @@ export function createHost(profile, opts = {}) {
     isolated: opts.isolated,
     // The `fetch` the net slice calls: injectable so a gate can answer without a network.
     fetch: opts.fetch,
-    stdoutBuf: [], stderrBuf: [],
+    stdoutBuf: new ByteBuffer(), stderrBuf: new ByteBuffer(),
     pathBuf: [], resultBuf: new Uint8Array(0), writeBuf: [],
     floatFmtBuf: new Uint8Array(0), floatFixedBuf: new Uint8Array(0), floatSigBuf: new Uint8Array(0), strToFloatOk: 0,
     argBytes: null, waitCell: null,
@@ -955,7 +987,7 @@ export function createHost(profile, opts = {}) {
     grant: null, grantElem: [], grantFirst: null, stat: null, bounds: [],
   };
   host.reset = () => {
-    host.stdoutBuf = []; host.stderrBuf = [];
+    host.stdoutBuf = new ByteBuffer(); host.stderrBuf = new ByteBuffer();
     host.pathBuf = []; host.resultBuf = new Uint8Array(0); host.writeBuf = [];
     host.stdinBuf = new Uint8Array(0); host.stdinPos = 0; host.stdinEof = false;
     host.floatFmtBuf = new Uint8Array(0); host.floatFixedBuf = new Uint8Array(0); host.floatSigBuf = new Uint8Array(0); host.strToFloatOk = 0; host.argBytes = null;
@@ -964,8 +996,8 @@ export function createHost(profile, opts = {}) {
   host.deliver = (stream) => {
     const buf = stream === 'stdout' ? host.stdoutBuf : host.stderrBuf;
     if (buf.length === 0) return;
-    if (stream === 'stdout') host.stdoutBuf = []; else host.stderrBuf = [];
-    host.sink.write(stream, buf);
+    if (stream === 'stdout') host.stdoutBuf = new ByteBuffer(); else host.stderrBuf = new ByteBuffer();
+    host.sink.write(stream, buf.view());
   };
   host.deliverAll = () => {
     host.deliver('stdout');
@@ -1078,11 +1110,19 @@ export function createHost(profile, opts = {}) {
   };
   const real = {
     mdk_write_byte: (b) => {
-      host.stdoutBuf.push(b & 0xff);
+      host.stdoutBuf.push(b);
       if (host.streaming && (b & 0xff) === 10) host.deliverAll();
     },
+    // `n` bytes are left to write; four i32 words hold the first sixteen of them, low
+    // byte first.  A streaming host delivers after a call that wrote a newline.
+    mdk_write_words: (n, a, b, c, d) => {
+      const buf = host.stdoutBuf;
+      const at = buf.length;
+      buf.pushWords(n, a, b, c, d);
+      if (host.streaming && buf.hasNewlineFrom(at)) host.deliverAll();
+    },
     mdk_write_err_byte: (b) => {
-      host.stderrBuf.push(b & 0xff);
+      host.stderrBuf.push(b);
       if (host.streaming && (b & 0xff) === 10) host.deliverAll();
     },
     // floatToString: format the double, cache its bytes, return the byte length; the
@@ -1110,11 +1150,17 @@ export function createHost(profile, opts = {}) {
     mdk_str_to_float: () => { const r = mdkStrToFloat(takePath()); host.strToFloatOk = r.ok; return r.value; },
     mdk_str_to_float_ok: () => host.strToFloatOk,
     // The byte channels (WH5): the guest pushes a path or name one byte at a time; the
-    // host caches a result's bytes and exposes (length, byte-at-i).
+    // host caches a result's bytes and exposes (length, the four bytes from i on as an
+    // i32, low byte first, a byte past the end 0).
     mdk_path_reset: () => { host.pathBuf = []; },
     mdk_path_push: (b) => { host.pathBuf.push(b & 0xff); },
     mdk_result_len: () => host.resultBuf.length,
-    mdk_result_byte: (i) => host.resultBuf[i] & 0xff,
+    mdk_result_word: (i) => {
+      const r = host.resultBuf;
+      return i + 4 <= r.length
+        ? r[i] | (r[i + 1] << 8) | (r[i + 2] << 16) | (r[i + 3] << 24)
+        : (r[i] ?? 0) | ((r[i + 1] ?? 0) << 8) | ((r[i + 2] ?? 0) << 16);
+    },
     // The grant channel: each element's bytes, each ended by -1; reset starts a grant.
     // A -2 ends the grant pushed so far and starts the next (rename's second).
     mdk_grant_reset: () => { host.grant = []; host.grantElem = []; host.grantFirst = null; },

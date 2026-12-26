@@ -27,8 +27,6 @@ public export data WasmGeneratedFamily =
   | WLabelAexcl
   | WLabelAexfd
   | WLabelAexfl
-  | WLabelAfld
-  | WLabelAfll
   | WLabelRld
   | WLabelRll
   | WLabelRad
@@ -124,8 +122,6 @@ wasmFamily WLabelAexcd = "aexcd"
 wasmFamily WLabelAexcl = "aexcl"
 wasmFamily WLabelAexfd = "aexfd"
 wasmFamily WLabelAexfl = "aexfl"
-wasmFamily WLabelAfld = "afld"
-wasmFamily WLabelAfll = "afll"
 wasmFamily WLabelRld = "rld"
 wasmFamily WLabelRll = "rll"
 wasmFamily WLabelRad = "rad"

@@ -2181,12 +2181,95 @@ rawScratchW prog =
   else
     []
 
-conditionW : Prog -> List String
-conditionW prog =
+-- ── raw operands ─────────────────────────────────────────────────────────────
+-- A position that consumes a machine value (a condition, an operand of a primitive
+-- operator) asks for that value instead of a reference: `emitCondW`, `emitIntRawW`
+-- and `emitFloatRawW` leave an i32, an i64 and an f64.  Each descends into the
+-- expressions that pass a value on, and otherwise emits the reference: where its
+-- last instruction boxes a value of the wanted kind, the box is left out, and where
+-- it does not, an unbox follows.  In a scalar program every value is an i64 already.
+emitCondW : Prog -> Env -> Int -> CExpr -> List String
+emitCondW prog env0 d e0 =
   if rawProgramW prog then
-    ["i64.const 0", "i64.ne"]
+    emitRefExpr prog env0 d e0 ++ ["i64.const 0", "i64.ne"]
   else
-    ["ref.cast (ref i31)", "i31.get_u"]
+    go env0 e0
+  where
+    go _ (CLit (LBool b)) = [if b then "i32.const 1" else "i32.const 0"]
+    go env (CBinPrim op l r tag _)
+      | isCmpOp op = emitCmpW prog env d op l r tag
+    go env (CIf c t f) =
+      go env c
+        ++ ["if (result i32)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e = i32OrW ["ref.cast (ref i31)", "i31.get_u"] (emitRefExpr prog env d e)
+
+emitIntRawW : Prog -> Env -> Int -> CExpr -> List String
+emitIntRawW prog env0 d e0 =
+  if rawProgramW prog then emitRefExpr prog env0 d e0 else go env0 e0
+  where
+    go _ (CLit (LInt n)) = ["i64.const " ++ intToString n]
+    go env (CIf c t f) =
+      emitCondW prog env d c
+        ++ ["if (result i64)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e = unboxedW
+      ((box, before) =>
+        if box == boxIntW prog then
+          Some []
+        else if box == "ref.i31" && before == "array.len" then
+          Some ["i64.extend_i32_u"]
+        else
+          None)
+      [unboxIntW prog]
+      (emitRefExpr prog env d e)
+
+-- An index already held to its container's bounds, as an i32.
+emitIndexW : Prog -> Env -> Int -> CExpr -> List String
+emitIndexW prog env d e =
+  i32OrW ["ref.cast (ref i31)", "i31.get_s"] (emitRefExpr prog env d e)
+
+-- An i31-boxed integer's own i32; any other reference through [unbox].
+i32OrW : List String -> List String -> List String
+i32OrW = unboxedW ((box, _) => if box == "ref.i31" then Some [] else None)
+
+emitFloatRawW : Prog -> Env -> Int -> CExpr -> List String
+emitFloatRawW prog env0 d e0 = go env0 e0
+  where
+    go env (CIf c t f) =
+      emitCondW prog env d c
+        ++ ["if (result f64)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e = unboxedW
+      ((box, _) => if box == "struct.new $float" then Some [] else None)
+      ["ref.cast (ref $float)", "struct.get $float 0"]
+      (emitRefExpr prog env d e)
+
+-- [lines], which leave a reference, as the value it holds.  Where [isBox] answers
+-- for their last instruction (and the one before it), that instruction boxed the
+-- value: it is replaced by the answer.  Otherwise [unbox] follows.
+unboxedW : ((String, String) -> Option (List String)) ->
+  List String ->
+  List String ->
+  List String
+unboxedW isBox unbox lines = match reverseL lines
+  last :: rest => match isBox (last, firstLineW rest)
+    Some instead => reverseL rest ++ instead
+    None => lines ++ unbox
+  [] => unbox
+
+firstLineW : List String -> String
+firstLineW [] = ""
+firstLineW (line :: _) = line
 
 -- Sign-extend the i64 on the stack from bit 62 — the `(x << 1) >> 1` pair that
 -- mirrors native's tag/untag shift.  Only a fixed-width (`U8`/`U16`/`U32`) scalar
@@ -2234,9 +2317,8 @@ intChkName op = panic ("wasm: no checked Int operator '" ++ op ++ "'")
 emitTruncateRef : Prog -> Env -> Int -> String -> CExpr -> List String
 emitTruncateRef prog env d head a = match fixedWidthMask head
   Some mask =>
-    emitRefExpr prog env d a
+    emitIntRawW prog env d a
       ++ [
-        unboxIntW prog,
         "i64.const " ++ intToString mask,
         "i64.and",
         boxIntW prog,
@@ -3275,11 +3357,8 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
     )
     go (PLit (LString s)) occ env =
       let cmpSuffix = [
-        rtCallW prog "mdk_str_compare" 2,
-        "ref.cast (ref i31)",
-        "i31.get_u",
-        "i32.const 1",
-        "i32.ne",
+        rtCallW prog "mdk_str_eq" 2,
+        "i32.eqz",
         "br_if " ++ clLabel,
       ]
       (
@@ -4556,7 +4635,7 @@ emitValueW prog env0 d app0 = go env0 app0
     go env (CUnOp op x tag loc) =
       programValueW prog (emitUnRef prog env d op x tag loc)
     go env (CIf c t f) =
-      let ci = emitRefExpr prog env d c ++ conditionW prog
+      let ci = emitCondW prog env d c
       let tv = go env t
       let fv = go env f
       WasmValue
@@ -5057,23 +5136,27 @@ emitBinRef prog env d "::" l r _ _ =
 -- the typecheck-stamped scalar-type tag (CBinPrim's 4th field, "Float" when the
 -- operands ground to concrete Float) provides a direct route — additive over the
 -- structural check, so an absent/non-Float tag falls back to today's path.
-emitBinRef prog env d op l r tag site =
-  let branch =
-    selectWasmBin
-      (progIndex prog).typeContext
-      (emitDemandW (progEmit prog)).stringOps
-      env
-      op
-      l
-      r
-      tag
+emitBinRef prog env d op l r tag site
+  | isCmpOp op && not (rawProgramW prog) =
+    emitCmpW prog env d op l r tag ++ ["ref.i31"]
+  | otherwise = emitArithRef prog env d op l r tag site
+
+emitArithRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  CExpr ->
+  String ->
+  Int ->
+  List String
+emitArithRef prog env d op l r tag site =
+  let branch = binBranchW prog env op l r tag
   match branch
     "int-fixed" => emitIntBinRef prog env d op l r tag site
     "u64" => emitU64BinRef prog env d op l r site
     "i64" => emitI64BinRef prog env d op l r site
     "float" => emitFloatBinRef prog env d op l r
-    "compare" => emitValueCmpRef prog env d op l r
-    "compare-number" => emitValueCmpNumRef prog env d op l r
     _ =>
       if startsWith "value-" branch then
         emitRefExpr prog env d l
@@ -5081,6 +5164,67 @@ emitBinRef prog env d op l r tag site =
           ++ [rtCallW prog ("mdk_value_" ++ valueArithName op) 2]
       else
         emitIntBinRef prog env d op l r tag site
+
+binBranchW : Prog -> Env -> String -> CExpr -> CExpr -> String -> String
+binBranchW prog env op l r tag =
+  selectWasmBin
+    (progIndex prog).typeContext
+    (emitDemandW (progEmit prog)).stringOps
+    env
+    op
+    l
+    r
+    tag
+
+-- A comparison in a ref-mode program, as an i32 0 or 1.
+emitCmpW : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  CExpr ->
+  String ->
+  List String
+emitCmpW prog env d op l r tag = match binBranchW prog env op l r tag
+  "u64" =>
+    emitRefExpr prog env d l
+      ++ unboxU64W
+      ++ emitRefExpr prog env d r
+      ++ unboxU64W
+      ++ [wasmU64Op op]
+  "i64" =>
+    emitRefExpr prog env d l
+      ++ unboxI64W
+      ++ emitRefExpr prog env d r
+      ++ unboxI64W
+      ++ [wasmBinOp64 prog op]
+  "float" =>
+    emitFloatRawW prog env d l
+      ++ emitFloatRawW prog env d r
+      ++ [wasmFloatCmp op]
+  "string" =>
+    let operand = e => emitRefExpr prog env d e ++ ["ref.cast (ref $str)"]
+    let code = operand l ++ operand r
+    if op == "==" then
+      code ++ [rtCallW prog "mdk_str_eq" 2]
+    else if op == "/=" then
+      code ++ [rtCallW prog "mdk_str_eq" 2, "i32.eqz"]
+    else
+      code ++ [rtCallW prog "mdk_str_cmp" 2, "i32.const 0", wasmBinOp32 op]
+  "compare" => emitValueCmpW prog env d "" op l r
+  "compare-number" => emitValueCmpW prog env d "_num" op l r
+  _ =>
+    emitIntRawW prog env d l
+      ++ emitIntRawW prog env d r
+      ++ [wasmBinOp64 prog op]
+
+-- The signed i32 predicate of an ordering operator.
+wasmBinOp32 : String -> String
+wasmBinOp32 "<" = "i32.lt_s"
+wasmBinOp32 ">" = "i32.gt_s"
+wasmBinOp32 "<=" = "i32.le_s"
+wasmBinOp32 ">=" = "i32.ge_s"
+wasmBinOp32 op = panic ("wasm: not an ordering operator '" ++ op ++ "'")
 
 -- layer-17 §2.1: Int arithmetic/comparison computes in i64 over the box/unbox
 -- seam ($mdk_unbox_int / $mdk_box_int), so values outside ±2^30 no longer
@@ -5097,10 +5241,9 @@ emitIntBinRef : Prog ->
   Int ->
   List String
 emitIntBinRef prog env d op l r tag site =
-  let seamIn = if rawProgramW prog then [] else [unboxIntW prog]
   let seamOut = if rawProgramW prog then [] else [boxIntW prog]
-  let li = emitRefExpr prog env d l ++ seamIn
-  let ri = emitRefExpr prog env d r ++ seamIn
+  let li = emitIntRawW prog env d l
+  let ri = emitIntRawW prog env d r
   -- N4 (#3377): an `Int` `+ - * /` runs its checked operator BEFORE the rebox, so an
   -- out-of-range result stops with E-INT-OVERFLOW rather than reaching
   -- `$mdk_box_int`'s sign-extend.  A fixed-width site keeps the plain i64 op and
@@ -5135,8 +5278,7 @@ emitIntBinRef prog env d op l r tag site =
   else if isCmpOp op then
     li
       ++ ri
-      ++ [wasmBinOp64 prog op]
-      ++ (if rawProgramW prog then ["i64.extend_i32_u"] else ["ref.i31"])
+      ++ [wasmBinOp64 prog op, "i64.extend_i32_u"]
   else
     li ++ ri ++ opInstrs ++ fixedWidthWrapW tag op ++ seamOut
 
@@ -5160,8 +5302,6 @@ emitU64BinRef prog env d op l r site =
       ++ ri
       ++ emitDivZeroGuard (progEmit prog) op (divrLocal prog d) site
       ++ [wasmU64Op op, "struct.new $u64"]
-  else if isCmpOp op then
-    li ++ ri ++ [wasmU64Op op, "ref.i31"]
   else
     li ++ ri ++ [wasmU64Op op, "struct.new $u64"]
 
@@ -5190,8 +5330,6 @@ emitI64BinRef prog env d op l r site =
       ++ ri
       ++ emitDivZeroGuard (progEmit prog) op (divrLocal prog d) site
       ++ [instr, "struct.new $i64"]
-  else if isCmpOp op then
-    li ++ ri ++ [instr, "ref.i31"]
   else
     li ++ ri ++ [instr, "struct.new $i64"]
 
@@ -5212,8 +5350,8 @@ emitU64ShiftRef : Prog -> Env -> Int -> CExpr -> CExpr -> String -> List String
 emitU64ShiftRef prog env d a k helper =
   emitRefExpr prog env d a
     ++ unboxU64W
-    ++ emitRefExpr prog env d k
-    ++ [unboxIntW prog, helper, "struct.new $u64"]
+    ++ emitIntRawW prog env d k
+    ++ [helper, "struct.new $u64"]
 
 wasmU64Op : String -> String
 wasmU64Op "+" = "i64.add"
@@ -5278,8 +5416,7 @@ locatedOperand prog env d site value = match siteLiteralLoc site
   Some loc =>
     emitRefExpr prog env d value
       ++ siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
-  None => trapOperands prog d (emitRefExpr prog env d site
-    ++ [unboxIntW prog]) (emitRefExpr prog env d value) [
+  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr prog env d value) [
     rtCallW prog "mdk_write_err_loc" 1,
   ]
 
@@ -5405,64 +5542,25 @@ emitDivZeroGuard emit op dloc site =
     ++ indent (siteLocInstrs emit site ++ wasmTrap emit code msg)
     ++ ["end", "local.get " ++ dloc]
 
--- layer-9: emit a runtime-shape-dispatched comparison.  `==`/`/=` go through
--- $mdk_value_eq (-> i31 Bool); ordering ops call $mdk_value_cmp (-> plain i32 -1/0/1)
--- then i32-compare the result against 0 for the requested op, re-boxing the Bool i31.
-emitValueCmpRef : Prog -> Env -> Int -> String -> CExpr -> CExpr -> List String
-emitValueCmpRef prog env d op l r =
-  let lv = emitRefExpr prog env d l
-  let rv = emitRefExpr prog env d r
-  if op == "==" then
-    lv ++ rv ++ [rtCallW prog "mdk_value_eq" 2]
-  else if op == "/=" then
-    lv
-      ++ rv
-      ++ [
-        rtCallW prog "mdk_value_eq" 2,
-        "ref.cast (ref i31)",
-        "i31.get_u",
-        "i32.eqz",
-        "ref.i31",
-      ]
-  else
-    -- #305: ordering calls the per-op IEEE predicate $mdk_value_lt/le/gt/ge,
-    -- which returns an i31 Bool directly.  It USED to be `$mdk_value_cmp` then
-    -- `i32.const 0` + compare — but a 3-way -1/0/1 cannot express NaN's
-    -- unorderedness, so `nan <= nan` read `0 <= 0` = True.
-    lv ++ rv ++ [rtCallW prog ("mdk_value_" ++ valueRelName op) 2]
-
--- A1 (poly-`Ord`-on-Float, string-free program): the num-only peer of emitValueCmpRef.
--- `==`/`/=` go through $mdk_value_eq_num (-> i31 Bool); ordering through $mdk_value_cmp_num
--- (-> i32 -1/0/1).  Both dispatch $float vs int (i31/$boxint) ONLY — no $str — so they
--- need no pre-scan-set type; gated by its own useValueCmpNum flag (S2/#2359 —
--- independent of the per-operator arith flags, since this branch never touches
--- $mdk_value_add/sub/mul/div/mod).
-emitValueCmpNumRef : Prog ->
+-- A comparison whose operands state no scalar type, through the runtime's
+-- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the
+-- number-only `$mdk_value_*_num` ([suffix]).  Ordering has one helper an operator
+-- and not a three-way result, which cannot say that NaN is unordered.
+emitValueCmpW : Prog ->
   Env ->
   Int ->
+  String ->
   String ->
   CExpr ->
   CExpr ->
   List String
-emitValueCmpNumRef prog env d op l r =
-  let lv = emitRefExpr prog env d l
-  let rv = emitRefExpr prog env d r
-  if op == "==" then
-    lv ++ rv ++ [rtCallW prog "mdk_value_eq_num" 2]
-  else if op == "/=" then
-    lv
-      ++ rv
-      ++ [
-        rtCallW prog "mdk_value_eq_num" 2,
-        "ref.cast (ref i31)",
-        "i31.get_u",
-        "i32.eqz",
-        "ref.i31",
-      ]
-  else
-    -- #305: per-op IEEE predicate (num-only peer), returns an i31 Bool directly
-    -- — see the note at emitValueCmpRef.
-    lv ++ rv ++ [rtCallW prog ("mdk_value_" ++ valueRelName op ++ "_num") 2]
+emitValueCmpW prog env d suffix op l r =
+  let operands = emitRefExpr prog env d l ++ emitRefExpr prog env d r
+  let helper = name => rtCallW prog "mdk_value_\{name}\{suffix}" 2
+  match op
+    "==" => operands ++ [helper "eq"]
+    "/=" => operands ++ [helper "eq", "i32.eqz"]
+    _ => operands ++ [helper (valueRelName op)]
 
 -- #305: the $mdk_value_* suffix for an ordering op.  Only `<`/`>`/`<=`/`>=` reach
 -- the ordering arms — `==`/`/=` are routed to $mdk_value_eq(_num) before them.
@@ -5478,13 +5576,9 @@ valueRelName op = panic ("wasm: unsupported value ordering op " ++ op)
 -- Comparison (==,/=,<,>,<=,>=) → unbox both, f64 compare → i31 Bool.
 emitFloatBinRef : Prog -> Env -> Int -> String -> CExpr -> CExpr -> List String
 emitFloatBinRef prog env d op l r =
-  let lf =
-    emitRefExpr prog env d l ++ ["ref.cast (ref $float)", "struct.get $float 0"]
-  let rf =
-    emitRefExpr prog env d r ++ ["ref.cast (ref $float)", "struct.get $float 0"]
-  if isCmpOp op then
-    lf ++ rf ++ [wasmFloatCmp op, "ref.i31"]
-  else if op == "%" then
+  let lf = emitFloatRawW prog env d l
+  let rf = emitFloatRawW prog env d r
+  if op == "%" then
     lf ++ rf ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
   else
     lf ++ rf ++ [wasmFloatArith op, "struct.new $float"]
@@ -5553,20 +5647,11 @@ emitUnRef : Prog ->
 emitUnRef prog env d "-" x tag loc =
   -- W8b: unary `-` on a Float negates the f64 (f64.neg), reboxing; else integer negate.
   if not (rawProgramW prog) && cexprIsFloat prog env (CUnOp "-" x tag loc) then
-    emitRefExpr prog env d x
-      ++ [
-        "ref.cast (ref $float)",
-        "struct.get $float 0",
-        "f64.neg",
-        "struct.new $float",
-      ]
+    emitFloatRawW prog env d x ++ ["f64.neg", "struct.new $float"]
   else
     -- layer-17 §2.1: integer negate over the i64 box/unbox seam, checked
     -- (intMinBound has no negation).
-    let xi =
-      emitRefExpr prog env d x
-        ++ (if rawProgramW prog then [] else [unboxIntW prog])
-    xi
+    emitIntRawW prog env d x
       ++ intChkNegCall prog (sitePackedW (progEmit prog) loc)
       ++ (if rawProgramW prog then [] else [boxIntW prog])
 emitUnRef prog _ _ op _ _ _ =
@@ -5842,7 +5927,7 @@ emitStrSliceOperands prog env d lo hi s =
 -- stringConcat takes a `List String`, which needs W7 list support).
 emitStrExternRef : Prog -> Env -> Int -> String -> List CExpr -> List String
 emitStrExternRef prog env d "intToString" [a] =
-  emitRefExpr prog env d a ++ [unboxIntW prog, rtCallW prog "mdk_int_to_str" 1]
+  emitIntRawW prog env d a ++ [rtCallW prog "mdk_int_to_str" 1]
 emitStrExternRef prog _env _d "intToString" _ =
   missLP prog "wasm W6: intToString takes exactly one argument"
 emitStrExternRef prog env d "stringLength" [a] =
@@ -6078,8 +6163,8 @@ emitStrExternRef prog _env _d "stringFromUtf8Bytes" _ =
 -- charFromCode : Int -> Option Char.  The helper range-checks the whole Int, so one no
 -- i31 holds is `None`, as on native.
 emitStrExternRef prog env d "charFromCode" [a] =
-  emitRefExpr prog env d a
-    ++ [unboxIntW prog, rtCallW prog "mdk_char_from_code" 1]
+  emitIntRawW prog env d a
+    ++ [rtCallW prog "mdk_char_from_code" 1]
 emitStrExternRef prog _env _d "charFromCode" _ =
   missLP prog "wasm W11b: charFromCode takes exactly one argument"
 -- W9: debugStringLit s : $str -> $str (quote+escape with double-quotes).
@@ -6162,10 +6247,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     indexTrap operand =
       wasmTrapNum (progEmit prog) EIndexOob "index " operand " out of bounds"
     go "randomInt" [lo, hi] =
-      emitRefExpr prog env d lo
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d hi
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d lo
+        ++ emitIntRawW prog env d hi
         ++ [rtCallW prog "mdk_random_int" 2, boxIntW prog]
     go "randomInt" _ =
       missLP prog "wasm W8: randomInt takes exactly two arguments"
@@ -6182,9 +6265,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- #199: the seed is a general Int; unbox the full width through $mdk_unbox_int (→ i64)
     -- so `setSeed 4503599627370497` no longer traps the i31 cast.
     go "setSeed" [n] =
-      emitRefExpr prog env d n
+      emitIntRawW prog env d n
         ++ [
-          unboxIntW prog,
           globalW prog "global.set" rngStateW,
           "i32.const 1",
           globalW prog "global.set" rngSeededW,
@@ -6218,8 +6300,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- outside ±2^30 (e.g. a HashMap Int) hashes correctly instead of trapping the i31 cast;
     -- $mdk_hash_int now takes i64.  hashChar's codepoint fits i32 → sign-extend to i64.
     go "hashInt" [a] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog, rtCallW prog "mdk_hash_int" 1, "ref.i31"]
+      emitIntRawW prog env d a
+        ++ [rtCallW prog "mdk_hash_int" 1, "ref.i31"]
     go "hashInt" _ = missLP prog "wasm W8: hashInt takes exactly one argument"
     go "hashChar" [a] =
       emitRefExpr prog env d a
@@ -6332,8 +6414,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- randomInt/bitAnd use — so full-width Ints outside ±2^30 no longer trap the i31 cast.
     -- hashFloat : $float → masked i32 → i31.  randomFloat : Unit arg dropped → $mdk_random_float.
     go "intToFloat" [a] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog, rtCallW prog "mdk_int_to_float" 1]
+      emitIntRawW prog env d a
+        ++ [rtCallW prog "mdk_int_to_float" 1]
     go "intToFloat" _ =
       missLP prog "wasm W8b: intToFloat takes exactly one argument"
     go "floatToInt" [a] =
@@ -6422,15 +6504,15 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     go "readAllBytes" _ =
       missLP prog "wasm: readAllBytes takes exactly one (Unit) argument"
     go "readExactly" [n] =
-      emitRefExpr prog env d n
-        ++ [unboxIntW prog, rtCallW prog "mdk_read_exactly_io" 1]
+      emitIntRawW prog env d n
+        ++ [rtCallW prog "mdk_read_exactly_io" 1]
     go "readExactly" _ =
       missLP prog "wasm: readExactly takes exactly one argument"
     -- osEntropyBytes unboxes its Int to the i64 the import takes and builds an Array Int;
     -- executablePath takes a Unit (dropped) and answers its String through the result channel.
     go "osEntropyBytes" [n] =
-      emitRefExpr prog env d n
-        ++ [unboxIntW prog, rtCallW prog "mdk_os_entropy_io" 1]
+      emitIntRawW prog env d n
+        ++ [rtCallW prog "mdk_os_entropy_io" 1]
     go "osEntropyBytes" _ =
       missLP prog "wasm: osEntropyBytes takes exactly one argument"
     go "executablePath" [u] =
@@ -6463,9 +6545,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     go "args" _args =
       missLP prog "wasm W12: args takes exactly one (Unit) argument"
     go "exit" [code] =
-      emitRefExpr prog env d code
+      emitIntRawW prog env d code
         ++ [
-          unboxIntW prog,
           "i32.wrap_i64",
           rtCallW prog "mdk_exit" 1,
           "unreachable",
@@ -6485,9 +6566,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     go "monotonicSec" _ =
       missLP prog "wasm: monotonicSec takes exactly one (Unit) argument"
     go "sleepMs" [n] =
-      emitRefExpr prog env d n
+      emitIntRawW prog env d n
         ++ [
-          unboxIntW prog,
           rtCallW prog "mdk_sleep_ms" 1,
           "i32.const 0",
           "ref.i31",
@@ -6759,27 +6839,21 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- 63 or more shifts every bit out, and shiftRight is arithmetic.  shiftLeft's bits
     -- past bit 62 are dropped by $mdk_box_int's sign-extend, as native's retag drops them.
     go "bitAnd" [a, b] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d b
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d a
+        ++ emitIntRawW prog env d b
         ++ ["i64.and", boxIntW prog]
     go "bitAnd" _ =
       missLP prog "wasm stage-A: bitAnd takes exactly two arguments"
     go "shiftLeft" [a, b] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d b
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d a
+        ++ emitIntRawW prog env d b
         ++ intShiftCall prog "left"
         ++ [boxIntW prog]
     go "shiftLeft" _ =
       missLP prog "wasm stage-A: shiftLeft takes exactly two arguments"
     go "shiftRight" [a, b] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d b
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d a
+        ++ emitIntRawW prog env d b
         ++ intShiftCall prog "right"
         ++ [boxIntW prog]
     go "shiftRight" _ =
@@ -6788,23 +6862,19 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- i64 two's-complement ops; bitNot n = n xor -1 (== ~n = -n-1, matches native mdk_bit_not
     -- for all in-range Ints).  intBitsToFloat reinterprets the unboxed i64 bit pattern as f64.
     go "bitOr" [a, b] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d b
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d a
+        ++ emitIntRawW prog env d b
         ++ ["i64.or", boxIntW prog]
     go "bitXor" [a, b] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog]
-        ++ emitRefExpr prog env d b
-        ++ [unboxIntW prog]
+      emitIntRawW prog env d a
+        ++ emitIntRawW prog env d b
         ++ ["i64.xor", boxIntW prog]
     go "bitNot" [a] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog, "i64.const -1", "i64.xor", boxIntW prog]
+      emitIntRawW prog env d a
+        ++ ["i64.const -1", "i64.xor", boxIntW prog]
     go "intBitsToFloat" [a] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog, "f64.reinterpret_i64", "struct.new $float"]
+      emitIntRawW prog env d a
+        ++ ["f64.reinterpret_i64", "struct.new $float"]
     -- `u8Truncate`/`u16Truncate`/`u32Truncate` keep the low n bits of the Int (a
     -- non-negative result, so a U32 above 2^30 reboxes into `$boxint`); the `ToInt`
     -- forms are the identity on the word.
@@ -6817,8 +6887,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- `i32Truncate` sign-extends the Int's low 32 bits, so a negative `I32` stays an
     -- i31 or `$boxint` word like any Int; `i32ToInt` is the identity on that word.
     go "i32Truncate" [a] =
-      emitRefExpr prog env d a
-        ++ [unboxIntW prog, "i64.extend32_s", boxIntW prog]
+      emitIntRawW prog env d a
+        ++ ["i64.extend32_s", boxIntW prog]
     go "i32ToInt" [a] = emitRefExpr prog env d a
     -- the `I64` doors keep the 64 bits and change the cell they are read from.
     go "i64FromBits" [a] =
@@ -6829,7 +6899,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- 2^64; `u64TruncateToInt` reboxes the payload as an Int, and `$mdk_box_int`'s
     -- renormalization from bit 62 is exactly "the low 63 bits, bit 62 the sign".
     go "u64Truncate" [a] =
-      emitRefExpr prog env d a ++ [unboxIntW prog, "struct.new $u64"]
+      emitIntRawW prog env d a ++ ["struct.new $u64"]
     go "u64TruncateToInt" [a] =
       emitRefExpr prog env d a ++ unboxU64W ++ [boxIntW prog]
     go "u64BitAnd" [a, b] = emitU64KernelRef prog env d a b "i64.and"
@@ -6846,67 +6916,62 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- transcendentals → JS Math.* host imports; binary pow/atan2/hypot → host imports;
     -- floatRem → $mdk_float_rem (WAT fmod, floatRemRuntimeLines).  A $float is
     -- unboxed to f64, the op runs, the f64 result reboxes into a fresh (struct $float).
-    go "sqrt" [a] = floatArgW prog env d a ++ ["f64.sqrt", "struct.new $float"]
+    go "sqrt" [a] = emitFloatRawW prog env d a ++ ["f64.sqrt", "struct.new $float"]
     go "floor" [a] =
-      floatArgW prog env d a ++ ["f64.floor", "struct.new $float"]
-    go "ceil" [a] = floatArgW prog env d a ++ ["f64.ceil", "struct.new $float"]
+      emitFloatRawW prog env d a ++ ["f64.floor", "struct.new $float"]
+    go "ceil" [a] = emitFloatRawW prog env d a ++ ["f64.ceil", "struct.new $float"]
     go "trunc" [a] =
-      floatArgW prog env d a ++ ["f64.trunc", "struct.new $float"]
+      emitFloatRawW prog env d a ++ ["f64.trunc", "struct.new $float"]
     go "round" [a] =
-      floatArgW prog env d a
+      emitFloatRawW prog env d a
         ++ [rtCallW prog "mdk_round" 1, "struct.new $float"]
     go "cbrt" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_cbrt" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cbrt" 1, "struct.new $float"]
     go "exp" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_exp" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_exp" 1, "struct.new $float"]
     go "log" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_log" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_log" 1, "struct.new $float"]
     go "log2" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_log2" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_log2" 1, "struct.new $float"]
     go "log10" [a] =
-      floatArgW prog env d a
+      emitFloatRawW prog env d a
         ++ [rtCallW prog "mdk_log10" 1, "struct.new $float"]
     go "sin" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_sin" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_sin" 1, "struct.new $float"]
     go "cos" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_cos" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cos" 1, "struct.new $float"]
     go "tan" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_tan" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_tan" 1, "struct.new $float"]
     go "asin" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_asin" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_asin" 1, "struct.new $float"]
     go "acos" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_acos" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_acos" 1, "struct.new $float"]
     go "atan" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_atan" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_atan" 1, "struct.new $float"]
     go "sinh" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_sinh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_sinh" 1, "struct.new $float"]
     go "cosh" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_cosh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cosh" 1, "struct.new $float"]
     go "tanh" [a] =
-      floatArgW prog env d a ++ [rtCallW prog "mdk_tanh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_tanh" 1, "struct.new $float"]
     go "pow" [a, b] =
-      floatArgW prog env d a
-        ++ floatArgW prog env d b
+      emitFloatRawW prog env d a
+        ++ emitFloatRawW prog env d b
         ++ [rtCallW prog "mdk_pow" 2, "struct.new $float"]
     go "atan2" [a, b] =
-      floatArgW prog env d a
-        ++ floatArgW prog env d b
+      emitFloatRawW prog env d a
+        ++ emitFloatRawW prog env d b
         ++ [rtCallW prog "mdk_atan2" 2, "struct.new $float"]
     go "hypot" [a, b] =
-      floatArgW prog env d a
-        ++ floatArgW prog env d b
+      emitFloatRawW prog env d a
+        ++ emitFloatRawW prog env d b
         ++ [rtCallW prog "mdk_hypot" 2, "struct.new $float"]
     go "floatRem" [a, b] =
-      floatArgW prog env d a
-        ++ floatArgW prog env d b
+      emitFloatRawW prog env d a
+        ++ emitFloatRawW prog env d b
         ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
     go name _ = gapLP prog ("wasm W8: unsupported leaf extern '" ++ name ++ "'")
 
--- #101: unbox a boxed $float argument to a raw f64 on the WAT stack.  Shared by every
--- libm math arm above (unary opcode, host-import transcendental, and binary).
-floatArgW : Prog -> Env -> Int -> CExpr -> List String
-floatArgW prog env d a =
-  emitRefExpr prog env d a ++ ["ref.cast (ref $float)", "struct.get $float 0"]
 
 -- ── W10: Array intrinsic externs ─────────────────────────────────────────────
 -- Every arm emits all of its arguments, left to right, onto the operand stack and
@@ -6930,10 +6995,10 @@ emitArrayExternRef prog _env _d "arrayLength" _ =
 emitArrayExternRef prog env d "arrayGetUnsafe" [i, a] =
   let arrL = w7Local prog WN.W7Aexarr d
   let iL = w7Local prog WN.W7Aexi d
-  emitRefExpr prog env d i
+  emitIndexW prog env d i
     ++ emitRefExpr prog env d a
     ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
-    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ iL]
+    ++ ["local.set " ++ iL]
     ++ ["local.get " ++ arrL, "local.get " ++ iL]
     ++ ["array.get $arr", "ref.as_non_null"]
 emitArrayExternRef prog _env _d "arrayGetUnsafe" _ =
@@ -6987,11 +7052,11 @@ emitArrayExternRef prog env d "arraySetUnsafe" [i, v, a] =
   let arrL = w7Local prog WN.W7Aexarr d
   let iL = w7Local prog WN.W7Aexi d
   let vL = w7Local prog WN.W7Aexv d
-  emitRefExpr prog env d i
+  emitIndexW prog env d i
     ++ emitRefExpr prog env d v
     ++ emitRefExpr prog env d a
     ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
-    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ iL]
+    ++ ["local.set " ++ iL]
     ++ ["local.get " ++ arrL, "local.get " ++ iL, "local.get " ++ vL]
     ++ ["array.set $arr", "i32.const 0", "ref.i31"]
 emitArrayExternRef prog _env _d "arraySetUnsafe" _ =
@@ -7131,43 +7196,16 @@ emitArrayExternRef prog env d "arrayBlit" [src, srcOff, dst, dstOff, len] =
     ++ ["array.copy $arr $arr", "i32.const 0", "ref.i31"]
 emitArrayExternRef prog _env _d "arrayBlit" _ =
   missLP prog "wasm stage-A: arrayBlit takes exactly five arguments"
--- stage-A: arrayFill val arr — sets every element of arr to val via a loop.
--- Uses the $__aex* W7 scratch locals (w7Local).
+-- arrayFill val arr sets every element of arr to val.
 emitArrayExternRef prog env d "arrayFill" [val, arr] =
   let arrL = w7Local prog WN.W7Aexarr d
-  let iL = w7Local prog WN.W7Aexi d
-  let nL = w7Local prog WN.W7Aexn d
   let vL = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d val
     ++ emitRefExpr prog env d arr
     ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
-    ++ [
-      "local.get " ++ arrL,
-      "ref.as_non_null",
-      "array.len",
-      "local.set " ++ nL,
-    ]
-    ++ ["i32.const 0", "local.set " ++ iL]
-    ++ [
-      "block " ++ labelName WN.WLabelAfld d,
-      "loop " ++ labelName WN.WLabelAfll d,
-    ]
-    ++ [
-      "local.get " ++ iL,
-      "local.get " ++ nL,
-      "i32.ge_s",
-      "br_if " ++ labelName WN.WLabelAfld d,
-    ]
-    ++ [
-      "local.get " ++ arrL,
-      "ref.as_non_null",
-      "local.get " ++ iL,
-      "local.get " ++ vL,
-    ]
-    ++ ["array.set $arr"]
-    ++ ["local.get " ++ iL, "i32.const 1", "i32.add", "local.set " ++ iL]
-    ++ ["br " ++ labelName WN.WLabelAfll d, "end", "end"]
-    ++ ["i32.const 0", "ref.i31"]
+    ++ ["local.get " ++ arrL, "i32.const 0", "local.get " ++ vL]
+    ++ ["local.get " ++ arrL, "array.len"]
+    ++ ["array.fill $arr", "i32.const 0", "ref.i31"]
 emitArrayExternRef prog _env _d "arrayFill" _ =
   missLP prog "wasm stage-A: arrayFill takes exactly two arguments"
 -- stage-B: floatToBytes64 : Float -> Array Int — reinterpret the boxed $float's f64 to
@@ -7271,8 +7309,8 @@ emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
   let vL = w7Local prog WN.W7Aexn d
   let bL = w7Local prog WN.W7Aexv d
   intArgI32 prog env d i
-    ++ emitRefExpr prog env d v
-    ++ [unboxIntW prog, "i32.wrap_i64"]
+    ++ emitIntRawW prog env d v
+    ++ ["i32.wrap_i64"]
     ++ emitRefExpr prog env d b
     ++ ["local.set " ++ bL, "local.set " ++ vL, "local.set " ++ iL]
     ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
@@ -7373,7 +7411,7 @@ emitByteBlockExternRef prog _ _ name _ =
 -- past either end of i32 is that end, so it stays out of range where it was.
 intArgI32 : Prog -> Env -> Int -> CExpr -> List String
 intArgI32 prog env d e =
-  emitRefExpr prog env d e ++ [rtCallW prog "mdk_int_i32" 1]
+  i32OrW [rtCallW prog "mdk_int_i32" 1] (emitRefExpr prog env d e)
 
 -- stage-B helpers: set arr[i] = boxed byte ((bits >> (8*(7-i))) & 0xFF); big-endian.
 f2bByteSet : Prog -> String -> String -> Int -> List String
@@ -7649,7 +7687,7 @@ emitWDispTailOrBase prog env root members entries f routes args e =
 -- the ordinary tail descent (TMC-inactive, or the wrapper arms while TMC is active).
 emitRefTailWrap : Prog -> Env -> Int -> CExpr -> List String
 emitRefTailWrap prog env arity (CIf c t f) =
-  let ci = emitRefExpr prog env 0 c ++ conditionW prog
+  let ci = emitCondW prog env 0 c
   let ti = emitRefTail prog env arity t
   let fi = emitRefTail prog env arity f
   ci ++ ["if"] ++ indent ti ++ ["else"] ++ indent fi ++ ["end", "unreachable"]
@@ -8926,21 +8964,14 @@ emitLitSwitchTail prog env arity d root foc rest arms xs0 dft idt0 = go xs0 idt0
         ++ go more (idt + 1)
         ++ indentBy idt ["end", "unreachable"]
     -- W6: String-literal switch head — compare the focus $str against each literal via
-    -- `$mdk_str_compare` (returns the i31 1 on equal), reusing the `PLit (LString)` logic.
+    -- `$mdk_str_eq`, reusing the `PLit (LString)` logic.
     go ((CTBranch (HLit (LString s)) sub) :: more) idt =
       indentBy
           idt
           (foc
             ++ ["ref.cast (ref $str)"]
             ++ emitLitRef prog (LString s)
-            ++ [
-              rtCallW prog "mdk_str_compare" 2,
-              "ref.cast (ref i31)",
-              "i31.get_u",
-              "i32.const 1",
-              "i32.eq",
-            ]
-            ++ ["if"])
+            ++ [rtCallW prog "mdk_str_eq" 2, "if"])
         ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
         ++ indentBy idt ["else"]
         ++ go more (idt + 1)
@@ -9374,8 +9405,8 @@ emitRangeListRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
 -- 2^62, which i64 holds, so `[lo..=intMaxBound]` neither traps nor comes out empty.
 -- Each element `lo + i` lies in [lo, hi] and boxes through $mdk_box_int.
 emitRangeListRef prog env d lo hi incl =
-  let loI = emitRefExpr prog env d lo ++ [unboxIntW prog]
-  let hiI = emitRefExpr prog env d hi ++ [unboxIntW prog]
+  let loI = emitIntRawW prog env d lo
+  let hiI = emitIntRawW prog env d hi
   let accL = w7Local prog WN.W7Rlacc d
   let iL = w7Local prog WN.W7Rli d
   let loL = w7Local prog WN.W7Rllo d
@@ -9424,8 +9455,8 @@ emitArrayCreateRef prog env d es =
 -- loop (peer to llvm_emit.emitRangeArray's alloca-counter loop).
 emitRangeArrayRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
 emitRangeArrayRef prog env d lo hi incl =
-  let loI = emitRefExpr prog env d lo ++ [unboxIntW prog]
-  let hiI = emitRefExpr prog env d hi ++ [unboxIntW prog]
+  let loI = emitIntRawW prog env d lo
+  let hiI = emitIntRawW prog env d hi
   let arrL = w7Local prog WN.W7Raarr d
   let iL = w7Local prog WN.W7Rai d
   let loL = w7Local prog WN.W7Ralo d
@@ -9907,9 +9938,7 @@ emitGuardChainRef prog env0 d gLabel xs0 = go env0 xs0
   where
     go env [] = ([], env)
     go env ((CGBool g) :: rest) =
-      let unbox =
-        ["ref.cast (ref i31)", "i31.get_u", "i32.eqz", "br_if " ++ gLabel]
-      let boolTest = emitRefExpr prog env d g ++ unbox
+      let boolTest = emitCondW prog env d g ++ ["i32.eqz", "br_if " ++ gLabel]
       let (more, env2) = go env rest
       (boolTest ++ more, env2)
     go env ((CGBind p ex) :: rest) =
@@ -10195,21 +10224,14 @@ emitLitSwitchRef prog env d dl root foc rest arms xs0 dft idt0 = go xs0 idt0
         ++ go more (idt + 1)
         ++ indentBy idt ["end", "unreachable"]
     -- W6: String-literal switch head — compare the focus $str against each literal via
-    -- `$mdk_str_compare` (returns the i31 1 on equal), reusing the `PLit (LString)` logic.
+    -- `$mdk_str_eq`, reusing the `PLit (LString)` logic.
     go ((CTBranch (HLit (LString s)) sub) :: more) idt =
       indentBy
           idt
           (foc
             ++ ["ref.cast (ref $str)"]
             ++ emitLitRef prog (LString s)
-            ++ [
-              rtCallW prog "mdk_str_compare" 2,
-              "ref.cast (ref i31)",
-              "i31.get_u",
-              "i32.const 1",
-              "i32.eq",
-            ]
-            ++ ["if"])
+            ++ [rtCallW prog "mdk_str_eq" 2, "if"])
         ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
         ++ indentBy idt ["else"]
         ++ go more (idt + 1)

@@ -309,15 +309,32 @@ ioStrRuntimeLines : (String -> Int -> String) ->
   List String
 ioStrRuntimeLines callW _tailW = [
   "  ;; ── §6 string byte-write runtime ($str-dependent) ──",
-  "  (func $mdk_print_str (param $s (ref $str))",
-  "    (local $b (ref $u8arr)) (local $i i32) (local $n i32)",
-  "    (local.set $b (struct.get $str $bytes (local.get $s)))",
+  "  ;; the bytes from $i on as one i32, low byte first; a byte past the end is 0.",
+  "  (func $mdk_u8_word (param $b (ref $u8arr)) (param $i i32) (result i32)",
+  "    (local $k i32) (local $w i32)",
+  "    (local.set $k (array.len (local.get $b)))",
+  "    (if (i32.gt_s (i32.sub (local.get $k) (local.get $i)) (i32.const 4))",
+  "      (then (local.set $k (i32.add (local.get $i) (i32.const 4)))))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.le_s (local.get $k) (local.get $i)))",
+  "      (local.set $k (i32.sub (local.get $k) (i32.const 1)))",
+  "      (local.set $w (i32.or (i32.shl (local.get $w) (i32.const 8)) (array.get_u $u8arr (local.get $b) (local.get $k))))",
+  "      (br $l)))",
+  "    (local.get $w))",
+  "  ;; writes a $u8arr to stdout, up to sixteen bytes a host call.",
+  "  (func $mdk_print_bytes (param $b (ref $u8arr))",
+  "    (local $i i32) (local $n i32)",
   "    (local.set $n (array.len (local.get $b)))",
-  "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (\{callW "mdk_write_byte" 1} (array.get_u $u8arr (local.get $b) (local.get $i)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))))",
+  "      (\{callW "mdk_write_words" 5} (i32.sub (local.get $n) (local.get $i))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (local.get $i))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 4)))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 8)))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 12))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 16))) (br $l))))",
+  "  (func $mdk_print_str (param $s (ref $str))",
+  "    (\{callW "mdk_print_bytes" 1} (struct.get $str $bytes (local.get $s))))",
   "  (func $mdk_print_strln (param $s (ref $str))",
   "    (\{callW "mdk_print_str" 1} (local.get $s))",
   "    (\{callW "mdk_write_byte" 1} (i32.const 10)))",
@@ -1503,9 +1520,7 @@ valueEqRuntimeLines callW _tailW w =
       "  (func $mdk_value_eq (param $a (ref eq)) (param $b (ref eq)) (result (ref eq))",
       "    ;; both operands are $str structs -> byte equality.",
       "    (if (i32.and (ref.test (ref $str) (local.get $a)) (ref.test (ref $str) (local.get $b)))",
-      "      (then (return (ref.i31 (i32.eq",
-      "        (i32.const 1)",
-      "        (i31.get_u (ref.cast (ref i31) (\{callW "mdk_str_compare" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b)))))))))) ;; Eq == ordinal 1",
+      "      (then (return (ref.i31 (\{callW "mdk_str_eq" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b)))))))",
     ]
     ++ wideEqArmsW w
     ++ [
@@ -1523,12 +1538,9 @@ valueEqRuntimeLines callW _tailW w =
       "    (ref.i31 (i32.eqz (i32.eqz (ref.eq (local.get $a) (local.get $b))))))",
       "  ;; -- layer-9 runtime-shape-dispatched ordering (String byte-order OR i31 signed) -> i32 -1/0/1 --",
       "  (func $mdk_value_cmp (param $a (ref eq)) (param $b (ref eq)) (result i32)",
-      "    (local $o i32) (local $ia i64) (local $ib i64) (local $fa f64) (local $fb f64)",
+      "    (local $ia i64) (local $ib i64) (local $fa f64) (local $fb f64)",
       "    (if (i32.and (ref.test (ref $str) (local.get $a)) (ref.test (ref $str) (local.get $b)))",
-      "      (then",
-      "        ;; $mdk_str_compare -> Ordering i31 (Lt 0 / Eq 1 / Gt 2); map to -1/0/1.",
-      "        (local.set $o (i31.get_u (ref.cast (ref i31) (\{callW "mdk_str_compare" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b))))))",
-      "        (return (i32.sub (local.get $o) (i32.const 1)))))",
+      "      (then (return (\{callW "mdk_str_cmp" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b))))))",
       "    ;; A2 (poly-Ord-on-Float): a boxed $float operand -> f64 compare -> -1/0/1.",
       "    ;; Mirrors the arith helpers' left-operand $float discriminant.  A poly `Ord`",
       "    ;; compare (`a > b` on a Num/Ord type-var param) reaches here with $float cells;",
@@ -2133,7 +2145,7 @@ hostImportSigOf "mdk_args_count" = Some " (result i32)"
 hostImportSigOf "mdk_arg_len" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_arg_byte" = Some " (param i32) (param i32) (result i32)"
 hostImportSigOf "mdk_result_len" = Some " (result i32)"
-hostImportSigOf "mdk_result_byte" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_result_word" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_write_file_reset" = Some ""
 hostImportSigOf "mdk_write_file_push" = Some " (param i32)"
 hostImportSigOf "mdk_write_file_commit" = Some " (result i32)"
@@ -2426,7 +2438,7 @@ randomFloatRuntimeLines callW _tailW = [
 --   SENDING a string TO the host (a path / env-var name): the guest calls
 --     $mdk_path_reset() then loops the arg $str's bytes calling mdk_path_push(byte).
 --   READING a string FROM the host (file contents / env value / arg): after the host
---     caches the result bytes, the guest reads mdk_result_len() + mdk_result_byte(i)
+--     caches the result bytes, the guest reads mdk_result_len() + mdk_result_word(i)
 --     per byte and rebuilds a fresh $str ($mdk_io_result_to_str), read as UTF-8 by
 --     $mdk_u8_to_str_lossy (utf8LossyRuntimeLines).
 --   readFile  : push path, mdk_read_file() -> i32 (1=Ok, 0=Err); rebuild the result
@@ -2632,7 +2644,7 @@ ioRefusedPanicLines callW _tailW = [
   "  ;; the host's refusal message (result channel) as an E-PANIC line, then trap.",
   "  (func $mdk_refused_panic",
   "    (\{callW "mdk_err_u8arr" 1} \{panicBannerWat})",
-  "    (\{callW "mdk_err_u8arr" 1} (\{callW "mdk_io_result_bytes" 0}))",
+  "    (\{callW "mdk_err_u8arr" 1} (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (\{callW "mdk_write_err_byte" 1} (i32.const 10))",
   "    (unreachable))",
   "  (func $mdk_err_u8arr (param $b (ref $u8arr))",
@@ -2653,20 +2665,23 @@ ioResultLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioResultLines callW _tailW = [
-  "  ;; copy the host result buffer (length + byte-at-index) into a fresh $u8arr.",
-  "  (func $mdk_io_result_bytes (result (ref $u8arr))",
-  "    (local $n i32) (local $i i32) (local $buf (ref $u8arr))",
-  "    (local.set $n (\{callW "mdk_result_len" 0}))",
+  "  ;; copy the host result buffer from $off on into a fresh $u8arr, four bytes a",
+  "  ;; host call.",
+  "  (func $mdk_io_result_bytes (param $off i32) (result (ref $u8arr))",
+  "    (local $n i32) (local $i i32) (local $w i32) (local $buf (ref $u8arr))",
+  "    (local.set $n (i32.sub (\{callW "mdk_result_len" 0}) (local.get $off)))",
   "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $n)))",
-  "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (array.set $u8arr (local.get $buf) (local.get $i) (\{callW "mdk_result_byte" 1} (local.get $i)))",
+  "      (if (i32.and (local.get $i) (i32.const 3))",
+  "        (then (local.set $w (i32.shr_u (local.get $w) (i32.const 8))))",
+  "        (else (local.set $w (\{callW "mdk_result_word" 1} (i32.add (local.get $off) (local.get $i))))))",
+  "      (array.set $u8arr (local.get $buf) (local.get $i) (local.get $w))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $buf))",
   "  ;; the host result buffer as a $str, read as UTF-8 by $mdk_u8_to_str_lossy.",
   "  (func $mdk_io_result_to_str (result (ref $str))",
-  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 0})))",
+  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 1} (i32.const 0))))",
 ]
 
 -- ── user `js` bindings: the `jsffi` import module (WASM-SEMANTICS.md §3.1) ──
@@ -2895,15 +2910,8 @@ jsffiArrayLines callW _tailW = [
   "    )",
   "  ;; the 8 LE bytes at $at of the host result buffer, as an i64.",
   "  (func $mdk_jsffi_result_i64 (param $at i32) (result i64)",
-  "    (local $k i32) (local $w i64)",
-  "    (local.set $k (i32.const 8))",
-  "    (block $d (loop $l",
-  "      (br_if $d (i32.eqz (local.get $k)))",
-  "      (local.set $k (i32.sub (local.get $k) (i32.const 1)))",
-  "      (local.set $w (i64.or (i64.shl (local.get $w) (i64.const 8))",
-  "        (i64.extend_i32_u (i32.and (\{callW "mdk_result_byte" 1} (i32.add (local.get $at) (local.get $k))) (i32.const 255)))))",
-  "      (br $l)))",
-  "    (local.get $w))",
+  "    (i64.or (i64.extend_i32_u (\{callW "mdk_result_word" 1} (local.get $at)))",
+  "      (i64.shl (i64.extend_i32_u (\{callW "mdk_result_word" 1} (i32.add (local.get $at) (i32.const 4)))) (i64.const 32))))",
   "  ;; copy an Array Int argument back from the result buffer at $off: the next",
   "  ;; offset, or -1 with nothing written when a word is outside Int's 63 bits.",
   "  (func $mdk_jsffi_copy_back (param $a (ref $arr)) (param $off i32) (result i32)",
@@ -2932,15 +2940,7 @@ jsffiResultStrLines : (String -> Int -> String) ->
 jsffiResultStrLines callW _tailW = [
   "  ;; the host result buffer from $off to its end, as a $str.",
   "  (func $mdk_jsffi_result_str (param $off i32) (result (ref $str))",
-  "    (local $n i32) (local $i i32) (local $buf (ref $u8arr))",
-  "    (local.set $n (i32.sub (\{callW "mdk_result_len" 0}) (local.get $off)))",
-  "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $n)))",
-  "    (block $d (loop $l",
-  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (array.set $u8arr (local.get $buf) (local.get $i)",
-  "        (\{callW "mdk_result_byte" 1} (i32.add (local.get $off) (local.get $i))))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
-  "    (\{callW "mdk_u8_to_str_lossy" 1} (local.get $buf)))",
+  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 1} (local.get $off))))",
 ]
 
 ioReadFileLines : (String -> Int -> String) ->
@@ -2969,7 +2969,7 @@ ioReadFileLines callW _tailW = [
   "    (local.set $st (\{callW "mdk_read_file" 0}))",
   "    (if (i32.eqz (local.get $st))",
   "      (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
-  "    (local.set $buf (\{callW "mdk_io_result_bytes" 0}))",
+  "    (local.set $buf (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (local.set $c (\{callW "mdk_utf8_valid_count" 1} (local.get $buf)))",
   "    (if (result (ref eq)) (i32.ge_s (local.get $c) (i32.const 0))",
   "      (then (struct.new $C_Ok (i32.const 0) (struct.new $str (local.get $c) (local.get $buf))))",
@@ -3116,7 +3116,7 @@ ioListDirLines callW _tailW = [
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
   "    (if (i32.eqz (\{callW "mdk_list_dir" 0}))",
   "      (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
-  "    (local.set $buf (\{callW "mdk_io_result_bytes" 0}))",
+  "    (local.set $buf (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (local.set $acc (ref.i31 (i32.const 1)))",
   "    (local.set $pos (array.len (local.get $buf)))",
   "    (block $d (loop $l",
@@ -3366,14 +3366,15 @@ ioReadAllBytesLines : (String -> Int -> String) ->
 ioReadAllBytesLines callW _tailW = [
   "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.",
   "  (func $mdk_read_all_bytes_io (result (ref eq))",
-  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $len i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (\{callW "mdk_read_all" 0})",
-  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "    (local.set $len (array.len (local.get $b)))",
   "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
   "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
-  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $out))",
 ]
@@ -3442,7 +3443,7 @@ ioArgsLines callW _tailW = [
 
 -- ── stage-D: byte-clean file I/O host surface (readFileBytes / writeFileBytes) ─
 -- The FILE seam for the bytes-first sqlite lib.  readFileBytes reuses the existing
--- read byte-channel ($mdk_read_file + $mdk_result_len/$mdk_result_byte) but rebuilds
+-- read byte-channel ($mdk_read_file + $mdk_result_len/$mdk_result_word) but rebuilds
 -- an $arr of i31 Int bytes (NOT a UTF-8 $str), so it needs no new host import — only
 -- the runtime body ($mdk_read_file_bytes_io).  writeFileBytes is the genuinely NEW
 -- direction: three new host imports stream the path (reuse $mdk_push_path) + the byte
@@ -3497,18 +3498,19 @@ readFileBytesLines callW _tailW = [
   "  ;; readFileBytes : $str path -> Result String (Array Int).  1=Ok bytes / 0=Err msg.",
   "  ;; Reuses the read byte-channel but rebuilds an $arr of i31 Int bytes (0..255).",
   "  (func $mdk_read_file_bytes_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
-  "    (local $st i32) (local $n i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $st i32) (local $n i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
   "    (local.set $st (\{callW "mdk_read_file" 0}))",
   "    (if (result (ref eq)) (local.get $st)",
   "      (then",
-  "        (local.set $n (\{callW "mdk_result_len" 0}))",
+  "        (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "        (local.set $n (array.len (local.get $b)))",
   "        (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $n)))",
   "        (local.set $i (i32.const 0))",
   "        (block $d (loop $l",
   "          (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "          (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "          (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "          (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "        (struct.new $C_Ok (i32.const 0) (local.get $out)))",
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
@@ -3523,14 +3525,15 @@ osEntropyLines : (String -> Int -> String) ->
 osEntropyLines callW _tailW = [
   "  ;; osEntropyBytes : Int -> Array Int.  1=n random bytes / 0=a refusal (its text on the channel).",
   "  (func $mdk_os_entropy_io (param $n i64) (result (ref eq))",
-  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $len i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (if (i32.eqz (\{callW "mdk_os_entropy" 1} (local.get $n))) (then (\{callW "mdk_refused_panic" 0})))",
-  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "    (local.set $len (array.len (local.get $b)))",
   "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
   "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
-  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $out))",
 ]
@@ -3661,7 +3664,21 @@ strSearchRuntimeLines callW _tailW = [
   "      (then (return (ref.i31 (i32.const 1)))))",
   "    (struct.new $C_Some (i32.const 0)",
   "      (ref.i31 (\{callW "mdk_cp_count" 2} (local.get $hb) (local.get $last)))))",
-  "  (func $mdk_str_compare (param $a (ref $str)) (param $b (ref $str)) (result (ref eq))",
+  "  (func $mdk_str_eq (param $a (ref $str)) (param $b (ref $str)) (result i32)",
+  "    (local $ab (ref $u8arr)) (local $bb (ref $u8arr)) (local $i i32)",
+  "    (if (ref.eq (local.get $a) (local.get $b)) (then (return (i32.const 1))))",
+  "    (local.set $ab (struct.get $str $bytes (local.get $a)))",
+  "    (local.set $bb (struct.get $str $bytes (local.get $b)))",
+  "    (local.set $i (array.len (local.get $ab)))",
+  "    (if (i32.ne (local.get $i) (array.len (local.get $bb))) (then (return (i32.const 0))))",
+  "    (block $done (loop $l",
+  "      (br_if $done (i32.eqz (local.get $i)))",
+  "      (local.set $i (i32.sub (local.get $i) (i32.const 1)))",
+  "      (br_if $l (i32.eq (array.get_u $u8arr (local.get $ab) (local.get $i)) (array.get_u $u8arr (local.get $bb) (local.get $i))))",
+  "      (return (i32.const 0))))",
+  "    (i32.const 1))",
+  "  ;; byte order, a shorter prefix first: -1, 0 or 1",
+  "  (func $mdk_str_cmp (param $a (ref $str)) (param $b (ref $str)) (result i32)",
   "    (local $ab (ref $u8arr)) (local $bb (ref $u8arr)) (local $al i32) (local $bl i32)",
   "    (local $m i32) (local $i i32) (local $ca i32) (local $cb i32)",
   "    (local.set $ab (struct.get $str $bytes (local.get $a)))",
@@ -3675,14 +3692,14 @@ strSearchRuntimeLines callW _tailW = [
   "      (br_if $done (i32.ge_s (local.get $i) (local.get $m)))",
   "      (local.set $ca (array.get_u $u8arr (local.get $ab) (local.get $i)))",
   "      (local.set $cb (array.get_u $u8arr (local.get $bb) (local.get $i)))",
-  "      ;; byte less -> Lt (i31 0); byte greater -> Gt (i31 2).",
-  "      (if (i32.lt_u (local.get $ca) (local.get $cb)) (then (return (ref.i31 (i32.const 0)))))",
-  "      (if (i32.gt_u (local.get $ca) (local.get $cb)) (then (return (ref.i31 (i32.const 2)))))",
+  "      (if (i32.lt_u (local.get $ca) (local.get $cb)) (then (return (i32.const -1))))",
+  "      (if (i32.gt_u (local.get $ca) (local.get $cb)) (then (return (i32.const 1))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    ;; common prefix equal: shorter < longer; equal length -> Eq.",
-  "    (if (i32.lt_s (local.get $al) (local.get $bl)) (then (return (ref.i31 (i32.const 0)))))",
-  "    (if (i32.gt_s (local.get $al) (local.get $bl)) (then (return (ref.i31 (i32.const 2)))))",
-  "    (ref.i31 (i32.const 1)))",
+  "    (i32.sub (i32.gt_s (local.get $al) (local.get $bl)) (i32.lt_s (local.get $al) (local.get $bl))))",
+  "  ;; the same as an `Ordering`: Lt 0, Eq 1, Gt 2",
+  "  (func $mdk_str_compare (param $a (ref $str)) (param $b (ref $str)) (result (ref eq))",
+  "    (ref.i31 (i32.add (\{callW "mdk_str_cmp" 2} (local.get $a) (local.get $b)) (i32.const 1))))",
 ]
 
 -- ── UTF-8 validation: bytes from outside the program into a $str ─────────────
@@ -3991,13 +4008,7 @@ byteBlockRuntimeLines callW tailW =
       "  ;; encoding assumption -- unlike $mdk_print_str, there is no $str/cp_count to",
       "  ;; read, just the raw $u8arr length.",
       "  (func $mdk_bb_write_stdout (param $b (ref $u8arr))",
-      "    (local $i i32) (local $n i32)",
-      "    (local.set $n (array.len (local.get $b)))",
-      "    (local.set $i (i32.const 0))",
-      "    (block $d (loop $l",
-      "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-      "      (\{callW "mdk_write_byte" 1} (array.get_u $u8arr (local.get $b) (local.get $i)))",
-      "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))))",
+      "    (\{callW "mdk_print_bytes" 1} (local.get $b)))",
     ]
     ++ sha256RuntimeLines callW tailW
 
