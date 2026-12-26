@@ -78,6 +78,26 @@ test "a header or object that is not whole is no entry" = withScratchDir (dir =>
     expectNone (shown (readCachedRun dir "tag")),
   ])
 
+-- The entry index picks the function the object starts in and the warnings are
+-- printed, so either changed by one character is no entry.
+test "a header with one character changed is no entry" = withScratchDir (dir =>
+  writeCachedRun dir "k" sample
+  let header = resultOrPanic "read header" (readFile "\{dir}/k.run")
+  let after = 1 + optionOr 0 (stringIndexOf "\n" header)
+  let warned = stringLength header - 4
+  let changed at char =
+    put
+      "\{dir}/k.run"
+      "\{stringSlice 0 at header}\{char}\{stringSlice (at + 1) (stringLength header) header}"
+    shown (readCachedRun dir "k")
+  expectAll [
+    expectEqual "7" (stringSlice after (after + 1) header),
+    expectNone (changed after "8"),
+    expectNone (changed warned "x"),
+    expectNone (changed (after - 2) "g"),
+    expectEqual (shown (Some sample)) (changed after "7"),
+  ])
+
 test "a directory past its limit is trimmed to half of it" = withScratchDir
   (dir =>
     let keys = ["a", "b", "c", "d", "e"]

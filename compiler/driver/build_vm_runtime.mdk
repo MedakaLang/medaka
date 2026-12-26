@@ -102,7 +102,9 @@ publishArchive directory destination archive =
       _ <- runCommandOk "mv" ["-f", path, destination]
       Ok destination
     match moved
-      Ok result => Ok result
+      Ok result =>
+        recordCached result
+        Ok result
       Err reason =>
         bestEffort
           "a failed cache publication leaves only an unused temporary archive"
@@ -115,8 +117,38 @@ reused : String -> <IO> String
 reused path =
   bestEffort
     "a stale mtime only lets the entry age out early; the next build repopulates it"
-    (touchEach [path])
+    (touchEach [path, cachedDigestPath path])
   path
+
+-- Whether the object or archive a cache holds at [path] has the bytes it was
+-- kept with.  A file is written whole or not at all, so one that was cut short
+-- or changed was damaged where it lay; it is still there under its name, and a
+-- link reads it as an error that points nowhere near the cache, or as other
+-- code.  So its SHA-256 is kept beside it, written once the file is in place,
+-- and an entry without one, or that does not hash to it, is no entry: the
+-- caller makes it again over the damaged one.  The file is read in this
+-- process, so the check needs no tool on the box.
+export
+cachedWhole : String -> <IO> Bool
+cachedWhole path = match readFile (cachedDigestPath path)
+  Ok recorded => fileDigest path == Ok (trimAscii recorded)
+  Err _ => False
+
+-- Where the digest of the cached file [path] is kept.
+export
+cachedDigestPath : String -> String
+cachedDigestPath path = path ++ ".sha256"
+
+-- Keep the digest of a file just put in a cache; one left without is made
+-- again by the next build, so a failure here costs only that.
+export
+recordCached : String -> <IO> Unit
+recordCached path = match fileDigest path
+  Ok digest =>
+    bestEffort
+      "recording the cache entry's digest; without one the next build makes the entry again"
+      (writeFile (cachedDigestPath path) (digest ++ "\n"))
+  Err _ => ()
 
 -- Sets each file's modification time to now, stopping at the first that refuses.
 export
@@ -145,7 +177,7 @@ linkVmRuntime cc runtime flags cache temporary = do
       Ok key => joinPath cache ("vm-" ++ key ++ ".a")
       Err _ => ""
   if destination /= ""
-    && fileExists destination
+    && cachedWhole destination
     && archiveValid destination sources then
     Ok [reused destination]
   else do
@@ -191,7 +223,7 @@ runtimeUnitArchive cc runtime unit flags cache temporary = do
       Ok key => joinPath cache "\{unit}-\{key}.a"
       Err _ => ""
   if destination /= ""
-    && fileExists destination
+    && cachedWhole destination
     && archiveHolds destination [member] then
     Ok (reused destination)
   else do

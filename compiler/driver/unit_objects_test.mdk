@@ -2,6 +2,9 @@ import driver.unit_objects.{
   UnitObjects(..), isStoredUnit, unitObjectDir, unitObjects
 }
 import io.{runCommandOk}
+import crypto.sha256 as Sha256
+import hex as Hex
+import bytes.{encodeUtf8}
 import list.{zip}
 import string.{endsWith, lines, startsWith}
 import test_process.{withScratchDir}
@@ -36,6 +39,14 @@ compilerText : String
 compilerText =
   "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\nif [ \"$1\" = --version ]; then echo 'stand-in 1'; exit 0; fi\nin=; out=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -c) in=\"$2\"; shift ;;\n    -o) out=\"$2\"; shift ;;\n  esac\n  shift\ndone\n[ -f \"$here/refuse\" ] && exit 1\necho \"$in\" >> \"$here/log\"\ncp \"$in\" \"$out\"\n"
 
+-- Put a unit of the IR [text] in [store] under [name], with its digest.
+stored : String -> String -> String -> <IO> Result String Unit
+stored store name text = do
+  _ <- writeFile
+    "\{store}/\{stringSlice 0 64 name}.sum"
+    (Hex.encode (Sha256.digest (encodeUtf8 text)) ++ "\n")
+  writeFile "\{store}/\{name}" text
+
 -- A scratch directory holding the compiler, a store of two units and one unit
 -- of another name: (compiler, units, store).
 staged : String -> <IO> Result String (String, List String, String)
@@ -45,8 +56,8 @@ staged dir = do
   _ <- runCommandOk "mkdir" ["-p", store]
   _ <- writeFile cc compilerText
   _ <- runCommandOk "chmod" ["755", cc]
-  _ <- writeFile "\{store}/\{storedA}" "; unit a\n"
-  _ <- writeFile "\{store}/\{storedB}" "; unit b\n"
+  _ <- stored store storedA "; unit a\n"
+  _ <- stored store storedB "; unit b\n"
   _ <- writeFile "\{dir}/u0.ll" "; a unit no store named\n"
   Ok (cc, ["\{store}/\{storedA}", "\{dir}/u0.ll", "\{store}/\{storedB}"], store)
 
@@ -94,7 +105,7 @@ test "objects made under other flags, or of a unit of another size, are not read
     Ok (cc, units, store) =>
       let first = unitObjects cc ["-O0"] True units
       let other = unitObjects cc ["-O1"] True units
-      let grown = writeFile "\{dir}/store/\{storedA}" "; unit a, longer\n"
+      let grown = stored store storedA "; unit a, longer\n"
       let after = unitObjects cc ["-O0"] True units
       expectAll [
         labelFail "staged" (expectTrue (isOk grown)),
@@ -114,6 +125,59 @@ test "objects made under other flags, or of a unit of another size, are not read
           (expectEqual
             [False, True, True]
             (map ((a, b) => a == b) (zip first.uoInputs after.uoInputs))),
+      ])
+
+-- The bytes of the file at [path] with its last one another.
+bent : String -> <IO> Result String Unit
+bent path = do
+  text <- readFile path
+  writeFile path (stringSlice 0 (stringLength text - 1) text ++ "#")
+
+test "a damaged object is compiled again, and a damaged unit is taken out of its store" = withScratchDir
+  (dir => match staged dir
+    Err e => fail e
+    Ok (cc, units, store) =>
+      let first = unitObjects cc ["-O0"] True units
+      let object = optionOr "" (find (endsWith ".o") first.uoInputs)
+      let objectText = readFile object
+      let objectBent = bent object
+      let again = unitObjects cc ["-O0"] True units
+      let mended = readFile object
+      let unitBent = bent "\{store}/\{storedA}"
+      -- its object is there, and holds what the undamaged IR gave
+      let held = unitObjects cc ["-O0"] True units
+      let kept = fileExists "\{store}/\{storedA}"
+      let other = unitObjects cc ["-O1"] True units
+      let unkept =
+        unitObjects
+          cc
+          ["-O0"]
+          False
+          [
+            "\{store}/\{storedB}",
+            "\{dir}/u0.ll",
+          ]
+      expectAll [
+        labelFail
+          "staged"
+          (expectTrue (isOk objectBent && isOk unitBent && isOk objectText)),
+        labelFail
+          "the damaged object"
+          (expectEqual (1, 1) (again.uoCompiled, again.uoReused)),
+        labelFail "as it was" (expectEqual objectText mended),
+        labelFail
+          "an object that is there needs no IR"
+          (expectEqual (0, True) (held.uoDamaged, kept)),
+        labelFail "the damaged unit" (expectEqual 1 other.uoDamaged),
+        labelFail
+          "taken out, and the other left"
+          (expectEqual
+            (False, True)
+            (
+              fileExists "\{store}/\{storedA}",
+              fileExists "\{store}/\{storedB}",
+            )),
+        labelFail "no objects kept" (expectEqual 0 unkept.uoDamaged),
       ])
 
 test "a build that keeps no objects, or whose compiler fails, links the units as they are" = withScratchDir

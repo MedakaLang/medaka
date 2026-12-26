@@ -1,5 +1,5 @@
 # META
-source_lines=216
+source_lines=218
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/run_cache.mdk — the object `run` prepared for a program, kept
@@ -12,10 +12,11 @@ stages=DESUGAR,MARK
 -- function of; the caller lists them, this module only frames and hashes.
 --
 -- An entry is two files under `<cache root>/run`: `<key>.bco`, the object's
--- bytes, and `<key>.run`, one header line and then the warnings. The header
--- holds the entry index, the SHA-256 of the object and the length of the
--- warnings, so a file cut short by a concurrent writer or a full disk reads as
--- no entry. Each file is staged and renamed into place, the object first.
+-- bytes, and `<key>.run`, one header line, a line with the entry index and the
+-- SHA-256 of the object, and then the warnings. The header line holds the
+-- SHA-256 of all that follows it, so a file cut short by a concurrent writer or
+-- a full disk, or changed where it lay, reads as no entry. Each file is staged
+-- and renamed into place, the object first.
 --
 -- Every failure here leaves the run to prepare its program as if there were no
 -- cache: an unset `HOME`, an unwritable directory, a damaged entry.
@@ -26,7 +27,7 @@ import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take, unique}
 import path as Path
-import string.{endsWith, join, split}
+import string.{endsWith, join, split, splitOnce}
 import int as Int
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf, canonicalOrSelf, dirOf}
@@ -122,7 +123,7 @@ headerSuffix : String
 headerSuffix = ".run"
 
 formatTag : String
-formatTag = "medaka-run-1"
+formatTag = "medaka-run-2"
 
 digestOf : B.Bytes -> String
 digestOf object = Hex.encode (Sha256Fast.digest object)
@@ -148,21 +149,22 @@ okOrNone (Err _) = None
 -- None when the text is not a whole header file.
 parseHeader : String -> Option (Int, String, String)
 parseHeader text = do
-  cut <- stringIndexOf "\n" text
-  let warnings = stringSlice (cut + 1) (stringLength text) text
-  match split " " (stringSlice 0 cut text)
-    [tag, entryText, digest, lengthText] if tag == formatTag => do
+  (header, body) <- splitOnce "\n" text
+  (facts, warnings) <- splitOnce "\n" body
+  match split " " facts
+    [entryText, digest] if header == headerLine body => do
       entry <- Int.parse entryText
-      length <- Int.parse lengthText
-      if entry >= 0 && length == stringLength warnings then
-        Some (entry, digest, warnings)
-      else
-        None
+      if entry >= 0 then Some (entry, digest, warnings) else None
     _ => None
+
+-- The first line of a header file whose other lines are [body].
+headerLine : String -> String
+headerLine body = "\{formatTag} \{sha256Hex body}"
 
 renderHeader : CachedRun -> String
 renderHeader run =
-  "\{formatTag} \{intToString run.entry} \{digestOf run.object} \{intToString (stringLength run.warnings)}\n\{run.warnings}"
+  let body = "\{intToString run.entry} \{digestOf run.object}\n\{run.warnings}"
+  "\{headerLine body}\n\{body}"
 
 -- Keeps [run] in [dir] under [key], then trims the directory to `entryLimit`
 -- entries. A failure is dropped: the next run of the program prepares it again.
@@ -226,7 +228,7 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseAlias ("path") "Path"))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
@@ -251,7 +253,7 @@ headerAge file = match statFile file
 (DTypeSig false "headerSuffix" (TyCon "String"))
 (DFunDef false "headerSuffix" () (ELit (LString ".run")))
 (DTypeSig false "formatTag" (TyCon "String"))
-(DFunDef false "formatTag" () (ELit (LString "medaka-run-1")))
+(DFunDef false "formatTag" () (ELit (LString "medaka-run-2")))
 (DTypeSig false "digestOf" (TyFun (TyCon "B.Bytes") (TyCon "String")))
 (DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "object"))))
 (DTypeSig true "readCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun"))))))
@@ -260,9 +262,11 @@ headerAge file = match statFile file
 (DFunDef false "okOrNone" ((PCon "Ok" (PVar "value"))) (EApp (EVar "Some") (EVar "value")))
 (DFunDef false "okOrNone" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))
-(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EVar "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
+(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "header") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "body"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "facts") (PVar "warnings")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EVar "facts")) (arm (PList (PVar "entryText") (PVar "digest")) ((GBool (EBinOp "==" (EVar "header") (EApp (EVar "headerLine") (EVar "body"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EIf (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))) (arm PWild () (EVar "None"))))))))))))
+(DTypeSig false "headerLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "headerLine" ((PVar "body")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EVar "body")))) (ELit (LString ""))))
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
-(DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
+(DFunDef false "renderHeader" ((PVar "run")) (EBlock (DoLet false false (PVar "body") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headerLine") (EVar "body")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "makeDirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
 (DTypeSig false "staged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -286,7 +290,7 @@ headerAge file = match statFile file
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseAlias ("path") "Path"))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
@@ -311,7 +315,7 @@ headerAge file = match statFile file
 (DTypeSig false "headerSuffix" (TyCon "String"))
 (DFunDef false "headerSuffix" () (ELit (LString ".run")))
 (DTypeSig false "formatTag" (TyCon "String"))
-(DFunDef false "formatTag" () (ELit (LString "medaka-run-1")))
+(DFunDef false "formatTag" () (ELit (LString "medaka-run-2")))
 (DTypeSig false "digestOf" (TyFun (TyCon "B.Bytes") (TyCon "String")))
 (DFunDef false "digestOf" ((PVar "object")) (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EVar "object"))))
 (DTypeSig true "readCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CachedRun"))))))
@@ -320,9 +324,11 @@ headerAge file = match statFile file
 (DFunDef false "okOrNone" ((PCon "Ok" (PVar "value"))) (EApp (EVar "Some") (EVar "value")))
 (DFunDef false "okOrNone" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))
-(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "cut")) (ELet false (PVar "warnings") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "cut") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "cut")) (EVar "text"))) (arm (PList (PVar "tag") (PVar "entryText") (PVar "digest") (PVar "lengthText")) ((GBool (EBinOp "==" (EVar "tag") (EVar "formatTag")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "lengthText"))) (ELam ((PVar "length")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EBinOp "==" (EMethodRef "length") (EApp (EVar "stringLength") (EVar "warnings")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))))) (arm PWild () (EVar "None")))))))
+(DFunDef false "parseHeader" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "header") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "body"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "facts") (PVar "warnings")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EVar "facts")) (arm (PList (PVar "entryText") (PVar "digest")) ((GBool (EBinOp "==" (EVar "header") (EApp (EVar "headerLine") (EVar "body"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "entryText"))) (ELam ((PVar "entry")) (EIf (EBinOp ">=" (EVar "entry") (ELit (LInt 0))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "digest") (EVar "warnings"))) (EVar "None"))))) (arm PWild () (EVar "None"))))))))))))
+(DTypeSig false "headerLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "headerLine" ((PVar "body")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EVar "body")))) (ELit (LString ""))))
 (DTypeSig false "renderHeader" (TyFun (TyCon "CachedRun") (TyCon "String")))
-(DFunDef false "renderHeader" ((PVar "run")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "formatTag"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EFieldAccess (EVar "run") "warnings"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString ""))))
+(DFunDef false "renderHeader" ((PVar "run")) (EBlock (DoLet false false (PVar "body") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "run") "entry")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestOf") (EFieldAccess (EVar "run") "object")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "warnings"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headerLine") (EVar "body")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
 (DTypeSig true "writeCachedRun" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CachedRun") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "writeCachedRun" ((PVar "dir") (PVar "key") (PVar "run")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "makeDirAll") (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stagedBytes") (EApp (EApp (EVar "objectPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "run") "object")))) (ELam (PWild) (EApp (EApp (EVar "staged") (EApp (EApp (EVar "headerPath") (EVar "dir")) (EVar "key"))) (EApp (EVar "renderHeader") (EVar "run")))))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "trimEntries") (EVar "entryLimit")) (EVar "dir"))) (arm (PCon "Err" PWild) () (ELit LUnit))))))
 (DTypeSig false "staged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
