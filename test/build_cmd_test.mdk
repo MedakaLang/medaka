@@ -2902,13 +2902,20 @@ damagedText n text = match n % 3
   1 => stringSlice 0 (stringLength text / 2) text
   _ => ""
 
+-- The output of `find` with [args], which must exit 0.
+found : List String -> <Exec> Result String String
+found args = match boundedVerb "find" args
+  Ok (0, out, _) => Ok out
+  Ok (code, _, err) => Err "find exited \{intToString code}: \{err}"
+  Err e => Err e
+
 -- Damage every file under [store] whose name ends in one of [endings].  How
 -- many there were.
 damageAll : String ->
   List String ->
   <Exec, FileRead, FileWrite> Result String Int
 damageAll store endings = do
-  (_, out, _) <- boundedVerb "find" [store, "-type", "f"]
+  out <- found [store, "-type", "f"]
   let wanted =
     filter
       (path => path /= "" && any (e => endsWith e path) endings)
@@ -2947,9 +2954,7 @@ builtOverDamage : String ->
 builtOverDamage work endings dropped = do
   let store = "\{work}/store"
   let bin = "\{work}/again.bin"
-  _ <- traverse
-    (name => boundedVerb "find" [store, "-name", name, "-delete"])
-    dropped
+  _ <- traverse (name => found [store, "-name", name, "-delete"]) dropped
   n <- damageAll store endings
   _ <- unitBuild store "\{work}/main.mdk" bin
   Ok (n, bin)
