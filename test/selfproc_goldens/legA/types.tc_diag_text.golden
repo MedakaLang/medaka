@@ -249,7 +249,6 @@ sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
 sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
 sharesLabelSpelling : Atom -> Atom -> Bool
-shownAuthorityTerms : List EffParamTy -> List EffParamTy
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String
@@ -289,7 +288,6 @@ undeclaredImplPrerequisiteMsg : String -> String -> String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
-unplacedInfix : String
 unplacedParam : String -> String -> String
 unplacedParamMsg : String -> String -> String
 unplacedParamProblem : String -> Option String

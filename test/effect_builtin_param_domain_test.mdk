@@ -1832,6 +1832,6 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
   "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
   "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:64:8: impl head writes `String @p`, but an instance",
+  "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
   "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
 ]

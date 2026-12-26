@@ -1,5 +1,5 @@
 # META
-source_lines=2515
+source_lines=2502
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1107,33 +1107,20 @@ nameNotAuthorityMsg n = match unplacedParamProblem n
     "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
 
 -- The name an alias's `Authority` parameter has in the alias's expansion
--- until its argument is written in its place.  No binder can have it, so a
--- parameter the expansion cannot place is bound by nothing in the signature
--- the alias is written in, whatever that signature names, and is reported
--- as what it is.
+-- until its argument is written in its place, `Reads.p`.  No binder can have
+-- it, so a parameter the expansion cannot place is bound by nothing in the
+-- signature the alias is written in, whatever that signature names, and is
+-- reported as what it is.  A message that prints a type holding one shows
+-- the name as it stands.
 export
 unplacedParam : String -> String -> String
-unplacedParam alias p = "\{p}\{unplacedInfix}\{alias}"
-
-unplacedInfix : String
-unplacedInfix = " of the alias "
-
--- Authority terms as a diagnostic shows them: such a name is the
--- parameter's own, as the alias writes it.
-export
-shownAuthorityTerms : List EffParamTy -> List EffParamTy
-shownAuthorityTerms terms =
-  map
-    (term => match term
-      EPName n => EPName (optionOr n (map fst (splitOnce unplacedInfix n)))
-      other => other)
-    terms
+unplacedParam alias p = "\{alias}.\{p}"
 
 -- What is wrong with [n] when it is such a name.
 export
 unplacedParamProblem : String -> Option String
 unplacedParamProblem n =
-  map ((p, alias) => unplacedParamMsg p alias) (splitOnce unplacedInfix n)
+  map ((alias, p) => unplacedParamMsg p alias) (splitOnce "." n)
 
 unplacedParamMsg : String -> String -> String
 unplacedParamMsg p alias =
@@ -2805,13 +2792,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))))
 (DTypeSig true "unplacedParam" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "unplacedInfix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString ""))))
-(DTypeSig false "unplacedInfix" (TyCon "String"))
-(DFunDef false "unplacedInfix" () (ELit (LString " of the alias ")))
-(DTypeSig true "shownAuthorityTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
-(DFunDef false "shownAuthorityTerms" ((PVar "terms")) (EApp (EApp (EVar "map") (ELam ((PVar "term")) (EMatch (EVar "term") (arm (PCon "EPName" (PVar "n")) () (EApp (EVar "EPName") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n")))))) (arm (PVar "other") () (EVar "other"))))) (EVar "terms")))
+(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))
 (DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "p") (PVar "alias"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n"))))
+(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "alias") (PVar "p"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "n"))))
 (DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unplacedParamMsg" ((PVar "p") (PVar "alias")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alias `")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "` cannot take this argument for its parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -3536,13 +3519,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EMatch (EApp (EVar "unplacedParamProblem") (EVar "n")) (arm (PCon "Some" (PVar "problem")) () (EVar "problem")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))))
 (DTypeSig true "unplacedParam" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "unplacedInfix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString ""))))
-(DTypeSig false "unplacedInfix" (TyCon "String"))
-(DFunDef false "unplacedInfix" () (ELit (LString " of the alias ")))
-(DTypeSig true "shownAuthorityTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
-(DFunDef false "shownAuthorityTerms" ((PVar "terms")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "term")) (EMatch (EVar "term") (arm (PCon "EPName" (PVar "n")) () (EApp (EVar "EPName") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n")))))) (arm (PVar "other") () (EVar "other"))))) (EVar "terms")))
+(DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))
 (DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "p") (PVar "alias"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n"))))
+(DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "alias") (PVar "p"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "n"))))
 (DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unplacedParamMsg" ((PVar "p") (PVar "alias")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alias `")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "` cannot take this argument for its parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

@@ -1103,33 +1103,20 @@ nameNotAuthorityMsg n = match unplacedParamProblem n
     "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
 
 -- The name an alias's `Authority` parameter has in the alias's expansion
--- until its argument is written in its place.  No binder can have it, so a
--- parameter the expansion cannot place is bound by nothing in the signature
--- the alias is written in, whatever that signature names, and is reported
--- as what it is.
+-- until its argument is written in its place, `Reads.p`.  No binder can have
+-- it, so a parameter the expansion cannot place is bound by nothing in the
+-- signature the alias is written in, whatever that signature names, and is
+-- reported as what it is.  A message that prints a type holding one shows
+-- the name as it stands.
 export
 unplacedParam : String -> String -> String
-unplacedParam alias p = "\{p}\{unplacedInfix}\{alias}"
-
-unplacedInfix : String
-unplacedInfix = " of the alias "
-
--- Authority terms as a diagnostic shows them: such a name is the
--- parameter's own, as the alias writes it.
-export
-shownAuthorityTerms : List EffParamTy -> List EffParamTy
-shownAuthorityTerms terms =
-  map
-    (term => match term
-      EPName n => EPName (optionOr n (map fst (splitOnce unplacedInfix n)))
-      other => other)
-    terms
+unplacedParam alias p = "\{alias}.\{p}"
 
 -- What is wrong with [n] when it is such a name.
 export
 unplacedParamProblem : String -> Option String
 unplacedParamProblem n =
-  map ((p, alias) => unplacedParamMsg p alias) (splitOnce unplacedInfix n)
+  map ((alias, p) => unplacedParamMsg p alias) (splitOnce "." n)
 
 unplacedParamMsg : String -> String -> String
 unplacedParamMsg p alias =
