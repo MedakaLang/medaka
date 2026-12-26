@@ -1,6 +1,6 @@
 ---
 name: medaka-script
-description: Write a throwaway script in Medaka instead of a Python or shell heredoc - a census over files, an edit across many files, a report from JSON or `git`. Load before writing any one-off script in this repository.
+description: Write a throwaway script in Medaka instead of a Python or shell heredoc - a census over files, an edit across many files, a report from JSON or `git`. Load before writing any one-off script in this repository: a hook refuses throwaway Python that does not say what Medaka cannot do.
 ---
 
 # A throwaway script in Medaka
@@ -80,8 +80,10 @@ worktree) or the script is kept to run again, write it to the scratchpad and run
 `./medaka run <abs path>.mdk`. Neither takes a policy: a run without one may read and
 write files, and may not start a program. It is not on the allowlist.
 
-A hook (`.claude/hooks/script-reminder.py`) adds a note beside a Bash command or a
-scratch `.py` file that makes such an edit in Python. It stops nothing.
+A hook (`.claude/hooks/script-reminder.py`) refuses throwaway Python: `python3 -c`, a
+Python heredoc, a program piped to `python3`, a `.py` file written to or run from a
+scratch directory. A script kept in the checkout and `python3 -m` pass. See § "When it
+has to be Python" for the one way through.
 
 | For | Use |
 |---|---|
@@ -118,9 +120,27 @@ Copy `scripts/agent/read.toml` to the scratchpad, add the lines the refusal name
 copy. A policy that grants `FileWrite` over the script, the policy or `./medaka`
 prints a warning for each: keep written paths apart from them.
 
-Stay with shell for one command, and for a pipeline of two or three. Stay with
-Python when the job needs a library Medaka has no module for; say which one in the
-PR or report, since that is a stdlib gap worth an issue.
+Stay with shell for one command, and for a pipeline of two or three.
+
+## When it has to be Python
+
+Python is for what Medaka cannot do: a library with no Medaka module (YAML, pickle, a
+plot), a test of Python code itself (this repository's hooks and `scripts/*.py`), a
+format only a Python tool reads. Put the reason in the script, on a line of its own or
+after the command, in three words or more:
+
+```sh
+python3 - <<'EOF'
+# python-because: reads the pickle of perf stacks
+...
+EOF
+```
+
+The hook lets that through, and `python3 scripts/agent_usage.py` prints every reason
+given. Each is a gap in Medaka to close, so name what is missing, not that Python was
+nearer to hand. A script that edits files, counts, searches, reads JSON, TOML or CSV, or
+calls `git` has no such reason. In a checkout with no `./medaka` the hook lets Python
+run and says to build one.
 
 ## What goes wrong on the first try
 
