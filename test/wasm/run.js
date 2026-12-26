@@ -157,7 +157,7 @@ const sink = {
 
 const bindingsPath = argv[1] || process.env.MEDAKA_JSFFI_BINDINGS;
 
-import(hostUrl).then(async ({ createHost, runProgram, OldEntryShape, PROFILES, profileSlices }) => {
+import(hostUrl).then(async ({ createHost, runProgram, OldEntryShape, EngineLimitError, PROFILES, profileSlices }) => {
   if (!PROFILES[profile]) {
     console.error(`run.js: unknown profile \`${profile}\` (known: ${Object.keys(PROFILES).join(', ')})`);
     process.exitCode = 2;
@@ -177,6 +177,8 @@ import(hostUrl).then(async ({ createHost, runProgram, OldEntryShape, PROFILES, p
     const e = r.error;
     process.exitCode = 1;
     if (e instanceof OldEntryShape) { process.stderr.write('error: ' + e.message + '\n'); return; }
+    // An engine limit writes nothing itself, whatever the program wrote before it.
+    if (e instanceof EngineLimitError) { process.stderr.write(e.message + '\n'); return; }
     // A Medaka runtime trap streams a coded `runtime error [E-CODE]: …` line to stderr
     // before its `unreachable`; that line, already written by the flush, is the report.
     // Without one, surface the engine's message.

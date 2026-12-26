@@ -239,6 +239,26 @@ export function jspiAvailable() {
   return typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 }
 
+// A limit of the engine, not of the program's own checks, that ended a run: the message
+// is the coded line native code prints for it, and `cause` the engine's error.
+export class EngineLimitError extends Error {
+  constructor(message, cause) { super(message, { cause }); this.name = 'EngineLimitError'; }
+}
+
+// What ended a run, with the engine's own words for its stack or array-length limit
+// replaced.  V8 and JavaScriptCore say "Maximum call stack size exceeded", Firefox "too
+// much recursion"; an array longer than the engine allows is a RuntimeError in every one.
+function codedLimit(e) {
+  const text = e instanceof Error ? e.message : '';
+  if (e instanceof RangeError || e?.name === 'InternalError') {
+    if (/call stack|too much recursion/i.test(text))
+      return new EngineLimitError('runtime error [E-STACK-OVERFLOW]: stack overflow (recursion too deep)', e);
+  }
+  if (e instanceof WebAssembly.RuntimeError && /array.*too (large|big|many)|too many array elements/i.test(text))
+    return new EngineLimitError('runtime error [E-OUT-OF-MEMORY]: out of memory (an array is longer than this engine allows)', e);
+  return e;
+}
+
 // Whether `module` imports one of the Suspending forms in `imports`.  A module that does
 // not is entered as an ordinary export: under a promising entry the guest is on a stack of
 // its own, and each host call pays for a switch to the engine's and back.
@@ -1779,7 +1799,7 @@ export async function createProgramSession(wasm, host, opts = {}) {
         poisoned = true;
         invocationHost.flush();
         if (e instanceof ExitSignal) return { kind: 'exit', code: e.code };
-        return { kind: 'error', error: e, inProgram: true };
+        return { kind: 'error', error: codedLimit(e), inProgram: true };
       } finally {
         active = false;
       }
@@ -1801,7 +1821,7 @@ export async function runProgram(wasm, host, opts = {}) {
     return await session.invokeMain();
   } catch (e) {
     if (e instanceof ExitSignal) return { kind: 'exit', code: e.code };
-    return { kind: 'error', error: e, inProgram: false };
+    return { kind: 'error', error: codedLimit(e), inProgram: false };
   } finally {
     session?.dispose();
   }

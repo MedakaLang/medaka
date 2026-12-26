@@ -275,7 +275,7 @@ import ir.core_ir.{
   siteSentinelName,
   ifaceWordOfKey,
 }
-import list.{get, indexed, partition, range, replicate, zip}
+import list.{chunks, get, indexed, partition, range, replicate, zip}
 import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
@@ -2515,8 +2515,8 @@ emitRefProgram prog plan groups =
   let typeSection =
     if rawProgramW prog then
       [
-        "  (rec", "    (type $boxint (sub (struct (field i64))))",
-        "    (type $float (sub (struct (field f64))))", "  )"
+        "  (rec", "    (type $boxint (sub final (struct (field i64))))",
+        "    (type $float (sub final (struct (field f64))))", "  )"
       ]
     else
       emitTypeSection prog
@@ -2665,9 +2665,9 @@ emitTypeSection prog =
       "  ;; ── §3 type section (rec group) — §3.4 ADT structs + §8.6 (ref eq)/i31 ──",
       "  (rec",
       "    ;; layer-17 §2.1: boxed Int outside ±2^30 (the $mdk_box_int/$mdk_unbox_int seam).",
-      "    (type $boxint (sub (struct (field i64))))",
+      "    (type $boxint (sub final (struct (field i64))))",
       "    ;; boxed Float (§3.3) — declared, unused until a Float fixture needs it.",
-      "    (type $float (sub (struct (field f64))))",
+      "    (type $float (sub final (struct (field f64))))",
       -- A dictionary is a method table (llvm_emit's `[hdr | supers | slots | requires]`):
       -- field 0 = i32 header (the instance key's `dictTag`), field 1 = a $dictarr holding
       -- the supers then the `requires` dictionaries, field 2 = a $slotarr holding one
@@ -2677,7 +2677,7 @@ emitTypeSection prog =
       -- has no slots.
       "    (type $dictarr (array (mut (ref eq))))",
       "    (type $slotarr (array funcref))",
-      "    (type $dict (sub (struct (field i32) (field (ref $dictarr)) (field (ref $slotarr)) (field (ref $dictarr)))))",
+      "    (type $dict (sub final (struct (field i32) (field (ref $dictarr)) (field (ref $slotarr)) (field (ref $dictarr)))))",
     ]
     ++ slotTypes
     ++ strTypes
@@ -2717,7 +2717,7 @@ emitW7Types emit =
         -- §3/Stage-0: cons TAIL field (index 2) is `mut` so TRMC destination-passing can
         -- `struct.set` a freshly-built child into the parent cell.  Head (index 1) stays
         -- immutable.  `mut` only PERMITS mutation — output is unchanged (nothing writes it yet).
-        "    (type $C_Cons (sub $T_List (struct (field i32) (field (ref eq)) (field (mut (ref eq))))))",
+        "    (type $C_Cons (sub final $T_List (struct (field i32) (field (ref eq)) (field (mut (ref eq))))))",
       ]
     else
       []
@@ -2729,21 +2729,21 @@ emitW7Types emit =
       []
   let refT =
     if contains "refbox" (emitDemandW emit).representationTypes then
-      ["    (type $refbox (sub (struct (field (mut (ref eq))))))"]
+      ["    (type $refbox (sub final (struct (field (mut (ref eq))))))"]
     else
       []
   -- a `U64` is a `$u64` cell, never an i31 or a `$boxint`: the i64 payload is read
   -- unsigned, and a separate type keeps every `ref.test` on the other shapes false.
   let u64T =
     if contains "u64" (emitDemandW emit).representationTypes then
-      ["    (type $u64 (sub (struct (field i64))))"]
+      ["    (type $u64 (sub final (struct (field i64))))"]
     else
       []
   -- an `I64` is an `$i64` cell: the same payload as `$u64`, read signed, and a
   -- type of its own so a shape-dispatched helper never reads one as the other.
   let i64T =
     if contains "i64" (emitDemandW emit).representationTypes then
-      ["    (type $i64 (sub (struct (field i64))))"]
+      ["    (type $i64 (sub final (struct (field i64))))"]
     else
       []
   listT ++ tupTs ++ arrT ++ refT ++ u64T ++ i64T
@@ -2755,7 +2755,7 @@ tupleTypeDecl n =
   let cs = ctorStructName (tupleCtorName n)
   [
     "    (type $" ++ root ++ " (sub (struct (field i32))))",
-    "    (type $\{cs} (sub $\{root} (struct (field i32)\{fields})))",
+    "    (type $\{cs} (sub final $\{root} (struct (field i32)\{fields})))",
   ]
 
 -- distinct user type names (declaration order) that actually own ctors, paired
@@ -2793,7 +2793,7 @@ emitCtorStruct prog ty ctor =
     -- output-neutral (`mut` only PERMITS mutation — nothing writes them yet), following
     -- the `$refbox`/`$arr` precedent.
     [
-      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
+      "    (type $\{ctorStructName ctor} (sub final $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
     ]
 
 payloadFieldsW : Int -> String
@@ -2844,7 +2844,7 @@ emitReservedCtorStruct ty ctor =
     let fields =
       joinWith "" (replicate (reservedCtorArity ctor) " (field (ref eq))")
     [
-      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{fields})))",
+      "    (type $\{ctorStructName ctor} (sub final $\{typeRootName ty} (struct (field i32)\{fields})))",
     ]
 
 -- ── ref-mode globals init + main ─────────────────────────────────────────────
@@ -3558,12 +3558,13 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
     -- for refutable nested ctors — mirror PCons/PTuple/PList, which recurse via go
     go (PCon c _ args) occ env =
       let ctest =
-        discrimReadOf prog occ (ctorTypeName prog c)
-          ++ [
-            "i32.const " ++ intToString (ctorOrdinal prog c),
-            "i32.ne",
-            "br_if " ++ clLabel,
-          ]
+        ctorTestW
+            prog
+            occ
+            (ctorOrdinal prog c)
+            (ctorArity prog c)
+            (ctorStructName c)
+          ++ ["i32.eqz", "br_if " ++ clLabel]
       let (ft, fb, env2) = patTestBindCon prog c args occ clLabel env 0
       (ctest ++ ft, fb, env2)
     go (PAs x _ bid p) occ env =
@@ -3576,8 +3577,7 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
     -- refutable, e.g. `[x] = (x :: [])`).
     go (PCons h t) occ env =
       let consTest =
-        discrimReadOf prog occ "List"
-          ++ ["i32.const 0", "i32.ne", "br_if " ++ clLabel]
+        occ ++ ["ref.test (ref $C_Cons)", "i32.eqz", "br_if " ++ clLabel]
       let hSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
       let tSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
       let (ht, hb, env2) = go h hSnip env
@@ -3644,15 +3644,13 @@ patTestBindList : Prog ->
 patTestBindList prog ps0 occ0 clLabel env0 = go ps0 occ0 env0
   where
     go [] occ env = (
-      discrimReadOf prog occ "List"
-        ++ ["i32.const 1", "i32.ne", "br_if " ++ clLabel],
+      occ ++ ["ref.test (ref $C_Cons)", "br_if " ++ clLabel],
       [],
       env,
     )
     go (p :: ps) occ env =
       let consTest =
-        discrimReadOf prog occ "List"
-          ++ ["i32.const 0", "i32.ne", "br_if " ++ clLabel]
+        occ ++ ["ref.test (ref $C_Cons)", "i32.eqz", "br_if " ++ clLabel]
       let hSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
       let tSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
       let (ht, hb, env2) = patTestBind prog p hSnip clLabel env
@@ -9614,8 +9612,40 @@ emitRangeListRef prog env d lo hi incl =
 -- an array literal: array.new_fixed over the emitted element values.
 emitArrayCreateRef : Prog -> Env -> Int -> List CExpr -> List String
 emitArrayCreateRef prog env d es =
-  let argInstrs = flatMap (a => emitRefExpr prog env d a) es
-  argInstrs ++ ["array.new_fixed $arr " ++ intToString (listLen es)]
+  let n = listLen es
+  if n <= newFixedMax then
+    flatMap (a => emitRefExpr prog env d a) es
+      ++ ["array.new_fixed $arr " ++ intToString n]
+  else
+    let arrL = w7Local prog WN.W7Raarr d
+    let copyPart at part =
+      let m = intToString (listLen part)
+      [
+          "local.get " ++ arrL,
+          "ref.as_non_null",
+          "i32.const " ++ intToString at,
+        ]
+        ++ flatMap (a => emitRefExpr prog env (d + 1) a) part
+        ++ [
+          "array.new_fixed $arr " ++ m,
+          "i32.const 0",
+          "i32.const " ++ m,
+          "array.copy $arr $arr",
+        ]
+    [
+        "i32.const 0",
+        "ref.i31",
+        "i32.const " ++ intToString n,
+        "array.new $arr",
+        "local.set " ++ arrL,
+      ]
+      ++ flatMap ((i, part) => copyPart (i * newFixedMax) part)
+        (indexed (chunks newFixedMax es))
+      ++ ["local.get " ++ arrL, "ref.as_non_null"]
+
+-- the most operands an engine takes for one `array.new_fixed` (the JS API's limit)
+newFixedMax : Int
+newFixedMax = 10000
 
 -- a range array [lo..hi] / [lo..=hi]: allocate `count` slots, fill with a counted
 -- loop (peer to llvm_emit.emitRangeArray's alloca-counter loop).
@@ -10181,15 +10211,34 @@ emitConSwitchRef prog env d decLabel root foc rest arms branches dft =
       d
       nOrd
 
+-- Whether the value [read] reads is one constructor's, as an i32: a payload constructor
+-- has a struct type of its own, and a nullary one is the i31 of its [ordinal].
+ctorTestW : Prog -> List String -> Int -> Int -> String -> List String
+ctorTestW prog read ordinal arity struct =
+  if arity == 0 then
+    read ++ ["i32.const " ++ intToString ordinal, "ref.i31", "ref.eq"]
+  else
+    read ++ ["ref.test (ref $" ++ typeNameW prog struct ++ ")"]
+
+-- `ctorTestW` of the constructor a switch's slot is for
+slotTestW : Prog -> List String -> (Int, CTBranch) -> List String
+slotTestW prog read (k, CTBranch h _) =
+  ctorTestW
+    prog
+    read
+    k
+    (snd (conHeadInfoUnsafe prog h))
+    (headCtorStructName prog h)
+
 -- the discriminant: from a value that is EITHER an i31 nullary (its per-type ordinal,
 -- set at construction) OR a payload struct (the per-type ordinal in field 0).
 -- `ref.test (ref i31)` selects the rep; both yield the SAME dense ordinal.
 discrimReadOf : Prog -> List String -> String -> List String
 discrimReadOf prog svRead ty =
-  -- W9: Bool is always an i31 (0/1) — it has no $T_Bool root struct, so emit the i31
-  -- read directly (the generic two-branch form would reference an undeclared type in
-  -- its dead struct branch and fail wasm-tools validation).
-  if ty == "Bool" then
+  -- A type with no payload constructor is always an i31.  Bool has no $T_Bool root
+  -- struct for the other branch to name.
+  if ty == "Bool"
+    || ty /= "List" && all (c => ctorArity prog c == 0) (ctorsOfType prog ty) then
     svRead ++ ["ref.cast (ref i31)", "i31.get_u"]
   else
     svRead
@@ -10220,8 +10269,8 @@ discrimReadOf prog svRead ty =
 --   end             ;; end $swd<sd>
 --   <default subtree>          (falls through with its value on the stack)
 --
--- One branch is a test of the discriminant instead of a table, and the branch of a
--- type's only constructor needs neither a test nor a default.
+-- Up to `ctorTestMax` branches are a test each instead of a table, where the last of a
+-- type's constructors needs none; the branch of its only constructor needs no default.
 emitBrTableTower : Prog ->
   Env ->
   Int ->
@@ -10256,8 +10305,12 @@ conSwitchSlots branches nOrd =
       (k => map (b => (k, b)) (branchForOrdinal branches k))
       (range 0 nOrd))
 
--- The blocks of a switch over a type of [nOrd] constructors, opened, and the branch on
--- the discriminant; None where the branch taken is known.
+-- the most constructors a switch tests one after another
+ctorTestMax : Int
+ctorTestMax = 4
+
+-- The blocks of a switch over a type of [nOrd] constructors, opened, and the branch to
+-- one of them; None where the branch taken is known.
 conSwitchOpen : Prog ->
   WN.WasmGeneratedFamily ->
   List String ->
@@ -10268,17 +10321,30 @@ conSwitchOpen : Prog ->
   Option (List String)
 conSwitchOpen prog family svRead ty sd nOrd slots =
   let dftLabel = labelName family sd
-  let discriminant = discrimReadOf prog svRead ty
   match slots
     [_] if nOrd == 1 => None
-    [(k, _)] =>
-      let differs =
-        if k == 0 then [] else ["i32.const " ++ intToString k, "i32.ne"]
+    [slot] =>
       Some
         (["block " ++ dftLabel]
-          ++ discriminant
-          ++ differs
-          ++ ["br_if " ++ dftLabel])
+          ++ slotTestW prog svRead slot
+          ++ ["i32.eqz", "br_if " ++ dftLabel])
+    _ :: others if listLen slots <= ctorTestMax =>
+      let branchTo = slot =>
+        slotTestW prog svRead slot
+          ++ ["br_if " ++ labelBranch family sd (fst slot)]
+      -- control that passes every test there reaches the end of the innermost block, where
+      -- the first slot's body is
+      let rest =
+        if listLen slots == nOrd then
+          flatMap branchTo others
+        else
+          flatMap branchTo slots ++ ["br " ++ dftLabel]
+      Some
+        (["block " ++ dftLabel]
+          ++ map
+            (slot => "block " ++ labelBranch family sd (fst slot))
+            (reverseL slots)
+          ++ rest)
     _ =>
       let label = (k, _) => labelBranch family sd k
       let bySlot =
@@ -10292,7 +10358,7 @@ conSwitchOpen prog family svRead ty sd nOrd slots =
       Some
         (["block " ++ dftLabel]
           ++ map (slot => "block " ++ label slot) (reverseL slots)
-          ++ discriminant
+          ++ discrimReadOf prog svRead ty
           ++ ["br_table \{joinWith " " targets} \{dftLabel}"])
 
 -- The bodies of the slots, highest ordinal first, each after the `end` of its block,

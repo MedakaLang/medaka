@@ -230,9 +230,9 @@ preambleScalarLines =
       "  ;; the print boundary is reached; the unitype scaffolding is declared unused.",
       "  (rec",
       "    ;; boxed Int outside the i31 range (§3.2) — declared, unused.",
-      "    (type $boxint (sub (struct (field i64))))",
+      "    (type $boxint (sub final (struct (field i64))))",
       "    ;; boxed Float (§3.3) — declared, unused until a Float fixture needs it.",
-      "    (type $float (sub (struct (field f64))))", "  )"
+      "    (type $float (sub final (struct (field f64))))", "  )"
     ]
     ++ importLines
 
@@ -259,7 +259,7 @@ strTypeLines : List String
 strTypeLines = [
   "    ;; ── §3.3 String aggregate (UTF-8 bytes + cached codepoint count) ──",
   "    (type $u8arr (array (mut i8)))",
-  "    (type $str (sub (struct (field $cp_count i32) (field $bytes (ref $u8arr)))))",
+  "    (type $str (sub final (struct (field $cp_count i32) (field $bytes (ref $u8arr)))))",
 ]
 
 -- the byte-write print runtime (emitted once, after the function defs, when the
@@ -607,6 +607,7 @@ argCheckRuntimeLines callW tailW =
           tailW
           "runtime error [\{EPanic}]: arrayMake: array size overflow\n"
         ++ ["      unreachable))"])
+      "134217724"
       "(i64.shl (i64.add (local.get $n) (i64.const 1)) (i64.const 3))"
     ++ sizeCheckW
       callW
@@ -614,6 +615,7 @@ argCheckRuntimeLines callW tailW =
       "mdk_bb_size"
       "byteBlockMake: invalid buffer length"
       []
+      "1073741799"
       "(i64.and (i64.add (local.get $n) (i64.const 23)) (i64.const -8))"
     ++ [
       "  (func $mdk_float64_offset (param $v (ref eq)) (param $len i32) (result i32) (local $n i64)",
@@ -633,8 +635,9 @@ sizeCheckW : (String -> Int -> String) ->
   String ->
   List String ->
   String ->
+  String ->
   List String
-sizeCheckW callW tailW name negative overflow nativeBytes =
+sizeCheckW callW tailW name negative overflow longest nativeBytes =
   [
       "  (func $\{name} (param $v (ref eq)) (result i32) (local $n i64)",
       "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
@@ -643,7 +646,7 @@ sizeCheckW callW tailW name negative overflow nativeBytes =
     ++ asciiTrapBytesW callW tailW "runtime error [\{EPanic}]: \{negative}\n"
     ++ ["      unreachable))"]
     ++ overflow
-    ++ ["    (if (i64.gt_s (local.get $n) (i64.const 2147483647)) (then"]
+    ++ ["    (if (i64.gt_s (local.get $n) (i64.const \{longest})) (then"]
     ++ asciiTrapBytesW
       callW
       tailW
