@@ -647,8 +647,6 @@ static const char *checked_string(long long word, const char *absolute) {
   if (absolute && (!length || bytes[0] != '/')) return absolute;
   return NULL;
 }
-/* NULL when the options are within bounds, with *size filled; otherwise why
-   they are refused. */
 /* As checked_string, for a working directory: an absolute path, or `.`, which
    is the caller's own directory. */
 static const char *checked_cwd(long long word) {
@@ -658,6 +656,8 @@ static const char *checked_cwd(long long word) {
   if (length == 1 && bytes[0] == '.') return NULL;
   return checked_string(word, refused_cwd);
 }
+/* NULL when the options are within bounds, with *size filled; otherwise why
+   they are refused. */
 static const char *bounded_inputs(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, InputSize *size) {
   if (!stream_choice_ok(in, 0) || !stream_choice_ok(out, 1) || !stream_choice_ok(err, 2)) return refused_stream;

@@ -135,8 +135,12 @@ This program's own current directory, or the root when it cannot be
 read, for instance because it has been removed.
 
 A launch enters the directory this program is in, and reads no path to
-find it. `workDirPath` gives the path as text, in which a byte that is not
-valid UTF-8 reads as U+FFFD.
+find it: where that directory has been removed since, the child starts in
+the removed directory. `workDirPath` gives the path as text, in which a
+byte that is not valid UTF-8 reads as U+FFFD.
+
+The value equals another answer of `ownDir` for the same path, and no
+`rootDir` or answer of `workDirAt`, which are paths.
 
 ### `workDirAt`
 
