@@ -1686,8 +1686,6 @@ The host primitives.
 - [`socketFd`](runtime.md#socketfd): `Socket h -> Int`
 - [`listenSocketFd`](runtime.md#listensocketfd): `ListenSocket a -> Int`
 - [`ioPoll`](runtime.md#iopoll): `Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)`
-- [`ioWatch`](runtime.md#iowatch): `Int -> Array Int -> Int -> <Clock> Result String (Array Int)`
-- [`ioWatchEnd`](runtime.md#iowatchend): `Int -> <Clock> Unit`
 - [`netSetNonblock`](runtime.md#netsetnonblock): `Socket h -> Bool -> <Net h> Result String Unit`
 - [`netSetNonblockListener`](runtime.md#netsetnonblocklistener): `ListenSocket a -> Bool -> <Net a> Result String Unit`
 - [`netTryAccept`](runtime.md#nettryaccept): `ListenSocket a -> <Net a> Result String (Option (Socket a))`
