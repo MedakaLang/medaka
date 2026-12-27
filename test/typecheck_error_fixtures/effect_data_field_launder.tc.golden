@@ -2,12 +2,12 @@ TYPE ERROR: `cfg` reaches "/etc/passwd" where its declared bound admits only "co
 TYPE ERROR: `dyn` reaches the whole domain where its declared bound admits only "config/*"; stay within the bound, or widen it
 TYPE ERROR: `openSub` reaches the whole domain where only path is admitted, an authority the caller chooses; an extension of it is the whole domain, so declare `path` pattern-ranging, `(path : String @FileRead*)` or `(path : Authority FileRead*)`
 TYPE ERROR: `readIt` reaches "/etc/passwd" where only p is admitted, an authority the caller chooses; perform the operation on the named argument, or widen the declared row to the label bare
-TYPE ERROR: authority index mismatch: "config/*" vs "config/app.toml"; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`
+TYPE ERROR: authority index mismatch: "config/*" vs "config/app.toml"; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both
 TYPE ERROR: `overwrite` reaches "/etc/passwd" where only path is admitted, an authority the caller chooses; perform the operation on the named argument, or widen the declared row to the label bare
 TYPE ERROR: `repoint` reaches "/etc/passwd" where only p is admitted, an authority the caller chooses; perform the operation on the named argument, or widen the declared row to the label bare
 TYPE ERROR: `mkCfgBad` reaches "/etc/passwd" where its declared bound admits only "config/*"; stay within the bound, or widen it
 TYPE ERROR: `unsealAt` reaches the whole domain where its declared bound admits only "config/*"; stay within the bound, or widen it
-TYPE ERROR: authority index mismatch: "config/*" vs the whole domain; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`
+TYPE ERROR: authority index mismatch: "config/*" vs the whole domain; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both
 TYPE ERROR: updating `Two` replaces a field under an existential authority binder, but the binder's fields `a`, `b` must change together; replace them all, or rebuild the record
 TYPE ERROR: `Int` is a type, but this slot is `Authority FileRead`; write an authority here: a binder's name, a literal of the label's domain, or `*`
 TYPE ERROR: impl head `Handle "config/*"` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `"config/*"`

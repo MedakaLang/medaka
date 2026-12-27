@@ -1,5 +1,5 @@
 # META
-source_lines=1086
+source_lines=1083
 stages=DESUGAR,MARK
 # SOURCE
 -- Scoped effect collection. A capture observes performed rows without solving
@@ -14,11 +14,10 @@ import types.effect_authority.{
   authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
   authAppendCovers, authRetagCovers, authExactTexts, authLostTexts
 }
-import types.repr.{Mono(..), normalize}
+import types.repr.{Mono(..), isTextType, normalize}
 import frontend.ast.{
   Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
-  DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
-  preludeQualified
+  DoStmt(..), Ty(..), patBoundNames, preludeQualified
 }
 import support.util.{
   listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
@@ -230,9 +229,7 @@ preludeDisplay env lets x =
 -- string, so it keeps no qualifier in a `display` operand.
 qualifiedString : Mono -> Bool
 qualifiedString ty = match normalize ty
-  TQual inner _ => match normalize inner
-    TCon n o => sameTyConHead n o "String" OriginBuiltin
-    _ => False
+  TQual inner _ => isTextType inner
   _ => False
 
 -- A block is its last statement, read in the scope its statements build: a
@@ -1093,8 +1090,8 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authExtendClosed" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false) (mem "authCoversSpelling" false) (mem "authAppendCovers" false) (mem "authRetagCovers" false) (mem "authExactTexts" false) (mem "authLostTexts" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "isTextType" false) (mem "normalize" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "patBoundNames" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1144,7 +1141,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "preludeDisplay" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "preludeDisplay" ((PVar "env") (PVar "lets") (PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EApp (EVar "preludeQualified") (ELit (LString "display")))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (ELit (LString "display"))) (EFieldAccess (EVar "env") "aeDisplayIsPrelude")) (EApp (EVar "isNone") (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets"))))))
 (DTypeSig false "qualifiedString" (TyFun (TyCon "Mono") (TyCon "Bool")))
-(DFunDef false "qualifiedString" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EMatch (EApp (EVar "normalize") (EVar "inner")) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "n")) (EVar "o")) (ELit (LString "String"))) (EVar "OriginBuiltin"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DFunDef false "qualifiedString" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "isTextType") (EVar "inner"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "blockAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Shown")))))))
 (DFunDef false "blockAuthority" ((PVar "top") (PVar "env") (PVar "lets0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "lets") (PList (PCon "DoExpr" (PVar "e")))) (EApp (EApp (EApp (EApp (EApp (EVar "inScope") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EVar "blockNames") (EVar "xs0"))) (EVar "env"))) (EVar "lets0")) (EVar "lets")) (EVar "e"))) (clause ((PVar "lets") (PCons (PVar "s") (PAs "rest" (PCons PWild PWild)))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "stmtScope") (EVar "s")) (EVar "lets"))) (EVar "rest"))) (clause (PWild PWild) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "lets0")) (EVar "xs0"))))
 (DTypeSig false "blockNames" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1319,8 +1316,8 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authExtendClosed" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false) (mem "authCoversSpelling" false) (mem "authAppendCovers" false) (mem "authRetagCovers" false) (mem "authExactTexts" false) (mem "authLostTexts" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "isTextType" false) (mem "normalize" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "patBoundNames" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1370,7 +1367,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "preludeDisplay" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "preludeDisplay" ((PVar "env") (PVar "lets") (PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EApp (EVar "preludeQualified") (ELit (LString "display")))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (ELit (LString "display"))) (EFieldAccess (EVar "env") "aeDisplayIsPrelude")) (EApp (EVar "isNone") (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets"))))))
 (DTypeSig false "qualifiedString" (TyFun (TyCon "Mono") (TyCon "Bool")))
-(DFunDef false "qualifiedString" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EMatch (EApp (EVar "normalize") (EVar "inner")) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "n")) (EVar "o")) (ELit (LString "String"))) (EVar "OriginBuiltin"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DFunDef false "qualifiedString" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "isTextType") (EVar "inner"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "blockAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Shown")))))))
 (DFunDef false "blockAuthority" ((PVar "top") (PVar "env") (PVar "lets0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "lets") (PList (PCon "DoExpr" (PVar "e")))) (EApp (EApp (EApp (EApp (EApp (EVar "inScope") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EVar "blockNames") (EVar "xs0"))) (EVar "env"))) (EVar "lets0")) (EVar "lets")) (EVar "e"))) (clause ((PVar "lets") (PCons (PVar "s") (PAs "rest" (PCons PWild PWild)))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "stmtScope") (EVar "s")) (EVar "lets"))) (EVar "rest"))) (clause (PWild PWild) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "lets0")) (EVar "xs0"))))
 (DTypeSig false "blockNames" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "String"))))

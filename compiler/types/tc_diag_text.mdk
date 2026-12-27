@@ -166,7 +166,7 @@ export
 patternIndexMsg : Authority -> String
 patternIndexMsg term =
   let t = authorityTermTextIn (Ref noTypeNames) (Ref 0) term
-  "a pattern-ranging `Authority L*` index is equated with \{t}, which is not a pattern; write a pattern there, such as `\"data/*\"` or `*`"
+  "a pattern-ranging `Authority L*` index is equated with \{t}, which is not a pattern; write a pattern there, a text that ends in `*`"
 
 export
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
@@ -499,6 +499,19 @@ implTupleHeadKindMsg : String -> Int -> List Kind -> String
 implTupleHeadKindMsg iface n want =
   "instance head `\{ppConName (tupleHeadTagTc n)}` has the wrong kind for interface `\{iface}`: its type parameter \{indexedKindClause want}, but a tuple is kind `Type`; \{if takesRow want then "implement a non-graded interface for it, or use a row-indexed data type as the head" else "use a type whose parameters have the interface's kinds as the head"}"
 
+-- A qualifier written on a type other than `String`.
+export
+boundOffTextMsg : Ty -> List EffParamTy -> String
+boundOffTextMsg ty ps =
+  "the bound `\{qualifierSource escStr ps}` is written on `\{ppTy ty}`, and only a `String` lies within a bound"
+
+-- [moved]: the type with the bound on the `String` it ends in, where it ends in one.
+export
+boundOffTextHelp : Option Ty -> String
+boundOffTextHelp (Some moved) =
+  "write the bound on the text, as `\{ppTy moved}`"
+boundOffTextHelp None = "write the bound on a `String`, or drop it"
+
 export
 binderDomainTypeMsg : String -> String -> String
 binderDomainTypeMsg n ty =
@@ -545,7 +558,7 @@ authorityIndexMsg a b =
   let sa = authorityTermTextIn ctx cnt a
   let sb = authorityTermTextIn ctx cnt b
   let (x, y) = if sa <= sb then (sa, sb) else (sb, sa)
-  "authority index mismatch: \{x} vs \{y}; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"
+  "authority index mismatch: \{x} vs \{y}; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both"
 
 -- Two indices that an equation would make one authority, of different orders.
 -- [orders]: the order key of each (`orderKey`), in the terms' own order.

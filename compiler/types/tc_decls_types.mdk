@@ -56,6 +56,8 @@ import types.tc_diag_text.{
   hostLabelHiddenHelp,
   binderOrderMsg,
   binderDomainTypeMsg,
+  boundOffTextHelp,
+  boundOffTextMsg,
   binderNoDomainMsg,
   binderTypeMsg,
   effectArrowOnDataHeadMsg,
@@ -195,8 +197,8 @@ import frontend.ast.{
   variantName,
 }
 import types.repr.{
-  noTypeNames, IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy,
-  ppTyAtom
+  noTypeNames, IfaceRef(..), Mono(..), isTextType, normalize, ppAuthArg,
+  ppConName, ppTy, ppTyAtom
 }
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert}
@@ -2025,7 +2027,9 @@ fromAstPartE mctx etbl tvs (TyConstrained _ t) = fromAstPartE mctx etbl tvs t
 -- type still elaborates so inference can continue.
 fromAstPartE mctx etbl tvs (TyNamed _ t _) = fromAstPartE mctx etbl tvs t
 fromAstPartE mctx etbl tvs (TyQual t ps loc) =
-  qualifyByTerms mctx etbl ps loc (fromAstPartE mctx etbl tvs t)
+  let inner = fromAstPartE mctx etbl tvs t
+  refuseBoundOffText mctx t ps loc inner
+  qualifyByTerms mctx etbl ps loc inner
 
 -- A bare row atom (#997) reached here means it landed in an ordinary
 -- (non-KRow) type slot — `kindArgMono`'s KRow branch (below) is what
@@ -2050,6 +2054,41 @@ fromAstDomainE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstDomainE mctx etbl tvs (TyNamed n t _) =
   qualifyBy etbl n (fromAstPartE mctx etbl tvs t)
 fromAstDomainE mctx etbl tvs t = fromAstPartE mctx etbl tvs t
+
+-- A bound is an authority over a text, so the type a qualifier is written on is
+-- `String` (`T-AUTHORITY-BINDER`): no value of another type lies within one, and
+-- `List String @p` bounds the list, not its texts.  A type variable takes one too:
+-- a use gives it `String`, and any other type is refused at that use.
+refuseBoundOffText : ModuleCtx ->
+  Ty ->
+  List EffParamTy ->
+  Option Loc ->
+  Mono ->
+  Unit
+refuseBoundOffText mctx written ps loc inner =
+  if isTextType inner || isTypeVariable inner then
+    ()
+  else
+    pushTypeErrorHelpOncePerSite
+      mctx
+      TAuthorityBinder
+      loc
+      (boundOffTextMsg written ps)
+      (boundOffTextHelp (boundOnLastText written ps))
+
+isTypeVariable : Mono -> Bool
+isTypeVariable ty = match normalize ty
+  TVar _ => True
+  _ => False
+
+-- [ty] with the qualifier [ps] on the `String` that is its last argument.
+boundOnLastText : Ty -> List EffParamTy -> Option Ty
+boundOnLastText (TyApp f x) ps =
+  if isStringTy x then
+    Some (TyApp f (TyQual x ps None))
+  else
+    map (TyApp f) (boundOnLastText x ps)
+boundOnLastText _ _ = None
 
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyBy etbl n t = qualifyByAll etbl [n] t
