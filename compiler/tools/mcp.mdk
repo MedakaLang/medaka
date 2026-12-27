@@ -928,7 +928,7 @@ checkAsked session toolchain args paths = match firstUnreadable paths
     withStyle False toolchain args files (() =>
       if dependents then
         checkChanged session toolchain args [] (changeOf files [])
-      else match checkedPrograms toolchain (_ => True) paths [] (_ => True)
+      else match checkedEach toolchain paths
         Err reply => reply
         Ok made => ToolReply {
           body = DiagnosticFiles made.pcBody,
@@ -1036,7 +1036,10 @@ checkChanged session toolchain args said change =
   let inTime () = monotonicSec () - started < intToFloat within
   let found =
     checkWithDependents session toolchain limit (Some within) "." change
-  let alone = checkedPrograms toolchain startsProgram found.cdAlone
+  let reads = H.new ()
+  each ((file, read) => H.insertInPlace file read reads) found.cdReads
+  let readsOf file = optionOr [] (H.get file reads)
+  let alone = checkedPrograms toolchain startsProgram readsOf found.cdAlone
   match alone found.cdReaders inTime
     Err reply => reply
     Ok made =>
@@ -1079,6 +1082,11 @@ checkChanged session toolchain args said change =
         notices = notices,
       }
 
+-- Each of [paths] checked as a program of its own.
+checkedEach : Toolchain -> List String -> <IO> Result ToolReply ProgramChecks
+checkedEach toolchain paths =
+  checkedPrograms toolchain (_ => True) (_ => []) paths [] (_ => True)
+
 -- What the checks of files with no manifest above them made: [pcBody] is the
 -- `{"files": [...]}` document as text and [pcNotices] the notices of the
 -- checks.  [pcChecked] are the files checked as programs of their own,
@@ -1104,16 +1112,19 @@ startsProgram path =
 --
 -- A file with no manifest above it reads its imports from the directory of the
 -- program that reached it.  So the files [isProgram] admits are checked first,
--- each as a program of its own, and a file one of those checks read was
--- checked there, as that program reads it.  A file no check read is checked as
--- a program of its own: nothing else is known to start one that reads it.
+-- each as a program of its own.  A file was checked there, as that program
+-- reads it, when a check read it at the place it is at (`placeOf`) and, for
+-- each file [readsOf] says it can read, read that file with it: a load that
+-- read the file and another module of that name checked something else.  Any
+-- other file is checked as a program of its own.
 checkedPrograms : Toolchain ->
   (String -> <IO> Bool) ->
+  (String -> List String) ->
   List String ->
   List String ->
   (Unit -> <IO> Bool) ->
   <IO> Result ToolReply ProgramChecks
-checkedPrograms toolchain isProgram needed further inTime =
+checkedPrograms toolchain isProgram readsOf needed further inTime =
   let stdlibDir = toolchain.tcStdlibDir
   let notices = Ref []
   let note = msg => notices := msg :: !notices
@@ -1122,16 +1133,23 @@ checkedPrograms toolchain isProgram needed further inTime =
     filter
       (file => not (any (== file) must))
       (distinctPlaces (needed ++ further))
-  let read = H.new ()
+  let loads = Ref []
   let late = Ref []
   let inside = Ref []
   let checkOne file =
     let (json, _, paths) =
       checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note file
-    each (path => H.insertInPlace (canonicalOrSelf path) () read) paths
+    let read = H.new ()
+    each (path => H.insertInPlace (placeOf path) () read) paths
+    loads := read :: !loads
     Some (file, json)
+  let wasRead file =
+    let place = placeOf file
+    let both other read = isSome (H.get place read) && isSome (H.get other read)
+    any (read => isSome (H.get place read)) !loads
+      && all (other => any (both other) !loads) (readsOf file)
   let unlessRead check file =
-    if isSome (H.get (canonicalOrSelf file) read) then
+    if wasRead file then
       inside := file :: !inside
       None
     else

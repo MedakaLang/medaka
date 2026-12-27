@@ -190,9 +190,11 @@ a tool error. The server continues handling subsequent requests.
   its comparison (`git update-index --assume-unchanged` or `--skip-worktree`),
   or whose change a `filter` attribute removes, is not a changed file here.
 
-  A manifest under the working directory that writes such a directory, link
-  or repository as a quoted path, read from the manifest's own directory, is
-  a changed manifest: its dependency reads another package now.
+  A manifest under the working directory with a dependency at such a
+  directory, link or repository, or under one, is a changed manifest: its
+  dependency reads another package now. The dependencies are the ones the
+  loader reads from the manifest; any other quoted text of the manifest is
+  taken as a path as well.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. In a project, an import through a link reads the file the link stands
@@ -215,7 +217,10 @@ a tool error. The server continues handling subsequent requests.
   the files among these that start a program, by declaring `main` or by being a test
   file, are checked first, each alone (`Checked alone, with no project manifest above
   them:`), and a file one of those checks read was checked there, as that program
-  reads it (`Checked as those checks read them:`). A file no check read is checked
+  reads it (`Checked as those checks read them:`). That holds only when the check
+  read the file at the place it is at, and read with it each file of the change that
+  its imports can reach: a program that read `sub/a.mdk` with the `c.mdk` beside the
+  program has not checked it against a changed `sub/c.mdk`. Any other file is checked
   alone as well. `medaka check --changed` makes every check; a `medaka_check` call
   always checks the changed files, checks their readers while its `seconds` last, and
   names the ones it did not reach under `INCOMPLETE:`. With several projects, each
