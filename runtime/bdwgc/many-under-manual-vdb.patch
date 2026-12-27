@@ -13,6 +13,12 @@ Medaka: what libgc's generational mode with manual dirty bits needs.
    enough has been allocated: a partial collection unless a full one is due.
    GC_gcollect is always full, so without it a test cannot put a partial
    collection where a client's write barrier is to be tried.
+4. GC_enable_incremental keeps the dirty pages its own full collection records.
+   The marker records every object a stack points into, so that a function may
+   fill an object it holds without calling GC_dirty.  Upstream clears the records
+   right after that collection, so an object held across the call and filled
+   later was not traced by the first partial collection, which freed what it
+   had been given.
 
 Not upstream.  Applies after initial-mark-stack.patch.
 
@@ -141,3 +147,30 @@ Not upstream.  Applies after initial-mark-stack.patch.
  /* Set/get the size in pages of units operated by GC_collect_a_little.  */
  /* The value should not be zero.  Not synchronized.                     */
  GC_API void GC_CALL GC_set_rate(int);
+--- a/misc.c
++++ b/misc.c
+@@ -1436,14 +1436,22 @@
+           IF_CANCEL(int cancel_state;)
+ 
+           DISABLE_CANCEL(cancel_state);
+-          if (GC_bytes_allocd > 0) {
++          /* Medaka: under manual VDB always collect, and keep the     */
++          /* pages this collection records.  The marker records the     */
++          /* objects the stacks point into, because their holders may   */
++          /* yet store into them without a GC_dirty call; upstream's    */
++          /* GC_read_dirty here drops those records, and the first      */
++          /* partial collection then misses every such store.  The      */
++          /* mutator's own stores before this point left no record.     */
++          if (GC_bytes_allocd > 0 || GC_manual_vdb) {
+             /* There may be unmarked reachable objects. */
+             GC_gcollect_inner();
+           }
+             /* else we're OK in assuming everything's   */
+             /* clean since nothing can point to an      */
+             /* unmarked object.                         */
+-          GC_read_dirty(FALSE);
++          if (!GC_manual_vdb)
++            GC_read_dirty(FALSE);
+           RESTORE_CANCEL(cancel_state);
+         }
+       }

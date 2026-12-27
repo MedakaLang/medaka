@@ -1,5 +1,5 @@
 # META
-source_lines=776
+source_lines=748
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -15,6 +15,7 @@ import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..), Diag(..)}
 import driver.diagnostic_value as DV
 import support.util.{listLen, filterList, lookupAssoc, anyList}
+export import support.memo.{Memo, memoGet, memoMap, memoNew, memoReady}
 import tools.lint_index.{
   IndexRow(..),
   RowKind(..),
@@ -83,35 +84,6 @@ fixToDiagFix fx =
   DV.FixEdits
     (applicabilityText fx.fixApplicability)
     (map (e => (e.feSpan, e.feText)) fx.fixEdits)
-
--- A write-once cell holding a derived value, forced on first demand.  Rules run
--- under a pure `check`. A cell follows its input's lifetime: one file's facts
--- or visitor state, or a process's immutable hint rows. Readers share one
--- computation without any table keyed by source text.
-export data Memo a = Memo (Ref (Option a)) (Unit -> a)
-
-export
-memoNew : (Unit -> a) -> Memo a
-memoNew f = Memo (Ref None) f
-
-export
-memoGet : Memo a -> a
-memoGet (Memo cell f) = match !cell
-  Some v => v
-  None =>
-    let v = f ()
-    cell := Some v
-    v
-
--- A cell already holding `v`.
-export
-memoReady : a -> Memo a
-memoReady v = Memo (Ref (Some v)) (_ => v)
-
--- A cell holding `f` of what `m` holds, forcing `m` only when it is forced.
-export
-memoMap : (a -> b) -> Memo a -> Memo b
-memoMap f m = memoNew (_ => f (memoGet m))
 
 -- The fix of a finding that has none.
 export
@@ -787,6 +759,7 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
+(DUse true (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
@@ -802,15 +775,6 @@ public export data DupClause = DupClause {
 (DFunDef false "applicabilityText" ((PCon "Suggest")) (ELit (LString "suggest")))
 (DTypeSig true "fixToDiagFix" (TyFun (TyCon "Fix") (TyCon "DV.Fix")))
 (DFunDef false "fixToDiagFix" ((PVar "fx")) (EApp (EApp (EVar "DV.FixEdits") (EApp (EVar "applicabilityText") (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "feSpan") (EFieldAccess (EVar "e") "feText")))) (EFieldAccess (EVar "fx") "fixEdits"))))
-(DData Abstract "Memo" ("a") ((variant "Memo" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Unit") (TyVar "a"))))) ())
-(DTypeSig true "memoNew" (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyApp (TyCon "Memo") (TyVar "a"))))
-(DFunDef false "memoNew" ((PVar "f")) (EApp (EApp (EVar "Memo") (EApp (EVar "Ref") (EVar "None"))) (EVar "f")))
-(DTypeSig true "memoGet" (TyFun (TyApp (TyCon "Memo") (TyVar "a")) (TyVar "a")))
-(DFunDef false "memoGet" ((PCon "Memo" (PVar "cell") (PVar "f"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "v") (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "v")))) (DoExpr (EVar "v"))))))
-(DTypeSig true "memoReady" (TyFun (TyVar "a") (TyApp (TyCon "Memo") (TyVar "a"))))
-(DFunDef false "memoReady" ((PVar "v")) (EApp (EApp (EVar "Memo") (EApp (EVar "Ref") (EApp (EVar "Some") (EVar "v")))) (ELam (PWild) (EVar "v"))))
-(DTypeSig true "memoMap" (TyFun (TyFun (TyVar "a") (TyVar "b")) (TyFun (TyApp (TyCon "Memo") (TyVar "a")) (TyApp (TyCon "Memo") (TyVar "b")))))
-(DFunDef false "memoMap" ((PVar "f") (PVar "m")) (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "f") (EApp (EVar "memoGet") (EVar "m"))))))
 (DTypeSig true "noFix" (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "noFix" () (EApp (EVar "memoReady") (EVar "None")))
 (DTypeSig true "fixLater" (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix")))))
@@ -977,6 +941,7 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
+(DUse true (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
@@ -992,15 +957,6 @@ public export data DupClause = DupClause {
 (DFunDef false "applicabilityText" ((PCon "Suggest")) (ELit (LString "suggest")))
 (DTypeSig true "fixToDiagFix" (TyFun (TyCon "Fix") (TyCon "DV.Fix")))
 (DFunDef false "fixToDiagFix" ((PVar "fx")) (EApp (EApp (EVar "DV.FixEdits") (EApp (EVar "applicabilityText") (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "feSpan") (EFieldAccess (EVar "e") "feText")))) (EFieldAccess (EVar "fx") "fixEdits"))))
-(DData Abstract "Memo" ("a") ((variant "Memo" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Unit") (TyVar "a"))))) ())
-(DTypeSig true "memoNew" (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyApp (TyCon "Memo") (TyVar "a"))))
-(DFunDef false "memoNew" ((PVar "f")) (EApp (EApp (EVar "Memo") (EApp (EVar "Ref") (EVar "None"))) (EVar "f")))
-(DTypeSig true "memoGet" (TyFun (TyApp (TyCon "Memo") (TyVar "a")) (TyVar "a")))
-(DFunDef false "memoGet" ((PCon "Memo" (PVar "cell") (PVar "f"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "v") (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "v")))) (DoExpr (EVar "v"))))))
-(DTypeSig true "memoReady" (TyFun (TyVar "a") (TyApp (TyCon "Memo") (TyVar "a"))))
-(DFunDef false "memoReady" ((PVar "v")) (EApp (EApp (EVar "Memo") (EApp (EVar "Ref") (EApp (EVar "Some") (EVar "v")))) (ELam (PWild) (EVar "v"))))
-(DTypeSig true "memoMap" (TyFun (TyFun (TyVar "a") (TyVar "b")) (TyFun (TyApp (TyCon "Memo") (TyVar "a")) (TyApp (TyCon "Memo") (TyVar "b")))))
-(DFunDef false "memoMap" ((PVar "f") (PVar "m")) (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "f") (EApp (EVar "memoGet") (EVar "m"))))))
 (DTypeSig true "noFix" (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))))
 (DFunDef false "noFix" () (EApp (EVar "memoReady") (EVar "None")))
 (DTypeSig true "fixLater" (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix")))))

@@ -1,0 +1,16 @@
+-- group JSON lines by a key
+import fs.{readLines}
+import json as J
+import map as Map
+
+main =
+  let ls = resultOrPanic "read" (readLines "data/events.jsonl")
+  let step m line =
+    match J.parse line
+      Err e => panic e
+      Ok v =>
+        let kind = optionOr "?" (andThen (J.get "kind" v) J.asString)
+        let ms = optionOr 0 (andThen (J.get "ms" v) J.asInt)
+        Map.insertWith ((a, b) (c, d) => (a + c, b + d)) kind (1, ms) m
+  let groups = fold step Map.empty ls
+  each ((k, (n, ms)) => println "\{k}: \{n} events, \{ms / n} ms mean") (Map.entries groups)

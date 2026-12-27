@@ -1,0 +1,18 @@
+#!/bin/bash
+# shares.sh ROOT : share of user instructions by cause, one row a script (perf samples, one each 100,003 instructions)
+cd "$(dirname "$0")"
+printf "%-11s %6s %6s %6s %6s %6s %6s %6s %6s %6s\n" script loop entry check lib dict cmp alloc locks other
+for f in p/s*.mdk; do
+ MEDAKA_ROOT=$1 W=$1 ./prof.sh $f 2000 | ./demangle.sh | awk -v f=$(basename $f .mdk) '
+ {v=$1; sub("%","",v); n=$3; for(i=4;i<=NF;i++) n=n" "$i}
+ {c="other"}
+ n ~ /^mdk\.(user|gen|worker|vectorcall|lam)|specialize/ {c="lib"}
+ n ~ /^(execute|save_site|measure)|^mdk_vm_(stack|enter_closure|construct|make_cell|project|some|number|move|switch|storage)/ {c="loop"}
+ n ~ /^mdk_vm_(budget|leaf|native|callable|closure|transfer|apply)|^(start_callback|run_callback|leaf_run|mdk_apply)/ {c="entry"}
+ n ~ /^mdk_vm_(string|cell|array|tuple|heap|cons|export|extern)|^call_|^get_index|valid_count/ {c="check"}
+ n ~ /^mdk\.(slot|impl)|dictionary|^layout|native_layout/ {c="dict"}
+ n ~ /memcmp|string_compare|string_eq|hash|strcmp/ {c="cmp"}
+ n ~ /^GC_|^mdk_alloc/ {c="alloc"}
+ n ~ /mutex/ {c="locks"}
+ {s[c]+=v} END{printf "%-11s %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f\n",f,s["loop"],s["entry"],s["check"],s["lib"],s["dict"],s["cmp"],s["alloc"],s["locks"],s["other"]}'
+done

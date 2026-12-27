@@ -6,38 +6,37 @@
 
 static int compare_exports(const void *left, const void *right) {
   const mdk_vm_native_export *a = left, *b = right;
-  int module = strcmp(a->module, b->module);
+  int module = a->module == b->module ? 0 : strcmp(a->module, b->module);
   return module ? module : strcmp(a->name, b->name);
 }
 
-/* Most ordinary native closures have no adapter. An absent bit rules out the
-   key; a present bit still requires an exact match in the sorted rows. */
-enum { FILTER_BITS = 2048 };
-typedef struct { uint64_t bits[FILTER_BITS / 64]; } adapter_filter;
-
-static unsigned adapter_bit(mdk_vm_word key) {
-  uint64_t address = (uint64_t)key;
-  return (unsigned)((address >> 4) ^ (address >> 12) ^ (address >> 20)) & (FILTER_BITS - 1);
+/* Closed hash tables of adapters, a power of two of places at most half full.
+   An empty place has a zero key; a key is an address and never zero. */
+static size_t places_for(size_t count) {
+  size_t places = 8;
+  while (places < 2 * count) places *= 2;
+  return places;
 }
 
-static void filter_add(adapter_filter *filter, mdk_vm_word key) {
-  unsigned bit = adapter_bit(key);
-  filter->bits[bit >> 6] |= UINT64_C(1) << (bit & 63);
+static size_t first_place(mdk_vm_word key, size_t mask) {
+  return (size_t)(((uint64_t)key * UINT64_C(0x9E3779B97F4A7C15)) >> 32) & mask;
 }
 
-static int filter_maybe(const adapter_filter *filter, mdk_vm_word key) {
-  unsigned bit = adapter_bit(key);
-  return (filter->bits[bit >> 6] & (UINT64_C(1) << (bit & 63))) != 0;
-}
+/* What a native image registered, and its rows by code address, built by the
+   first load of its export table: a process that loads no program needs none. */
+struct code_table {
+  size_t mask;
+  mdk_vm_lifted_adapter rows[];
+};
 
 struct code_image {
   const struct code_image *next;
   const void *exports;
+  const mdk_vm_lifted_adapter *rows;
   size_t count;
-  adapter_filter filter;
-  mdk_vm_lifted_adapter rows[];
+  _Atomic(const struct code_table *) table;
 };
-static _Atomic(const struct code_image *) code_images;
+static _Atomic(struct code_image *) code_images;
 
 typedef struct {
   mdk_vm_word closure;
@@ -45,63 +44,78 @@ typedef struct {
 } native_adapter;
 
 struct mdk_vm_adapters {
-  const struct code_image *code;
-  size_t count;
-  adapter_filter filter;
+  const struct code_table *code;
+  size_t mask;
   native_adapter rows[];
 };
 
-/* Each sorted row starts with its lookup key. */
-static int compare_adapters(const void *left, const void *right) {
-  const mdk_vm_word *a = left, *b = right;
-  return (*a > *b) - (*a < *b);
-}
-
 void mdk_register_closure_adapters(const void *exports, const mdk_vm_lifted_adapter *rows, long long count) {
-  if (!exports || !rows || count <= 0 ||
-      (uint64_t)count > (SIZE_MAX - sizeof(struct code_image)) / sizeof(*rows)) abort();
-  struct code_image *image = malloc(sizeof(*image) + count * sizeof(*rows));
+  if (!exports || !rows || count <= 0 || (uint64_t)count > SIZE_MAX / 8 / sizeof(*rows)) abort();
+  struct code_image *image = malloc(sizeof(*image));
   if (!image) abort();
   image->exports = exports;
+  image->rows = rows;
   image->count = (size_t)count;
-  image->filter = (adapter_filter){0};
-  memcpy(image->rows, rows, image->count * sizeof(*rows));
-  qsort(image->rows, image->count, sizeof(*rows), compare_adapters);
-  for (size_t i = 0; i < image->count; ++i) {
-    const mdk_vm_lifted_adapter *row = &image->rows[i];
-    if (!row->code || !row->vector || !row->entry || (uint64_t)row->arity > UINT32_MAX ||
-        (i && row->code == image->rows[i - 1].code)) abort();
-    filter_add(&image->filter, row->code);
-  }
+  atomic_init(&image->table, NULL);
   image->next = atomic_load_explicit(&code_images, memory_order_relaxed);
-  while (!atomic_compare_exchange_weak_explicit(&code_images, &image->next, image,
+  while (!atomic_compare_exchange_weak_explicit(&code_images, (struct code_image **)&image->next, image,
                                                 memory_order_release, memory_order_relaxed)) {}
 }
 
-mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *adapters, mdk_vm_word closure) {
-  if (filter_maybe(&adapters->filter, closure)) {
-    const native_adapter *exact = bsearch(&closure, adapters->rows, adapters->count,
-                                          sizeof(*exact), compare_adapters);
-    if (exact) return exact->entry;
+static const struct code_table *code_table_of(const void *exports) {
+  struct code_image *image = atomic_load_explicit(&code_images, memory_order_acquire);
+  while (image && image->exports != exports) image = (struct code_image *)image->next;
+  if (!image) return NULL;
+  const struct code_table *known = atomic_load_explicit(&image->table, memory_order_acquire);
+  if (known) return known;
+  size_t places = places_for(image->count);
+  struct code_table *table = calloc(1, sizeof(*table) + places * sizeof(*table->rows));
+  if (!table) abort();
+  table->mask = places - 1;
+  for (size_t i = 0; i < image->count; ++i) {
+    const mdk_vm_lifted_adapter *row = &image->rows[i];
+    if (!row->code || !row->vector || !row->entry || (uint64_t)row->arity > UINT32_MAX) abort();
+    size_t at = first_place(row->code, table->mask);
+    while (table->rows[at].code) {
+      if (table->rows[at].code == row->code) abort();
+      at = (at + 1) & table->mask;
+    }
+    table->rows[at] = *row;
   }
-  const struct code_image *code = adapters->code;
-  if (!code) return NULL;
-  const mdk_vm_word *cell = (const void *)(uintptr_t)closure;
-  if (!filter_maybe(&code->filter, cell[MDK_CLOSURE_CODE_SLOT])) return NULL;
-  const mdk_vm_lifted_adapter *row = bsearch(cell + MDK_CLOSURE_CODE_SLOT, code->rows, code->count,
-                                             sizeof(*row), compare_adapters);
-  return row && row->vector == cell[MDK_CLOSURE_VECTOR_SLOT] && row->arity == cell[0]
-           ? row->entry : NULL;
+  if (atomic_compare_exchange_strong_explicit(&image->table, &known, table,
+                                              memory_order_acq_rel, memory_order_acquire)) return table;
+  free(table);
+  return known;
 }
 
-static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_export *exports,
-                           size_t count, int managed) {
-  *index = (mdk_vm_export_index){0};
-  if ((count && !exports) || count > SIZE_MAX / sizeof(*exports))
-    return "invalid native export table";
-  if (!count) return NULL;
-  const size_t max_adapters = (SIZE_MAX - sizeof(struct mdk_vm_adapters)) / sizeof(native_adapter);
-  size_t adapters = 0;
+/* 0 when the closure already has another adapter. */
+static int add_adapter(struct mdk_vm_adapters *map, mdk_vm_word closure, mdk_vm_native_fn entry) {
+  size_t at = first_place(closure, map->mask);
+  while (map->rows[at].closure && map->rows[at].closure != closure) at = (at + 1) & map->mask;
+  if (map->rows[at].closure) return map->rows[at].entry == entry;
+  map->rows[at] = (native_adapter){closure, entry};
+  return 1;
+}
+
+mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *adapters, mdk_vm_word closure) {
+  for (size_t at = first_place(closure, adapters->mask); adapters->rows[at].closure;
+       at = (at + 1) & adapters->mask)
+    if (adapters->rows[at].closure == closure) return adapters->rows[at].entry;
+  const struct code_table *code = adapters->code;
+  if (!code) return NULL;
+  const mdk_vm_word *cell = (const void *)(uintptr_t)closure;
+  mdk_vm_word key = cell[MDK_CLOSURE_CODE_SLOT];
+  if (!key) return NULL;
+  for (size_t at = first_place(key, code->mask); code->rows[at].code; at = (at + 1) & code->mask) {
+    const mdk_vm_lifted_adapter *row = &code->rows[at];
+    if (row->code == key)
+      return row->vector == cell[MDK_CLOSURE_VECTOR_SLOT] && row->arity == cell[0] ? row->entry : NULL;
+  }
+  return NULL;
+}
+
+/* The rows a host wrote are checked in full before any is used. */
+static const char *check_exports(const mdk_vm_native_export *exports, size_t count) {
   for (size_t i = 0; i < count; ++i) {
     uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
@@ -117,57 +131,76 @@ static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_expor
       return "invalid native export instance counts";
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
-    size_t added = 0;
-    if (exports[i].slots && exports[i].slot_entries) {
-      for (uint32_t j = 0; j < exports[i].slot_count; ++j) {
-        if (!exports[i].slot_entries[j]) continue;
-        if (!mdk_vm_native_closure(exports[i].slots[j], &arity))
+    if (exports[i].slots && exports[i].slot_entries)
+      for (uint32_t j = 0; j < exports[i].slot_count; ++j)
+        if (exports[i].slot_entries[j] && !mdk_vm_native_closure(exports[i].slots[j], &arity))
           return "native slot adapter requires an ordinary closure";
-        ++added;
-      }
-    } else if (exports[i].closure && exports[i].entry) {
-      added = 1;
-    }
-    if (added > max_adapters - adapters) return "native adapter table too large";
+  }
+  return NULL;
+}
+
+static const char *index_adapters(mdk_vm_export_index *index, const mdk_vm_native_export *exports,
+                                  size_t count) {
+  const size_t most = SIZE_MAX / 8 / sizeof(native_adapter);
+  size_t adapters = 0;
+  for (size_t i = 0; i < count; ++i) {
+    size_t added = 0;
+    if (exports[i].slots && exports[i].slot_entries)
+      for (uint32_t j = 0; j < exports[i].slot_count; ++j) added += !!exports[i].slot_entries[j];
+    else added = exports[i].closure && exports[i].entry;
+    if (added > most - adapters) return "native adapter table too large";
     adapters += added;
   }
-  const struct code_image *code = atomic_load_explicit(&code_images, memory_order_acquire);
-  while (code && code->exports != exports) code = code->next;
-  if (adapters || code) {
-    /* Programs retain the index after a loader or session releases its table. */
-    struct mdk_vm_adapters *map = GC_malloc(sizeof(*map) + adapters * sizeof(*map->rows));
-    if (!map) return "could not allocate native adapter index";
-    map->count = adapters;
-    map->code = code;
-    map->filter = (adapter_filter){0};
-    for (size_t i = 0, j = 0; i < count; ++i) {
-      if (exports[i].slots && exports[i].slot_entries) {
-        for (uint32_t k = 0; k < exports[i].slot_count; ++k)
-          if (exports[i].slot_entries[k])
-            map->rows[j++] = (native_adapter){exports[i].slots[k], exports[i].slot_entries[k]};
-      } else if (exports[i].closure && exports[i].entry)
-        map->rows[j++] = (native_adapter){exports[i].closure, exports[i].entry};
-    }
-    qsort(map->rows, adapters, sizeof(*map->rows), compare_adapters);
-    for (size_t i = 0; i < adapters; ++i) {
-      if (i && map->rows[i].closure == map->rows[i - 1].closure &&
-          map->rows[i].entry != map->rows[i - 1].entry)
-        return "conflicting native closure adapters";
-      filter_add(&map->filter, map->rows[i].closure);
-    }
-    index->adapters = map;
-  }
-  index->entries = managed ? GC_malloc(count * sizeof(*exports)) : malloc(count * sizeof(*exports));
-  if (!index->entries) return "could not allocate native export index";
-  index->count = count;
-  memcpy(index->entries, exports, count * sizeof(*exports));
-  qsort(index->entries, count, sizeof(*exports), compare_exports);
+  const struct code_table *code = code_table_of(exports);
+  if (!adapters && !code) return NULL;
+  /* Programs retain the index after a loader or session releases its table. */
+  size_t places = places_for(adapters);
+  struct mdk_vm_adapters *map = GC_malloc(sizeof(*map) + places * sizeof(*map->rows));
+  if (!map) return "could not allocate native adapter index";
+  map->code = code;
+  map->mask = places - 1;
+  int agree = 1;
+  for (size_t i = 0; i < count; ++i)
+    if (exports[i].slots && exports[i].slot_entries) {
+      for (uint32_t j = 0; j < exports[i].slot_count; ++j)
+        if (exports[i].slot_entries[j])
+          agree &= add_adapter(map, exports[i].slots[j], exports[i].slot_entries[j]);
+    } else if (exports[i].closure && exports[i].entry)
+      agree &= add_adapter(map, exports[i].closure, exports[i].entry);
+  if (!agree) return "conflicting native closure adapters";
+  index->adapters = map;
+  return NULL;
+}
+
+static int ascending(const mdk_vm_native_export *exports, size_t count) {
   for (size_t i = 1; i < count; ++i)
-    if (!compare_exports(index->entries + i - 1, index->entries + i)) {
-      if (!managed) mdk_vm_exports_destroy(index);
-      else *index = (mdk_vm_export_index){0};
-      return "duplicate native export identity";
-    }
+    if (compare_exports(exports + i - 1, exports + i) >= 0) return 0;
+  return 1;
+}
+
+static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_export *exports,
+                           size_t count, int package) {
+  *index = (mdk_vm_export_index){0};
+  if ((count && !exports) || count > SIZE_MAX / sizeof(*exports))
+    return "invalid native export table";
+  if (!count) return NULL;
+  const char *reason = package ? NULL : check_exports(exports, count);
+  if (!reason) reason = index_adapters(index, exports, count);
+  if (reason) return reason;
+  index->count = count;
+  if (package && ascending(exports, count)) {
+    index->entries = exports;
+    return NULL;
+  }
+  mdk_vm_native_export *sorted = GC_malloc(count * sizeof(*exports));
+  if (!sorted) return "could not allocate native export index";
+  memcpy(sorted, exports, count * sizeof(*exports));
+  qsort(sorted, count, sizeof(*exports), compare_exports);
+  if (!ascending(sorted, count)) {
+    *index = (mdk_vm_export_index){0};
+    return "duplicate native export identity";
+  }
+  index->entries = sorted;
   return NULL;
 }
 
@@ -175,13 +208,8 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index, const mdk_vm_native_
   return prepare(index, exports, count, 0);
 }
 
-const char *mdk_vm_exports_managed(mdk_vm_export_index *index, const mdk_vm_native_export *exports, size_t count) {
+const char *mdk_vm_exports_package(mdk_vm_export_index *index, const mdk_vm_native_export *exports, size_t count) {
   return prepare(index, exports, count, 1);
-}
-
-void mdk_vm_exports_destroy(mdk_vm_export_index *index) {
-  free(index->entries);
-  *index = (mdk_vm_export_index){0};
 }
 
 /* A linear scan: the index is sorted by (module, name), not by key. The caller

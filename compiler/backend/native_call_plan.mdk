@@ -6,6 +6,7 @@ import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
 import types.runtime_abi_data as R
 import types.runtime_abi_types.{CallableShape}
 import types.runtime_grants.{runtimePathCount}
+import support.memo.{Memo, memoGet, memoNew}
 import map as M
 import list.{replicate, zip}
 
@@ -521,22 +522,25 @@ indexOf = map (calls =>
 
 -- The calls the VM binds.
 export
-nativeCalls : Result NativeCallFault (List NativeCall)
-nativeCalls = callsOf nativeCallSpecs
+nativeCalls : Unit -> Result NativeCallFault (List NativeCall)
+nativeCalls _ = callsOf nativeCallSpecs
 
-nativeIndex : Result NativeCallFault (M.Map String NativeCall)
-nativeIndex = indexOf nativeCalls
+-- Both indexes are built on first use: a run of a cached program reads neither,
+-- and each costs more than the rest of a verb's start.
+nativeIndex : Memo (Result NativeCallFault (M.Map String NativeCall))
+nativeIndex = memoNew (_ => indexOf (nativeCalls ()))
 
 export
 nativeCall : String -> Result NativeCallFault (Option NativeCall)
-nativeCall key = map (M.get key) nativeIndex
+nativeCall key = map (M.get key) (memoGet nativeIndex)
 
 -- Built from both lists at once, so an extern in both is a duplicate plan.
-emitterIndex : Result NativeCallFault (M.Map String NativeCall)
-emitterIndex = indexOf (callsOf (nativeCallSpecs ++ emitterCallSpecs))
+emitterIndex : Memo (Result NativeCallFault (M.Map String NativeCall))
+emitterIndex =
+  memoNew (_ => indexOf (callsOf (nativeCallSpecs ++ emitterCallSpecs)))
 
 -- | The call the LLVM emitter makes for an extern: one the VM binds, or a socket
 -- leaf it does not.
 export
 emitterCall : String -> Result NativeCallFault (Option NativeCall)
-emitterCall key = map (M.get key) emitterIndex
+emitterCall key = map (M.get key) (memoGet emitterIndex)

@@ -1,0 +1,14 @@
+#!/bin/bash
+# bench.sh RUNS scripts... : old and new in turn, warm cache; prints min instr, median user ms
+S=$(pwd)  # holds p/ (the scripts) and data/ (gen.mdk writes it)
+N=$1; shift
+: "${OLD:?tree of the old binary}" "${NEW:?tree of the new one}"
+rm -f $S/bench.raw
+for f in "$@"; do for a in $OLD $NEW; do MEDAKA_ROOT=$a XDG_CACHE_HOME=$S/cache-$(basename $a) $a/medaka run $f >$S/out.$(basename $a) 2>&1; done
+ cmp -s $S/out.$(basename $OLD) $S/out.$(basename $NEW) || echo "DIFFERENT OUTPUT $f"
+ for i in $(seq $N); do for a in $OLD $NEW; do
+  MEDAKA_ROOT=$a XDG_CACHE_HOME=$S/cache-$(basename $a) perf stat -x, -e instructions:u,user_time -o $S/ps $a/medaka run $f >/dev/null 2>&1
+  awk -F, -v f=$(basename $f .mdk) -v a=$([ $a = $OLD ] && echo old || echo new) '/instructions/{i=$1}/user_time/{u=$1}END{print f,a,i/1e6,u/1e6}' $S/ps >> $S/bench.raw
+ done; done; done
+sort -k1,2 $S/bench.raw | awk 'function fl(){if(k!=""){n=asort(I);m=asort(U);r[k]=I[1]" "U[int((m+1)/2)]};delete I;delete U;c=0}
+ {if($1" "$2!=k){fl();k=$1" "$2} c++;I[c]=$3;U[c]=$4;s[$1]=1}END{fl();n=asorti(s,q);for(i=1;i<=n;i++){split(r[q[i]" old"],o," ");split(r[q[i]" new"],w," ");printf "%-12s instr %8.1f %8.1f %6.1f%%   user ms %7.1f %7.1f %6.1f%%\n",q[i],o[1],w[1],(w[1]/o[1]-1)*100,o[2],w[2],(w[2]/o[2]-1)*100}}'

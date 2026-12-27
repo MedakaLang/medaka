@@ -1607,11 +1607,21 @@ elaborateSample prelude source =
 compileTypedWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
-compileTypedWith transform source =
+compileTypedWith = compileTypedNatives []
+
+-- [natives] are the names the native half answers.
+compileTypedNatives : List String ->
+  (CProgram -> CProgram) ->
+  String ->
+  Result EmitFault BytecodeObject
+compileTypedNatives natives transform source =
   let (decls, facts) = elaborateSample [] source
   let cp =
     transform (lowerProgramEmitWith { facts | pfInitOrders = None } decls)
-  emitObject
+  emitProgramObjectWithNatives
+    PackedStarts
+    natives
+    []
     RawUnchecked
     "sample"
     cp
@@ -1972,6 +1982,39 @@ main = twice (both True) False
       ["closure", "dynamic", "exact"]
       (callShapes (namedInstructions object "main")),
   ])
+
+loads : List Instruction -> Int
+loads code = count (isOp "LOAD_SLOT") code
+
+test "a saturated constrained call of a native function is exact and stores no argument" =
+  match (compileTypedNatives
+    ["apply"]
+    (cp => cp)
+    """
+    interface Flip a where
+      flip : a -> a
+    impl Flip Bool where
+      flip x = if x then False else True
+    apply : Flip a => a -> a -> a
+    @noinline
+    apply x y = flip x
+    main = apply True False
+    """)
+    Err fault => fail (display fault)
+    Ok object =>
+      let code = namedInstructions object "main"
+      expectAll [
+        expectEqual (Ok ()) (validateObject object),
+        expectTrue
+          (any
+            (reference => match reference
+              NativeFunction _ "apply" 3 => True
+              _ => False)
+            (object : BytecodeObject).references),
+        expectEqual ["exact"] (callShapes code),
+        expectEqual 0 (loads code),
+        expectEqual 0 (count (isOp "STORE_SLOT") code),
+      ]
 
 constructions : List Instruction -> Int
 constructions code = count (isOp "CONSTRUCTOR") code

@@ -1,4 +1,5 @@
 backend.bc_isa
 backend.extern_catalog
 frontend.ast
+support.memo
 support.ordmap

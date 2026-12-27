@@ -33,7 +33,8 @@ static int mdk_vm_native_list(mdk_vm_word value, int strings) {
   return strings ? mdk_vm_string_list(value) : mdk_vm_list(value);
 }
 
-static int mdk_vm_native_word(mdk_vm_word value, const char *head) {
+/* Every caller names the head by a literal: inlined, only its test is left. */
+static inline __attribute__((always_inline)) int mdk_vm_native_word(mdk_vm_word value, const char *head) {
   if (!strcmp(head, "Unit")) return value == 1;
   if (!strcmp(head, "Int")) return (value & 1) != 0;
   if (!strcmp(head, "U64")) {

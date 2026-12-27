@@ -1,0 +1,28 @@
+-- A write-once cell holding a derived value, forced on first demand. A cell
+-- follows its input's lifetime: one file's facts or visitor state, or a table
+-- of the process that not every verb reads. Readers share one computation
+-- without any table keyed by source text.
+export data Memo a = Memo (Ref (Option a)) (Unit -> a)
+
+export
+memoNew : (Unit -> a) -> Memo a
+memoNew f = Memo (Ref None) f
+
+export
+memoGet : Memo a -> a
+memoGet (Memo cell f) = match !cell
+  Some v => v
+  None =>
+    let v = f ()
+    cell := Some v
+    v
+
+-- A cell already holding `v`.
+export
+memoReady : a -> Memo a
+memoReady v = Memo (Ref (Some v)) (_ => v)
+
+-- A cell holding `f` of what `m` holds, forcing `m` only when it is forced.
+export
+memoMap : (a -> b) -> Memo a -> Memo b
+memoMap f m = memoNew (_ => f (memoGet m))

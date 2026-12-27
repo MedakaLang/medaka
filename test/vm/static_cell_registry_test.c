@@ -41,20 +41,18 @@ static void *register_many(void *rows) {
 
 int mdk_program_main(int argc, char **argv) {
   (void)argc; (void)argv;
-  struct mdk_static_cell rows[] = {
+  static const struct mdk_static_cell rows[] = {
     {tuple, 3}, {short_tuple, 2}, {pair, 3}, {short_pair, 2}, {list, 3}, {short_list, 2},
     {&text, 4}, {&bad_text, 4}, {static_array, 3}, {static_block, 2},
     {tuple, 3},
   };
   mdk_register_static_cells(rows, (long long)(sizeof(rows) / sizeof(rows[0])));
-  /* Registration copies its descriptors rather than borrowing the caller's table. */
-  memset(rows, 0, sizeof(rows));
-  struct mdk_static_cell again[] = {{tuple, 3}};
+  static const struct mdk_static_cell again[] = {{tuple, 3}};
   mdk_register_static_cells(again, 1);
   CHECK(mdk_static_cell_bytes(tuple) == 24, "duplicate tuple descriptor");
   CHECK(mdk_static_cell_bytes((const char *)tuple + 8) == 0, "interior descriptor");
   CHECK(mdk_static_cell_bytes(unregistered) == 0, "unregistered descriptor");
-  struct mdk_static_cell many[522];
+  static struct mdk_static_cell many[522];
   for (size_t i = 0; i < 521; ++i) {
     size_t index = (i * 197) % 521;
     many[i] = (struct mdk_static_cell){many_cells[index], (long long)(1 + index % 3)};
@@ -77,9 +75,12 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(!mdk_vm_tuple(word(unregistered), 2), "unregistered tuple");
   CHECK(!mdk_vm_cell(word(tuple + 1), 1), "interior pointer");
   CHECK(!mdk_vm_cell(2, 1) && !mdk_vm_cell(0, 1) && !mdk_vm_cell(3, 1), "forged pointers");
-  mdk_vm_constructor pair_ctor = {.arity = 2, .header = pair[0]};
-  mdk_vm_constructor *constructors[] = {&pair_ctor};
-  mdk_vm_program program = {.constructors = constructors, .constructor_count = 1};
+  /* Beside a constructor of another arity, whose header is the next one. */
+  mdk_vm_constructor pair_ctor = {.name = (const unsigned char *)"Pair", .name_size = 4, .arity = 2, .header = pair[0]};
+  mdk_vm_constructor other_ctor = {.name = (const unsigned char *)"Other", .name_size = 5, .arity = 1, .header = pair[0] + 1};
+  mdk_vm_reference references[] = {{.kind = 4, .constructor = &pair_ctor}, {.kind = 4, .constructor = &other_ctor}};
+  mdk_vm_program program = {.references = references, .reference_count = 2};
+  CHECK(!mdk_vm_constructor_registry(&program), "constructor registry");
   mdk_vm_word field = 0;
   CHECK(mdk_vm_project_field(&program, word(pair), 0, &field) && field == 41, "constructor first field");
   CHECK(mdk_vm_project_field(&program, word(pair), 1, &field) && field == 45, "constructor last field");

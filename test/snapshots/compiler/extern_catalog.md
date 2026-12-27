@@ -1,5 +1,5 @@
 # META
-source_lines=2040
+source_lines=2061
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime extern catalog as data: one row per `stdlib/runtime.mdk` extern,
@@ -27,6 +27,7 @@ export
 runtimeDomain : List ExternDecl -> RuntimeExternDomain
 runtimeDomain = LoadedRuntimeExterns
 
+import support.memo.{Memo, memoGet, memoNew}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 
 -- Why a backend does not lower an extern.  Each kind carries its category name
@@ -207,7 +208,7 @@ gapKindName GapUnported = "WASM-GAP"
 -- The row for an extern name, or `None` for a name that is not a runtime extern.
 export
 catalogRow : String -> Option ExternRow
-catalogRow name = omLookup name catalogIndex
+catalogRow name = omLookup name (memoGet catalogIndex)
 
 -- The llvm emitter path for an extern name, or `None` for a name that is not a
 -- runtime extern or has no llvm lowering.
@@ -249,7 +250,7 @@ isWasmExternFamily _ = True
 -- name with none, including a name that is not a runtime extern.
 export
 wasmUses : String -> List WasmUse
-wasmUses name = match omLookup name wasmUseIndex
+wasmUses name = match omLookup name (memoGet wasmUseIndex)
   Some us => us
   None => []
 
@@ -259,22 +260,42 @@ wasmUses name = match omLookup name wasmUseIndex
 -- helpers call (`wasmHelperKeyRows`).
 export
 wasmHostKeys : String -> List String
-wasmHostKeys name = match omLookup name wasmHostKeyIndex
+wasmHostKeys name = match omLookup name (memoGet wasmHostKeyIndex)
   Some ks => ks
   None => []
 
-catalogIndex : OrdMap ExternRow
-catalogIndex = omFromPairs (map (r => (rowName r, r)) catalogRows) omEmpty
+-- Calls that give a result for every argument of their type and do nothing
+-- else: none stops the program, calls back into it, or reads or writes anything
+-- but its arguments and the cell it returns. The VM may run one with no call
+-- site of its own.
+export
+totalCalls : List String
+totalCalls = [
+  "stringCompare", "stringToInt", "stringToFloat", "intToString",
+  "floatToString", "stringSlice", "stringIndexOf", "stringLastIndexOf",
+  "stringStartsWith", "stringEndsWith", "stringCountOccurrences",
+  "stringToChars", "stringFromChars", "stringToUpper", "stringToLower",
+  "stringReverse", "stringConcat", "stringJoin", "charToStr", "charFromCode",
+  "charIsAlpha", "charIsSpace", "charIsUpper", "charIsLower", "charIsPunct",
+  "charToUpper", "charToLower", "hashInt", "hashChar", "hashBool", "hashFloat",
+  "hashString", "bitAnd", "bitOr", "bitXor", "bitNot"
+]
 
-wasmUseIndex : OrdMap (List WasmUse)
-wasmUseIndex = omFromPairs wasmUseRows omEmpty
+-- The indexes are built on first use: most verbs read none of them.
+catalogIndex : Memo (OrdMap ExternRow)
+catalogIndex =
+  memoNew (_ => omFromPairs (map (r => (rowName r, r)) catalogRows) omEmpty)
 
-wasmHostKeyIndex : OrdMap (List String)
-wasmHostKeyIndex = omFromPairs (flatMap rowHostKeyPair catalogRows) omEmpty
+wasmUseIndex : Memo (OrdMap (List WasmUse))
+wasmUseIndex = memoNew (_ => omFromPairs wasmUseRows omEmpty)
+
+wasmHostKeyIndex : Memo (OrdMap (List String))
+wasmHostKeyIndex =
+  memoNew (_ => omFromPairs (flatMap rowHostKeyPair catalogRows) omEmpty)
 
 rowHostKeyPair : ExternRow -> List (String, List String)
 rowHostKeyPair r =
-  let helperKeys = match omLookup (rowName r) wasmHelperKeyIndex
+  let helperKeys = match omLookup (rowName r) (memoGet wasmHelperKeyIndex)
     Some ks => ks
     None => []
   match envImportKeys (rowWasm r) ++ helperKeys
@@ -285,8 +306,8 @@ envImportKeys : Disposition WasmFamily -> List String
 envImportKeys (EnvImport _ key) = [key]
 envImportKeys _ = []
 
-wasmHelperKeyIndex : OrdMap (List String)
-wasmHelperKeyIndex = omFromPairs wasmHelperKeyRows omEmpty
+wasmHelperKeyIndex : Memo (OrdMap (List String))
+wasmHelperKeyIndex = memoNew (_ => omFromPairs wasmHelperKeyRows omEmpty)
 
 -- The host imports that only a host running the program as a process installs:
 -- its argument list and its exit status.  They stand for no effect, so no label
@@ -2048,6 +2069,7 @@ catalogRows = [
 (DData Public "RuntimeExternDomain" () ((variant "LoadedRuntimeExterns" (ConPos (TyApp (TyCon "List") (TyCon "ExternDecl")))) (variant "PreludeFreeRuntime" (ConPos))) ())
 (DTypeSig true "runtimeDomain" (TyFun (TyApp (TyCon "List") (TyCon "ExternDecl")) (TyCon "RuntimeExternDomain")))
 (DFunDef false "runtimeDomain" () (EVar "LoadedRuntimeExterns"))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DData Public "GapKind" () ((variant "GapBug" (ConPos)) (variant "GapDead" (ConPos)) (variant "GapTodo" (ConPos)) (variant "GapPermanent" (ConPos)) (variant "GapUnported" (ConPos))) ())
 (DData Public "Disposition" ("f") ((variant "CSymbol" (ConPos (TyVar "f") (TyCon "String"))) (variant "EnvImport" (ConPos (TyVar "f") (TyCon "String"))) (variant "Inline" (ConPos (TyVar "f"))) (variant "Interpreted" (ConPos)) (variant "TrapStub" (ConPos (TyVar "f") (TyCon "String"))) (variant "FrozenConstant" (ConPos (TyVar "f") (TyCon "String"))) (variant "NotProvided" (ConPos (TyCon "GapKind") (TyCon "String")))) ())
@@ -2088,7 +2110,7 @@ catalogRows = [
 (DFunDef false "gapKindName" ((PCon "GapPermanent")) (ELit (LString "PERMANENT")))
 (DFunDef false "gapKindName" ((PCon "GapUnported")) (ELit (LString "WASM-GAP")))
 (DTypeSig true "catalogRow" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ExternRow"))))
-(DFunDef false "catalogRow" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "catalogIndex")))
+(DFunDef false "catalogRow" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "catalogIndex"))))
 (DTypeSig true "llvmFamily" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LlvmFamily"))))
 (DFunDef false "llvmFamily" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "dispositionFamily") (EApp (EVar "rowLlvm") (EVar "r"))))))
 (DTypeSig true "isLlvmExternFamily" (TyFun (TyCon "LlvmFamily") (TyCon "Bool")))
@@ -2104,22 +2126,24 @@ catalogRows = [
 (DFunDef false "isWasmExternFamily" ((PCon "WasmFallthrough")) (EVar "False"))
 (DFunDef false "isWasmExternFamily" (PWild) (EVar "True"))
 (DTypeSig true "wasmUses" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "WasmUse"))))
-(DFunDef false "wasmUses" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "wasmUseIndex")) (arm (PCon "Some" (PVar "us")) () (EVar "us")) (arm (PCon "None") () (EListLit))))
+(DFunDef false "wasmUses" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "wasmUseIndex"))) (arm (PCon "Some" (PVar "us")) () (EVar "us")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "wasmHostKeys" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHostKeys" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "wasmHostKeyIndex")) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "catalogIndex" (TyApp (TyCon "OrdMap") (TyCon "ExternRow")))
-(DFunDef false "catalogIndex" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "r")))) (EVar "catalogRows"))) (EVar "omEmpty")))
-(DTypeSig false "wasmUseIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "WasmUse"))))
-(DFunDef false "wasmUseIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "wasmUseRows")) (EVar "omEmpty")))
-(DTypeSig false "wasmHostKeyIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHostKeyIndex" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "rowHostKeyPair")) (EVar "catalogRows"))) (EVar "omEmpty")))
+(DFunDef false "wasmHostKeys" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "wasmHostKeyIndex"))) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "totalCalls" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "totalCalls" () (EListLit (ELit (LString "stringCompare")) (ELit (LString "stringToInt")) (ELit (LString "stringToFloat")) (ELit (LString "intToString")) (ELit (LString "floatToString")) (ELit (LString "stringSlice")) (ELit (LString "stringIndexOf")) (ELit (LString "stringLastIndexOf")) (ELit (LString "stringStartsWith")) (ELit (LString "stringEndsWith")) (ELit (LString "stringCountOccurrences")) (ELit (LString "stringToChars")) (ELit (LString "stringFromChars")) (ELit (LString "stringToUpper")) (ELit (LString "stringToLower")) (ELit (LString "stringReverse")) (ELit (LString "stringConcat")) (ELit (LString "stringJoin")) (ELit (LString "charToStr")) (ELit (LString "charFromCode")) (ELit (LString "charIsAlpha")) (ELit (LString "charIsSpace")) (ELit (LString "charIsUpper")) (ELit (LString "charIsLower")) (ELit (LString "charIsPunct")) (ELit (LString "charToUpper")) (ELit (LString "charToLower")) (ELit (LString "hashInt")) (ELit (LString "hashChar")) (ELit (LString "hashBool")) (ELit (LString "hashFloat")) (ELit (LString "hashString")) (ELit (LString "bitAnd")) (ELit (LString "bitOr")) (ELit (LString "bitXor")) (ELit (LString "bitNot"))))
+(DTypeSig false "catalogIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "ExternRow"))))
+(DFunDef false "catalogIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "r")))) (EVar "catalogRows"))) (EVar "omEmpty")))))
+(DTypeSig false "wasmUseIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "WasmUse")))))
+(DFunDef false "wasmUseIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EVar "wasmUseRows")) (EVar "omEmpty")))))
+(DTypeSig false "wasmHostKeyIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wasmHostKeyIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "rowHostKeyPair")) (EVar "catalogRows"))) (EVar "omEmpty")))))
 (DTypeSig false "rowHostKeyPair" (TyFun (TyCon "ExternRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "rowHostKeyPair" ((PVar "r")) (EBlock (DoLet false false (PVar "helperKeys") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "rowName") (EVar "r"))) (EVar "wasmHelperKeyIndex")) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EBinOp "++" (EApp (EVar "envImportKeys") (EApp (EVar "rowWasm") (EVar "r"))) (EVar "helperKeys")) (arm (PList) () (EListLit)) (arm (PVar "ks") () (EListLit (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "ks"))))))))
+(DFunDef false "rowHostKeyPair" ((PVar "r")) (EBlock (DoLet false false (PVar "helperKeys") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "rowName") (EVar "r"))) (EApp (EVar "memoGet") (EVar "wasmHelperKeyIndex"))) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EBinOp "++" (EApp (EVar "envImportKeys") (EApp (EVar "rowWasm") (EVar "r"))) (EVar "helperKeys")) (arm (PList) () (EListLit)) (arm (PVar "ks") () (EListLit (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "ks"))))))))
 (DTypeSig false "envImportKeys" (TyFun (TyApp (TyCon "Disposition") (TyCon "WasmFamily")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "envImportKeys" ((PCon "EnvImport" PWild (PVar "key"))) (EListLit (EVar "key")))
 (DFunDef false "envImportKeys" (PWild) (EListLit))
-(DTypeSig false "wasmHelperKeyIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHelperKeyIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "wasmHelperKeyRows")) (EVar "omEmpty")))
+(DTypeSig false "wasmHelperKeyIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wasmHelperKeyIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EVar "wasmHelperKeyRows")) (EVar "omEmpty")))))
 (DTypeSig false "processHostKeys" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "processHostKeys" () (EListLit (ELit (LString "mdk_args_count")) (ELit (LString "mdk_arg_len")) (ELit (LString "mdk_arg_byte")) (ELit (LString "mdk_exit"))))
 (DTypeSig true "needsProcess" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2185,6 +2209,7 @@ catalogRows = [
 (DData Public "RuntimeExternDomain" () ((variant "LoadedRuntimeExterns" (ConPos (TyApp (TyCon "List") (TyCon "ExternDecl")))) (variant "PreludeFreeRuntime" (ConPos))) ())
 (DTypeSig true "runtimeDomain" (TyFun (TyApp (TyCon "List") (TyCon "ExternDecl")) (TyCon "RuntimeExternDomain")))
 (DFunDef false "runtimeDomain" () (EVar "LoadedRuntimeExterns"))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DData Public "GapKind" () ((variant "GapBug" (ConPos)) (variant "GapDead" (ConPos)) (variant "GapTodo" (ConPos)) (variant "GapPermanent" (ConPos)) (variant "GapUnported" (ConPos))) ())
 (DData Public "Disposition" ("f") ((variant "CSymbol" (ConPos (TyVar "f") (TyCon "String"))) (variant "EnvImport" (ConPos (TyVar "f") (TyCon "String"))) (variant "Inline" (ConPos (TyVar "f"))) (variant "Interpreted" (ConPos)) (variant "TrapStub" (ConPos (TyVar "f") (TyCon "String"))) (variant "FrozenConstant" (ConPos (TyVar "f") (TyCon "String"))) (variant "NotProvided" (ConPos (TyCon "GapKind") (TyCon "String")))) ())
@@ -2225,7 +2250,7 @@ catalogRows = [
 (DFunDef false "gapKindName" ((PCon "GapPermanent")) (ELit (LString "PERMANENT")))
 (DFunDef false "gapKindName" ((PCon "GapUnported")) (ELit (LString "WASM-GAP")))
 (DTypeSig true "catalogRow" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ExternRow"))))
-(DFunDef false "catalogRow" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "catalogIndex")))
+(DFunDef false "catalogRow" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "catalogIndex"))))
 (DTypeSig true "llvmFamily" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LlvmFamily"))))
 (DFunDef false "llvmFamily" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "catalogRow") (EVar "name"))) (ELam ((PVar "r")) (EApp (EVar "dispositionFamily") (EApp (EVar "rowLlvm") (EVar "r"))))))
 (DTypeSig true "isLlvmExternFamily" (TyFun (TyCon "LlvmFamily") (TyCon "Bool")))
@@ -2241,22 +2266,24 @@ catalogRows = [
 (DFunDef false "isWasmExternFamily" ((PCon "WasmFallthrough")) (EVar "False"))
 (DFunDef false "isWasmExternFamily" (PWild) (EVar "True"))
 (DTypeSig true "wasmUses" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "WasmUse"))))
-(DFunDef false "wasmUses" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "wasmUseIndex")) (arm (PCon "Some" (PVar "us")) () (EVar "us")) (arm (PCon "None") () (EListLit))))
+(DFunDef false "wasmUses" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "wasmUseIndex"))) (arm (PCon "Some" (PVar "us")) () (EVar "us")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "wasmHostKeys" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHostKeys" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "wasmHostKeyIndex")) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "catalogIndex" (TyApp (TyCon "OrdMap") (TyCon "ExternRow")))
-(DFunDef false "catalogIndex" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "r")))) (EVar "catalogRows"))) (EVar "omEmpty")))
-(DTypeSig false "wasmUseIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "WasmUse"))))
-(DFunDef false "wasmUseIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "wasmUseRows")) (EVar "omEmpty")))
-(DTypeSig false "wasmHostKeyIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHostKeyIndex" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "rowHostKeyPair")) (EVar "catalogRows"))) (EVar "omEmpty")))
+(DFunDef false "wasmHostKeys" ((PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EApp (EVar "memoGet") (EVar "wasmHostKeyIndex"))) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "totalCalls" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "totalCalls" () (EListLit (ELit (LString "stringCompare")) (ELit (LString "stringToInt")) (ELit (LString "stringToFloat")) (ELit (LString "intToString")) (ELit (LString "floatToString")) (ELit (LString "stringSlice")) (ELit (LString "stringIndexOf")) (ELit (LString "stringLastIndexOf")) (ELit (LString "stringStartsWith")) (ELit (LString "stringEndsWith")) (ELit (LString "stringCountOccurrences")) (ELit (LString "stringToChars")) (ELit (LString "stringFromChars")) (ELit (LString "stringToUpper")) (ELit (LString "stringToLower")) (ELit (LString "stringReverse")) (ELit (LString "stringConcat")) (ELit (LString "stringJoin")) (ELit (LString "charToStr")) (ELit (LString "charFromCode")) (ELit (LString "charIsAlpha")) (ELit (LString "charIsSpace")) (ELit (LString "charIsUpper")) (ELit (LString "charIsLower")) (ELit (LString "charIsPunct")) (ELit (LString "charToUpper")) (ELit (LString "charToLower")) (ELit (LString "hashInt")) (ELit (LString "hashChar")) (ELit (LString "hashBool")) (ELit (LString "hashFloat")) (ELit (LString "hashString")) (ELit (LString "bitAnd")) (ELit (LString "bitOr")) (ELit (LString "bitXor")) (ELit (LString "bitNot"))))
+(DTypeSig false "catalogIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyCon "ExternRow"))))
+(DFunDef false "catalogIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "r")))) (EVar "catalogRows"))) (EVar "omEmpty")))))
+(DTypeSig false "wasmUseIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "WasmUse")))))
+(DFunDef false "wasmUseIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EVar "wasmUseRows")) (EVar "omEmpty")))))
+(DTypeSig false "wasmHostKeyIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wasmHostKeyIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "rowHostKeyPair")) (EVar "catalogRows"))) (EVar "omEmpty")))))
 (DTypeSig false "rowHostKeyPair" (TyFun (TyCon "ExternRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "rowHostKeyPair" ((PVar "r")) (EBlock (DoLet false false (PVar "helperKeys") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "rowName") (EVar "r"))) (EVar "wasmHelperKeyIndex")) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EBinOp "++" (EApp (EVar "envImportKeys") (EApp (EVar "rowWasm") (EVar "r"))) (EVar "helperKeys")) (arm (PList) () (EListLit)) (arm (PVar "ks") () (EListLit (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "ks"))))))))
+(DFunDef false "rowHostKeyPair" ((PVar "r")) (EBlock (DoLet false false (PVar "helperKeys") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "rowName") (EVar "r"))) (EApp (EVar "memoGet") (EVar "wasmHelperKeyIndex"))) (arm (PCon "Some" (PVar "ks")) () (EVar "ks")) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EBinOp "++" (EApp (EVar "envImportKeys") (EApp (EVar "rowWasm") (EVar "r"))) (EVar "helperKeys")) (arm (PList) () (EListLit)) (arm (PVar "ks") () (EListLit (ETuple (EApp (EVar "rowName") (EVar "r")) (EVar "ks"))))))))
 (DTypeSig false "envImportKeys" (TyFun (TyApp (TyCon "Disposition") (TyCon "WasmFamily")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "envImportKeys" ((PCon "EnvImport" PWild (PVar "key"))) (EListLit (EVar "key")))
 (DFunDef false "envImportKeys" (PWild) (EListLit))
-(DTypeSig false "wasmHelperKeyIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wasmHelperKeyIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "wasmHelperKeyRows")) (EVar "omEmpty")))
+(DTypeSig false "wasmHelperKeyIndex" (TyApp (TyCon "Memo") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wasmHelperKeyIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "omFromPairs") (EVar "wasmHelperKeyRows")) (EVar "omEmpty")))))
 (DTypeSig false "processHostKeys" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "processHostKeys" () (EListLit (ELit (LString "mdk_args_count")) (ELit (LString "mdk_arg_len")) (ELit (LString "mdk_arg_byte")) (ELit (LString "mdk_exit"))))
 (DTypeSig true "needsProcess" (TyFun (TyCon "String") (TyCon "Bool")))
