@@ -41,6 +41,14 @@ originPhrase (OriginModule m) = "module `\{m}`"
 originPhrase OriginBuiltin = "the language itself"
 originPhrase OriginUnresolved = "an unknown module"
 
+-- `originPhrase` for a report about the module [here], whose own declarations are of
+-- the program the reader has open whatever name the driver gave it.
+export
+originPhraseIn : String -> TyConOrigin -> String
+originPhraseIn here (OriginModule m)
+  | m == here = "this program"
+originPhraseIn _ origin = originPhrase origin
+
 export
 labelKey : EffLabel -> String
 labelKey (EffLabel n o) = match o
@@ -131,11 +139,36 @@ renderAtom a = renderAtomWith authvarDefaultName a
 -- and renders ` {}`, the empty set: a label must never vanish from a row.
 export
 renderAtomWith : (Ref Authvar -> String) -> Atom -> String
-renderAtomWith name a = match authNorm (atomAuth a)
-  AJoin [] => atomLabel a ++ renderAuthorityWith name (AJoin [])
-  AJoin ms =>
-    joinWith ", " (map (m => atomLabel a ++ renderAuthorityWith name m) ms)
-  q => atomLabel a ++ renderAuthorityWith name q
+renderAtomWith name a = labelledAtom name (atomLabel a) a
+
+-- [a] with its label written [label].
+labelledAtom : (Ref Authvar -> String) -> String -> Atom -> String
+labelledAtom name label a = match authNorm (atomAuth a)
+  AJoin [] => label ++ renderAuthorityWith name (AJoin [])
+  AJoin ms => joinWith ", " (map (m => label ++ renderAuthorityWith name m) ms)
+  q => label ++ renderAuthorityWith name q
+
+-- Each atom of the normal row [atoms] with its text.  Two labels of one spelling
+-- stand side by side in a normal row, and each that a module declares is written with
+-- its module there.
+atomTexts : (Ref Authvar -> String) -> List Atom -> List (Atom, String)
+atomTexts name atoms = go "" atoms
+  where
+    go _ [] = []
+    go before (a :: rest) =
+      let spelling = atomLabel a
+      let after = match rest
+        next :: _ => atomLabel next
+        [] => ""
+      let isShared = spelling == before || spelling == after
+      let label = if isShared then moduleLabel (atomLabelOf a) else spelling
+      (a, labelledAtom name label a) :: go spelling rest
+
+-- A label with the module that declares it, as a manifest's key names it.
+moduleLabel : EffLabel -> String
+moduleLabel (EffLabel n (OriginModule "__user__")) = "this program's \{n}"
+moduleLabel (EffLabel n (OriginModule m)) = "\{m}.\{n}"
+moduleLabel (EffLabel n _) = n
 
 export
 renderAtoms : List Atom -> String
@@ -184,7 +217,7 @@ hostLabels = [
 export
 renderAtomsListed : List Atom -> String
 renderAtomsListed atoms =
-  joinWith ", " (map (renderAtomWith authvarDefaultName) (atomsNorm atoms))
+  joinWith ", " (map snd (atomTexts authvarDefaultName (atomsNorm atoms)))
 
 -- A row that holds every host label over its whole domain prints them as the
 -- shorthand that writes them, `IO`, in the place a label of that name would
@@ -194,17 +227,18 @@ export
 renderAtomsWith : (Ref Authvar -> String) -> List Atom -> String
 renderAtomsWith name atoms =
   let normal = atomsNorm atoms
+  let texts = atomTexts name normal
   let every = listLen hostLabels
   if listLen normal >= every
     && listLen (filterList wholeHostAtom normal) == every then
-    let rest = filterList (a => not (wholeHostAtom a)) normal
+    let rest = filterList (t => not (wholeHostAtom (fst t))) texts
     joinWith
       ", "
-      (map (renderAtomWith name) (filterList (a => atomKey a < "IO") rest)
+      (map snd (filterList (t => atomKey (fst t) < "IO") rest)
         ++ ["IO"]
-        ++ map (renderAtomWith name) (filterList (a => atomKey a >= "IO") rest))
+        ++ map snd (filterList (t => atomKey (fst t) >= "IO") rest))
   else
-    joinWith ", " (map (renderAtomWith name) normal)
+    joinWith ", " (map snd texts)
 
 wholeHostAtom : Atom -> Bool
 wholeHostAtom atom = match atomLabelOf atom

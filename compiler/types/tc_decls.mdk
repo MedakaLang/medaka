@@ -1204,6 +1204,7 @@ implHeadScope mctx tys =
     svAuths =
       map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
     svKinds = [],
+    svAlias = None,
   }
   (tvMap, etbl, map (fromAstTypeE mctx etbl tvMap) tys)
 
@@ -1271,6 +1272,7 @@ sigVarsForWith mctx kinds ty rowNames auths =
           (b => authorityBinderBound named authNames (fst b))
           (dedupBinders uses [])),
     svKinds = kinds,
+    svAlias = None,
   }
   reportUnboundAuthorityNames mctx ty sv
   sv
@@ -1824,6 +1826,7 @@ paramEtbl params kinds reprs = SigVars {
   svRows = krowRows params kinds reprs,
   svAuths = kauthCells params kinds reprs,
   svKinds = [],
+  svAlias = None,
 }
 
 kauthCells : List String -> List Kind -> List Mono -> List (String, Ref Authvar)
@@ -2442,6 +2445,7 @@ sigVarsIn rows auths vars = SigVars {
   svRows = filterList (p => IdMap.has (effvarIdOf p) rows) vars.svRows,
   svAuths = filterList (p => IdMap.has (authvarIdOf p) auths) vars.svAuths,
   svKinds = vars.svKinds,
+  svAlias = None,
 }
 
 -- like astTypeFresh but also returns the variables of the instance, as

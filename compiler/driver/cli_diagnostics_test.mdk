@@ -3,7 +3,10 @@
 -- runs a verb on its `main.mdk` and grades the whole of standard error, so an
 -- added, missing or repeated diagnostic fails it.
 
-import test.{Expectation(..), expectEach, expectEqual, expectTrue, fail}
+import test.{
+  Expectation(..), expectAll, expectEach, expectEqual, expectTextContainsAll,
+  expectTrue, fail
+}
 import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
 import fs.{makeDirAll}
 import list.{drop, head, mapWithIndex, scan, sort, take, zip}
@@ -2954,4 +2957,328 @@ test "a form of another language that parses here as a call is named" = expectEa
       "1:27: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
       []
       "main = println ([1, 2, 3].[0..2])\n",
+  ]
+
+-- ── two effects of one name ───────────────────────────────────────────────
+
+-- `act` performs the `Stdout` its module declares, and `main` the language's too.
+twoStdouts : Files
+twoStdouts = [
+  (
+    "lib.mdk",
+    "export effect Stdout\n\nexport\nact : Unit -> <Stdout> Unit\nact () = ()\n",
+  ),
+  (
+    "main.mdk",
+    "import lib.{act}\n\nmain =\n  println \"x\"\n  act ()\n",
+  ),
+]
+
+-- The same with the declaration in the entry itself.
+ownStdout : Files
+ownStdout =
+  only
+    "effect Stdout\n\ntick : Unit -> <Stdout> Unit\ntick () = ()\n\nmain =\n  println \"x\"\n  tick ()\n"
+
+-- `medaka` with [args] on [files] exits [code] and prints [shown] on a stream.
+says : Files ->
+  (String -> List String) ->
+  Int ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+says files args code shown = withScratchDir (dir =>
+  let ran = do
+    _ <- writeFiles dir files
+    boundedVerb (medakaBin ()) (args dir)
+  match ran
+    Err e => fail e
+    Ok (got, out, err) => expectAll [
+      expectEqual code got,
+      expectTextContainsAll [shown] (out ++ err),
+    ])
+
+test "a row that holds two effects of one name prints the module of the one a module declares" =
+  let types = dir => ["check", "--types", "\{dir}/main.mdk"]
+  let judged =
+    dir => [
+      "check-policy",
+      "--fn",
+      "main",
+      "--policy",
+      "\{dir}/p.toml",
+      "\{dir}/main.mdk",
+    ]
+  let policy text = [("p.toml", "[agent.capabilities]\n\{text}\n")]
+  expectEach [
+    (
+      "an imported effect",
+      says twoStdouts types 0 "main : <Stdout, lib.Stdout> Unit",
+    ),
+    (
+      "an effect of the file itself",
+      says ownStdout types 0 "main : <Stdout, main.Stdout> Unit",
+    ),
+    (
+      "one of them alone",
+      says ownStdout types 0 "tick : Unit -> <Stdout> Unit",
+    ),
+    (
+      "a policy that admits them",
+      says
+        (ownStdout ++ policy "Stdout = true")
+        judged
+        0
+        "main requires only <Stdout, main.Stdout>",
+    ),
+    (
+      "a policy that does not",
+      says
+        (ownStdout ++ policy "\"main.Stdout\" = true")
+        judged
+        1
+        "main requires <Stdout, main.Stdout>.",
+    ),
+  ]
+
+test "every verb calls the module a row clash is reported in this program" =
+  let files =
+    only
+      "effect Stdout\n\ngo : Unit -> <Stdout> Unit\ngo () = println \"x\"\n\nmain = go ()\n"
+  let importing =
+    ("lib.mdk", "export\ntwice : Int -> Int\ntwice x = x * 2\n")
+      :: only
+        "import lib.{twice}\neffect Stdout\n\ngo : Unit -> <Stdout> Unit\ngo () = println \"x\"\n\nmain = go ()\n"
+  let clash =
+    "performs <Stdout> where only <Stdout> is allowed; two different effects share the name `Stdout`: the performed one comes from the language itself, the allowed one from this program"
+  let refused verb = (
+    verb,
+    expectEach [
+      ("alone", says files (dir => [verb, "\{dir}/main.mdk"]) 1 clash),
+      (
+        "with an import",
+        says importing (dir => [verb, "\{dir}/main.mdk"]) 1 clash,
+      ),
+    ],
+  )
+  expectEach (map refused ["check", "manifest", "run", "build", "test"])
+
+-- ── a local that performs ─────────────────────────────────────────────────
+
+makePrelude : String
+makePrelude =
+  "interface Make a where\n  made : <Stdout> a\n\nimpl Make Int where\n  made = 1\n\nimpl Make String where\n  made = \"s\"\n\n"
+
+test "a performing local used at two types says why it keeps one" =
+  let help =
+    "`held` keeps one type for all its uses, because its right-hand side performs effects and is evaluated once; a function, `held () = ...`, is evaluated at each call `held ()` and may have another type at each"
+  let bound use = only "\{makePrelude}main =\n\{use}"
+  let two =
+    "  let held = made\n  println (stringLength held)\n  println (intToFloat held)\n"
+  expectEach [
+    (
+      "a mismatch",
+      expectAll [
+        checks (bound two) [
+          "error: main.mdk:13:22: type mismatch: Int vs String",
+        ],
+        helps (bound two) [help],
+      ],
+    ),
+    (
+      "a missing impl",
+      helps (bound
+        "  let held = made\n  println (held + 1)\n  println (held ++ \"x\")\n") [
+        help,
+      ],
+    ),
+    (
+      "a where member",
+      helps (only
+        "\{makePrelude}both : Unit -> <Stdout> (Int, String)\nboth () = (held + 1, held ++ \"x\")\n  where\n    held = made\n\nmain = println (both ())\n") [
+        help,
+      ],
+    ),
+    (
+      "the function the help names",
+      prints
+        (bound
+          "  let held () = made\n  println (held () + 1)\n  println (held () ++ \"x\")\n")
+        "2\nsx\n",
+    ),
+    (
+      "one use, which nothing else types",
+      helps
+        (bound "  let held = made\n  println (stringLength (held : Int))\n")
+        [],
+    ),
+    (
+      "a local of one type in any case",
+      helps (only
+        "main =\n  let held = getEnv \"A\"\n  println (held == Some \"x\")\n  println (stringLength held)\n") [
+        "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
+      ],
+    ),
+  ]
+
+-- ── a declaration's error where it is used ────────────────────────────────
+
+test "an error in an impl's head or `requires` is reported at the impl, once" =
+  let lib requires' =
+    "export data Lz (e : Effect) a = Lz a\nexport interface V a where\n  v : a -> Int\nexport impl V Int where\n  v x = 1\nexport impl V (List a)\{requires'} where\n  v xs = 2\n"
+  let user = "import lib.{V, v}\nmain = println (v [1])\n"
+  let bad = " requires V (Lz Int a)"
+  let kind =
+    "the type `Int` is written at a row-kinded type-argument position; write an effect row here, such as `<>`, `<Stdout>` or `<IO | e>`"
+  expectEach [
+    (
+      "used in another module",
+      headlines
+        [("lib.mdk", lib bad), ("main.mdk", user)]
+        ["error: lib.mdk:6:38: \{kind}"],
+    ),
+    (
+      "used by two modules",
+      headlines
+        [
+          ("lib.mdk", lib bad),
+          (
+            "mid.mdk",
+            "import lib.{V, v}\nexport\nn : Int\nn = v [2]\n",
+          ),
+          (
+            "main.mdk",
+            "import lib.{V, v}\nimport mid.{n}\nmain = println (v [1] + n)\n",
+          ),
+        ]
+        ["error: lib.mdk:6:38: \{kind}"],
+    ),
+    (
+      "used beside it",
+      headlines (only (lib bad ++ "main = println (v [1])\n")) [
+        "error: main.mdk:6:38: \{kind}",
+      ],
+    ),
+    (
+      "in the head",
+      headlines (only
+        "data Lz (e : Effect) a = Lz a\ninterface V a where\n  v : a -> Int\nimpl V (Lz Int a) where\n  v x = 1\nmain = println (v (Lz 1 : Lz <> Int))\n") [
+        "error: main.mdk:4:11: \{kind}",
+      ],
+    ),
+    (
+      "a type for an authority in the head",
+      headlines (only
+        "data Handle (p : Authority FileRead) = Handle Int\nimpl Eq (Handle Int) where\n  eq _ _ = True\nmain = println 1\n") [
+        "error: main.mdk:2:16: `Int` is a type, but this slot is `Authority FileRead`; write an authority here: a binder's name, a literal of the label's domain, or `*`",
+      ],
+    ),
+    (
+      "a goal the clause does not explain",
+      headlines
+        [("lib.mdk", lib bad), ("main.mdk", "\{user}bad = v \"s\"\n")]
+        [
+          "error: lib.mdk:6:38: \{kind}",
+          "error: main.mdk:3:6: no impl of V for String",
+        ],
+    ),
+    (
+      "a clause of the right kind that no impl fits",
+      headlines
+        [("lib.mdk", lib " requires V (Lz <> a)"), ("main.mdk", user)]
+        ["error: main.mdk:2:16: no impl of V for Lz <> Int"],
+    ),
+  ]
+
+-- ── a row an alias brings ─────────────────────────────────────────────────
+
+test "a row an alias brings is printed as its use gives it, with the alias" =
+  let under row alias =
+    "error: main.mdk:3:11: the row <\{row}>, which the alias `\{alias}` brings, is written under the row <>, and a result carries one row; write the atoms in one row, <\{row}>"
+  let stray at row alias =
+    "error: main.mdk:\{at}: the row <\{row}>, which the alias `\{alias}` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <\{row}> B`"
+  let using alias result value =
+    only
+      "\{alias}\n\nf : Int -> \{result}\nf x = \{value}\n\nmain = println \"x\"\n"
+  expectEach [
+    (
+      "two rows of a result",
+      checks (using
+        "type NN (e : Effect) a = <> (<e> a)"
+        "NN <Stdout, Env \"HOME\"> Int"
+        "1") [
+        under "Stdout, Env \"HOME\"" "NN",
+      ],
+    ),
+    (
+      "a row on no arrow",
+      checks (using
+        "type MM (e : Effect) a = List (<e> a)"
+        "MM <Stdout> Int"
+        "[1]") [
+        stray "3:11" "Stdout" "MM",
+      ],
+    ),
+    (
+      "an authority the use gives",
+      checks (using
+        "type RD (p : Authority FileRead) a = List (<FileRead p> a)"
+        "RD \"a/*\" Int"
+        "[1]") [
+        "error: main.mdk:1:44: the row <FileRead p> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FileRead p> B`",
+      ],
+    ),
+    (
+      "an alias of an alias",
+      headlines (using
+        "type In (e : Effect) a = <e> a\ntype Out (r : Effect) a = List (In <Env \"HOME\" | r> a)"
+        "Out <Stdout> Int"
+        "[1]") [
+        "error: main.mdk:2:32: the row <Env \"HOME\" | r>, which the alias `In` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <Env \"HOME\" | r> B`",
+      ],
+    ),
+    (
+      "a row the alias passes to an arrow",
+      checks
+        (using
+          "type Run (e : Effect) a = Int -> <e> a"
+          "Run <Stdout> Int"
+          "y => 1")
+        [],
+    ),
+  ]
+
+-- ── a flag after the file ─────────────────────────────────────────────────
+
+test "a flag of run after the file is noted, and the program still gets it" =
+  let program = "main =\n  println (args ())\n  exit 3\n"
+  let ran before after judge =
+    held
+      program
+      "[agent.capabilities]\nStdout = true\nEnv = true\n"
+      (dir => ["run"] ++ before dir ++ ["\{dir}/main.mdk"] ++ after)
+      (ran => match ran
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          expectEqual (3, "[\{join ", " after}]\n") (code, out),
+          judge err,
+        ])
+  let noted err = expectAll [
+    expectTextContainsAll
+      [
+        "note: `--policy` after `",
+        "main.mdk` goes to the program, not to `medaka run`; write it before `"
+      ]
+      err,
+    expectEqual 2 (length (split "\n" err)),
+  ]
+  let silent = expectEqual ""
+  expectEach [
+    ("a policy", ran (_ => []) ["--policy", "p.toml"] noted),
+    (
+      "after a word of the program's",
+      ran (_ => []) ["in.txt", "--policy=p.toml"] noted,
+    ),
+    ("after `--`", ran (_ => []) ["--", "--policy", "p.toml"] silent),
+    ("a flag `run` has not", ran (_ => []) ["--polite", "--help"] silent),
+    ("before the file", ran (dir => ["--policy", "\{dir}/p.toml"]) ["x"] silent),
   ]

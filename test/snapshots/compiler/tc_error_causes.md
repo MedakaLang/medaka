@@ -1,5 +1,5 @@
 # META
-source_lines=673
+source_lines=718
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_error_causes: what the type errors of a module come from.
@@ -32,7 +32,7 @@ import types.publish.{
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{exportedIntHelp}
+import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
 import types.tc_mono.{
   headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
 }
@@ -57,13 +57,15 @@ helpOf c =
   help
 
 -- The errors [diags] of the module [decls] as they are reported.  [importedIntOf] is the
--- module an imported name comes from, for a name that is an `Int` there.
+-- module an imported name comes from, for a name that is an `Int` there; [performing] are
+-- the locals that keep one type because their right-hand sides perform, with their names.
 export
 reportsByCause : (String -> Option String) ->
+  List (BinderId, String) ->
   List Decl ->
   List TcDiag ->
   List TcDiag
-reportsByCause importedIntOf decls diags = match clashesOf 0 diags
+reportsByCause importedIntOf performing decls diags = match clashesOf 0 diags
   [] => diags
   clashes =>
     let causes = causesAt decls (map (c => c.clStart) clashes)
@@ -72,8 +74,51 @@ reportsByCause importedIntOf decls diags = match clashesOf 0 diags
         noteGroup
         Map.empty
         (flatMap byDiagnosis (grouped decls causes clashes))
-    let helps = fold (noteImportedInt importedIntOf causes) Map.empty clashes
+    let imported = fold (noteImportedInt importedIntOf causes) Map.empty clashes
+    let oneType = usedAgain performing decls
+    let helps = fold (noteOneType oneType causes) imported clashes
     withReports reports 0 (withHelps helps 0 diags)
+
+-- The names of the locals [performing] by their keys, of those with two uses or more: a
+-- local with one use is given no second type.
+usedAgain : List (BinderId, String) -> List Decl -> OrdMap String
+usedAgain [] _ = omEmpty
+usedAgain performing decls =
+  let names =
+    fold (acc (b, n) => omInsert (localBinding b) n acc) omEmpty performing
+  let addUse acc key = Map.insertWith (+) key 1 acc
+  let usesIn acc e =
+    let here = match occurrence e
+      Some key if omHasKey key names => addUse acc key
+      _ => acc
+    fold usesIn here (childExprs e)
+  let uses =
+    fold
+      usesIn
+      Map.empty
+      (flatMap (d => map ((DeclBody _ body) => body) (declBodies d)) decls)
+  fold
+    (acc (b, n) =>
+      if optionOr 0 (Map.get (localBinding b) uses) > 1 then
+        omInsert (localBinding b) n acc
+      else
+        acc)
+    omEmpty
+    performing
+
+-- A clash at a use of a local that keeps one type says why it does.
+noteOneType : OrdMap String ->
+  OrdMap (List Cause) ->
+  Map.Map Int String ->
+  Located ->
+  Map.Map Int String
+noteOneType oneType causes helps c =
+  let named cause = match cause
+    Bound b => omLookup b oneType
+    _ => None
+  match findMap named (optionOr [] (omLookup (startKey c.clStart) causes))
+    Some n => Map.insert c.clIndex (performingLocalHelp n) helps
+    None => helps
 
 -- The module that exports the imported name [n], where that is a module of the program and
 -- the name is an `Int` there.
@@ -685,7 +730,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
@@ -695,8 +740,13 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DData Private "Located" () ((variant "Located" (ConNamed (field "clIndex" (TyCon "Int")) (field "clStart" (TyTuple (TyCon "Int") (TyCon "Int"))) (field "clTypes" (TyCon "Clash")) (field "clReport" (TyCon "TcDiag"))))) ())
 (DTypeSig false "helpOf" (TyFun (TyCon "Located") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpOf" ((PVar "c")) (EBlock (DoLet false false (PCon "TcDiag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EFieldAccess (EVar "c") "clReport")) (DoExpr (EVar "help"))))
-(DTypeSig true "reportsByCause" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "reportsByCause" ((PVar "importedIntOf") (PVar "decls") (PVar "diags")) (EMatch (EApp (EApp (EVar "clashesOf") (ELit (LInt 0))) (EVar "diags")) (arm (PList) () (EVar "diags")) (arm (PVar "clashes") () (EBlock (DoLet false false (PVar "causes") (EApp (EApp (EVar "causesAt") (EVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "clStart"))) (EVar "clashes")))) (DoLet false false (PVar "reports") (EApp (EApp (EApp (EVar "fold") (EVar "noteGroup")) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EVar "byDiagnosis")) (EApp (EApp (EApp (EVar "grouped") (EVar "decls")) (EVar "causes")) (EVar "clashes"))))) (DoLet false false (PVar "helps") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteImportedInt") (EVar "importedIntOf")) (EVar "causes"))) (EVar "Map.empty")) (EVar "clashes"))) (DoExpr (EApp (EApp (EApp (EVar "withReports") (EVar "reports")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "withHelps") (EVar "helps")) (ELit (LInt 0))) (EVar "diags"))))))))
+(DTypeSig true "reportsByCause" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
+(DFunDef false "reportsByCause" ((PVar "importedIntOf") (PVar "performing") (PVar "decls") (PVar "diags")) (EMatch (EApp (EApp (EVar "clashesOf") (ELit (LInt 0))) (EVar "diags")) (arm (PList) () (EVar "diags")) (arm (PVar "clashes") () (EBlock (DoLet false false (PVar "causes") (EApp (EApp (EVar "causesAt") (EVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "clStart"))) (EVar "clashes")))) (DoLet false false (PVar "reports") (EApp (EApp (EApp (EVar "fold") (EVar "noteGroup")) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EVar "byDiagnosis")) (EApp (EApp (EApp (EVar "grouped") (EVar "decls")) (EVar "causes")) (EVar "clashes"))))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteImportedInt") (EVar "importedIntOf")) (EVar "causes"))) (EVar "Map.empty")) (EVar "clashes"))) (DoLet false false (PVar "oneType") (EApp (EApp (EVar "usedAgain") (EVar "performing")) (EVar "decls"))) (DoLet false false (PVar "helps") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteOneType") (EVar "oneType")) (EVar "causes"))) (EVar "imported")) (EVar "clashes"))) (DoExpr (EApp (EApp (EApp (EVar "withReports") (EVar "reports")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "withHelps") (EVar "helps")) (ELit (LInt 0))) (EVar "diags"))))))))
+(DTypeSig false "usedAgain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "usedAgain" ((PList) PWild) (EVar "omEmpty"))
+(DFunDef false "usedAgain" ((PVar "performing") (PVar "decls")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "b") (PVar "n"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "localBinding") (EVar "b"))) (EVar "n")) (EVar "acc")))) (EVar "omEmpty")) (EVar "performing"))) (DoLet false true (PVar "addUse") (ELam ((PVar "acc")) (ELam ((PVar "key")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "key")) (ELit (LInt 1))) (EVar "acc"))))) (DoLet false true (PVar "usesIn") (ELam ((PVar "acc")) (ELam ((PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "key")) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "names")))) (EApp (EApp (EVar "addUse") (EVar "acc")) (EVar "key"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (EVar "usesIn")) (EVar "here")) (EApp (EVar "childExprs") (EVar "e")))))))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EVar "fold") (EVar "usesIn")) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "map") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EVar "body"))) (EApp (EVar "declBodies") (EVar "d"))))) (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "b") (PVar "n"))) (EIf (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "Map.get") (EApp (EVar "localBinding") (EVar "b"))) (EVar "uses"))) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "localBinding") (EVar "b"))) (EVar "n")) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "performing")))))
+(DTypeSig false "noteOneType" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Cause"))) (TyFun (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyCon "String")) (TyFun (TyCon "Located") (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyCon "String")))))))
+(DFunDef false "noteOneType" ((PVar "oneType") (PVar "causes") (PVar "helps") (PVar "c")) (EBlock (DoLet false true (PVar "named") (ELam ((PVar "cause")) (EMatch (EVar "cause") (arm (PCon "Bound" (PVar "b")) () (EApp (EApp (EVar "omLookup") (EVar "b")) (EVar "oneType"))) (arm PWild () (EVar "None"))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "named")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "startKey") (EFieldAccess (EVar "c") "clStart"))) (EVar "causes")))) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "Map.insert") (EFieldAccess (EVar "c") "clIndex")) (EApp (EVar "performingLocalHelp") (EVar "n"))) (EVar "helps"))) (arm (PCon "None") () (EVar "helps"))))))
 (DTypeSig true "importedInt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "importedInt" ((PVar "mctx") (PVar "seed") (PVar "n")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "seed") "msImportedValues")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))) (arm (PTuple (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) (PCon "Some" (PVar "mid"))) ((GBool (EBinOp "&&" (EApp (EApp (EVar "isBuiltin") (ELit (LString "Int"))) (EVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "stdlibOwnsModule") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))))) (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isBuiltin" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -860,7 +910,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
@@ -870,8 +920,13 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DData Private "Located" () ((variant "Located" (ConNamed (field "clIndex" (TyCon "Int")) (field "clStart" (TyTuple (TyCon "Int") (TyCon "Int"))) (field "clTypes" (TyCon "Clash")) (field "clReport" (TyCon "TcDiag"))))) ())
 (DTypeSig false "helpOf" (TyFun (TyCon "Located") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpOf" ((PVar "c")) (EBlock (DoLet false false (PCon "TcDiag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EFieldAccess (EVar "c") "clReport")) (DoExpr (EVar "help"))))
-(DTypeSig true "reportsByCause" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "reportsByCause" ((PVar "importedIntOf") (PVar "decls") (PVar "diags")) (EMatch (EApp (EApp (EVar "clashesOf") (ELit (LInt 0))) (EVar "diags")) (arm (PList) () (EVar "diags")) (arm (PVar "clashes") () (EBlock (DoLet false false (PVar "causes") (EApp (EApp (EVar "causesAt") (EVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "clStart"))) (EVar "clashes")))) (DoLet false false (PVar "reports") (EApp (EApp (EApp (EMethodRef "fold") (EVar "noteGroup")) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EVar "byDiagnosis")) (EApp (EApp (EApp (EVar "grouped") (EVar "decls")) (EVar "causes")) (EVar "clashes"))))) (DoLet false false (PVar "helps") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteImportedInt") (EVar "importedIntOf")) (EVar "causes"))) (EVar "Map.empty")) (EVar "clashes"))) (DoExpr (EApp (EApp (EApp (EVar "withReports") (EVar "reports")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "withHelps") (EVar "helps")) (ELit (LInt 0))) (EVar "diags"))))))))
+(DTypeSig true "reportsByCause" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))
+(DFunDef false "reportsByCause" ((PVar "importedIntOf") (PVar "performing") (PVar "decls") (PVar "diags")) (EMatch (EApp (EApp (EVar "clashesOf") (ELit (LInt 0))) (EVar "diags")) (arm (PList) () (EVar "diags")) (arm (PVar "clashes") () (EBlock (DoLet false false (PVar "causes") (EApp (EApp (EVar "causesAt") (EVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "clStart"))) (EVar "clashes")))) (DoLet false false (PVar "reports") (EApp (EApp (EApp (EMethodRef "fold") (EVar "noteGroup")) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EVar "byDiagnosis")) (EApp (EApp (EApp (EVar "grouped") (EVar "decls")) (EVar "causes")) (EVar "clashes"))))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteImportedInt") (EVar "importedIntOf")) (EVar "causes"))) (EVar "Map.empty")) (EVar "clashes"))) (DoLet false false (PVar "oneType") (EApp (EApp (EVar "usedAgain") (EVar "performing")) (EVar "decls"))) (DoLet false false (PVar "helps") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteOneType") (EVar "oneType")) (EVar "causes"))) (EVar "imported")) (EVar "clashes"))) (DoExpr (EApp (EApp (EApp (EVar "withReports") (EVar "reports")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "withHelps") (EVar "helps")) (ELit (LInt 0))) (EVar "diags"))))))))
+(DTypeSig false "usedAgain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "usedAgain" ((PList) PWild) (EVar "omEmpty"))
+(DFunDef false "usedAgain" ((PVar "performing") (PVar "decls")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "b") (PVar "n"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "localBinding") (EVar "b"))) (EVar "n")) (EVar "acc")))) (EVar "omEmpty")) (EVar "performing"))) (DoLet false true (PVar "addUse") (ELam ((PVar "acc")) (ELam ((PVar "key")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "key")) (ELit (LInt 1))) (EVar "acc"))))) (DoLet false true (PVar "usesIn") (ELam ((PVar "acc")) (ELam ((PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "key")) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "names")))) (EApp (EApp (EVar "addUse") (EVar "acc")) (EVar "key"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (EVar "usesIn")) (EVar "here")) (EApp (EVar "childExprs") (EVar "e")))))))) (DoLet false false (PVar "uses") (EApp (EApp (EApp (EMethodRef "fold") (EVar "usesIn")) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EVar "body"))) (EApp (EVar "declBodies") (EVar "d"))))) (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "b") (PVar "n"))) (EIf (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "Map.get") (EApp (EVar "localBinding") (EVar "b"))) (EVar "uses"))) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "localBinding") (EVar "b"))) (EVar "n")) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "performing")))))
+(DTypeSig false "noteOneType" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Cause"))) (TyFun (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyCon "String")) (TyFun (TyCon "Located") (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyCon "String")))))))
+(DFunDef false "noteOneType" ((PVar "oneType") (PVar "causes") (PVar "helps") (PVar "c")) (EBlock (DoLet false true (PVar "named") (ELam ((PVar "cause")) (EMatch (EVar "cause") (arm (PCon "Bound" (PVar "b")) () (EApp (EApp (EVar "omLookup") (EVar "b")) (EVar "oneType"))) (arm PWild () (EVar "None"))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "named")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "startKey") (EFieldAccess (EVar "c") "clStart"))) (EVar "causes")))) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "Map.insert") (EFieldAccess (EVar "c") "clIndex")) (EApp (EVar "performingLocalHelp") (EVar "n"))) (EVar "helps"))) (arm (PCon "None") () (EVar "helps"))))))
 (DTypeSig true "importedInt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "importedInt" ((PVar "mctx") (PVar "seed") (PVar "n")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "seed") "msImportedValues")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))) (arm (PTuple (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) (PCon "Some" (PVar "mid"))) ((GBool (EBinOp "&&" (EApp (EApp (EVar "isBuiltin") (ELit (LString "Int"))) (EVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "stdlibOwnsModule") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))))) (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isBuiltin" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))

@@ -1732,13 +1732,13 @@ test "a row written under an extern's result row is refused" = expectCheckReject
 test "a row an alias leads with is refused under an extern's result row" = expectCheckReject
   (fixture "ffi_row_under_alias_row_reject.mdk")
   [
-    "the row <FFI \"c/libc\"> is written under the row <FFI \"js/fetch\">, and a result carries one row; write the atoms in one row, <FFI \"js/fetch\", FFI \"c/libc\">",
+    "the row <FFI \"c/libc\">, which the alias `Foreign` brings, is written under the row <FFI \"js/fetch\">, and a result carries one row; write the atoms in one row, <FFI \"js/fetch\", FFI \"c/libc\">",
   ]
 
 test "a row written under a definition's result row is refused" = expectCheckReject
   (fixture "row_under_row_reject.mdk")
   [
-    "the row <Stdout> is written under the row <Clock>, and a result carries one row; write the atoms in one row, <Clock, Stdout>",
+    "the row <Stdout>, which the alias `Logs` brings, is written under the row <Clock>, and a result carries one row; write the atoms in one row, <Clock, Stdout>",
   ]
 
 -- A row in an alias's argument is on no arrow: the alias reads as the row's

@@ -2473,6 +2473,7 @@ public export data ModuleCells = ModuleCells {
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
   errorsDetected : Ref Int,  -- issue 1146: the CONTROL signal split out of it — see recordTypeError / erredDuring
   explainedSpans : Ref (List String),  -- the spans (`locKey`) of goals left unreported beside the diagnostic of the impl they may have wanted — see `noteMalformedImplAnswer`
+  performingLocals : Ref (List (BinderId, String)),  -- the locals that keep one type for the sole reason that evaluating their right-hand side performs — see `localIsValue`
   occursCheckFailed : Ref Bool,
   currentLevel : Ref Int,
   markingRef : Ref (Option ModuleMarking),
@@ -2597,11 +2598,25 @@ public export data InvocationBasis =
 -- every occurrence in that signature.  A binder is an authority only where
 -- its written domain, an effect atom or an index names it; its domain is that
 -- label's.  [svKinds] are the slot kinds of the constructor variables the signature
--- applies, where its interface or its constraints declare them.
+-- applies, where its interface or its constraints declare them.  [svAlias] is the use
+-- of an alias whose right-hand side the scope is of, absent where the text read is the
+-- signature's own.
 public export data SigVars = SigVars {
   svRows : List (String, Ref Effvar),
   svAuths : List (String, Ref Authvar),
   svKinds : List (String, List Kind),
+  svAlias : Option AliasUse,
+}
+
+-- An alias where it is used: its name, the place, the label of each of its `Authority`
+-- parameters, the type each parameter is given, and the alias whose right-hand side the
+-- use is in.  A report reads it; no judgment does.
+public export data AliasUse = AliasUse {
+  auName : String,
+  auLoc : Option Loc,
+  auLabels : List (String, EffLabel),
+  auGiven : List (String, Ty),
+  auWithin : Option AliasUse,
 }
 
 public export data ValueScheme = ValueScheme {

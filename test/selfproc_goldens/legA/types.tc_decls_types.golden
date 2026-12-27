@@ -1,11 +1,14 @@
 aliasArgBindings : ModuleCtx -> SigVars -> List (String, Mono) -> List String -> List Kind -> List Ty -> (SigVars, List (String, Mono))
-aliasArgScope : ModuleCtx -> SigVars -> List (String, Mono) -> TabKey -> List String -> List Ty -> (SigVars, List (String, Mono))
+aliasArgScope : ModuleCtx -> SigVars -> List (String, Mono) -> TabKey -> AliasUse -> List String -> List Ty -> (SigVars, List (String, Mono))
+aliasDepth : Option AliasUse -> Int
 aliasExpansion : String -> List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> Ty
 aliasMisapplied : KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, EffLabel)
-aliasPartE : ModuleCtx -> SigVars -> List (String, Mono) -> Option Loc -> Ty -> Mono
+aliasPartE : ModuleCtx -> SigVars -> List (String, Mono) -> AliasUse -> Ty -> Mono
+aliasPlace : AliasUse -> RowPlace
 aliasRowParamCell : GraphCtx -> EffRow -> Ref Effvar
 aliasScopeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option (SigVars, List (String, Mono), Ty)
+aliasUseOf : ModuleCtx -> SigVars -> TabKey -> String -> Option Loc -> List String -> List Ty -> AliasUse
 aliasedAtomsOf : ModuleCtx -> TabKey -> List EffAtomTy
 anyRowDeclaredType : List Kind -> List Kind -> Bool
 anyRowSlotArg : SigVars -> List (String, Mono) -> List Ty -> Bool
@@ -119,7 +122,7 @@ kindReadsOf : KindScope -> KindReads
 kindScopeOf : ModuleCtx -> KindScope
 krowArgVarNames : List Kind -> List Ty -> List String
 labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
-labelledProblems : GraphCtx -> Param -> EffParamTy -> List String
+labelledProblems : GraphCtx -> String -> Param -> EffParamTy -> List String
 labelledTermsAt : List (String, EffLabel) -> List (String, Ty) -> EffParamTy -> List EffParamTy
 labelledTops : GraphCtx -> List EffParamTy -> List Param
 lastTyLoc : Ty -> Option Loc
@@ -147,7 +150,7 @@ qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> 
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
 qualifierDomainTop : List Param -> List EffParamTy -> Param
-qualifierLiteralProblems : GraphCtx -> (String -> Option Param) -> List EffParamTy -> List String
+qualifierLiteralProblems : ModuleCtx -> (String -> Option Param) -> List EffParamTy -> List String
 qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifierTermsAt : List (String, EffLabel) -> List (String, Ty) -> List EffParamTy -> List EffParamTy
 qualifyBy : SigVars -> String -> Mono -> Mono
@@ -165,7 +168,7 @@ recoveredScope : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mo
 recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Variant -> (List Variant, List String)
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 refuseBinderRow : ModuleCtx -> Ty -> Unit
-refuseStrayRow : ModuleCtx -> Option Loc -> List EffAtomTy -> List String -> Unit
+refuseStrayRow : ModuleCtx -> RowPlace -> SigVars -> List EffAtomTy -> List String -> Unit
 refuseUnplacedParams : ModuleCtx -> Ty -> Unit
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
@@ -184,11 +187,13 @@ rowArgNamesApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String 
 rowArgNamesIn : ModuleCtx -> List (String, List Kind) -> Ty -> List String
 rowArgNamesVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -> Option (List String)
 rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
+rowPlaceOf : SigVars -> Ty -> RowPlace
 rowSiteOf : Ty -> Option Loc
 rowSlotArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 sameDomainTop : Param -> Param -> Bool
 seedEffectDomains : GraphCtx -> Unit -> Unit
 shapeOf : Param -> String
+shownRow : Option AliasUse -> SigVars -> List EffAtomTy -> List String -> ShownRow
 sigConstraintsOf : Ty -> List Constraint
 sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars

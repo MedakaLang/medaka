@@ -47,7 +47,7 @@ distinctVariables : List (Option Loc, Mono) -> Bool
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
-effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
+effectLeakMsg : ModuleCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
 escapedVariables : ModuleCtx -> List (String, Mono) -> List String
