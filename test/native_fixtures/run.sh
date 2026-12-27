@@ -314,6 +314,37 @@ long_tree() {
     symlink $chain, "s" or die "s: $!";
   ' "$1" "$(getconf PATH_MAX /)"
 }
+# The tree `dangling_reads` and `dangling_moved` act in, under <dir>: links in
+# `in/` to nothing beside them, to each other, into a directory that is not
+# there and out of `in/`, and links to nothing beside `in/` that exact grants
+# name.
+dangling_tree() {
+  mkdir -p "$1/in" "$1/outside"
+  echo real > "$1/outside/real.txt"
+  ln -s nowhere "$1/in/inside"
+  ln -s inside "$1/in/chain"
+  ln -s missing/x "$1/in/nodir"
+  ln -s ../outside/nothing "$1/in/out"
+  ln -s ../outside/real.txt "$1/in/real"
+  ln -s out "$1/in/chainout"
+  ln -s loop "$1/in/loop"
+  ln -s loop "$1/loop"
+  ln -s outside/real.txt/x "$1/thru"
+  ln -s later.txt "$1/exact"
+  ln -s wnowhere "$1/wexact"
+  for n in 1 2 3 4; do ln -s "gone$n" "$1/m$n"; done
+  ln -s missing/x "$1/a1"
+  ln -s missing/y "$1/a2"
+  for n in 1 2; do
+    mkdir "$1/sub$n"
+    echo t > "$1/sub$n/t"
+    ln -s "sub$n/t" "$1/s$n"
+    ln -s "made$n" "$1/c$n"
+  done
+  ln -s inner/ "$1/a6"
+  ln -s gone "$1/inner"
+  ln -s gone5/ "$1/a5"
+}
 # The tree `spellings` acts in, under <dir>: <column><spelling>/<kind>/ holds
 # the entry `x` of that kind (nothing, a directory, a directory that holds
 # something, a file, a link to each, a link to nothing) and what a call on it
@@ -351,7 +382,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -389,6 +420,7 @@ confine_case() {
     confine_tree "$tree"
     [ "$1" = long_place ] && long_tree "$tree/long"
     [ "$1" = spellings ] && spelt_tree "$tree/sp"
+    case "$1" in dangling_*) dangling_tree "$tree/dl" ;; esac
     want="$3"
     case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
     if [ "$engine" = run ]; then
@@ -847,9 +879,9 @@ above link: Ok
 above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" interp
 # Each call on an entry, and each that asks what a file is, for each way a
 # path spells its last name and each kind of thing the name is: the answers
-# are the system's for that path (spellings.expected), but for a link with no
-# target where the spelling has it followed, and for `rename` of a link, which
-# are refusals.  The table holds Linux's answers, so the case runs on Linux.
+# are the system's for that path (spellings.expected), but for a write through
+# a link with no target where the spelling has it followed, and for `rename` of
+# a link, which are refusals.  The table holds Linux's answers, so the case runs on Linux.
 # macOS was measured once (docs/design/HOST-AUTHORITY-DESIGN.md §14, stage 3):
 # the runtime differs from the table in three codes (removing a directory as
 # a file, moving a name `.` or `..`, the mode of a link, which macOS can
@@ -1041,6 +1073,46 @@ confine_case closed_stream_relinked . '["Ok", "EBADF", "EBADF", "Ok", "Ok", "EBA
 # Only a built binary starts a child process.
 confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"new/*\"]
 next entry: Ok" native
+# A link that leads to no file: a read is judged by where the link points
+# (nothing there inside the bound, a refusal outside it), a write through it
+# is refused, and an exact grant at such a link reads the file once it is made.
+confine_case dangling_reads . "exists: no, entry: yes
+read: Err ENOENT
+through a second link: Err ENOENT
+as a directory: Err ENOENT, exists: no
+mode: Err ENOENT
+no directory for the target: Err ENOENT
+target outside, absent: Err ENOTCAPABLE: dl/in/out $outside [\"dl/in/*\"]
+target outside, present: Err ENOTCAPABLE: dl/in/real $outside [\"dl/in/*\"]
+target outside, through a second link: Err ENOTCAPABLE: dl/in/chainout $outside [\"dl/in/*\"]
+a link to itself: Err ENOTCAPABLE: dl/in/loop $unresolved [\"dl/in/loop\"] cannot admit it
+by a built path: Err ENOENT, Err ENOTCAPABLE: dl/in/out $outside [\"dl/in/*\"], Err ELOOP
+write: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/inside\"] cannot admit it
+append: Err ENOTCAPABLE: dl/in/inside $unresolved [\"dl/in/inside\"] cannot admit it
+nothing was made: yes
+an exact grant, exists: no, read: Err ENOENT
+its target made: Ok
+an exact grant, after: exists: yes, read: Ok
+an exact grant, write: Err ENOTCAPABLE: dl/wexact $unresolved [\"dl/wexact\"] cannot admit it
+an exact grant at a link to itself: Err ENOTCAPABLE: dl/loop $unresolved [\"dl/loop\"] cannot admit it
+an exact grant at a link through a file: Err ENOTCAPABLE: dl/thru $unresolved [\"dl/thru\"] cannot admit it
+under no bound: exists: no, read: Err ENOENT, write: Err ENOTCAPABLE: dl/in/out $unresolved [\"dl/in/out\"] cannot admit it" interp
+# An exact grant at such a link answers only for the place the link pointed at
+# when the bound was entered.
+confine_case dangling_moved . "pointed at a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m1 $outside [\"dl/m1\"]
+pointed at nothing elsewhere: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m2 $outside [\"dl/m2\"]
+a file where the link was: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m3 $outside [\"dl/m3\"]
+a link where it pointed: Err ENOENT, Ok, Err ENOTCAPABLE: dl/m4 $outside [\"dl/m4\"]
+into no directory, then at a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/a1 $outside [\"dl/a1\"]
+into no directory, then a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/a2 $outside [\"dl/a2\"]
+its target's directory removed: Ok, Ok, Ok, Err ENOENT
+and then pointed at a file: Ok, Ok, Ok, Ok, Ok, Err ENOTCAPABLE: dl/s2 $outside [\"dl/s2\"]
+its target made since: Err ENOENT, Ok, Ok, Ok
+a target spelled as a directory: Err ENOENT
+and a file made there: Err ENOENT, Ok, Err ENOTCAPABLE: dl/a5 $outside [\"dl/a5\"]" interp
+# A reader opened at such a link once its target is there is held by the place
+# the link pointed at when the bound was entered.  The wasm host has no streams.
+confine_case dangling_stream . "a reader at the link, its target made since: Ok, Ok, Ok, Ok" interp
 confine_case descriptor_text . "refused
 Ok
 refused

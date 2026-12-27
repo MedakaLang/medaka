@@ -923,7 +923,7 @@ const textSpecial = (t) => /^\/(proc|dev\/(fd|stdin|stdout|stderr))(\/|$)/.test(
 // canonical directory.  A part that does not resolve is null.
 function resolveElement(vfs, elem, entry, cwd) {
   const { kind, text, stem } = parseElement(elem);
-  const form = { kind, stem, followed: null, named: null, written: null, dir: null };
+  const form = { kind, stem, followed: null, named: null, written: null, dir: null, pointed: null };
   if (kind === 0) return form;
   if (text !== '' && (cwd !== null || text.startsWith('/'))) form.written = pathText(cwd, text);
   if (elem.length >= PATH_MAX) return form;
@@ -937,19 +937,46 @@ function resolveElement(vfs, elem, entry, cwd) {
   }
   form.followed = canonPath(vfs, text, false);
   if (entry) form.named = canonPath(vfs, text, true);
+  if (form.followed === null) form.pointed = pointedPlace(vfs, text);
   return form;
+}
+
+// Where a path whose last name is a link with no target points (mdk_pointed_place):
+// the canonical form of the place the link names.  The links at the last name are
+// read one at a time, each target taken from its link's directory.  A path, or a
+// target, that names a directory by its spelling (`link/`, `link/.`) asks of the name
+// before.  null when the path leads to a file or when its last name is no link.
+function pointedPlace(vfs, p) {
+  if (p === '' || p.length >= PATH_MAX) return null;
+  let at = p;
+  for (let links = 0; links <= WALK_LINKS; links++) {
+    while (at.length > 1 && (at.endsWith('/') || at.endsWith('/.'))) at = at.slice(0, -1);
+    const { kind, code } = lookUp(vfs, at);
+    if (code) return links > 0 && code === 'ENOENT' ? canonPath(vfs, at, false) : null;
+    if (kind !== 'link') return null;
+    let target;
+    try { target = vfs.readlinkBytes(at); } catch { return null; }
+    if (target === '') return null;
+    const slash = at.lastIndexOf('/');
+    at = target.startsWith('/') || slash < 0 ? target : at.slice(0, slash + 1) + target;
+    if (at.length >= PATH_MAX) return null;
+  }
+  return null;
 }
 
 // Whether a resolved element admits the canonical path `canon`.  With `entry`,
 // `canon` was taken as an entry's, and an exact element also admits the entry it names.
-function formAdmits(form, canon, entry) {
+function formAdmits(form, canon, entry, reads = false) {
   if (form.kind === 0) return true;
   if (form.kind === 1) {
     return (form.named !== null && canon === form.named)
       || (form.followed !== null && canon.startsWith(form.followed));
   }
+  // A read under a bound is admitted at the place an element that was a link with
+  // no target pointed at when it was fixed (mdk_file_bound_admits).
   return (form.followed !== null && form.followed === canon)
-    || (entry && form.named !== null && form.named === canon);
+    || (entry && form.named !== null && form.named === canon)
+    || (reads && !entry && form.pointed !== null && form.pointed === canon);
 }
 
 // The forms of every element of `grant`, taken now.
@@ -968,18 +995,21 @@ const fileRefusal = (path, grant, resolved) => (resolved
 // form, else the refusal text.  `path` and the grant are the guest's text, which is
 // UTF-8, so its byte strings are exactly the bytes native compares.  A refusal
 // names `shown`: the call's own path, of which `path` can be a part.
-function confineForms(vfs, path, grant, forms, entry, shown = path) {
+function confineForms(vfs, path, grant, forms, entry, shown = path, reads = false) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
-  if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
+  if (canon !== null && forms.some((f) => formAdmits(f, canon, entry, reads))) return null;
   return fileRefusal(shown, grant, canon !== null);
 }
 
 // ── the walk ────────────────────────────────────────────────────────────────
 // A step answers { walk: 'OK', dir, name } (the place: `name` in `dir`, or `dir`
-// itself when `name` is empty), { walk: 'OUTSIDE' }, { walk: 'DANGLING' },
-// { walk: 'CANONICAL' } or { walk: 'FAILED', code }.
+// itself when `name` is empty), { walk: 'OUTSIDE' }, { walk: 'DANGLING' } (the path
+// ends at a link, inside, whose target is absent), { walk: 'UNRESOLVED' } (the element
+// led to nothing when it was fixed, so it names no place), { walk: 'CANONICAL' } or
+// { walk: 'FAILED', code }.
 const OUTSIDE = { walk: 'OUTSIDE' };
 const DANGLING = { walk: 'DANGLING' };
+const UNRESOLVED = { walk: 'UNRESOLVED' };
 const CANONICAL = { walk: 'CANONICAL' };
 const failedWalk = (code) => ({ walk: 'FAILED', code });
 const placeAt = (dir, name) => ({ walk: 'OK', dir, name });
@@ -1082,18 +1112,26 @@ function placeNamed(vfs, canon) {
   return held.walk === 'OK' ? placeAt(held.dir, name) : held;
 }
 
-// Where `text` is under the exact element `e` (mdk_exact_place).
-function exactPlace(vfs, e, text, entry) {
+// Where `text` is under the exact element `e` (mdk_exact_place).  An element that
+// was a link with no target led to nothing: a read (`reads`) is at the place the link
+// pointed at, and a write has no place.  So has no call under an element that led to
+// nothing for another reason (a link to itself, a link through a file): UNRESOLVED, a
+// refusal to a read too.
+function exactPlace(vfs, e, text, entry, reads) {
   const byWritten = e.written !== null && text === e.written;
   const byNamed = e.named !== null && text === e.named;
   const byFollowed = e.followed !== null && text === e.followed;
   if (!byWritten && !byNamed && !byFollowed) return OUTSIDE;
-  const canon = entry && (byWritten || byNamed) ? e.named : e.followed;
-  if (canon === null) return DANGLING;
+  let canon = entry && (byWritten || byNamed) ? e.named : e.followed;
+  if (canon === null && !entry && reads) canon = e.pointed;
+  if (canon === null) return UNRESOLVED;
   if (textSpecial(canon)) return CANONICAL;
-  const placed = placeNamed(vfs, canon);
-  if (placed.walk !== 'OK') return placed;
   const byOwnText = text === canon;
+  const placed = placeNamed(vfs, canon);
+  // The place cannot be walked to.  That is the element's answer only while the path
+  // still names the place.
+  if (placed.walk === 'FAILED' && !byOwnText && !namesNow(vfs, text, canon, entry)) return OUTSIDE;
+  if (placed.walk !== 'OK') return placed;
   if (entry && byOwnText) return placed;
   const there = placed.name === '' ? { kind: 'dir' } : lookUp(vfs, placeText(placed));
   const present = there.kind !== undefined;
@@ -1111,8 +1149,18 @@ function exactPlace(vfs, e, text, entry) {
   const sameEntry = () => text.slice(slash + 1) === placed.name && leadsTo(vfs, above, placed.dir);
   if (entry) return sameEntry() ? placed : OUTSIDE;
   if (present) return leadsTo(vfs, text, placeText(placed)) ? placed : OUTSIDE;
-  if (there.code === 'ENOENT') return sameEntry() ? placed : DANGLING;
-  return OUTSIDE;
+  if (there.code !== 'ENOENT') return OUTSIDE;
+  if (sameEntry()) return placed;
+  // The text is a link.  It is one with no target only while it still points at the
+  // place: a link pointed elsewhere since is not this element's to answer for.
+  return namesNow(vfs, text, canon, false) ? DANGLING : OUTSIDE;
+}
+
+// Whether `text` names the place `canon` as it is read now (mdk_names_now): by its
+// canonical form, an entry's when `entry`, or, where it is a link with no target, by
+// where the link points.
+function namesNow(vfs, text, canon, entry) {
+  return (canonPath(vfs, text, entry) ?? (entry ? null : pointedPlace(vfs, text))) === canon;
 }
 
 // Where `text` is under the pattern `e`, whose directory is `root` in the text
@@ -1175,9 +1223,9 @@ function patternPlaceFrom(vfs, e, root, text, entry) {
 
 // Where the path `text` (from pathText) is under the element `e`, which is no `*`
 // alone (mdk_element_place).  `asDir` says the path as written named a directory.
-function elementPlace(vfs, e, text, entry, asDir) {
+function elementPlace(vfs, e, text, entry, asDir, reads) {
   const onEntry = entry && !asDir;
-  if (e.kind === 2) return exactPlace(vfs, e, text, onEntry);
+  if (e.kind === 2) return exactPlace(vfs, e, text, onEntry, reads);
   if (e.dir === null) return OUTSIDE;
   let result = OUTSIDE;
   if (e.written !== null) result = patternPlaceFrom(vfs, e, e.written, text, onEntry);
@@ -1188,15 +1236,17 @@ function elementPlace(vfs, e, text, entry, asDir) {
 }
 
 // What one authority says of a path (mdk_said_take): the best its elements say, a
-// place before a failure of the system, that before a link with no target, and that
-// before a refusal.  `forms` yields the elements one at a time.
-function authoritySaid(vfs, forms, text, entry, asDir) {
+// place before a failure of the system, that before a link with no target, that
+// before an element that names no place, and that before a refusal.  `forms` yields
+// the elements one at a time.
+function authoritySaid(vfs, forms, text, entry, asDir, reads) {
   let best = OUTSIDE;
   for (const form of forms) {
-    const said = elementPlace(vfs, form, text, entry, asDir);
+    const said = elementPlace(vfs, form, text, entry, asDir, reads);
     if (said.walk === 'OK' || said.walk === 'CANONICAL') return said;
     if (said.walk === 'FAILED' && best.walk !== 'FAILED') best = said;
-    if (said.walk === 'DANGLING' && best.walk === 'OUTSIDE') best = said;
+    if (said.walk === 'DANGLING' && (best.walk === 'OUTSIDE' || best.walk === 'UNRESOLVED')) best = said;
+    if (said.walk === 'UNRESOLVED' && best.walk === 'OUTSIDE') best = said;
   }
   return best;
 }
@@ -1204,7 +1254,7 @@ function authoritySaid(vfs, forms, text, entry, asDir) {
 // What the grant made at the call says (mdk_grant_said), its elements read now; null
 // when it names no place.  An exact element that is the path's own text checks
 // nothing.
-function grantSaid(vfs, grant, cwd, path, text, entry, asDir) {
+function grantSaid(vfs, grant, cwd, path, text, entry, asDir, reads) {
   const elements = grant.map((g) => byteString(enc(g)));
   const namesNoPlace = elements.some((elem) => {
     const form = parseElement(elem);
@@ -1217,25 +1267,25 @@ function grantSaid(vfs, grant, cwd, path, text, entry, asDir) {
   function* forms() {
     for (const elem of elements) yield resolveElement(vfs, elem, true, cwd);
   }
-  return authoritySaid(vfs, forms(), text, entry, asDir);
+  return authoritySaid(vfs, forms(), text, entry, asDir, reads);
 }
 
 // What a bound, as fixed, says (mdk_bound_said); null when it names no place.
-const boundSaid = (vfs, bound, text, entry, asDir) => (bound.fixed.some((f) => f.kind === 0)
-  ? null : authoritySaid(vfs, bound.fixed, text, entry, asDir));
+const boundSaid = (vfs, bound, text, entry, asDir, reads) => (bound.fixed.some((f) => f.kind === 0)
+  ? null : authoritySaid(vfs, bound.fixed, text, entry, asDir, reads));
 
 // The refusal text of a call no grant was pushed for.
 const noGrant = (path) => `${path} is outside the granted authority: no grant was given`;
 
 // The check by canonical form (mdk_confine_canonical): the call's grant, then each
 // of `bounds`, innermost first.  A refusal names `shown`.
-function confineCanonical(vfs, path, grant, bounds, entry, shown = path) {
+function confineCanonical(vfs, path, grant, bounds, entry, shown = path, reads = false) {
   let refused = grant.length === 0 ? null
     : confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry, shown);
   for (let i = 0; refused === null && i < bounds.length; i++) {
     const b = bounds[i];
     refused = b.grant === null ? noGrant(shown)
-      : confineForms(vfs, path, b.grant, b.fixed, entry, shown);
+      : confineForms(vfs, path, b.grant, b.fixed, entry, shown, reads);
   }
   return refused;
 }
@@ -1247,8 +1297,10 @@ function confineCanonical(vfs, path, grant, bounds, entry, shown = path) {
 // `path` is the path judged and `shown` the one a refusal names: the call's own, of
 // which `path` can be a part.  When the call may be made, how: 'PLACED' when an
 // authority holds it to a place, 'PLAIN' when none does, 'CANONICAL' when the
-// canonical form judged it.  Else { refused } or { failed }, an errno name.
-function judgeHow(vfs, path, grant, bounds, entry, shown = path) {
+// canonical form judged it.  Else { refused } or { failed }, an errno name.  `reads`
+// says the call reads: at a link that leads to no file, inside what an authority
+// admits, it finds none, where a write is refused.
+function judgeHow(vfs, path, grant, bounds, entry, shown = path, reads = false) {
   if (grant === null) return { refused: noGrant(shown) };
   if (grant.length === 0 && bounds.length === 0) return 'PLAIN';
   const p = byteString(enc(path));
@@ -1259,7 +1311,7 @@ function judgeHow(vfs, path, grant, bounds, entry, shown = path) {
     return { refused: first === null ? noGrant(shown) : fileRefusal(shown, first, false) };
   }
   const canonically = () => {
-    const refused = confineCanonical(vfs, shown, grant, bounds, entry);
+    const refused = confineCanonical(vfs, shown, grant, bounds, entry, shown, reads);
     return refused === null ? 'CANONICAL' : { refused };
   };
   if (textSpecial(text)) return canonically();
@@ -1269,12 +1321,16 @@ function judgeHow(vfs, path, grant, bounds, entry, shown = path) {
   for (const bound of authorities) {
     if (bound !== null && bound.grant === null) return { refused: noGrant(shown) };
     const said = bound === null
-      ? grantSaid(vfs, grant, cwd, p, text, entry, asDir)
-      : boundSaid(vfs, bound, text, entry, asDir);
+      ? grantSaid(vfs, grant, cwd, p, text, entry, asDir, reads)
+      : boundSaid(vfs, bound, text, entry, asDir, reads);
     if (said === null) continue;
     if (said.walk === 'CANONICAL') return canonically();
     if (said.walk === 'FAILED') {
       failed ??= said.code;
+      continue;
+    }
+    if (said.walk === 'DANGLING' && reads) {
+      failed ??= 'ENOENT';
       continue;
     }
     if (said.walk === 'OK') {
@@ -1282,15 +1338,16 @@ function judgeHow(vfs, path, grant, bounds, entry, shown = path) {
       if (held === null) held = place;
       if (held === place) continue;
     }
-    return { refused: fileRefusal(shown, bound === null ? grant : bound.grant, said.walk !== 'DANGLING') };
+    const resolved = said.walk !== 'DANGLING' && said.walk !== 'UNRESOLVED';
+    return { refused: fileRefusal(shown, bound === null ? grant : bound.grant, resolved) };
   }
   if (failed !== null) return { failed };
   return held === null ? 'PLAIN' : 'PLACED';
 }
 
 // judgeHow as a verdict: null when the call may be made.
-function judge(vfs, path, grant, bounds, entry) {
-  const how = judgeHow(vfs, path, grant, bounds, entry);
+function judge(vfs, path, grant, bounds, entry, reads = false) {
+  const how = judgeHow(vfs, path, grant, bounds, entry, path, reads);
   return typeof how === 'string' ? null : how;
 }
 
@@ -1568,7 +1625,7 @@ export function createHost(profile, opts = {}) {
   // `path` judged under `grant` and each active bound of the operation's mode,
   // innermost first (mdk_judge).
   const judgeUnder = (grant, path, entry, write) => judge(host.vfs, path, grant,
-    host.bounds.filter((b) => b.active && b.kind === write).reverse(), entry);
+    host.bounds.filter((b) => b.active && b.kind === write).reverse(), entry, !write);
   // The refusal text for `url` under `grant` and each active `Net` bound, innermost
   // first, or null.
   const urlRefusal = (grant, url) => {
