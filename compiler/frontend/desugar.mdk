@@ -1531,8 +1531,12 @@ lowerContainerLiterals (ESetLit name items) =
     (pinType name [TyVar "_a"])
 lowerContainerLiterals e = e
 
+-- The pair an entry stands for, located as the entry is written, from its key
+-- to its value: a check on the pair names the entry.
 kvToTuple : (Expr, Expr) -> Expr
-kvToTuple (k, v) = ETuple [k, v]
+kvToTuple (k, v) =
+  let pair = ETuple [k, v]
+  locatedAt (exprSpanLoc pair) pair
 
 pinType : String -> List Ty -> Ty
 pinType name args = pinTypeGo (tyConUnresolved name None) args

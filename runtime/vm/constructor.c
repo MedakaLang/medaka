@@ -87,6 +87,10 @@ static int constructor_name_order(const void *a, const void *b) {
   return compare_name(x->name, x->name_size, y->name, y->name_size);
 }
 
+static inline size_t first_arity(mdk_vm_word header, size_t mask) {
+  return (size_t)(((uint64_t)header * UINT64_C(0x9E3779B97F4A7C15)) >> 32) & mask;
+}
+
 const char *mdk_vm_constructor_registry(mdk_vm_program *program) {
   size_t types = 0, constructors = 0;
   for (uint32_t i = 0; i < program->reference_count; ++i) {
@@ -128,8 +132,18 @@ const char *mdk_vm_constructor_registry(mdk_vm_program *program) {
           (rows[i - 1]->arity != rows[i]->arity || constructor_name_order(rows + i - 1, rows + i)))
         return "constructor ordinal has conflicting metadata";
   }
-  program->constructors = rows;
-  program->constructor_count = constructors;
+  size_t places = 8;
+  while (places < 2 * constructors) places *= 2;
+  mdk_vm_arity *arities = GC_malloc_atomic(places * sizeof(*arities));
+  if (!arities) return "constructor registry allocation failed";
+  memset(arities, 0, places * sizeof(*arities));
+  for (size_t i = 0; i < constructors; ++i) {
+    size_t at = first_arity(rows[i]->header, places - 1);
+    while (arities[at].words && arities[at].header != rows[i]->header) at = (at + 1) & (places - 1);
+    arities[at] = (mdk_vm_arity){rows[i]->header, (uint64_t)rows[i]->arity + 1};
+  }
+  program->arities = arities;
+  program->arity_mask = places - 1;
   return NULL;
 }
 
@@ -142,19 +156,12 @@ int mdk_vm_project_field(const mdk_vm_program *program, mdk_vm_word value,
     *result = cell[(size_t)index + 1];
     return 1;
   }
-  size_t lo = 0, hi = program->constructor_count;
-  while (lo < hi) {
-    size_t mid = lo + (hi - lo) / 2;
-    const mdk_vm_constructor *constructor = program->constructors[mid];
-    if (constructor->header == cell[0]) {
-      if (index >= constructor->arity || constructor->arity >= words) return 0;
-      *result = cell[(size_t)index + 1];
-      return 1;
-    }
-    if (constructor->header < cell[0]) lo = mid + 1;
-    else hi = mid;
-  }
-  return 0;
+  const mdk_vm_arity *known = program->arities + first_arity(cell[0], program->arity_mask);
+  while (known->header != cell[0] && known->words)
+    known = program->arities + ((size_t)(known + 1 - program->arities) & program->arity_mask);
+  if ((uint64_t)index + 1 >= known->words || known->words > words) return 0;
+  *result = cell[(size_t)index + 1];
+  return 1;
 }
 
 uint32_t mdk_vm_switch_target(const mdk_vm_switch *table, mdk_vm_word value) {

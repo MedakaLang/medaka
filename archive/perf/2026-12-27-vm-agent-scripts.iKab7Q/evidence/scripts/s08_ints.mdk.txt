@@ -1,0 +1,9 @@
+-- parse integers and total them
+import fs.{readLines}
+import string.{trim}
+
+main =
+  let ls = resultOrPanic "read" (readLines "data/ints.txt")
+  let ns = filterMap (l => stringToInt (trim l)) ls
+  println "\{length ns} numbers, total \{fold (+) 0 ns}, largest \{fold max 0 ns}"
+  println "even \{length (filter (n => n % 2 == 0) ns)}"

@@ -1,0 +1,15 @@
+-- regex over log lines
+import fs.{readLines}
+import map as Map
+import regex as R
+
+main =
+  let re = R.compileOrPanic r"ERROR \[(\w+)\] request \S+ took (\d+)ms"
+  let ls = resultOrPanic "read" (readLines "data/log.txt")
+  let step m line = match R.find re line
+    None => m
+    Some hit => Map.insertWith (+) hit.text 1 m
+  let slow = R.compileOrPanic r"took 1\d\d\dms$"
+  let hits = fold step Map.empty ls
+  println "\{Map.size hits} distinct errors"
+  println "\{length (filter (R.isMatch slow) ls)} slow requests"

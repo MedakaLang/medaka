@@ -1,6 +1,7 @@
 import backend.native_call_plan.{
   NativeCall, NativeArgument(..), NativeResult(..), inertCalls, nativeCalls
 }
+import backend.extern_catalog.{totalCalls}
 import list.{zip}
 import map as M
 import string.{join}
@@ -101,11 +102,12 @@ renderRow : NativeCall -> String
 renderRow call =
   let located =
     if call.key == "panicAt" || call.key == "indexErrorAtSite" then 1 else 0
-  "  {\"\{call.key}\", \{display (length call.arguments)}, call_\{call.key}, \{display located}},\n"
+  let total = if elem call.key totalCalls then 1 else 0
+  "  {\"\{call.key}\", \{display (length call.arguments)}, call_\{call.key}, \{display located}, \{display total}},\n"
 
 export
 renderExternTable : Unit -> Result String String
-renderExternTable _ = match nativeCalls
+renderExternTable _ = match nativeCalls ()
   Err fault => Err (display fault)
   Ok calls =>
     let ordered =

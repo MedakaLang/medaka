@@ -39,11 +39,12 @@ contraRowCheck : ModuleCtx -> List Atom -> List Atom -> List Atom -> Unit
 decidingJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
 declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
 defaultDeferredPatLitsIn : DynCtx -> Int -> Mono -> Unit
-defaultPatLitVarsIn : DynCtx -> List Int -> List (Mono, Int, Option Loc) -> Unit
+defaultPatLitVarsIn : DynCtx -> List Int -> List Mono -> Unit
 defaultSourcelessAuthorities : ModuleCtx -> Map Int Unit -> EffRow -> Mono -> Unit
 deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 deferJoin : ModuleCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> List (Option Loc, Mono) -> Option Mono
 distinctVariables : List (Option Loc, Mono) -> Bool
+dropLiveVars : ModuleCtx -> List Int -> Unit
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
@@ -152,6 +153,7 @@ obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
 occursAdjustUnbound : ModuleCtx -> Int -> Int -> Ref Tyvar -> Int -> Int -> Unit
 occursAdjustVar : ModuleCtx -> Int -> Int -> Ref Tyvar -> Unit
+openPatLits : ModuleCtx -> List Mono
 openRow : ModuleCtx -> Unit -> EffRow
 openScope : ModuleCtx -> ScopeId -> Unit
 openSlotPolarities : ModuleCtx -> Mono -> Option (List Polarity)

@@ -9,7 +9,8 @@
 
 import hash_map as HM
 import hash_set as HS
-import list.{sort, sortBy}
+import list.{drop, sort, sortBy}
+import support.util.{contains}
 
 -- The empty index is a state of the index, not a missing one.  It holds no
 -- table, so `niEmpty` is one constant at every element type and an index of
@@ -67,6 +68,16 @@ export
 nsHas : String -> NameSet -> Bool
 nsHas _ NoNames = False
 nsHas name (Names table) = HS.has name table
+
+-- Whether a name is in [names], for a caller that asks of many names.  A table is
+-- built for a long list alone: for a short one the scan costs less.
+export
+nameTest : List String -> String -> Bool
+nameTest names = match drop 12 names
+  [] => n => contains n names
+  _ =>
+    let table = nsFromNames names
+    n => nsHas n table
 
 export
 nsSize : NameSet -> Int

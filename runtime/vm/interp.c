@@ -139,6 +139,15 @@ static __attribute__((noinline)) const char *start_callback(mdk_vm_budget *budge
   return NULL;
 }
 
+/* The argument count of a callback whose leaf run stopped: the execution goes on
+   from there, and its arguments are among the words the run left. */
+enum { RESUMED = UINT32_MAX };
+
+static __attribute__((noinline)) const char *resume_callback(mdk_vm_budget *budget, uint32_t entry) {
+  return mdk_vm_leaf_resume(budget->stack, entry, budget->program->functions[entry].slots)
+    ? NULL : "VM allocation failure";
+}
+
 static const char *u64_operand_error(unsigned opcode) {
   switch (opcode) {
     case MDK_VM_U64_CHAIN_ADD: case MDK_VM_U64_CHAIN_SUB: case MDK_VM_U64_CHAIN_MUL:
@@ -360,7 +369,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   size_t length;
   mdk_vm_frame *frame;
   const mdk_vm_function *function;
-  const char *entry_error =
+  const char *entry_error = count == RESUMED ? resume_callback(&budget, entry) :
     closure && entry != MDK_VM_NATIVE_FRAME && count == program->functions[entry].arguments &&
     ((const mdk_vm_word *)(uintptr_t)closure)[0] != MDK_PAP_HEADER
       ? start_callback(&budget, entry, closure, arguments, &owner)
@@ -1033,6 +1042,13 @@ string_length:
 make_dictionary:
   {
     size_t base = stack.word_count - OPERAND(1);
+    /* A witness that is the prepared one's is a dictionary already proven. */
+    const mdk_vm_dictionary_template *template = program->references[OPERAND(0)].dictionary;
+    if (template->prepared && (!OPERAND(1) || (OPERAND(1) == 1 && stack.words[base] == template->prepared_witness))) {
+      value = template->prepared;
+      if (!OPERAND(1)) goto push;
+      goto replace_top;
+    }
     for (size_t i = base; i < stack.word_count; ++i)
       if (stack.words[i] && !mdk_vm_dictionary(program, stack.words[i])) {
         reason = "invalid dictionary witness"; goto failed;
@@ -1448,13 +1464,13 @@ static _Thread_local struct {
 } callback_outcome;
 
 static mdk_vm_word run_callback(mdk_vm_word closure, const mdk_vm_word *arguments,
-                                const mdk_vm_program *program, uint32_t target) {
+                                const mdk_vm_program *program, uint32_t target, uint32_t count) {
   mdk_vm_result *result = &callback_outcome.result;
   mdk_vm_fault *fault = &callback_outcome.fault;
   if ((program->init_state != MDK_VM_READY || target == program->initializer) &&
       !public_entry(program, target, NULL, fault)) callback_failed(fault);
   const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
-  int ok = execute(program, target, closure, arguments, program->functions[target].arguments,
+  int ok = execute(program, target, closure, arguments, count,
                    &callback_limits, result, fault);
   mdk_swap_site_files(previous);
   if (!ok) callback_failed(fault);
@@ -1466,10 +1482,10 @@ static mdk_vm_word run_callback(mdk_vm_word closure, const mdk_vm_word *argument
 
 /* A callback that runs outside its own program sees that program's arguments. */
 static __attribute__((noinline)) mdk_vm_word run_scoped_callback(mdk_vm_word closure,
-    const mdk_vm_word *arguments, const mdk_vm_program *program, uint32_t target) {
+    const mdk_vm_word *arguments, const mdk_vm_program *program, uint32_t target, uint32_t count) {
   struct mdk_args_scope scope;
   mdk_args_scope_enter(&scope, program->arguments);
-  mdk_vm_word value = run_callback(closure, arguments, program, target);
+  mdk_vm_word value = run_callback(closure, arguments, program, target, count);
   mdk_args_scope_leave(&scope);
   return value;
 }
@@ -1479,11 +1495,15 @@ mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *argumen
   uint32_t target;
   if (!mdk_vm_closure_target(closure, mdk_vm_budget_program(), &program, &target))
     mdk_panic_source(mdk_runtime_string("invalid VM callback closure"), NULL);
-  const mdk_vm_function *function = program->functions + target;
-  mdk_vm_word value;
-  if (function->leaf_words && program->init_state == MDK_VM_READY &&
-      mdk_vm_leaf_run(program, function, closure, arguments, &value)) return value;
+  mdk_vm_function *function = program->functions + target;
+  uint32_t count = function->arguments;
+  if (function->leaf_words && program->init_state == MDK_VM_READY) {
+    mdk_vm_word value;
+    mdk_vm_leaf_outcome outcome = mdk_vm_leaf_run(program, function, closure, arguments, &value);
+    if (outcome == MDK_VM_LEAF_FINISHED) return value;
+    if (outcome == MDK_VM_LEAF_STOPPED) count = RESUMED;
+  }
   if (program->arguments && !mdk_args_scope_holds(program->arguments))
-    return run_scoped_callback(closure, arguments, program, target);
-  return run_callback(closure, arguments, program, target);
+    return run_scoped_callback(closure, arguments, program, target, count);
+  return run_callback(closure, arguments, program, target, count);
 }

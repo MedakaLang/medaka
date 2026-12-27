@@ -332,6 +332,7 @@ deOwnerModules -- #1597: field-owner KEY -> the module ids that declare it. GRAP
 deReach -- #1597: module id -> its transitive `DUse` closure (itself + the prelude included). Keyed by the READING module id -- a genuine scope, unlike deOwnerModules above -- so declEnvSeedDataUniverse's per-reader fieldOwnerReachRef lookup answers "what can THIS module see" rather than a graph-global union
 deScopes -- module id -> the instance scope (`ImplScope`, a set of module ordinals) its `deReach` row gives. KEY SCOPE: the same loader module id `deReach` and `deOrdIndex` are keyed by, so two same-spelled instances in unrelated modules are told apart by the ordinals in the value, never by this key. Filled once by `buildDeclEnvs` from the `deOrdIndex` and `deReach` of the same envelope, and `omEmpty` in emptyDeclEnvs, so it cannot outlive its graph. An absent id reads the prelude alone (`ieScopeFor`)
 deAliasesBefore -- module id -> the aliases of every module before it. KEY SCOPE: the outer key is a module id, unique per graph. The value is an AliasTable, keyed by declaration identity (tyTabKey: owner module and name), so two same-spelled aliases of unrelated modules are two rows. A FIELD of the envelope rebuilt whole by buildDeclEnvs and omEmpty in emptyDeclEnvs; tc_decls_test pins the order
+deAliasesByName -- `deData.deAliases` by the bare name of each (`tabNameIndex`). KEY SCOPE: the key is a bare name, and its value is the LIST of every row that spells it, each with its identity (tyTabKey: owner module and name), so two same-spelled aliases of unrelated modules are two entries of one bucket and a reader picks by identity. A FIELD of the envelope rebuilt whole by buildDeclEnvs and omEmpty in emptyDeclEnvs
 deAliasesAcyclic -- one Bool: no alias of the graph lies on a cycle. No key, so no collision; False wherever nothing decided it, and False sends every reader to the per-module check
 deOverlayIdx -- a type or constructor NAME -> every pool decl declaring it under that name, as OverlayHit rows (the decl, its DeclEnvModule row, its publicity) in pool order. KEY SCOPE: the key is a bare spelling, but the value is a LIST, never a last-write-wins slot -- two same-spelled declarations in unrelated modules are two hits in one bucket, each carrying its own row (demId, demOrd) and its decl`s dataOrigin, so nothing collides. Its one reader, findOverlayDecl (tc_module.mdk), filters each hit by the reader`s ordinal visibility (overlayHitVisible, the per-decl form of declEnvRowVisible) and picks owned candidates by declaration identity (declOwnedBy), exactly as the whole-pool walk it replaces did; tc_module_test pins the two equal. It cannot collide across graphs because it is a FIELD of the envelope rebuilt whole by buildDeclEnvs (from the same rows as deModules) and omEmpty in emptyDeclEnvs. It exists because the walk ran once per named import member of every module over the whole pool, the O(modules x universe) term (archive/perf/2026-11-11-duplicate-work-overlay-provenance.3HjjoU)
 ALLOWLIST_EOF
@@ -1251,7 +1252,7 @@ importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s o
 indexDiscardsHeld W -- list of statements awaiting their container`s type; not keyed
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique
 invocationBasisRef W -- one InvocationBasis value; not a table
-liveMemberMonosRef W -- list of monos; not keyed
+liveMembersRef W -- one record of monos, cells and variable ids; no name key
 localBindRefs W -- list of this module`s local binders (name, location, mono, context); read back by position, per module
 localSchemesOut W -- assoc list of this module`s local binders, frozen at the module`s close; per module
 markingRef W -- one Option of the module`s marking; not a table
@@ -1283,6 +1284,7 @@ openedExistentialsRef W -- list of cells; not keyed
 openedExistentialsStackRef W -- stack of lists of cells; not keyed
 ownPopsRef W -- this module`s own constructor and record population rows, written once at its end; keyed by declaration identity, the key of the universe populations they replay into
 patLitDeferred W -- list; not keyed
+patLitOpen W -- list; not keyed
 patLitPending W -- list; not keyed
 pendingJoinRoots W -- Map keyed by the root variable id of an unshaped join result; a type-variable id is minted once per process, so no two modules share one
 pendingJoinsRef W -- list of undecided joins; not keyed

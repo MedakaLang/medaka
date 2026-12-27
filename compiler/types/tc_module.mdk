@@ -53,7 +53,9 @@ import types.tc_types.{
   RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
   UObligation(..), dynFor
 }
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize}
+import types.repr.{
+  IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize
+}
 import map.{Map, entries}
 import support.name_index.{niFromPairs}
 import support.ordmap.{
@@ -96,8 +98,8 @@ import types.tc_scope.{
   resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
-  containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds,
+  dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
+  schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
   loneAuthIds
 }
 import support.util.{
@@ -154,7 +156,7 @@ import types.tc_state.{
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
-  declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
+  declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, numGoalsByVar,
   funSlotTableAfterPass, idSetOf, numConstrainedIds, registerConstraintRegs,
   registerInferredConstraints, rejectUndeterminedVectors, rejectUnsuppliedCalls,
   rejectWithheldAmbiguity, setModulePredicateSlots, settleWrittenGoals,
@@ -204,7 +206,7 @@ import types.tc_foreign.{
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
-import list.{findMap, last, take, updateAt}
+import list.{findMap, last, partition, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
   leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
@@ -1163,7 +1165,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
     settleWrittenGoals
       mctx
       (idSetOf
-        (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMemberMonosRef.value)
+        (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
         Map.empty)
   recordLiveRoots mctx heldWritten
   judgeQuiescentGoals mctx ()
@@ -1330,7 +1332,7 @@ settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleLiveGoals mctx _ =
   let liveIds =
     idSetOf
-      (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMemberMonosRef.value)
+      (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
       Map.empty
   if not (IdMap.isEmpty liveIds) then
     let openIds = o => flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
@@ -1353,7 +1355,7 @@ settleLiveGoals mctx _ =
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
 recordLiveRoots mctx heldWritten =
-  let members = mctx.mcCells.liveMemberMonosRef.value
+  let members = mctx.mcCells.liveMembersRef.value.lmMonos
   let liveIds = dedupI (flatMap (liveVarIdsOf mctx) members)
   if isNonEmptyL liveIds then
     let goals =
@@ -1361,17 +1363,24 @@ recordLiveRoots mctx heldWritten =
     let numObls =
       mctx.mcCells.implObls.items.value
         ++ numCallObls mctx.mcGraph mctx.mcCells.obls.items.value
+    let isLive = idSetOf liveIds Map.empty
     let numIds =
-      filterList (i => containsI i liveIds) (numConstrainedIds numObls)
+      filterList (i => IdMap.has i isLive) (numConstrainedIds numObls)
+    let isNumRoot = idSetOf numIds Map.empty
     let onNumRoot =
       o =>
         any
-          (i => elem i numIds)
+          (i => IdMap.has i isNumRoot)
           (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
-    let numRoots = filterMap (i => liveNumVarGo i numObls) (dedupI numIds)
+    let numGoals = numGoalsByVar numObls
+    let numRoots =
+      filterMap (i => map fst (IdMap.get i numGoals)) (dedupI numIds)
+    let memberVars =
+      IdMap.fromList
+        (map (c => (tyvarId c, TVar c)) (flatMap monoVarCells members))
     let g = mctx.mcGraph.graphRun
     g.liveRoots :=
-      filterMap (findTvarInMonos members) liveIds ++ g.liveRoots.value
+      filterMap (i => IdMap.get i memberVars) liveIds ++ g.liveRoots.value
     g.liveGoals :=
       reverseL
           (liveGoalsOf
@@ -1463,35 +1472,61 @@ noteLiveMembers : ModuleCtx -> List Mono -> Unit
 noteLiveMembers mctx monos = match filterList (isLiveMember mctx) monos
   [] => ()
   open =>
-    mctx.mcCells.liveMemberMonosRef :=
-      open ++ mctx.mcCells.liveMemberMonosRef.value
+    let live = mctx.mcCells.liveMembersRef.value
+    mctx.mcCells.liveMembersRef := { live | lmMonos = open ++ live.lmMonos }
+    addLiveVars mctx (flatMap monoVarCells open)
 
 -- The variables a later group can still ground (§6.2 T2): those no scheme
 -- quantifies in the types of the top-level members closed so far
--- (`noteLiveMembers`).  A member grounded since is dropped: a binding is final and the
--- quantified variables only grow, so it cannot come back.  The walk is over every such
--- member, so a group with no goal to judge does not make it.  A variable that an
--- error explains (`isPoisoned`) is no group's to ground: the error explains every goal on
--- it, in this module and in an importer.
+-- (`noteLiveMembers`).  The answer may also hold a variable bound since, which is in no
+-- type a goal is read with.  A variable that an error explains (`isPoisoned`) is no
+-- group's to ground: the error explains every goal on it, in this module and in an
+-- importer.
+-- PERF: every group with a goal to judge asks, so a member's type is not walked again.
+-- An open variable stays open until it is bound, and `dropLiveVars` takes out the ones
+-- that stop being live, so only what a bound one now stands for is new.
 liveMemberIds : ModuleCtx -> OrdMap Unit
 liveMemberIds mctx =
-  let open =
-    filterList (isLiveMember mctx) mctx.mcCells.liveMemberMonosRef.value
-  mctx.mcCells.liveMemberMonosRef := open
-  omFromNames
-    (map intToString (dedupI (flatMap (liveVarIdsOf mctx) open)))
-    omEmpty
+  let live = mctx.mcCells.liveMembersRef.value
+  if anyList tyvarIsBound live.lmCells then
+    let (bound, open) = partition tyvarIsBound live.lmCells
+    mctx.mcCells.liveMembersRef := { live | lmCells = open }
+    addLiveVars mctx (flatMap (c => monoVarCells (TVar c)) bound)
+  mctx.mcCells.liveMembersRef.value.lmIds
+
+tyvarIsBound : Ref Tyvar -> Bool
+tyvarIsBound cell = match !cell
+  Link _ => True
+  Unbound _ _ => False
+
+-- Adds the live ones of [cells], unbound variables, to the module's.
+addLiveVars : ModuleCtx -> List (Ref Tyvar) -> Unit
+addLiveVars mctx cells =
+  let live = mctx.mcCells.liveMembersRef.value
+  mctx.mcCells.liveMembersRef :=
+    fold
+      (acc c =>
+        let key = intToString (tyvarId c)
+        if omHasKey key acc.lmIds || not (isLiveVar mctx (tyvarId c)) then
+          acc
+        else
+          { acc |
+            lmCells = c :: acc.lmCells,
+            lmIds = omInsert key () acc.lmIds,
+          })
+      live
+      cells
 
 isLiveMember : ModuleCtx -> Mono -> Bool
 isLiveMember mctx m = isNonEmptyL (liveVarIdsOf mctx m)
 
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
-liveVarIdsOf mctx m =
-  filterList
-    (i =>
-      not (isPoisoned mctx i)
-        && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
-    (monoUnboundIds m)
+liveVarIdsOf mctx m = filterList (isLiveVar mctx) (monoUnboundIds m)
+
+isLiveVar : ModuleCtx -> Int -> Bool
+isLiveVar mctx i =
+  not (isPoisoned mctx i)
+    && not (IdMap.has i mctx.mcCells.deferrableVarIds.value)
 
 -- The DECLARATION-site sibling of `externSchemes` (#2072).
 --

@@ -68,7 +68,6 @@ exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
 expectedParamTypes : Mono -> Int -> List Mono
 findTvName : Int -> List (String, Mono) -> Option String
 findTvarInMono : Mono -> Int -> Option Mono
-findTvarInMonos : List Mono -> Int -> Option Mono
 findTvarN : Mono -> Int -> Option Mono
 firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 firstTvar : Mono -> Mono -> Int -> Option Mono

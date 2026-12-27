@@ -1067,9 +1067,7 @@ checkChanged session toolchain args said change =
         if isEmpty made.pcChecked then
           []
         else
-          [
-              "Checked alone, with no project manifest above \{if length made.pcChecked == 1 then "it" else "them"}: \{joinWith ", " made.pcChecked}",
-            ]
+          aloneLines found.cdUnread made.pcChecked
             ++ insideLines
             ++ [diagnosticsSummary own]
             ++ apartLines
@@ -1104,6 +1102,21 @@ checkChanged session toolchain args said change =
         isError = manifestFaultAmong files,
         notices = notices,
       }
+
+-- Why each of [checked] was checked alone: no manifest is above it, or the
+-- project above it did not read it, being one of [unread].
+aloneLines : List String -> List String -> List String
+aloneLines unread checked =
+  let (left, bare) = partition (file => any (== file) unread) checked
+  let line why files = match files
+    [] => []
+    [file] => ["Checked alone, \{why "it"}: \{file}"]
+    _ => ["Checked alone, \{why "them"}: \{joinWith ", " files}"]
+  line (which => "with no project manifest above \{which}") bare
+    ++ line
+      (which =>
+        "as the project above \{which} did not read \{which}, its walk having left \{which} out or stopped first")
+      left
 
 -- Each of [paths] checked as a program of its own.
 checkedEach : Toolchain -> List String -> <IO> Result ToolReply ProgramChecks

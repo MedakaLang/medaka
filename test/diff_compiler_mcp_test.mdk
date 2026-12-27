@@ -28,7 +28,7 @@ import test_process.{
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectNotEqual, expectTextContainsAll, expectTextStartsWithAndContains,
-  expectFalse, expectTrue, fail, pass
+  expectFalse, expectSatisfies, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -3676,6 +3676,195 @@ test "medaka check --changed runs no program that the directory's git configurat
         fail "exit \{intToString code}: \{err}"
       else
         expectAll [expectEqual "" err, expectEqual "quiet\n" out])
+
+-- A repository made by [steps] in the scratch directory, then
+-- `medaka check --changed` from where the steps end.  The answer is what it
+-- printed, and its exit status on a last line.
+changedAfter : String -> String
+changedAfter steps =
+  "cd \"$1\" && git init -q . && \{steps} && \"$2\" check --changed 2>&1; echo \"exit $?\""
+
+committed : String
+committed =
+  "git add -A && git -c user.email=a@b.c -c user.name=a commit -q -m a"
+
+changedSays : String -> List String -> <Exec, IO, FileRead> Expectation
+changedSays steps said = withScratchDir
+  (dir => match boundedVerbSeconds 120 "sh" [
+    "-c",
+    changedAfter steps,
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "" err,
+      expectTextContainsAll said out,
+    ])
+
+test "medaka check --changed from below a project whose manifest is gone checks the files there alone" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir app && printf 'export\nf : Int -> Int\nf x = x\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > app/main.mdk && "#
+    ++ committed
+    ++ r#" && git rm -q medaka.toml && cd app"#)
+  [
+    "Changed: ../medaka.toml",
+    "Checked alone, with no project manifest above it: main.mdk",
+    "unknown module: util",
+    "exit 1",
+  ]
+
+test "medaka check --changed from below a project finds the importers above of a file that is gone" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir sub && printf 'export\nf : Int -> Int\nf x = x\n' > sub/util.mdk && printf 'main = println 1\n' > sub/kept.mdk && printf 'import sub.util.{f}\n\nmain = println (intToString (f 1))\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && git rm -q sub/util.mdk && cd sub"#)
+  [
+    "util.mdk is gone.",
+    "The 1 file in the project at .. whose imports name `util` is checked as a changed file.",
+    "../main.mdk:1:0",
+    "unknown module: sub.util",
+    "exit 1",
+  ]
+
+-- The walk of a project stops after 100000 directory entries.  Here 101 links
+-- to a directory of 1000 files sort before the sources, so no source is read.
+test "medaka check --changed says so when the project has more files than it reads" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
+    ++ committed
+    ++ r#" && printf 'export\nf : Int -> String\nf x = "s"\n' > util.mdk"#)
+  [
+    "Changed: util.mdk",
+    "INCOMPLETE: the project at . has more files and directories than one call reads",
+    "Checked alone, as the project above it did not read it, its walk having left it out or stopped first: util.mdk",
+  ]
+
+-- A root that depends on `util` and `lib`; `lib` depends on `kern`; `util`
+-- depends on the package `shared` at `deps/s2`, and `deps/s1` is a package of
+-- that name too.  No file imports `lib` or `kern`.
+packageChain : String
+packageChain =
+  r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$2" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$2" "$2" > "$1/$2m.mdk"; } && pkg deps/s1 shared && pkg deps/s2 shared && pkg deps/lib lib && pkg deps/kern kern && pkg deps/util util && printf '\n[dependencies]\nkern = "../kern"\n' >> deps/lib/medaka.toml && printf '\n[dependencies]\nshared = "../s2"\n' >> deps/util/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "deps/lib"\n' > medaka.toml && printf 'import util.utilm.{v_util}\nmain = println (intToString v_util)\n' > main.mdk"#
+
+-- `kern` now names a second directory `shared`.
+kernNamesShared : String
+kernNamesShared =
+  r#"printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#
+
+-- As `changedSays`, and the answer holds none of [unsaid].
+changedSaysWithout : String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+changedSaysWithout steps said unsaid = withScratchDir
+  (dir => match boundedVerbSeconds 120 "sh" [
+    "-c",
+    changedAfter steps,
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) =>
+      expectAll
+        ([
+            expectEqual 0 code,
+            expectEqual "" err,
+            expectTextContainsAll said out,
+          ]
+          ++ map
+            (text =>
+              expectSatisfies
+                "does not say \{text}"
+                (answer => not (contains text answer))
+                out)
+            unsaid))
+
+test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
+  (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
+  [
+    "Changed: deps/kern/medaka.toml, deps/lib/medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- The package between is beside the working directory, so no manifest
+-- searched names the edited one.
+test "medaka check --changed from inside an edited package judges a project above that reaches it through a package beside" = changedSays
+  (packageChain
+    ++ " && "
+    ++ committed
+    ++ " && "
+    ++ kernNamesShared
+    ++ " && cd deps/kern")
+  [
+    "Changed: ../../medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- The package between is one git ignores, which the search of manifests does
+-- not list.
+test "medaka check --changed follows a dependency through a package git ignores" = changedSays
+  (packageChain
+    ++ r#" && printf 'vendor/\n' > .gitignore && mkdir vendor && mv deps/lib vendor/lib && printf '[package]\nname = "lib"\n\n[dependencies]\nkern = "../../deps/kern"\n' > vendor/lib/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "vendor/lib"\n' > medaka.toml && "#
+    ++ committed
+    ++ " && "
+    ++ kernNamesShared)
+  [
+    "Changed: deps/kern/medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- `site` writes the root's directory in a key that is no dependency.  The
+-- root is counted for its dependency on `lib`; `site` reads neither.
+test "medaka check --changed does not count a manifest for a quoted path that leads to a project the change only reaches" =
+  changedSaysWithout
+    (r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$1" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$1" "$1" > "$1/m.mdk"; } && pkg lib && pkg site && printf 'site-root = ".."\n' >> site/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+      ++ committed
+      ++ r#" && printf '# a remark\n' >> lib/medaka.toml"#)
+    ["Changed: lib/medaka.toml, medaka.toml\n", "In lib:", "exit 0"]
+    ["site"]
+
+-- The manifest above is edited and reached: it is listed once.
+test "medaka check --changed lists a manifest above the working directory once" = changedSays
+  (r#"mkdir -p deps/util && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '# a\n' >> medaka.toml && printf '# b\n' >> deps/util/medaka.toml && cd deps"#)
+  ["Changed: ../medaka.toml, util/medaka.toml\n", "exit 0"]
+
+-- The package is renamed in its own manifest, and the check runs inside it:
+-- the project above declares it under the old name.
+test "medaka check --changed from inside a package judges the project above that depends on it" = changedSays
+  (r#"mkdir -p deps/util && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '[package]\nname = "tools"\n' > deps/util/medaka.toml && cd deps/util"#)
+  [
+    "Changed: ../../medaka.toml, medaka.toml",
+    "dependency `util` is the package `tools`",
+    "exit 1",
+  ]
+
+test "medaka check --changed in a project whose own manifest is gone checks its files alone" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir app && printf 'export\nf : Int -> Int\nf x = x\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > app/main.mdk && "#
+    ++ committed
+    ++ r#" && git rm -q medaka.toml"#)
+  [
+    "Changed: medaka.toml",
+    "Checked alone, with no project manifest above them: app/main.mdk, util.mdk",
+    "unknown module: util",
+    "exit 1",
+  ]
+
+test "medaka check --changed says so when a project that reads the changed package has more files than it reads" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && mkdir lib && printf '[package]\nname = "lib"\nversion = "0.1.0"\n' > lib/medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > lib/util.mdk && printf 'import lib.util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
+    ++ committed
+    ++ r#" && printf 'export\nf : Int -> String\nf x = "s"\n' > lib/util.mdk"#)
+  [
+    "Changed: lib/util.mdk",
+    "INCOMPLETE: the project at . reads a package the change reaches (`lib`) and has more files and directories than one call reads",
+  ]
 
 -- One project for the tool-against-shell comparisons. Each module holds what a
 -- search by spelling cannot tell apart: `count` is also a local, a comment and a

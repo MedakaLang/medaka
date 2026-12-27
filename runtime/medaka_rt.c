@@ -181,9 +181,20 @@ MDK_HOT long long mdk_list_append(long long xs, long long ys) {
   return acc;
 }
 
+static inline unsigned long long mdk_first_bytes(const char *s, int n) {
+  unsigned long long word = 0;
+  if (n == 8) { memcpy(&word, s, 8); return __builtin_bswap64(word); }
+  unsigned int half;
+  memcpy(&half, s, 4);
+  return __builtin_bswap32(half);
+}
+
 /* The three-way compare behind `Ord String`'s `compare`.  A map keyed by strings
- * compares keys that mostly differ in their first byte, so that byte is tested
- * before memcmp is called.  The test is here and not in mdk_string_compare_raw:
+ * compares short keys that mostly differ in their first bytes, so those are
+ * compared as one big-endian word, which orders as the bytes do, and memcmp is
+ * called for the rest of long ones.  Keys of 4 to 16 bytes take their last bytes
+ * as a second word: where it overlaps the first, both keys hold equal bytes.
+ * This is not done in mdk_string_compare_raw:
  * a caller that asks `<` and then `>` of the same pair inlines that function
  * twice, and LLVM merges the two memcmp calls only while neither copy returns
  * early. */
@@ -191,13 +202,26 @@ MDK_HOT long long mdk_string_compare(long long a, long long b) {
   const char *ac = (const char *)a, *bc = (const char *)b;
   long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
   long long m = al < bl ? al : bl;
-  if (m > 0) {
-    unsigned char x = (unsigned char)ac[24], y = (unsigned char)bc[24];
+  ac += 24; bc += 24;
+  if (m >= 4) {
+    int n = m >= 8 ? 8 : 4;
+    unsigned long long x = mdk_first_bytes(ac, n), y = mdk_first_bytes(bc, n);
+    if (x == y) {
+      if (m > 16) {
+        int c = memcmp(ac + 8, bc + 8, (size_t)m - 8);
+        if (c) return c < 0 ? MDK_ORD_LT : MDK_ORD_GT;
+      } else {
+        x = mdk_first_bytes(ac + m - n, n);
+        y = mdk_first_bytes(bc + m - n, n);
+      }
+    }
     if (x != y) return x < y ? MDK_ORD_LT : MDK_ORD_GT;
-  }
-  int c = memcmp(ac + 24, bc + 24, (size_t)m);
-  if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
-  return c < 0 ? MDK_ORD_LT : c > 0 ? MDK_ORD_GT : MDK_ORD_EQ;
+  } else
+    for (long long i = 0; i < m; i++) {
+      unsigned char x = (unsigned char)ac[i], y = (unsigned char)bc[i];
+      if (x != y) return x < y ? MDK_ORD_LT : MDK_ORD_GT;
+    }
+  return al < bl ? MDK_ORD_LT : al > bl ? MDK_ORD_GT : MDK_ORD_EQ;
 }
 
 /* Raw three-way string compare: -1 / 0 / 1 as a PLAIN i64 (NOT a tagged Ordering
@@ -306,156 +330,85 @@ extern void mdk_process_submission_init(void) __attribute__((weak));
 #include <gc/gc_mark.h>
 
 /* Static cells are described by the compiler, never by probing a foreign
-   address. Published segments are immutable and remain live until exit. */
+   address. A registered table stays where its program put it until a lookup:
+   most programs ask for no cell. The first lookup after a registration
+   publishes one table of every cell seen so far. Published tables are immutable
+   and stay live until exit, as another thread may be reading one. */
 struct mdk_static_segment {
   struct mdk_static_segment *next;
+  const struct mdk_static_cell *cells;
   size_t count;
-  struct mdk_static_cell cells[];
+  /* `cells` is a closed hash table by address of `count` places, a power of two
+     at most half full, where an empty place has a NULL address; and `next` is
+     NULL. */
+  int indexed;
 };
 static _Atomic(struct mdk_static_segment *) mdk_static_segments;
 
-static int mdk_static_cell_compare(const void *left, const void *right) {
-  uintptr_t a = (uintptr_t)((const struct mdk_static_cell *)left)->address;
-  uintptr_t b = (uintptr_t)((const struct mdk_static_cell *)right)->address;
-  return (a > b) - (a < b);
-}
-
-/* Linkers place most static cells close together. A stable byte pass is
-   needed only for address bytes that vary within this segment. */
-static void mdk_sort_static_cells(struct mdk_static_cell *cells, size_t count,
-                                  uintptr_t varying) {
-  struct mdk_static_cell *scratch = count >= 256 ? malloc(count * sizeof(*scratch)) : NULL;
-  if (!scratch) {
-    qsort(cells, count, sizeof(*cells), mdk_static_cell_compare);
-    return;
-  }
-  struct mdk_static_cell *from = cells, *to = scratch;
-  for (unsigned shift = 0; varying; shift += 8, varying >>= 8) {
-    if (!(varying & 255)) continue;
-    size_t offsets[256] = {0};
-    for (size_t i = 0; i < count; ++i)
-      ++offsets[((uintptr_t)from[i].address >> shift) & 255];
-    size_t total = 0;
-    for (unsigned digit = 0; digit < 256; ++digit) {
-      size_t frequency = offsets[digit];
-      offsets[digit] = total;
-      total += frequency;
-    }
-    for (size_t i = 0; i < count; ++i) {
-      unsigned digit = ((uintptr_t)from[i].address >> shift) & 255;
-      to[offsets[digit]++] = from[i];
-    }
-    struct mdk_static_cell *previous = from;
-    from = to;
-    to = previous;
-  }
-  if (from != cells) memcpy(cells, from, count * sizeof(*cells));
-  free(scratch);
-}
-
-static struct mdk_static_segment *mdk_new_static_segment(size_t count) {
-  if (count > (SIZE_MAX - sizeof(struct mdk_static_segment)) / sizeof(struct mdk_static_cell))
-    abort();
-  struct mdk_static_segment *segment =
-      malloc(sizeof(*segment) + count * sizeof(struct mdk_static_cell));
-  if (segment) segment->count = count;
-  return segment;
-}
-
-/* Sorts the rows `segment` holds by address, checks each and drops repeats. */
-static void mdk_order_static_segment(struct mdk_static_segment *segment) {
-  size_t count = segment->count;
-  uintptr_t first = (uintptr_t)segment->cells[0].address, varying = 0;
-  int ordered = 1;
-  for (size_t i = 0; i < count; ++i) {
-    struct mdk_static_cell *cell = segment->cells + i;
-    uintptr_t address = (uintptr_t)cell->address;
-    varying |= address ^ first;
-    if (i && address < (uintptr_t)segment->cells[i - 1].address) ordered = 0;
-    if (!address || address % _Alignof(long long) || cell->words <= 0 ||
-        (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
-        (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
-  }
-  if (!ordered) mdk_sort_static_cells(segment->cells, count, varying);
-  size_t used = 0;
-  for (size_t i = 0; i < count; ++i) {
-    struct mdk_static_cell cell = segment->cells[i];
-    if (used && segment->cells[used - 1].address == cell.address) {
-      if (segment->cells[used - 1].words != cell.words) abort();
-    } else segment->cells[used++] = cell;
-  }
-  segment->count = used;
-}
-
 void mdk_register_static_cells(const void *rows, long long count) {
   if (count == 0) return;
-  if (count < 0 || !rows) abort();
-  struct mdk_static_segment *segment = mdk_new_static_segment((size_t)count);
+  if (count < 0 || !rows || (uint64_t)count > SIZE_MAX / sizeof(struct mdk_static_cell)) abort();
+  struct mdk_static_segment *segment = malloc(sizeof(*segment));
   if (!segment) abort();
-  memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
-  mdk_order_static_segment(segment);
+  *segment = (struct mdk_static_segment){.cells = rows, .count = (size_t)count};
   segment->next = atomic_load_explicit(&mdk_static_segments, memory_order_relaxed);
   while (!atomic_compare_exchange_weak_explicit(&mdk_static_segments, &segment->next,
           segment, memory_order_release, memory_order_relaxed)) {}
 }
 
-/* The registered cells as one segment. A program linked from units registers a
-   segment a unit, and a miss would search them all, so the first lookup after a
-   registration replaces the list with its merge. The segments merged stay
-   allocated: another thread may be reading them. The list itself answers when
-   there is no memory for the merge or another thread changed the list. */
-static const struct mdk_static_segment *mdk_merged_static_segments(void) {
+static inline size_t mdk_static_place(const void *address, size_t places) {
+  return (size_t)(((uint64_t)(uintptr_t)address * UINT64_C(0x9E3779B97F4A7C15)) >> 32) & (places - 1);
+}
+
+/* A cell two tables describe must have one size. */
+static void mdk_index_static_cell(struct mdk_static_cell *table, size_t places,
+                                  const struct mdk_static_cell *cell) {
+  uintptr_t address = (uintptr_t)cell->address;
+  if (!address || address % _Alignof(long long) || cell->words <= 0 ||
+      (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
+      (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
+  size_t at = mdk_static_place(cell->address, places);
+  while (table[at].address && table[at].address != cell->address) at = (at + 1) & (places - 1);
+  if (table[at].address && table[at].words != cell->words) abort();
+  table[at] = *cell;
+}
+
+static __attribute__((noinline)) const struct mdk_static_segment *mdk_indexed_static_cells(void) {
   struct mdk_static_segment *head =
       atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
-  if (!head || !head->next) return head;
-  size_t count = 0;
-  for (const struct mdk_static_segment *s = head; s; s = s->next) count += s->count;
-  struct mdk_static_segment *merged = mdk_new_static_segment(count);
-  if (!merged) return head;
-  struct mdk_static_cell *to = merged->cells;
-  for (const struct mdk_static_segment *s = head; s; s = s->next) {
-    memcpy(to, s->cells, s->count * sizeof(*to));
-    to += s->count;
+  while (!head->indexed) {
+    size_t total = 0, places = 8;
+    for (const struct mdk_static_segment *s = head; s; s = s->next)
+      if (__builtin_add_overflow(total, s->count, &total)) abort();
+    if (total > SIZE_MAX / 8 / sizeof(struct mdk_static_cell)) abort();
+    while (places < 2 * total) places *= 2;
+    struct mdk_static_cell *table = calloc(places, sizeof(*table));
+    struct mdk_static_segment *indexed = malloc(sizeof(*indexed));
+    if (!table || !indexed) abort();
+    for (const struct mdk_static_segment *s = head; s; s = s->next)
+      for (size_t i = 0; i < s->count; ++i)
+        if (!s->indexed || s->cells[i].address) mdk_index_static_cell(table, places, s->cells + i);
+    *indexed = (struct mdk_static_segment){.cells = table, .count = places, .indexed = 1};
+    if (atomic_compare_exchange_strong_explicit(&mdk_static_segments, &head, indexed,
+            memory_order_acq_rel, memory_order_acquire)) return indexed;
+    /* Another thread registered a table or published its own index first. */
+    free(table);
+    free(indexed);
   }
-  mdk_order_static_segment(merged);
-  merged->next = NULL;
-  if (atomic_compare_exchange_strong_explicit(&mdk_static_segments, &head, merged,
-          memory_order_acq_rel, memory_order_acquire)) return merged;
-  free(merged);
   return head;
 }
 
-static long long mdk_find_static_cell(const struct mdk_static_segment *segment, uintptr_t key) {
-  for (; segment; segment = segment->next) {
-    size_t low = 0, high = segment->count;
-    while (low < high) {
-      size_t mid = low + (high - low) / 2;
-      uintptr_t candidate = (uintptr_t)segment->cells[mid].address;
-      if (key < candidate) high = mid;
-      else if (key > candidate) low = mid + 1;
-      else return segment->cells[mid].words * (long long)sizeof(long long);
-    }
-  }
-  return 0;
-}
-
-/* A new segment can register a previous miss. Its published head identifies
-   the complete set searched. Hide the address so misses never root heap cells. */
+/* The bytes of a registered static cell, or 0 for any other address. */
 long long mdk_static_cell_bytes(const void *address) {
-  static _Thread_local struct static_cell_lookup {
-    const struct mdk_static_segment *head;
-    GC_hidden_pointer key;
-    long long bytes;
-  } recent[64];
-  uintptr_t key = (uintptr_t)address;
-  struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 9)) & 63];
   const struct mdk_static_segment *head =
       atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
-  if (head && head->next) head = mdk_merged_static_segments();
-  if (row->head == head && row->key == GC_HIDE_POINTER(address)) return row->bytes;
-  long long bytes = mdk_find_static_cell(head, key);
-  *row = (struct static_cell_lookup){head, GC_HIDE_POINTER(address), bytes};
-  return bytes;
+  if (!head || !address) return 0;
+  if (!head->indexed) head = mdk_indexed_static_cells();
+  for (size_t at = mdk_static_place(address, head->count); head->cells[at].address;
+       at = (at + 1) & (head->count - 1))
+    if (head->cells[at].address == address)
+      return head->cells[at].words * (long long)sizeof(long long);
+  return 0;
 }
 
 /* Initial heap to pre-expand, in bytes, for the compiler's own binaries only:
@@ -694,9 +647,10 @@ static int mdk_gen_check;
 
 /* Turn generational mode on.  With cells already allocated, libgc runs a full
  * collection here, and mdk_generational_event empties every list first, so no
- * cell is marked while free from this point on.  A cell under construction at
- * the switch is covered like any other: its later stores call the barrier, which
- * reads mdk_gc_generational at the call. */
+ * cell is marked while free from this point on.  That collection marks a cell
+ * under construction, whose later stores call no barrier where its function
+ * holds it: the vendored libgc keeps the record that collection made of every
+ * cell a stack holds, so the first partial collection traces the cell again. */
 static void mdk_go_generational(void) {
   mdk_gen_at_bytes = 0;
   /* Unlimited: a partial collection runs to completion with the world
@@ -7085,18 +7039,103 @@ static int mdk_slashed_program_error(const char *name) {
   return S_ISDIR(st.st_mode) ? EACCES : ENOTDIR;
 }
 
+/* Whether `..` is one of the names of the path `t`. */
+static int mdk_text_has_dotdot(const char *t) {
+  for (const char *at = t; *at;) {
+    if (*at == '/') { at++; continue; }
+    size_t n = strcspn(at, "/");
+    if (n == 2 && at[0] == '.' && at[1] == '.') return 1;
+    at += n;
+  }
+  return 0;
+}
+
+/* Whether a `..` is left in the program path `name` when it is read by its
+ * text, as a file path is (mdk_path_text): one that removes no name of the
+ * working directory's own.  The system would pass through whatever is at
+ * the names before such a `..`, so the canonical form of the path tells
+ * whether they are there.  `text` takes the text, or is empty when the path
+ * has none, and then any `..` in the path as written is one left. */
+static int mdk_program_climbs(const char *name, const char *cwd, char *text) {
+  if ((cwd || name[0] == '/') && mdk_path_text(cwd ? cwd : "", name, text))
+    return mdk_text_has_dotdot(text);
+  text[0] = '\0';
+  return mdk_text_has_dotdot(name);
+}
+
+/* Whether the authority `grant` leaves the path `name`, which climbs
+ * (mdk_program_climbs) and has the text `text`, to its canonical form.  It
+ * does when an element is `*`, which admits every program, or when the path
+ * leads into an element by that element's own spelling, so that every `..`
+ * of the path is one the element is written with: an exact element of the
+ * same text, or a pattern whose directory as written the text begins with,
+ * where no `..` follows the directory.  The path then passes the names the
+ * element passes.  A name's element has no spelling as a path, and an
+ * element mdk_fix_programs takes no form of is none here either. */
+static int mdk_program_text_own(long long grant, const char *cwd, const char *name,
+                                const char *text) {
+  struct mdk_element_form form;
+  char written[PATH_MAX];
+  size_t named = strlen(name);
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *elem = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    if (length == 1 && elem[0] == '*') return 1;
+    if (length <= 0 || length >= PATH_MAX - 1 || memchr(elem, 0, (size_t)length)
+        || !memchr(elem, '/', (size_t)length))
+      continue;
+    /* The same bytes are the same text, also where the text fits no buffer. */
+    if (elem[length - 1] != '*' && (size_t)length == named && memcmp(elem, name, named) == 0)
+      return 1;
+    if (text[0] == '\0' || !(cwd || elem[0] == '/')) continue;
+    mdk_element_parse(elem, length, &form);
+    if (form.kind == 0 || form.text[0] == '\0'
+        || !mdk_path_text(cwd ? cwd : "", form.text, written))
+      continue;
+    if (form.kind == 2) {
+      if (strcmp(written, text) == 0) return 1;
+      continue;
+    }
+    const char *rest = mdk_text_beneath(text, written);
+    if (rest && !mdk_text_has_dotdot(rest) && strncmp(rest, form.stem, strlen(form.stem)) == 0)
+      return 1;
+  }
+  return 0;
+}
+
 /* A program is judged by the real file that would run, as a path is by its
  * canonical form: a name with a `/` is a path, and one without is the file PATH
  * gives for it.  The caller executes `file`, not the name, so that a second
  * lookup cannot find another.  A name that ends in a `/` is judged as the path
  * it is and then starts nothing, as it starts nothing where no bound is in
- * force: its canonical form has lost the `/` and would name a program. */
+ * force: its canonical form has lost the `/` and would name a program.
+ *
+ * A path that climbs is refused before its canonical form is asked for, by
+ * the first authority that does not leave it to that form, so the answer is
+ * one whatever lies at the names the `..` passes. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
   if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
   const char *name = (const char *)program + 24;
   char found[PATH_MAX];
   int resolved = 1, missing = 0;
+  if (strchr(name, '/')) {
+    char cwd_text[PATH_MAX], text[PATH_MAX];
+    const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
+    if (mdk_program_climbs(name, cwd, text)) {
+      long long climbed = 0;
+      if (grant != mdk_nil() && !mdk_program_text_own(grant, cwd, name, text)) climbed = grant;
+      for (struct mdk_file_bound *b = mdk_file_bounds; !climbed && b; b = b->parent)
+        if (b->kind == MDK_BOUND_EXEC && !mdk_program_text_own(b->grant, cwd, name, text))
+          climbed = b->grant;
+      if (climbed) {
+        mdk_performed_line("refused\n", 8);
+        *refusal = mdk_refusal(program, climbed, 1);
+        return MDK_PROGRAM_REFUSED;
+      }
+    }
+  }
   if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
   else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
   else { missing = 1; *error = errno; }

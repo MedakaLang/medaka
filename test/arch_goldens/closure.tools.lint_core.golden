@@ -38,6 +38,7 @@ frontend.resolve_repeats
 frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
+frontend.typo_index
 frontend.visibility
 support.char
 support.content_digest
@@ -45,6 +46,7 @@ support.diag_codes
 support.display_text
 support.foreign_names
 support.manifest
+support.memo
 support.name_index
 support.opcount
 support.ordmap

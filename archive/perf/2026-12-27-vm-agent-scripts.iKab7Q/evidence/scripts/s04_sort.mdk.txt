@@ -1,0 +1,23 @@
+-- sort records by two keys
+import csv
+import fs.{readLines}
+import list.{sortBy, take}
+import string.{split}
+
+data Order = Order { id : String, user : String, amount : Int }
+
+parseOrder line = match split "," line
+  [a, b, c] => match split "." c
+    [w, _] => Some (Order { id = a, user = b, amount = optionOr 0 (stringToInt w) })
+    _ => None
+  _ => None
+
+byUserThenAmount a b = match compare a.user b.user
+  Eq => compare b.amount a.amount
+  o => o
+
+main =
+  let orders = filterMap parseOrder (resultOrPanic "read" (readLines "data/orders.csv"))
+  let sorted = sortBy byUserThenAmount orders
+  println "\{length sorted} orders"
+  each (o => println "\{o.user} \{o.amount} \{o.id}") (take 10 sorted)

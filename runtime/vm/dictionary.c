@@ -17,9 +17,14 @@ static void register_displacement(void) {
   mdk_gc_displacement_16 = 1;
 }
 
-static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {
+enum {
+  PREPARED_PLACES = sizeof(((mdk_vm_program *)0)->prepared_layouts) / sizeof(mdk_vm_dictionary_template *),
+  PREPARED_TRIES = 4
+};
+
+static size_t prepared_bucket(mdk_vm_word value) {
   uintptr_t bits = (uintptr_t)value >> 4;
-  return (bits ^ (bits >> 5)) % (sizeof(p->prepared_layouts) / sizeof(p->prepared_layouts[0]));
+  return (bits ^ (bits >> 5)) % PREPARED_PLACES;
 }
 
 /* The private prefix identifies the allocation without changing the native
@@ -28,8 +33,10 @@ static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {
 static const mdk_vm_dictionary_template *layout(const mdk_vm_program *program, mdk_vm_word value) {
   if (!value || (value & 1)) return NULL;
   if (program) {
-    const mdk_vm_dictionary_template *known = program->prepared_layouts[prepared_bucket(program, value)];
-    if (known && known->prepared == value) return known;
+    const mdk_vm_dictionary_template *known;
+    for (size_t i = 0, at = prepared_bucket(value);
+         i < PREPARED_TRIES && (known = program->prepared_layouts[at]); ++i, at = (at + 1) % PREPARED_PLACES)
+      if (known->prepared == value) return known;
   }
   mdk_vm_word *base = GC_base((void *)(uintptr_t)value);
   if (!base || (uintptr_t)value != (uintptr_t)base + 2 * sizeof(*base) ||
@@ -52,7 +59,7 @@ static const mdk_vm_dictionary_template *layout(const mdk_vm_program *program, m
    whose first word is the header of an instance the program knows, and it is
    long enough for that instance's fields. Typing is trusted to make a cell
    with a known 63-bit instance header that instance's dictionary. */
-static const mdk_vm_instance *native_layout(const mdk_vm_program *p, mdk_vm_word value) {
+static const mdk_vm_instance *native_instance(const mdk_vm_program *p, mdk_vm_word value) {
   const mdk_vm_word *cell = p && p->instance_count ? mdk_vm_cell(value, 1) : NULL;
   if (!cell) return NULL;
   size_t lo = 0, hi = p->instance_count;
@@ -68,8 +75,40 @@ static const mdk_vm_instance *native_layout(const mdk_vm_program *p, mdk_vm_word
   return NULL;
 }
 
+/* Native dictionaries proven for a program since the last collection, for the
+   reason `closure.c` gives of its rows. The addresses are hidden, so a row
+   keeps neither the cell nor the program alive. */
+enum { PROVEN = 16 };
+static _Thread_local struct {
+  GC_hidden_pointer value, program;
+  const mdk_vm_instance *instance;
+  GC_word collection;
+} proven[PROVEN];
+
+static inline unsigned proven_row(mdk_vm_word value) {
+  return (unsigned)(((uintptr_t)value >> 4) ^ ((uintptr_t)value >> 8)) & (PROVEN - 1);
+}
+
+static inline const mdk_vm_instance *proven_layout(const mdk_vm_program *p, mdk_vm_word value) {
+  unsigned row = proven_row(value);
+  return proven[row].instance && proven[row].value == GC_HIDE_POINTER((void *)(uintptr_t)value) &&
+         proven[row].program == GC_HIDE_POINTER((void *)(uintptr_t)p) &&
+         proven[row].collection == GC_get_gc_no() ? proven[row].instance : NULL;
+}
+
+static const mdk_vm_instance *native_layout(const mdk_vm_program *p, mdk_vm_word value) {
+  const mdk_vm_instance *instance = native_instance(p, value);
+  if (!instance) return NULL;
+  unsigned row = proven_row(value);
+  proven[row].value = GC_HIDE_POINTER((void *)(uintptr_t)value);
+  proven[row].program = GC_HIDE_POINTER((void *)(uintptr_t)p);
+  proven[row].instance = instance;
+  proven[row].collection = GC_get_gc_no();
+  return instance;
+}
+
 int mdk_vm_dictionary(const mdk_vm_program *p, mdk_vm_word value) {
-  return layout(p, value) || native_layout(p, value);
+  return proven_layout(p, value) || layout(p, value) || native_layout(p, value);
 }
 
 mdk_vm_word mdk_vm_dictionary_new(const mdk_vm_dictionary_template *t,
@@ -99,7 +138,10 @@ mdk_vm_word mdk_vm_prepare_dictionary(mdk_vm_program *p, mdk_vm_dictionary_templ
     t->prepared = mdk_vm_dictionary_new(t, witness);
     if (!t->prepared) return 0;
     if (witness) t->prepared_witness = *witness;
-    p->prepared_layouts[prepared_bucket(p, t->prepared)] = t;
+    /* A template that finds no free place is still found, by its cell. */
+    size_t at = prepared_bucket(t->prepared);
+    for (size_t i = 0; i < PREPARED_TRIES; ++i, at = (at + 1) % PREPARED_PLACES)
+      if (!p->prepared_layouts[at]) { p->prepared_layouts[at] = t; break; }
   }
   return !witness || *witness == t->prepared_witness ? t->prepared : 0;
 }
@@ -107,8 +149,9 @@ mdk_vm_word mdk_vm_prepare_dictionary(mdk_vm_program *p, mdk_vm_dictionary_templ
 int mdk_vm_dictionary_field(const mdk_vm_program *p, mdk_vm_word value, uint32_t index,
                              int method, mdk_vm_word *result) {
   uint64_t supers, end, requirements;
-  const mdk_vm_dictionary_template *t = layout(p, value);
-  const mdk_vm_instance *instance = t ? NULL : native_layout(p, value);
+  const mdk_vm_instance *instance = proven_layout(p, value);
+  const mdk_vm_dictionary_template *t = instance ? NULL : layout(p, value);
+  if (!t && !instance) instance = native_layout(p, value);
   if (t) {
     supers = t->supers; end = supers + t->method_count; requirements = t->requirements;
   } else if (instance) {

@@ -1,0 +1,15 @@
+-- count words of a file into a tree map and a hash map
+import fs.{readFile}
+import list.{sortBy, take}
+import map as Map
+import hash_map as H
+import string.{words}
+
+main =
+  let ws = words (resultOrPanic "read" (readFile "data/words.txt"))
+  let tree = fold (m w => Map.insertWith (+) w 1 m) Map.empty ws
+  let table = H.new ()
+  each (w => H.insertWithInPlace (+) w 1 table) ws
+  println "\{length ws} words, \{Map.size tree} distinct, \{H.size table} in the table"
+  let top = take 10 (sortBy (a b => compare (snd b, fst a) (snd a, fst b)) (Map.entries tree))
+  each ((w, n) => println "\{w} \{n} \{H.getOr 0 w table}") top

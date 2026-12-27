@@ -1,0 +1,6 @@
+main =
+  let doc = stringConcat (map (i => "line é \{i}\n") [1..=60000])
+  let docs = map (i => doc ++ "\{i}") [1..=40]
+  each (d =>
+    let r = stringReverse d
+    if stringStartsWith "x" r then () else println (stringSlice 0 5 r)) docs

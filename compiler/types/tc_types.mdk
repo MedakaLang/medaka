@@ -388,6 +388,7 @@ public export data DeclEnvs = DeclEnvs {
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
   deScopes : OrdMap ImplScope,  -- module id → the instance scope `deReach`'s row for it gives — see `ieScopedFor`
   deAliasesBefore : OrdMap AliasTable,  -- module id → the aliases of every module before it — see `aliasSeedChain`
+  deAliasesByName : OrdMap (List (TabKey, AliasDecl)),  -- `deData.deAliases` by bare name (`tabNameIndex`)
   deAliasesAcyclic : Bool,  -- no alias of the graph lies on a cycle, so no module's table holds one; False also where nothing decided it
   deOverlayIdx : OrdMap (List OverlayHit),  -- a type or constructor name → the pool decls declaring it, in pool order — see `declEnvOverlayIndex`
 }
@@ -552,10 +553,12 @@ public export data DataEnv = DataEnv {
 -- The aliases a module's types are read through, each with its parameters and
 -- right-hand side.  [atRows] are in table order and [atByName] holds the same rows by
 -- bare name (`tabNameIndex`), so a lookup at a type constructor does not walk them all.
--- Built by `aliasTable`.
+-- [atRowLed] says whether some right-hand side is written with a leading row.  Built by
+-- `aliasTable`.
 public export data AliasTable = AliasTable {
   atRows : List (TabKey, (List String, Ty)),
   atByName : OrdMap (List (TabKey, (List String, Ty))),
+  atRowLed : Bool,
 }
 
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
@@ -634,7 +637,7 @@ public export data ImplRow =
 -- modules, `implDeclsWithReqs` order within one); the rest are INDEXES over it.
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
--- (see `ieInsertRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
+-- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
 -- `KeyBuckets`' partition, minted through the SAME `headBucketKey` (see
 -- `ieFileRowByHead`).  Derive the set rather than trusting a count here — this
 -- sentence said "the three buckets" while there were four, which is how
@@ -2337,6 +2340,21 @@ public export data ModuleCtx = ModuleCtx {
 public export data HeldFieldRead =
   HeldFieldRead Mono (List Mono) Bool (Unit -> Unit)
 
+-- The members of a module's closed groups that hold a variable no scheme quantifies.
+-- `lmMonos` holds their types, newest first.  `lmIds` holds the ids of their variables
+-- that no scheme quantifies and no error explains, and `lmCells` the variables
+-- themselves, as `liveMemberIds` last read them: a variable bound since is still in
+-- both, and what it was bound to is in neither.
+public export data LiveMembers = LiveMembers {
+  lmMonos : List Mono,
+  lmCells : List (Ref Tyvar),
+  lmIds : OrdMap Unit,
+}
+
+export
+noLiveMembers : LiveMembers
+noLiveMembers = LiveMembers { lmMonos = [], lmCells = [], lmIds = omEmpty }
+
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,
   -- #2705 / S2-DECL (d): method occurrences whose bare spelling has two or more
@@ -2421,7 +2439,7 @@ public export data ModuleCells = ModuleCells {
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
-  liveMemberMonosRef : Ref (List Mono),  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
+  liveMembersRef : Ref LiveMembers,  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoalsRef : Ref (List HeldWrittenGoal),  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
@@ -2430,6 +2448,7 @@ public export data ModuleCells = ModuleCells {
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
   numlitVarLocs : Ref (Map (List Int) Unit),  -- the span of every literal (`locSpanKey`), for `numlitReframeLoc`
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
+  patLitOpen : Ref (List Mono),  -- the types of `patLitDeferred` that were variables when `openPatLits` last read them
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   wholeLabelReads : Ref (List String, OrdMap WholeLabelRead),  -- each place a text authority still open was read as a whole path or program label, by where it is (`locKey`), and the places whose scope has not closed (`keepWholeLabelRead`)
@@ -3405,7 +3424,7 @@ public export data EntailKind =
 -- `MultiRegistry` rather than `Registry (List …)`: these buckets are explicitly
 -- COMMUTATIVE — every impl ever added is kept, none can be lost to arrival
 -- order — which is the invariant the ratchet asks a cross-module table to
--- declare.  They use `mregAppendK`, not `mregAddK`, because within one bucket
+-- declare.  `ieIndexRows` files them so that within one bucket
 -- the FORWARD declaration order is semantic (`findMatchingImplReqsU`).
 public export data ImplUniverse =
   ImplUniverse ImplScope (MultiRegistry ImplRow) (MultiRegistry ImplRow)

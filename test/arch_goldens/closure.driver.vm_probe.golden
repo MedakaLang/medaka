@@ -91,6 +91,7 @@ frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
 frontend.source_sites
+frontend.typo_index
 frontend.visibility
 ir.constructor_facts
 ir.core_codec
@@ -131,6 +132,7 @@ support.diag_codes
 support.display_text
 support.foreign_names
 support.manifest
+support.memo
 support.name_index
 support.opcount
 support.ordmap

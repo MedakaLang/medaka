@@ -543,7 +543,8 @@ mregAddK k v (MultiRegistry m) =
 mregAdd : Ident -> v -> MultiRegistry v -> MultiRegistry v
 mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 
--- ⚠️ APPEND, not `mregAddK`'s prepend, and the difference is load-bearing for
+-- The values of [earlier], each bucket followed by the one of [later].
+-- APPEND, not `mregAddK`'s prepend, and the difference is load-bearing for
 -- ONE of the two buckets that needs it. Attributing it to both overstates it, so
 -- name which is which.
 --
@@ -571,19 +572,19 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 -- `ieInsertRowAt` is the only writer into `IE`'s two interface-keyed buckets, so an
 -- insert path that does not go through it owes this paragraph another re-read.
 --
--- Both writers have always spelled `bucketOf k ++ [x]`; this is that spelling,
--- once, inside the abstraction, at the same O(bucket) cost per add. Keeping the
--- concrete side on it too is deliberate — the two accumulators are written by
--- one pass and reading them as a pair is easier than reasoning about why one
--- prepends — but it is a CONSISTENCY choice, not a correctness one.
---
--- `mregAddK` stays the default: a bucket whose order genuinely does not matter
--- should pay O(1), and a caller reaching for THIS one is asserting that its
--- bucket order is semantic. Say which in the call site's comment.
+-- A batch, not one value: appending a value copies its bucket, so a bucket every row
+-- lands in would cost the square of its rows. [later] holds the batch, each bucket in
+-- forward order.
 export
-mregAppendK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
-mregAppendK k v (MultiRegistry m) =
-  MultiRegistry (bucketsUpdate k (held => optionOr [] held ++ [v]) m)
+mregAppendAll : MultiRegistry v -> MultiRegistry v -> MultiRegistry v
+mregAppendAll (MultiRegistry earlier) (MultiRegistry later)
+  | isEmpty earlier = MultiRegistry later
+  | otherwise =
+    MultiRegistry
+      (fold
+        (m (k, vs) => bucketsUpdate k (held => optionOr [] held ++ vs) m)
+        earlier
+        (bucketsUnordered later))
 
 export
 mregLookupK : RegKey -> MultiRegistry v -> List v

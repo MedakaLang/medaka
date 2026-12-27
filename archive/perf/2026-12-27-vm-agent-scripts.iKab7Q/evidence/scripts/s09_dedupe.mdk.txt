@@ -1,0 +1,16 @@
+-- dedupe lines and numbers with a set, keeping the first of each
+import fs.{readFile, readLines}
+import set as Set
+import string.{words}
+import list.{reverse}
+
+dedupe : Ord a => List a -> List a
+dedupe xs =
+  let step (seen, out) x = if Set.has x seen then (seen, out) else (Set.insert x seen, x :: out)
+  reverse (snd (fold step (Set.empty, []) xs))
+
+main =
+  let ws = words (resultOrPanic "read" (readFile "data/words.txt"))
+  let ns = map (n => n % 5000) (filterMap stringToInt (resultOrPanic "read" (readLines "data/ints.txt")))
+  println "\{length (dedupe ws)} words"
+  println "\{length (dedupe ns)} numbers"

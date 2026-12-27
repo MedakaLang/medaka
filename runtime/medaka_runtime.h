@@ -136,7 +136,8 @@ _Noreturn void mdk_oob_at_source(long long, const struct mdk_source_location *);
 _Noreturn void mdk_panic_source(long long, const struct mdk_source_location *);
 
 /* Trusted compiler descriptors name immutable cells with process lifetime.
-   Registration copies the rows; it never initializes or allocates through GC. */
+   Registration keeps the caller's rows, which must stay as they are until exit;
+   it never initializes or allocates through GC. */
 struct mdk_static_cell {
   const void *address;
   long long words;

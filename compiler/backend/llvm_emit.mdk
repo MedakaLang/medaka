@@ -335,7 +335,7 @@ import backend.emit_plan.{
   planEntryMainIsUnit,
   planEntryMainIsFloat,
 }
-import list.{head, mapWithIndex, zip}
+import list.{head, mapWithIndex, sortOn, zip}
 import backend.emit_support.{
   bindNameMap,
   moduleInitBinds,
@@ -14935,8 +14935,18 @@ emitExportTable e libs rows instances plan bridges =
   let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
   let count = lengthS rows + lengthS instances
   let tableTy = "[\{intToString count} x \{rowTy}]"
+  -- The loader searches the rows by module and name.
   let entries =
-    map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
+    map
+      snd
+      (sortOn
+        fst
+        (map
+            (row => ((row.owner, row.coreName), emitExportRow e rowTy row))
+            rows
+          ++ map
+            (row => ((row.owner, row.key), emitInstanceRow e rowTy row))
+            instances))
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
   let linkage = packageLinkage e "constant"
