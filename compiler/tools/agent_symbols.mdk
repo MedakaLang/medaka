@@ -303,6 +303,17 @@ export
 wasChecked : Snapshot -> String -> Bool
 wasChecked snap key = isSome (hmGet key snap.snChecks)
 
+-- The second paths to the files of [snap], each with the path its file is
+-- held under: what a link in the project gives a file.
+export
+secondPaths : Snapshot -> List (String, String)
+secondPaths snap =
+  filterMap
+    ((path, real) => match hmGet real snap.snByReal
+      Some held if held /= path => Some (path, held)
+      _ => None)
+    snap.snFiles.flSecond
+
 -- The imports of a project file as it writes them (`importSpellings`).
 export
 writtenImports : Snapshot -> String -> List (List String)
@@ -528,8 +539,12 @@ data Gathered = Gathered {
   gaText : Option String,
 }
 
+-- [flSecond] are the project's paths that lead to a file another path was
+-- gathered under, each with the file's real path: a link gives a file a second
+-- path, and an import can be written through either.
 data Files = Files {
   flRows : List Gathered,
+  flSecond : List (String, String),
   flOthers : List String,
   flDependents : List String,
   flManifests : List (String, String),
@@ -549,6 +564,7 @@ gatherFiles buffers stdlibDir root =
   let seen = hmNew ()
   let whole = Ref True
   let others = Ref []
+  let second = Ref []
   let isDependency =
     dir =>
       let real = canonicalOrSelf dir
@@ -565,14 +581,17 @@ gatherFiles buffers stdlibDir root =
         True
       else
         canonicalOrSelf dir == libraryReal
-  let onDisk = filesOf texts seen whole isOther False own
+  let onDisk = filesOf texts seen second whole isOther False own
   let read =
-    flatMap (filesOf texts seen whole (_ => False) True) (deps ++ [library])
+    flatMap
+      (filesOf texts seen second whole (_ => False) True)
+      (deps ++ [library])
   let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
   let project = onDisk ++ unsaved
   let nested = allNested whole isDependency (reverse !others)
   Files {
     flRows = project ++ read,
+    flSecond = reverse !second,
     flOthers = reverse !others,
     flDependents = filter (dependsOn root) nested,
     flManifests =
@@ -643,18 +662,22 @@ unsavedFile seen others own (real, text) =
 -- A library's test files declare nothing a project can import.
 filesOf : HashMap String String ->
   HashMap String Unit ->
+  Ref (List (String, String)) ->
   Ref Bool ->
   (String -> <IO> Bool) ->
   Bool ->
   Package ->
   <IO> List Gathered
-filesOf texts seen whole closed isLibrary pkg =
+filesOf texts seen second whole closed isLibrary pkg =
   let (paths, complete) = enumerateWithin walkLimit closed pkg.pkRoot
   if not complete then whole := False
   filterMap
     (path =>
       let real = canonicalOrSelf path
-      if isSome (hmGet real seen) || isLibrary && endsWith "_test.mdk" path then
+      if isSome (hmGet real seen) then
+        if not isLibrary then second := (path, real) :: !second
+        None
+      else if isLibrary && endsWith "_test.mdk" path then
         None
       else
         hmSet real () seen
@@ -681,7 +704,8 @@ digestOf root files =
             files.flManifests
           ++ map
             (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
-            files.flRows))
+            files.flRows
+          ++ map ((path, real) => "\{path} -> \{real}") files.flSecond))
 
 buildSnapshot : String -> String -> String -> Files -> Kept -> <IO> Snapshot
 buildSnapshot stdlibDir root id files kept =

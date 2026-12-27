@@ -40,8 +40,8 @@ import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, lookupAssoc}
 import tools.agent_symbols.{
   Checked(..), Snapshot, Source(..), checkedOnce, importsByModule,
-  pathInSnapshot, projectSources, snapshotRoot, sourceText, wasChecked,
-  writtenImports
+  pathInSnapshot, projectSources, secondPaths, snapshotRoot, sourceText,
+  wasChecked, writtenImports
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), deltaOf}
 import tools.target_gate.{withTargetRefusal}
@@ -102,12 +102,24 @@ graphOf : String -> Snapshot -> <IO> Graph
 graphOf stdlibDir snap =
   let sources = projectSources snap
   let root = snapshotRoot snap
-  let files = setOf (map (s => s.scPath) sources)
-  let homes = unique (root :: map (s => dirOf s.scPath) sources)
+  -- A file by each path that leads to it: an import through a link in the
+  -- project reads the file the link stands for.
+  let second = secondPaths snap
+  let files = hmNew ()
+  each (s => hmSet s.scPath s.scPath files) sources
+  each
+    ((path, held) => if isNone (hmGet path files) then hmSet path held files)
+    second
+  let homes =
+    unique
+      (root
+        :: map (s => dirOf s.scPath) sources
+          ++ map ((path, _) => dirOf path) second)
   let shared =
     if root == stdlibDir || fileExists "\{root}/medaka.toml" then [root] else []
   let packages = setOf (map fst (readDeps root))
-  let isFile path = isSome (hmGet path files)
+  let fileAt path = hmGet path files
+  let isFile path = isSome (fileAt path)
   let importsOf =
     path =>
       map
@@ -123,10 +135,12 @@ graphOf stdlibDir snap =
     let here m = map (dir => fileOfImport dir m) dirs
     unique
       (subject path
-        ++ filterMap (ms => find isFile (flatMap here ms)) (importsOf path))
+        ++ filterMap
+          (ms => head (filterMap fileAt (flatMap here ms)))
+          (importsOf path))
   let readsOf = hmNew ()
   let places = remembered (m =>
-    unique (filter isFile (map (dir => fileOfImport dir m) homes)))
+    unique (filterMap fileAt (map (dir => fileOfImport dir m) homes)))
   let importers = hmNew ()
   each
     (s =>
@@ -422,6 +436,7 @@ data Entry = Entry {
 -- Whether the source [text] declares `main`, as its parse says.  A text that does
 -- not parse declares nothing to judge, and each load that reads it says so.  Only a
 -- text that has the word is parsed.
+export
 declaresMain : String -> Bool
 declaresMain text =
   hasText "main" text
