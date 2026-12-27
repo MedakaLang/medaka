@@ -7,7 +7,7 @@ import frontend.ast.{Loc(..)}
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import list.{reverse, take, zipWith}
-import tools.doctest_code.{doctestSources}
+import tools.doctest_code.{belowBlank, doctestSources, lowerTok}
 import tools.name_places.{NamePlace(..), isUpperName, placedIdentifiers}
 import tools.source_tokens.{Tok(..)}
 
@@ -101,7 +101,11 @@ locsOf : List Placed -> List Loc
 locsOf = map (p => p.plTok.tkLoc)
 
 placedNames : String -> List Placed
-placedNames src = flatMap placedIn (src :: doctestSources src)
+placedNames src =
+  let inExample source =
+    let (above, text) = belowBlank source
+    map (p => Placed { p | plTok = lowerTok above p.plTok }) (placedIn text)
+  placedIn src ++ flatMap inExample (doctestSources src)
 
 placedIn : String -> List Placed
 placedIn src =

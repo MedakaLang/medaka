@@ -540,7 +540,7 @@ desugar=$(stage_symbol frontend.desugar desugarIn) \
 resolve=$(stage_symbol frontend.resolve resolveGraphWithCheckedLibraries) \
 typecheck=$(stage_symbol types.typecheck checkModules) \
 datarows=$(stage_symbol types.tc_decls dataEnvFromRowsGo) \
-implrows=$(stage_symbol types.tc_env ieInsertRow)"
+implrows=$(stage_symbol types.tc_env ieAddRows)"
 
 # ── KNOWN SLOW — a self-draining ledger, NOT a skip list ────────────────────
 #

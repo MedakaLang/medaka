@@ -21,13 +21,13 @@ import frontend.ast.{
 import types.repr.{IfaceRef(..), Scheme(..), Tyvar(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
-  emptyMethodRowUniverse, qualEmpty, MethodRowUniverse(..), AliasTable(..),
-  AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
-  CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
-  DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
-  ImplScope(..), ImplUniverse(..), Interners(..), InvocationBasis(..),
-  InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
-  ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
+  emptyMethodRowUniverse, noLiveMembers, qualEmpty, MethodRowUniverse(..),
+  AliasTable(..), AssumptionTraceEntry(..), BuiltinClasses(..),
+  CheckRunSeed(..), ClassEnv(..), CrossRun(..), DataEnv(..), DeclEnvs(..),
+  DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..), GrantState(..), GraphCtx(..),
+  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
+  InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
+  MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
   TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
   funSlotTableOf, predicateSlotIndexOf
@@ -215,6 +215,7 @@ emptyDeclEnvs = DeclEnvs {
   deScopes = omEmpty,
   deAliasesBefore = omEmpty,
   deAliasesAcyclic = False,
+  deAliasesByName = omEmpty,
   deOverlayIdx = omEmpty,
 }
 
@@ -966,7 +967,8 @@ freshModuleCells seed mid = ModuleCells {
   dataParamPolarityIdxRef = Ref omEmpty,
   dataParamPolarityRef = Ref [],
   dataParamRowAtomsRef = Ref omEmpty,
-  aliasTableRef = Ref AliasTable { atRows = [], atByName = omEmpty },
+  aliasTableRef =
+    Ref AliasTable { atRows = [], atByName = omEmpty, atRowLed = False },
   numLitFromIntAnchorRef = Ref None,
   bodyImplEnvRef = Ref emptyImplEnv,
   malformedHeadsRef = Ref None,
@@ -977,7 +979,7 @@ freshModuleCells seed mid = ModuleCells {
   implObls = wNew (),
   poisonedVars = Ref Map.empty,
   deferrableVarIds = Ref Map.empty,
-  liveMemberMonosRef = Ref [],
+  liveMembersRef = Ref noLiveMembers,
   quiescentGoalsRef = Ref [],
   heldLiveGoalsRef = Ref [],
   heldWrittenGoalsRef = Ref [],
@@ -989,6 +991,7 @@ freshModuleCells seed mid = ModuleCells {
   wideLitRanges = Ref [],
   patLitPending = Ref [],
   patLitDeferred = Ref [],
+  patLitOpen = Ref [],
   matchChecksDeferred = Ref [],
   wholeLabelReads = Ref ([], omEmpty),
   bindersWarned = Ref omEmpty,

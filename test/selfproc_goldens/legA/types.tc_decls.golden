@@ -107,6 +107,7 @@ mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
 moduleBindingsUnder : Map String Unit -> ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 moduleDefinersUnder : ExportView -> Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 modulePubDefiners : Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
+noExportsSeen : (Map String (List (String, ExportBinding)), Map String (List (String, ExportBinding)))
 numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
 overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map String (List OverlayHit)
 overlayIndexRow : Map String (List OverlayHit) -> DeclEnvModule -> Map String (List OverlayHit)
@@ -151,7 +152,7 @@ seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
 setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
 settledDefinerRows : String -> Map String (List (String, String)) -> List (String, (String, String)) -> List (String, (String, String))
 settledPairs : String -> List (String, String) -> List (String, String)
-siblingDepEnv : ModuleCtx -> String -> (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) -> List (String, List (String, ExportBinding))
+siblingDepEnv : ModuleCtx -> String -> (Map String (List (String, ExportBinding)), Map String (List (String, ExportBinding))) -> Map String (List (String, ExportBinding))
 sigToScheme : ModuleCtx -> Ty -> Scheme
 sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
 sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List (String, Mono), SigVars)

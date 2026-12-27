@@ -17,9 +17,10 @@
 import driver.diagnostic_value.{Diag(..)}
 import frontend.ast.{Loc(..)}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import array.{get as arrayGet}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
-import list.{get, indexed, reverse, sort, take, takeWhile, unique, zip}
+import list.{indexed, reverse, sort, take, takeWhile, unique, zip}
 import string.{contains, endsWith, join, lines, split, startsWith, trim, words}
 import support.char.{isDigit, isIdentChar, isUpper}
 import support.source_index.{
@@ -516,14 +517,24 @@ unknownIdentifiers : Snapshot -> String -> Target -> List Site
 unknownIdentifiers snap new (OfLocal key name) =
   unaccounted snap (OfLocal key name) ++ unaccounted snap (OfLocal key new)
 unknownIdentifiers snap new (OfSymbol s) =
+  let rowAt = rowReader snap
+  let wordAt (Site path (Loc _ line col _ end)) =
+    map (stringSlice col end) (rowAt path line)
   unaccounted snap (OfSymbol s)
-    ++ filter (site => wordAt snap site == Some new) (leftOver snap)
+    ++ filter (site => wordAt site == Some new) (leftOver snap)
 
-wordAt : Snapshot -> Site -> Option String
-wordAt snap (Site path (Loc _ line col _ end)) = do
-  text <- sourceText snap path
-  row <- get (line - 1) (lines text)
-  Some (stringSlice col end row)
+-- The text of a line of a file, by its path and number.  A file is split into its lines
+-- once, at its first line asked for.
+rowReader : Snapshot -> String -> Int -> Option String
+rowReader snap =
+  let rows = hmNew ()
+  let rowsOf path = match hmGet path rows
+    Some known => known
+    None =>
+      let found = arrayFromList (option [] lines (sourceText snap path))
+      hmSet path found rows
+      found
+  path line => arrayGet (line - 1) (rowsOf path)
 
 startOfFile : String -> Site
 startOfFile path = Site path (Loc "" 1 0 1 0)
@@ -592,7 +603,11 @@ checkClash snap targets new =
 -- `f as f`.
 checkAliases : Snapshot -> List Target -> String -> Result Refusal Unit
 checkAliases snap targets new =
-  let isAlias site = match textAfter snap site
+  let rowAt = rowReader snap
+  -- The rest of a site's line.
+  let textAfter (Site path (Loc _ line _ _ end)) =
+    map (row => stringSlice end (stringLength row) row) (rowAt path line)
+  let isAlias site = match textAfter site
     Some rest => take 1 (wordOffsets "as \{new}" (trim rest)) == [0]
     None => False
   let imports = flatMap (t => (references snap False t).rfImports) targets
@@ -603,13 +618,6 @@ checkAliases snap targets new =
         "clash"
         "an import gives it the name `\{new}` already; take the `as \{new}` away first"
         sites
-
--- The rest of a site's line.
-textAfter : Snapshot -> Site -> Option String
-textAfter snap (Site path (Loc _ line _ _ end)) = do
-  text <- sourceText snap path
-  row <- get (line - 1) (lines text)
-  Some (stringSlice end (stringLength row) row)
 
 -- A field is chosen by its record's type.  Where a file can reach two fields of one
 -- name, the index cannot say which one a use reads, and those uses are the result: a

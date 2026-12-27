@@ -1325,7 +1325,7 @@ require_typecheck_arm numObligIds finalizeNumBoundary 'OpNumLit occ => monoUnbou
 require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpNumLit _ => []'
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'OpNumLit _ => ()'
 require_typecheck_arm numOccurrence bucketRecvMatch 'OpNumLit occ => Some occ'
-require_typecheck_arm liveNumGoalOn numOccurrence 'm <- findTvarInMono occ id'
+require_typecheck_arm numGoalsByVar isUnboundVar '(acc o => match numOccurrence o'
 require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, OpNumLit _) =>'
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
 require_typecheck_arm judgeWrittenGoal gateRefutes 'let args = map normalize (uOblArgs mctx.mcGraph o)'

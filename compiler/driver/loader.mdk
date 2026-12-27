@@ -2887,6 +2887,13 @@ testImportViolation _ _ (EdgeMissing _ _ _ | EdgeToPrelude) = None
 isTestFile : RealPaths -> String -> <IO> Bool
 isTestFile real path = endsWith testFileSuffix (realPathIn real path)
 
+-- The modules a walk has loaded: their keys (`moduleKey`), and each with its file and
+-- declarations, newest first, so a module stands before those it imports.
+data Walked = Walked {
+  wkSeen : OrdMap Unit,
+  wkLoaded : List (String, String, List Decl),
+}
+
 -- Visit one import edge of [importer].  The import was resolved, and is judged
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
@@ -2896,26 +2903,15 @@ visitModF : ModuleParser ->
   PackageGraph ->
   List String ->
   List ModuleId ->
-  List ModuleId ->
-  List (String, String, List Decl) ->
+  Walked ->
   String ->
   ImportEdge ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModF parseFn read scope graph roots stack visited acc importer edge =
+  <IO> Result LoadError Walked
+visitModF parseFn read scope graph roots stack walked importer edge =
   match testImportViolation scope.real importer edge
     Some e => Err e
     None =>
-      visitModChecked
-        parseFn
-        read
-        scope
-        graph
-        roots
-        stack
-        visited
-        acc
-        importer
-        edge
+      visitModChecked parseFn read scope graph roots stack walked importer edge
 
 -- What the wording of an import fault reads from the disk: the modules of the
 -- package it names, or the packages involved when the importer does not declare
@@ -3393,18 +3389,17 @@ visitModChecked : ModuleParser ->
   PackageGraph ->
   List String ->
   List ModuleId ->
-  List ModuleId ->
-  List (String, String, List Decl) ->
+  Walked ->
   String ->
   ImportEdge ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModChecked _ _ _ graph roots _ _ _ importer (EdgeMissing written root target) =
+  <IO> Result LoadError Walked
+visitModChecked _ _ _ graph roots _ _ importer (EdgeMissing written root target) =
   Err (missingImport graph roots importer written root target)
-visitModChecked _ _ _ _ _ _ visited acc _ EdgeToPrelude = Ok (visited, acc)
-visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+visitModChecked _ _ _ _ _ _ walked _ EdgeToPrelude = Ok walked
+visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
   let key = moduleKey id
-  if elem id visited then
-    Ok (visited, acc)
+  if omHasKey key walked.wkSeen then
+    Ok walked
   else if elem id stack then
     let aside = match stack
       top :: _ if top == id => selfImportClause roots written file
@@ -3422,7 +3417,10 @@ visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeT
     let edges = importEdges scope graph roots contextRoot ctx prog
     let prog2 = rewriteDecls edges prog
     map
-      ((visited2, acc2) => (id :: visited2, acc2 ++ [(key, file, prog2)]))
+      (under => Walked {
+        wkSeen = omInsert key () under.wkSeen,
+        wkLoaded = (key, file, prog2) :: under.wkLoaded,
+      })
       (visitModsF
         parseFn
         read
@@ -3430,8 +3428,7 @@ visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeT
         graph
         roots
         (id :: stack)
-        visited
-        acc
+        walked
         file
         edges)
 
@@ -3515,28 +3512,17 @@ visitModsF : ModuleParser ->
   PackageGraph ->
   List String ->
   List ModuleId ->
-  List ModuleId ->
-  List (String, String, List Decl) ->
+  Walked ->
   String ->
   List ImportEdge ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0 a0 xs0
+  <IO> Result LoadError Walked
+visitModsF parseFn read scope graph roots stack walked0 importer xs0 = go walked0 xs0
   where
-    go visited acc [] = Ok (visited, acc)
-    go visited acc (e :: es) =
-      match (visitModF
-        parseFn
-        read
-        scope
-        graph
-        roots
-        stack
-        visited
-        acc
-        importer
-        e)
+    go walked [] = Ok walked
+    go walked (e :: es) =
+      match visitModF parseFn read scope graph roots stack walked importer e
         Err err => Err err
-        Ok (v2, a2) => go v2 a2 es
+        Ok walked2 => go walked2 es
 
 -- The walk from the entry file over [roots]: the load's package graph first,
 -- whose faults fail the load, then the entry's own edge.  The entry is the
@@ -3548,7 +3534,7 @@ walkFromEntry : ModuleParser ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 walkFromEntry parseFn read typed roots =
   (walkJudged parseFn read typed roots).jwWalked
 
@@ -3586,7 +3572,7 @@ walkGraph : ModuleParser ->
   List String ->
   String ->
   PackageGraph ->
-  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 walkGraph parseFn read roots entry graph =
   let deps = match entryDirectory entry
     Some dir => readDeps (findProjectRootOrSelf dir)
@@ -3617,8 +3603,17 @@ walkGraph parseFn read roots entry graph =
     }
     _ => EdgeMissing spelled "" target
   map
-    ((seen, acc) => (seen, acc, overrideNotesOf graph))
-    (visitModF parseFn read scope graph roots [] [] [] "" edge)
+    (walked => (reverseL walked.wkLoaded, overrideNotesOf graph))
+    (visitModF
+      parseFn
+      read
+      scope
+      graph
+      roots
+      []
+      Walked { wkSeen = omEmpty, wkLoaded = [] }
+      ""
+      edge)
 
 -- The faults of the packages of the load of [entry] over [roots], as that load
 -- reports them, or `None` when they are valid.  A load whose entry is a copy
@@ -3648,7 +3643,7 @@ public export data GraphJudged = GraphJudged {
 -- A walk from the entry beside the judgement of the package graph it ran over.
 data JudgedWalk = JudgedWalk {
   jwJudged : GraphJudged,
-  jwWalked : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote),
+  jwWalked : Result LoadError (List (String, String, List Decl), List OverrideNote),
 }
 
 -- What one load made: its result, the text of every file it read by the path it
@@ -3695,9 +3690,9 @@ judgeGraphFrom home findRoot roots typed =
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.
-finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+finishLoad : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote)
-finishLoad (Ok (_, acc, notes)) =
+finishLoad (Ok (acc, notes)) =
   let _ = settleLoad acc
   Ok (acc, notes)
 finishLoad (Err e) = Err e
@@ -3816,9 +3811,9 @@ retainedEntries old (src :: rest) = match omLookup src old
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
-  Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) ->
+  Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote)
-finishCachedLoad parseCacheRef (Ok (_, acc, notes)) =
+finishCachedLoad parseCacheRef (Ok (acc, notes)) =
   retainParsed parseCacheRef (settleLoad acc)
   Ok (acc, notes)
 finishCachedLoad _ (Err e) = Err e
