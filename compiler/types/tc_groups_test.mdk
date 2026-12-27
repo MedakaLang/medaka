@@ -589,7 +589,7 @@ f x = v
     v = apply (n => v + n)
 """
 
-test "a where value that stores itself is rejected, and each value of a cycle is" = expectAll
+test "a where value that stores itself is rejected, and a cycle of values is one error" = expectAll
   [
     rejectsGroup
       [("T-NONREC-VALUE-LET", (3, 9), "xs -> xs")]
@@ -599,10 +599,7 @@ f x = xs
     xs = 1 :: xs
 """,
     rejectsGroup
-      [
-        ("T-NONREC-VALUE-LET", (3, 8), "a -> b -> a"),
-        ("T-NONREC-VALUE-LET", (4, 8), "b -> a -> b"),
-      ]
+      [("T-NONREC-VALUE-LET", (3, 8), "a -> b -> a")]
       """
 f x = a
   where
