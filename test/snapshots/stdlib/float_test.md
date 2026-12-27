@@ -1,10 +1,10 @@
 # META
-source_lines=120
+source_lines=139
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `float` module.
 
-import float.{toFixed, toSignificant}
+import float.{toFixed, toSignificant, toString}
 import string.{repeat}
 import test.{expectEqual}
 
@@ -122,8 +122,27 @@ test "toSignificant prints NaN and the infinities as floatToString does" =
       toSignificant 6 (1.0 / 0.0),
       toSignificant 6 (-1.0 / 0.0),
     ]
+
+-- # toString
+
+-- The nearest decimal of sixteen digits to each of these powers of two reads
+-- back as the double below it, and the next one up reads back as the power.
+test "toString gives a power of two its shortest text" =
+  expectEqual
+    [
+      "5.758609657015292e+163",
+      "-5.758609657015292e+163",
+      "7.120236347223045e-307",
+      "5.351097043477547e-197",
+    ]
+    (map toString [
+      5.758609657015292e+163,
+      -5.758609657015292e+163,
+      7.120236347223045e-307,
+      5.351097043477547e-197,
+    ])
 # DESUGAR
-(DUse false (UseGroup ("float") ((mem "toFixed" false) (mem "toSignificant" false))))
+(DUse false (UseGroup ("float") ((mem "toFixed" false) (mem "toSignificant" false) (mem "toString" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTest false "toFixed rounds the exact binary value, so 2.675 gives 2.67" (EApp (EApp (EVar "expectEqual") (ELit (LString "2.67"))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 2.675)))))
@@ -145,8 +164,9 @@ test "toSignificant prints NaN and the infinities as floatToString does" =
 (DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
 (DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
 (DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
+(DTest false "toString gives a power of two its shortest text" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "5.758609657015292e+163")) (ELit (LString "-5.758609657015292e+163")) (ELit (LString "7.120236347223045e-307")) (ELit (LString "5.351097043477547e-197")))) (EApp (EApp (EVar "map") (EVar "toString")) (EListLit (ELit (LFloat 5.758609657015292e+163)) (EUnOp "-" (ELit (LFloat 5.758609657015292e+163))) (ELit (LFloat 7.120236347223045e-307)) (ELit (LFloat 5.351097043477547e-197))))))
 # MARK
-(DUse false (UseGroup ("float") ((mem "toFixed" false) (mem "toSignificant" false))))
+(DUse false (UseGroup ("float") ((mem "toFixed" false) (mem "toSignificant" false) (mem "toString" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTest false "toFixed rounds the exact binary value, so 2.675 gives 2.67" (EApp (EApp (EVar "expectEqual") (ELit (LString "2.67"))) (EApp (EApp (EVar "toFixed") (ELit (LInt 2))) (ELit (LFloat 2.675)))))
@@ -168,3 +188,4 @@ test "toSignificant prints NaN and the infinities as floatToString does" =
 (DTest false "toSignificant counts a digit count below 1 as 1" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "4")) (ELit (LString "4")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 0))) (ELit (LFloat 3.7))) (EApp (EApp (EVar "toSignificant") (EUnOp "-" (ELit (LInt 5)))) (ELit (LFloat 3.7))))))
 (DTest false "toSignificant clamps the digit count to 100" (EApp (EApp (EVar "expectEqual") (ELit (LString "0.1000000000000000055511151231257827021181583404541015625"))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 500))) (ELit (LFloat 0.1)))))
 (DTest false "toSignificant prints NaN and the infinities as floatToString does" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "nan")) (ELit (LString "inf")) (ELit (LString "-inf")))) (EListLit (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 0.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (ELit (LFloat 1.0)) (ELit (LFloat 0.0)))) (EApp (EApp (EVar "toSignificant") (ELit (LInt 6))) (EBinOp "/" (EUnOp "-" (ELit (LFloat 1.0))) (ELit (LFloat 0.0)))))))
+(DTest false "toString gives a power of two its shortest text" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "5.758609657015292e+163")) (ELit (LString "-5.758609657015292e+163")) (ELit (LString "7.120236347223045e-307")) (ELit (LString "5.351097043477547e-197")))) (EApp (EApp (EMethodRef "map") (EVar "toString")) (EListLit (ELit (LFloat 5.758609657015292e+163)) (EUnOp "-" (ELit (LFloat 5.758609657015292e+163))) (ELit (LFloat 7.120236347223045e-307)) (ELit (LFloat 5.351097043477547e-197))))))

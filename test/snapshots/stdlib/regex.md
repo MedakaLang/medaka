@@ -1,5 +1,5 @@
 # META
-source_lines=2212
+source_lines=2232
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -261,6 +261,20 @@ nodeSize (NStar _ b) = 2 + nodeSize b
 nodeSize (NPlus _ b) = 1 + nodeSize b
 nodeSize (NOpt _ b) = 1 + nodeSize b
 nodeSize (NGroup _ b) = 2 + nodeSize b
+
+-- Whether the node can match without consuming a character.
+canBeEmpty : Node -> Bool
+canBeEmpty NEmpty = True
+canBeEmpty (NAssert _) = True
+canBeEmpty (NStar _ _) = True
+canBeEmpty (NOpt _ _) = True
+canBeEmpty (NChar _) = False
+canBeEmpty (NSet _ _) = False
+canBeEmpty (NAny _) = False
+canBeEmpty (NCat a b) = canBeEmpty a && canBeEmpty b
+canBeEmpty (NAlt a b) = canBeEmpty a || canBeEmpty b
+canBeEmpty (NPlus _ body) = canBeEmpty body
+canBeEmpty (NGroup _ body) = canBeEmpty body
 
 -- The literal runs every match contains, in pattern order: a subject that
 -- lacks one cannot match, which a substring search settles without starting
@@ -918,11 +932,17 @@ compileNode (NAlt a b) pc =
   let out = pc + length code
   map (retargetAltExit out) code
 
-compileNode (NStar greedy body) pc =
-  let cb = compileNode body (pc + 1)
-  let out = pc + 1 + length cb + 1
-  let sp = if greedy then ISplit (pc + 1) out else ISplit out (pc + 1)
-  sp :: cb ++ [IJmp pc]
+compileNode (NStar greedy body) pc
+  -- Each instruction is reached once at a position, by its best thread, so a
+  -- pass through the body that consumes nothing cannot come back to the split
+  -- at the loop's head and leave from there: a later choice of the body would
+  -- win over it. `x*` is `(x+)?` for such a body, whose split follows it.
+  | canBeEmpty body = compileNode (NOpt greedy (NPlus greedy body)) pc
+  | otherwise =
+    let cb = compileNode body (pc + 1)
+    let out = pc + 1 + length cb + 1
+    let sp = if greedy then ISplit (pc + 1) out else ISplit out (pc + 1)
+    sp :: cb ++ [IJmp pc]
 compileNode (NPlus greedy body) pc =
   let cb = compileNode body pc
   let out = pc + length cb + 1
@@ -2186,7 +2206,7 @@ splitGo s (m :: rest) beg _ acc =
 -- None
 
 -- > (arrayLength (compileOrPanic "(a*)*b").prog, findSteps (compileOrPanic "(a*)*b") (repeat 5000 "a"))
--- (9, 50008)
+-- (9, 55009)
 
 -- > (arrayLength (compileOrPanic "(a|a)*b").prog, findSteps (compileOrPanic "(a|a)*b") (repeat 5000 "a"))
 -- (10, 55006)
@@ -2288,6 +2308,18 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "nodeSize" ((PCon "NPlus" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "nodeSize") (EVar "b"))))
 (DFunDef false "nodeSize" ((PCon "NOpt" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "nodeSize") (EVar "b"))))
 (DFunDef false "nodeSize" ((PCon "NGroup" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "nodeSize") (EVar "b"))))
+(DTypeSig false "canBeEmpty" (TyFun (TyCon "Node") (TyCon "Bool")))
+(DFunDef false "canBeEmpty" ((PCon "NEmpty")) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NAssert" PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NStar" PWild PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NOpt" PWild PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NChar" PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NSet" PWild PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NAny" PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NCat" (PVar "a") (PVar "b"))) (EBinOp "&&" (EApp (EVar "canBeEmpty") (EVar "a")) (EApp (EVar "canBeEmpty") (EVar "b"))))
+(DFunDef false "canBeEmpty" ((PCon "NAlt" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "canBeEmpty") (EVar "a")) (EApp (EVar "canBeEmpty") (EVar "b"))))
+(DFunDef false "canBeEmpty" ((PCon "NPlus" PWild (PVar "body"))) (EApp (EVar "canBeEmpty") (EVar "body")))
+(DFunDef false "canBeEmpty" ((PCon "NGroup" PWild (PVar "body"))) (EApp (EVar "canBeEmpty") (EVar "body")))
 (DTypeSig false "requiredRuns" (TyFun (TyCon "Node") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "requiredRuns" ((PVar "node")) (EBlock (DoLet false false (PTuple (PVar "runs") PWild) (EApp (EVar "closeRun") (EApp (EApp (EVar "literalRuns") (EVar "node")) (ETuple (EListLit) (EListLit))))) (DoExpr (EApp (EVar "reverse") (EVar "runs")))))
 (DTypeSig false "literalRuns" (TyFun (TyCon "Node") (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))) (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -2426,7 +2458,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "compileNode" ((PCon "NAssert" (PVar "kind")) PWild) (EListLit (EApp (EVar "IAssert") (EVar "kind"))))
 (DFunDef false "compileNode" ((PCon "NCat" (PVar "a") (PVar "b")) (PVar "pc")) (EBlock (DoLet false false (PVar "ca") (EApp (EApp (EVar "compileNode") (EVar "a")) (EVar "pc"))) (DoExpr (EBinOp "++" (EVar "ca") (EApp (EApp (EVar "compileNode") (EVar "b")) (EBinOp "+" (EVar "pc") (EApp (EVar "length") (EVar "ca"))))))))
 (DFunDef false "compileNode" ((PCon "NAlt" (PVar "a") (PVar "b")) (PVar "pc")) (EBlock (DoLet false false (PVar "code") (EApp (EApp (EVar "compileAltBranches") (EApp (EApp (EVar "altBranches") (EApp (EApp (EVar "NAlt") (EVar "a")) (EVar "b"))) (EListLit))) (EVar "pc"))) (DoLet false false (PVar "out") (EBinOp "+" (EVar "pc") (EApp (EVar "length") (EVar "code")))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "retargetAltExit") (EVar "out"))) (EVar "code")))))
-(DFunDef false "compileNode" ((PCon "NStar" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EVar "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EBinOp "++" (EVar "cb") (EListLit (EApp (EVar "IJmp") (EVar "pc"))))))))
+(DFunDef false "compileNode" ((PCon "NStar" (PVar "greedy") (PVar "body")) (PVar "pc")) (EIf (EApp (EVar "canBeEmpty") (EVar "body")) (EApp (EApp (EVar "compileNode") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NPlus") (EVar "greedy")) (EVar "body")))) (EVar "pc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EVar "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EBinOp "++" (EVar "cb") (EListLit (EApp (EVar "IJmp") (EVar "pc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "compileNode" ((PCon "NPlus" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EVar "pc"))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EVar "pc") (EApp (EVar "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EVar "pc")) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EVar "pc")))) (DoExpr (EBinOp "++" (EVar "cb") (EListLit (EVar "sp"))))))
 (DFunDef false "compileNode" ((PCon "NOpt" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EVar "length") (EVar "cb")))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EVar "cb")))))
 (DFunDef false "compileNode" ((PCon "NGroup" (PVar "idx") (PVar "body")) (PVar "pc")) (EBinOp "::" (EApp (EVar "ISave") (EBinOp "*" (ELit (LInt 2)) (EVar "idx"))) (EBinOp "++" (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EListLit (EApp (EVar "ISave") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "idx")) (ELit (LInt 1))))))))
@@ -2677,6 +2709,18 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "nodeSize" ((PCon "NPlus" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "nodeSize") (EVar "b"))))
 (DFunDef false "nodeSize" ((PCon "NOpt" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "nodeSize") (EVar "b"))))
 (DFunDef false "nodeSize" ((PCon "NGroup" PWild (PVar "b"))) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "nodeSize") (EVar "b"))))
+(DTypeSig false "canBeEmpty" (TyFun (TyCon "Node") (TyCon "Bool")))
+(DFunDef false "canBeEmpty" ((PCon "NEmpty")) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NAssert" PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NStar" PWild PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NOpt" PWild PWild)) (EVar "True"))
+(DFunDef false "canBeEmpty" ((PCon "NChar" PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NSet" PWild PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NAny" PWild)) (EVar "False"))
+(DFunDef false "canBeEmpty" ((PCon "NCat" (PVar "a") (PVar "b"))) (EBinOp "&&" (EApp (EVar "canBeEmpty") (EVar "a")) (EApp (EVar "canBeEmpty") (EVar "b"))))
+(DFunDef false "canBeEmpty" ((PCon "NAlt" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "canBeEmpty") (EVar "a")) (EApp (EVar "canBeEmpty") (EVar "b"))))
+(DFunDef false "canBeEmpty" ((PCon "NPlus" PWild (PVar "body"))) (EApp (EVar "canBeEmpty") (EVar "body")))
+(DFunDef false "canBeEmpty" ((PCon "NGroup" PWild (PVar "body"))) (EApp (EVar "canBeEmpty") (EVar "body")))
 (DTypeSig false "requiredRuns" (TyFun (TyCon "Node") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "requiredRuns" ((PVar "node")) (EBlock (DoLet false false (PTuple (PVar "runs") PWild) (EApp (EVar "closeRun") (EApp (EApp (EVar "literalRuns") (EVar "node")) (ETuple (EListLit) (EListLit))))) (DoExpr (EApp (EVar "reverse") (EVar "runs")))))
 (DTypeSig false "literalRuns" (TyFun (TyCon "Node") (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))) (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -2815,7 +2859,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "compileNode" ((PCon "NAssert" (PVar "kind")) PWild) (EListLit (EApp (EVar "IAssert") (EVar "kind"))))
 (DFunDef false "compileNode" ((PCon "NCat" (PVar "a") (PVar "b")) (PVar "pc")) (EBlock (DoLet false false (PVar "ca") (EApp (EApp (EVar "compileNode") (EVar "a")) (EVar "pc"))) (DoExpr (EBinOp "++" (EVar "ca") (EApp (EApp (EVar "compileNode") (EVar "b")) (EBinOp "+" (EVar "pc") (EApp (EMethodRef "length") (EVar "ca"))))))))
 (DFunDef false "compileNode" ((PCon "NAlt" (PVar "a") (PVar "b")) (PVar "pc")) (EBlock (DoLet false false (PVar "code") (EApp (EApp (EVar "compileAltBranches") (EApp (EApp (EVar "altBranches") (EApp (EApp (EVar "NAlt") (EVar "a")) (EVar "b"))) (EListLit))) (EVar "pc"))) (DoLet false false (PVar "out") (EBinOp "+" (EVar "pc") (EApp (EMethodRef "length") (EVar "code")))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "retargetAltExit") (EVar "out"))) (EVar "code")))))
-(DFunDef false "compileNode" ((PCon "NStar" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EMethodRef "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EBinOp "++" (EVar "cb") (EListLit (EApp (EVar "IJmp") (EVar "pc"))))))))
+(DFunDef false "compileNode" ((PCon "NStar" (PVar "greedy") (PVar "body")) (PVar "pc")) (EIf (EApp (EVar "canBeEmpty") (EVar "body")) (EApp (EApp (EVar "compileNode") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NPlus") (EVar "greedy")) (EVar "body")))) (EVar "pc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EMethodRef "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EBinOp "++" (EVar "cb") (EListLit (EApp (EVar "IJmp") (EVar "pc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "compileNode" ((PCon "NPlus" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EVar "pc"))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EVar "pc") (EApp (EMethodRef "length") (EVar "cb"))) (ELit (LInt 1)))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EVar "pc")) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EVar "pc")))) (DoExpr (EBinOp "++" (EVar "cb") (EListLit (EVar "sp"))))))
 (DFunDef false "compileNode" ((PCon "NOpt" (PVar "greedy") (PVar "body")) (PVar "pc")) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1))))) (DoLet false false (PVar "out") (EBinOp "+" (EBinOp "+" (EVar "pc") (ELit (LInt 1))) (EApp (EMethodRef "length") (EVar "cb")))) (DoLet false false (PVar "sp") (EIf (EVar "greedy") (EApp (EApp (EVar "ISplit") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "out")) (EApp (EApp (EVar "ISplit") (EVar "out")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))))) (DoExpr (EBinOp "::" (EVar "sp") (EVar "cb")))))
 (DFunDef false "compileNode" ((PCon "NGroup" (PVar "idx") (PVar "body")) (PVar "pc")) (EBinOp "::" (EApp (EVar "ISave") (EBinOp "*" (ELit (LInt 2)) (EVar "idx"))) (EBinOp "++" (EApp (EApp (EVar "compileNode") (EVar "body")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EListLit (EApp (EVar "ISave") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "idx")) (ELit (LInt 1))))))))

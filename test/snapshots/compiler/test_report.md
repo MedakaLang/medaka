@@ -1,5 +1,5 @@
 # META
-source_lines=502
+source_lines=504
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_report.mdk — the graded rows of a run and the human report
@@ -23,7 +23,7 @@ stages=DESUGAR,MARK
 --   <file>: total P/T passed
 
 import tools.doctest.{
-  Example, ExResult(..), withoutPrinted, RunResult, Engine, engineName,
+  Example, ExResult(..), NotRun, withoutPrinted, RunResult, Engine, engineName,
   doctestFailSuffix, printDoctestDetails, runDetails, runPassed, runFailed,
   runErrors
 }
@@ -52,6 +52,7 @@ public export data GradedReport = GradedReport {
   props : List GradedProp,
   propLines : List (String, Int),
   tests : List GradedTest,
+  notRun : List NotRun,
 }
 
 -- The `line` field of one property's row, given each property's line.
@@ -74,6 +75,7 @@ gradedRows outcome =
       props = [],
       propLines = [],
       tests = [],
+      notRun = [],
     }
     outcome
 
@@ -506,7 +508,7 @@ cliCountFailedGradedTests (row :: rest) =
   (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" false) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "rawTestPassed" false) (mem "GradedProp" false) (mem "GradedTest" false) (mem "gradedPropPassed" false) (mem "gradedTestPassed" false) (mem "gradedPropRaw" false) (mem "gradedTestRaw" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false) (mem "gradedPropStatus" false) (mem "gradedPropPinDetail" false) (mem "gradedTestStatus" false) (mem "gradedTestPinDetail" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinNl" false) (mem "filterList" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false))))
@@ -515,11 +517,11 @@ cliCountFailedGradedTests (row :: rest) =
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "propLines" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest")))))) ())
+(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "propLines" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest"))) (field "notRun" (TyApp (TyCon "List") (TyCon "NotRun")))))) ())
 (DTypeSig true "propLineField" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GradedProp") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "propLineField" ((PVar "lines") (PVar "row")) (EApp (EVar "toList") (EApp (EApp (EVar "map") (ELam ((PVar "line")) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "propResultName") (EApp (EVar "gradedPropRaw") (EVar "row")))) (EVar "lines")))))
 (DTypeSig true "gradedRows" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "GradedReport")))
-(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "propLines" (EListLit)) (fa "tests" (EListLit))))) (EVar "outcome")))
+(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "propLines" (EListLit)) (fa "tests" (EListLit)) (fa "notRun" (EListLit))))) (EVar "outcome")))
 (DTypeSig true "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
 (DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
 (DData Public "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
@@ -635,7 +637,7 @@ cliCountFailedGradedTests (row :: rest) =
 (DFunDef false "cliCountFailedGradedTests" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EApp (EVar "gradedTestPassed") (EVar "row")) (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "cliCountFailedGradedTests") (EVar "rest"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" false) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "rawTestPassed" false) (mem "GradedProp" false) (mem "GradedTest" false) (mem "gradedPropPassed" false) (mem "gradedTestPassed" false) (mem "gradedPropRaw" false) (mem "gradedTestRaw" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false) (mem "gradedPropStatus" false) (mem "gradedPropPinDetail" false) (mem "gradedTestStatus" false) (mem "gradedTestPinDetail" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinNl" false) (mem "filterList" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false))))
@@ -644,11 +646,11 @@ cliCountFailedGradedTests (row :: rest) =
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "propLines" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest")))))) ())
+(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "propLines" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest"))) (field "notRun" (TyApp (TyCon "List") (TyCon "NotRun")))))) ())
 (DTypeSig true "propLineField" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GradedProp") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "propLineField" ((PVar "lines") (PVar "row")) (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "line")) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "propResultName") (EApp (EVar "gradedPropRaw") (EVar "row")))) (EVar "lines")))))
 (DTypeSig true "gradedRows" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "GradedReport")))
-(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "propLines" (EListLit)) (fa "tests" (EListLit))))) (EVar "outcome")))
+(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "propLines" (EListLit)) (fa "tests" (EListLit)) (fa "notRun" (EListLit))))) (EVar "outcome")))
 (DTypeSig true "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
 (DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
 (DData Public "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())

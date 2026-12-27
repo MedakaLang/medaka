@@ -1,5 +1,5 @@
 # META
-source_lines=176
+source_lines=201
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -10,6 +10,7 @@ stages=DESUGAR,MARK
 -- text without its token for a message the CLI prints.
 
 import fs.{errCode}
+import hash_map.{HashMap, new, get, insertInPlace}
 
 -- dirname: the path up to (not including) the final "/"; "." if none.
 export
@@ -67,6 +68,30 @@ asArgument path =
 export
 canonicalOrSelf : (path : String) -> <FileRead path> String
 canonicalOrSelf path = resultOr path (canonicalizePath path)
+
+-- The real paths one load of a program has found, each under the path that
+-- was asked for.  A load walks one state of the file system, and asks for the
+-- real path of a root and of a module's file at every import that reaches
+-- them; it makes one of these and asks through it (`realPathIn`).  The value
+-- is the load's: a later load makes its own, and so sees the file system as it
+-- is then.
+export data RealPaths = RealPaths (HashMap String String)
+
+export
+newRealPaths : Unit -> RealPaths
+newRealPaths _ = RealPaths (new ())
+
+-- `canonicalOrSelf` of [path], asked of the host once for [found].  A path
+-- that has no real path is asked for again: the load may create it.
+export
+realPathIn : RealPaths -> (path : String) -> <FileRead path> String
+realPathIn (RealPaths found) path = match get path found
+  Some real => real
+  None => match canonicalizePath path
+    Ok real =>
+      insertInPlace path real found
+      real
+    Err _ => path
 
 -- The host's own text of an fs or net `Err`, without its leading error token,
 -- for a message the CLI prints as its own (`medaka check x.mdk` on a missing
@@ -181,6 +206,7 @@ keepSegment s = [s]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirOf" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (arm (PCon "None") () (ELit (LString ".")))))
 (DTypeSig true "baseOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -195,6 +221,11 @@ keepSegment s = [s]
 (DFunDef false "asArgument" ((PVar "path")) (EIf (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "path")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "-"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EVar "path")))
 (DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
+(DData Abstract "RealPaths" () ((variant "RealPaths" (ConPos (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))) ())
+(DTypeSig true "newRealPaths" (TyFun (TyCon "Unit") (TyCon "RealPaths")))
+(DFunDef false "newRealPaths" (PWild) (EApp (EVar "RealPaths") (EApp (EVar "new") (ELit LUnit))))
+(DTypeSig true "realPathIn" (TyFun (TyCon "RealPaths") (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String")))))
+(DFunDef false "realPathIn" ((PCon "RealPaths" (PVar "found")) (PVar "path")) (EMatch (EApp (EApp (EVar "get") (EVar "path")) (EVar "found")) (arm (PCon "Some" (PVar "real")) () (EVar "real")) (arm (PCon "None") () (EMatch (EApp (EVar "canonicalizePath") (EVar "path")) (arm (PCon "Ok" (PVar "real")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "path")) (EVar "real")) (EVar "found"))) (DoExpr (EVar "real")))) (arm (PCon "Err" PWild) () (EVar "path"))))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
 (DTypeSig true "hostTextAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -229,6 +260,7 @@ keepSegment s = [s]
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
 (DTypeSig true "dirOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirOf" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "path"))) (arm (PCon "None") () (ELit (LString ".")))))
 (DTypeSig true "baseOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -243,6 +275,11 @@ keepSegment s = [s]
 (DFunDef false "asArgument" ((PVar "path")) (EIf (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "path")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "-"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EVar "path")))
 (DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
+(DData Abstract "RealPaths" () ((variant "RealPaths" (ConPos (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))) ())
+(DTypeSig true "newRealPaths" (TyFun (TyCon "Unit") (TyCon "RealPaths")))
+(DFunDef false "newRealPaths" (PWild) (EApp (EVar "RealPaths") (EApp (EVar "new") (ELit LUnit))))
+(DTypeSig true "realPathIn" (TyFun (TyCon "RealPaths") (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String")))))
+(DFunDef false "realPathIn" ((PCon "RealPaths" (PVar "found")) (PVar "path")) (EMatch (EApp (EApp (EVar "get") (EVar "path")) (EVar "found")) (arm (PCon "Some" (PVar "real")) () (EVar "real")) (arm (PCon "None") () (EMatch (EApp (EVar "canonicalizePath") (EVar "path")) (arm (PCon "Ok" (PVar "real")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "path")) (EVar "real")) (EVar "found"))) (DoExpr (EVar "real")))) (arm (PCon "Err" PWild) () (EVar "path"))))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
 (DTypeSig true "hostTextAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

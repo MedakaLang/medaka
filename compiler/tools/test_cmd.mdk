@@ -21,7 +21,8 @@ import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
 import eval.eval.{currentEvalFile}
 import tools.doctest.{
-  RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected
+  RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected,
+  printNotRun
 }
 import tools.native_probe.{NativeArmResults, runMergedNativeArms}
 import tools.probe_backend.{probeBackendOf}
@@ -56,7 +57,7 @@ import tools.test_report.{
 import tools.test_seed.{armAbortReport, seedHintUnless}
 import tools.test_selection.{
   filterExamplesByName, filterMatchedNothing, filterMatchedNothingNotice,
-  loadTargetPins, runsLaterPhases, runsTests
+  loadTargetPins, notRunLines, runsLaterPhases, runsTests
 }
 import tools.test_trees.{
   EngineRows(..), MultiRequest(..), ProgramTrees, StdlibTrees(..), TestPrelude,
@@ -405,6 +406,7 @@ runDoctests options report target interpreted merged batch =
   match report
     EveryRow => putStrLn ("running doctests in " ++ target.path)
     OmitPlainPasses => ()
+  printNotRun target.path (notRunLines options.filter target)
   match batch.examples
     [] =>
       match report
@@ -592,6 +594,7 @@ reportMulti options prelude target pins =
         props = props,
         propLines = reportedPropLines target props,
         tests = tests,
+        notRun = notRunLines options.filter target,
       })
     gated
 
@@ -630,6 +633,7 @@ reportSingle options prelude target held pins =
     props = props,
     propLines = reportedPropLines target props,
     tests = tests,
+    notRun = notRunLines options.filter target,
   }
 
 -- The lines a report's property rows need: none when it has no such row.

@@ -375,6 +375,11 @@ public export data EmitHeads = EmitHeads {
   ehAgain : String -> <IO> Unit,
 }
 
+-- A part of the program, for the drive that loads it: the text of its made-up
+-- entry, and what `EmitHeads` says of the modules it loads.  [ehAgain] ends
+-- the attempt on the part.
+public export data PartAsk = PartAsk { paEntry : String, paHeads : EmitHeads }
+
 -- A drive that holds every body.
 export
 everyBody : Unit -> EmitHeads
@@ -539,7 +544,7 @@ driveModulesLocated runEmit =
 -- whole program to [runEmit].  When [first] answers that the program is
 -- emitted, nothing more is driven.  Only a load with no front-end gate asks.
 export
-driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocatedFirst first runEmit =
@@ -554,7 +559,7 @@ partEntryFile = "zz_part_entry.mdk"
 data EmitRole = EmitterChild | OracleProbe
 
 driveModulesFor : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesFor role first runEmit = match args ()
@@ -602,7 +607,7 @@ loadModulesLocated entry roots =
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
 driveModulesGo : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   String ->
   String ->
@@ -680,33 +685,54 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
           -- The test supervisor owns file notices. Its probe forces strict
           -- emitter provenance even when the user allows source fallback.
           let parser = parserFor (_ => ())
-          -- The program of [from] as [text], or of its file, to [run].
+          -- The program of [from] with the entry text of [ask], to [run], the
+          -- modules [ask] names read as their heads as a drive of the whole
+          -- program reads them.
           let driven =
-            run from text =>
+            run from (ask : PartAsk) =>
               let loaded =
                 loadProgramFilesUsing
                   parser
-                  (path => if path == from then Some text else None)
+                  (path => if path == from then Some ask.paEntry else None)
                   from
                   roots
               match loaded
                 Err e => failWith (moduleLoadHint e)
                 Ok (mods, _) =>
-                  let modsD = desugaredWithoutPaths mods
+                  let heads = ask.paHeads
+                  let stubbed =
+                    stubbedOf
+                      store
+                      shipped
+                      heads
+                      (siblingPairsFor
+                        (stoodFor from)
+                        (groupStandIns ())
+                        roots
+                        mods)
+                      mods
+                  let held = withHeads stubbed mods
+                  let modsD = desugaredWithoutPaths held
                   emitLoaded
                     run
                     (rsrc, csrc)
                     shipped
-                    store
+                    (seedingHeads
+                      StoreHeads {
+                        shWithout = heads.ehWithout,
+                        shStubbed = stubbed,
+                        shAgain = heads.ehAgain,
+                      }
+                      store)
                     (sibling =>
                       let resolved =
                         resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                      refuseResolved role roots from mods resolved
+                      refuseResolved role roots from held resolved
                       EmitResolved resolved)
                     coreP
                     from
                     roots
-                    mods
+                    held
                     (desugaredPrelude rsrc)
                     (desugaredPrelude csrc)
                     modsD
@@ -715,7 +741,7 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
             Ok (mods, _) =>
               let partEntry = "\{dirOf entry}/\{partEntryFile}"
               let look =
-                first (rsrc, csrc) mods (text run => driven run partEntry text)
+                first (rsrc, csrc) mods (ask run => driven run partEntry ask)
               match look
                 EmittedAlready => ()
                 DriveWhole heads =>
@@ -1417,7 +1443,7 @@ driveEmitLocated emitTail =
 -- loaded modules and a drive of the part whose entry text it is given, to the
 -- emit tail it is given.
 export
-driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveEmitLocatedFirst first emitTail =
@@ -1434,16 +1460,23 @@ driveEmitLocatedFirst first emitTail =
   -- The drive captures the invocation view of the module that runs an `Async`
   -- main, with the entry's.
   let captured look = match look
-    DriveWhole heads =>
-      let named : EmitHeads = { heads |
-        ehCaptured = (asyncMainDriver ()).moduleId :: heads.ehCaptured,
-      }
-      DriveWhole named
+    DriveWhole heads => DriveWhole (capturingAsync heads)
     EmittedAlready => EmittedAlready
   driveModulesLocatedFirst
     (texts mods part =>
-      captured (first texts mods (text tail => part text (driven tail))))
+      captured
+        (first texts mods (ask tail => part (partCapturing ask) (driven tail))))
     (driven emitTail)
+
+-- [heads], its drive capturing the invocation view of the module that runs an
+-- `Async` main as well.
+capturingAsync : EmitHeads -> EmitHeads
+capturingAsync heads = { heads |
+  ehCaptured = (asyncMainDriver ()).moduleId :: heads.ehCaptured,
+}
+
+partCapturing : PartAsk -> PartAsk
+partCapturing ask = { ask | paHeads = capturingAsync ask.paHeads }
 
 -- The binding that runs an `Async` main on every target.
 asyncMainDriver : Unit -> EntryKey

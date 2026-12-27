@@ -33,6 +33,11 @@ The expected result is written the way `debug` renders it, which is how the valu
 would be written in source: strings in quotes, lists in brackets, constructors by
 name. That is why the first expectation is `"hello, Ada"` with its quotes.
 
+In a `--` comment the line is written `-- > expr`, with one space on each side of the
+`>`. In a block comment `> expr` stands on a line of its own, at any indentation. A
+line that looks like an example with its result and is written another way, such as
+`--  > expr` or `{- | > expr`, does not run, and the report names it as `NOT RUN`.
+
 The third example is wrong on purpose. A failed doctest reports both sides:
 
 ```
@@ -373,8 +378,10 @@ eval,native` runs them under both and fails if either does. `--engines wasm`
 runs them as WebAssembly under Node; it needs a Wasm emitter
 (`MEDAKA_WASM_EMITTER`), `wasm-tools` and `node`. The interpreter used for tests
 is deliberately closed off from the machine: file and environment primitives are
-refused there, and printed output is captured. Under `--engines eval` a `test`,
-property or doctest that panics is an errored row that names it, and the later
-ones still run. So is a doctest that reaches a primitive the interpreter refuses.
+refused there, and printed output is captured. A test, property or doctest that
+reaches a refused primitive is an errored row that names the primitive.
+
+On every engine a `test`, property or doctest that panics is a failed row that
+names it, and the later ones still run.
 [Engines and Targets](engines-and-targets.md) explains the difference and how to
 look up what each engine does with a given primitive.

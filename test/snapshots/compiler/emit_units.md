@@ -1,5 +1,5 @@
 # META
-source_lines=3854
+source_lines=3895
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -3246,6 +3246,41 @@ gaveUp dir why =
   attempted (writeFile (whyPath dir) why)
   stageExit 1
 
+-- The modules of [mods] an attempt on [plan] need not hold the bodies of: it
+-- lowers the changed units alone, so every other module but one that declares
+-- an interface (`declaresInterface`).  None under `MEDAKA_UNIT_HEADS=0`.
+export
+partWithout : PartPlan -> List (String, String, List Decl) -> <IO> OrdMap Unit
+partWithout plan mods =
+  if getEnv headsEnv == Some "0" then
+    omEmpty
+  else
+    let lowered = omFromNames plan.ppChanged omEmpty
+    omFromNames
+      (filterMap
+        ((mid, _, decls) =>
+          if omHasKey mid lowered || any declaresInterface decls then
+            None
+          else
+            Some mid)
+        mods)
+      omEmpty
+
+-- Where an attempt leaves the module it read as its heads and the module
+-- store does not serve.
+unservedPath : String -> String
+unservedPath dir = "\{dir}/part.unserved"
+
+-- End an attempt in [dir] whose drive read the module [mid] as its heads and
+-- finds that the module store does not serve it: the drive would have to check
+-- a module it holds no body of.  The run then starts again with every body
+-- (`againUnserved`).
+export
+partUnserved : String -> String -> <IO> Unit
+partUnserved dir mid =
+  attempted (writeFile (unservedPath dir) mid)
+  stageExit 1
+
 -- Say that the program is emitted whole though a record of it is in the
 -- store, and [why].
 wholeSaid : String -> <IO> Unit
@@ -3643,6 +3678,7 @@ attemptPart dir plan attempt = go partRounds plan
     go rounds current =
       attempted (writeFile (askedPath dir) "")
       attempted (writeFile (whyPath dir) "")
+      attempted (writeFile (unservedPath dir) "")
       let pid = medakaUnitTryTo (saidPath dir)
       if pid == 0 then
         attempt current
@@ -3655,16 +3691,21 @@ attemptPart dir plan attempt = go partRounds plan
         True
       else if pid <= 0 then
         False
-      else match joining current (askedPath dir)
-        Ok (Some wider) if rounds > 1 => go (rounds - 1) wider
-        Ok (Some _) =>
-          whole "units still read what moved after \{debug partRounds} attempts"
-        -- An attempt that left no reason ended at an error in its modules,
-        -- which the emission of the whole program reports.
-        Ok None => match readFile (whyPath dir)
-          Ok why if why /= "" => whole why
-          _ => False
-        Err why => whole why
+      else match readFile (unservedPath dir)
+        Ok mid if mid /= "" =>
+          againUnserved mid
+          False
+        _ => widened rounds current
+    widened rounds current = match joining current (askedPath dir)
+      Ok (Some wider) if rounds > 1 => go (rounds - 1) wider
+      Ok (Some _) =>
+        whole "units still read what moved after \{debug partRounds} attempts"
+      -- An attempt that left no reason ended at an error in its modules,
+      -- which the emission of the whole program reports.
+      Ok None => match readFile (whyPath dir)
+        Ok why if why /= "" => whole why
+        _ => False
+      Err why => whole why
     whole why =
       wholeSaid why
       False
@@ -4258,6 +4299,12 @@ finishPart run plan state =
 (DFunDef false "saidPath" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/part.said"))))
 (DTypeSig false "gaveUp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "gaveUp" ((PVar "dir") (PVar "why")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (EVar "why")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
+(DTypeSig true "partWithout" (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "partWithout" ((PVar "plan") (PVar "mods")) (EIf (EBinOp "==" (EApp (EVar "getEnv") (EVar "headsEnv")) (EApp (EVar "Some") (ELit (LString "0")))) (EVar "omEmpty") (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "plan") "ppChanged")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "lowered")) (EApp (EApp (EVar "any") (EVar "declaresInterface")) (EVar "decls"))) (EVar "None") (EApp (EVar "Some") (EVar "mid"))))) (EVar "mods"))) (EVar "omEmpty"))))))
+(DTypeSig false "unservedPath" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unservedPath" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/part.unserved"))))
+(DTypeSig true "partUnserved" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "partUnserved" ((PVar "dir") (PVar "mid")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "unservedPath") (EVar "dir"))) (EVar "mid")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "wholeSaid" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "wholeSaid" ((PVar "why")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "units: the whole program is emitted: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))
 (DTypeSig true "partPlanOf" (TyFun (TyCon "PassConfig") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
@@ -4281,7 +4328,7 @@ finishPart run plan state =
 (DTypeSig true "loadedDigests" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "loadedDigests" ((PVar "prelude") (PVar "mods")) (EMatch (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods")) (arm (PCon "Some" (PVar "store")) () (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "None") () (EVar "omEmpty"))))
 (DTypeSig true "attemptPart" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyFun (TyCon "PartPlan") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Bool"))))))
-(DFunDef false "attemptPart" ((PVar "dir") (PVar "plan") (PVar "attempt")) (ELetGroup ((lgb "go" (clause ((PVar "rounds") (PVar "current")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "askedPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (ELit (LString ""))))) (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTryTo") (EApp (EVar "saidPath") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (EVar "current"))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EVar "saidPath") (EVar "dir"))))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "partSaid") (EVar "plan")) (EVar "current")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "current") "ppEntryText"))) (DoExpr (EVar "True"))) (EIf (EBinOp "<=" (EVar "pid") (ELit (LInt 0))) (EVar "False") (EMatch (EApp (EApp (EVar "joining") (EVar "current")) (EApp (EVar "askedPath") (EVar "dir"))) (arm (PCon "Ok" (PCon "Some" (PVar "wider"))) ((GBool (EBinOp ">" (EVar "rounds") (ELit (LInt 1))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "wider"))) (arm (PCon "Ok" (PCon "Some" PWild)) () (EApp (EVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "units still read what moved after ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "partRounds")))) (ELit (LString " attempts"))))) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "whyPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "why")) ((GBool (EBinOp "/=" (EVar "why") (ELit (LString ""))))) (EApp (EVar "whole") (EVar "why"))) (arm PWild () (EVar "False")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "whole") (EVar "why"))))))))))) (lgb "whole" (clause ((PVar "why")) (EBlock (DoExpr (EApp (EVar "wholeSaid") (EVar "why"))) (DoExpr (EVar "False")))))) (EApp (EApp (EVar "go") (EVar "partRounds")) (EVar "plan"))))
+(DFunDef false "attemptPart" ((PVar "dir") (PVar "plan") (PVar "attempt")) (ELetGroup ((lgb "go" (clause ((PVar "rounds") (PVar "current")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "askedPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "unservedPath") (EVar "dir"))) (ELit (LString ""))))) (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTryTo") (EApp (EVar "saidPath") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (EVar "current"))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EVar "saidPath") (EVar "dir"))))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "partSaid") (EVar "plan")) (EVar "current")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "current") "ppEntryText"))) (DoExpr (EVar "True"))) (EIf (EBinOp "<=" (EVar "pid") (ELit (LInt 0))) (EVar "False") (EMatch (EApp (EVar "readFile") (EApp (EVar "unservedPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "mid")) ((GBool (EBinOp "/=" (EVar "mid") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EVar "againUnserved") (EVar "mid"))) (DoExpr (EVar "False")))) (arm PWild () (EApp (EApp (EVar "widened") (EVar "rounds")) (EVar "current"))))))))))) (lgb "widened" (clause ((PVar "rounds") (PVar "current")) (EMatch (EApp (EApp (EVar "joining") (EVar "current")) (EApp (EVar "askedPath") (EVar "dir"))) (arm (PCon "Ok" (PCon "Some" (PVar "wider"))) ((GBool (EBinOp ">" (EVar "rounds") (ELit (LInt 1))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "wider"))) (arm (PCon "Ok" (PCon "Some" PWild)) () (EApp (EVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "units still read what moved after ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "partRounds")))) (ELit (LString " attempts"))))) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "whyPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "why")) ((GBool (EBinOp "/=" (EVar "why") (ELit (LString ""))))) (EApp (EVar "whole") (EVar "why"))) (arm PWild () (EVar "False")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "whole") (EVar "why")))))) (lgb "whole" (clause ((PVar "why")) (EBlock (DoExpr (EApp (EVar "wholeSaid") (EVar "why"))) (DoExpr (EVar "False")))))) (EApp (EApp (EVar "go") (EVar "partRounds")) (EVar "plan"))))
 (DTypeSig false "joining" (TyFun (TyCon "PartPlan") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PartPlan")))))))
 (DFunDef false "joining" ((PVar "plan") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits"))) (EVar "omEmpty"))) (DoLet false false (PVar "asked") (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EFieldAccess (EVar "plan") "ppChanged"))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "fileLines") (EVar "text")))) (EVar "omEmpty"))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "asked")) (EApp (EVar "Ok") (EVar "None")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "recorded")))) (EVar "asked"))) (EApp (EVar "Err") (ELit (LString "a unit that read what moved is not in the record"))) (EIf (EBinOp ">" (EBinOp "+" (EApp (EVar "length") (EFieldAccess (EVar "plan") "ppChanged")) (EApp (EVar "length") (EVar "asked"))) (EVar "partWidest")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "asked"))))) (ELit (LString " more units read what moved ("))) (EApp (EVar "$core.display") (EApp (EVar "someOf") (EVar "asked")))) (ELit (LString "), and a part holds at most "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "partWidest")))) (ELit (LString "")))) (EApp (EVar "Ok") (EApp (EVar "Some") (ERecordUpdate (EVar "plan") ((fa "ppChanged" (EBinOp "++" (EFieldAccess (EVar "plan") "ppChanged") (EVar "asked"))))))))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig false "partSaid" (TyFun (TyCon "PartPlan") (TyFun (TyCon "PartPlan") (TyCon "String"))))
@@ -4696,6 +4743,12 @@ finishPart run plan state =
 (DFunDef false "saidPath" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/part.said"))))
 (DTypeSig false "gaveUp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "gaveUp" ((PVar "dir") (PVar "why")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (EVar "why")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
+(DTypeSig true "partWithout" (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "partWithout" ((PVar "plan") (PVar "mods")) (EIf (EBinOp "==" (EApp (EVar "getEnv") (EVar "headsEnv")) (EApp (EVar "Some") (ELit (LString "0")))) (EVar "omEmpty") (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "plan") "ppChanged")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "lowered")) (EApp (EApp (EDictApp "any") (EVar "declaresInterface")) (EVar "decls"))) (EVar "None") (EApp (EVar "Some") (EVar "mid"))))) (EVar "mods"))) (EVar "omEmpty"))))))
+(DTypeSig false "unservedPath" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unservedPath" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/part.unserved"))))
+(DTypeSig true "partUnserved" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "partUnserved" ((PVar "dir") (PVar "mid")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "unservedPath") (EVar "dir"))) (EVar "mid")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "wholeSaid" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "wholeSaid" ((PVar "why")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "units: the whole program is emitted: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))
 (DTypeSig true "partPlanOf" (TyFun (TyCon "PassConfig") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
@@ -4719,7 +4772,7 @@ finishPart run plan state =
 (DTypeSig true "loadedDigests" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "loadedDigests" ((PVar "prelude") (PVar "mods")) (EMatch (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods")) (arm (PCon "Some" (PVar "store")) () (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "None") () (EVar "omEmpty"))))
 (DTypeSig true "attemptPart" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyFun (TyCon "PartPlan") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Bool"))))))
-(DFunDef false "attemptPart" ((PVar "dir") (PVar "plan") (PVar "attempt")) (ELetGroup ((lgb "go" (clause ((PVar "rounds") (PVar "current")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "askedPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (ELit (LString ""))))) (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTryTo") (EApp (EVar "saidPath") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (EVar "current"))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EVar "saidPath") (EVar "dir"))))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "partSaid") (EVar "plan")) (EVar "current")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "current") "ppEntryText"))) (DoExpr (EVar "True"))) (EIf (EBinOp "<=" (EVar "pid") (ELit (LInt 0))) (EVar "False") (EMatch (EApp (EApp (EVar "joining") (EVar "current")) (EApp (EVar "askedPath") (EVar "dir"))) (arm (PCon "Ok" (PCon "Some" (PVar "wider"))) ((GBool (EBinOp ">" (EVar "rounds") (ELit (LInt 1))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "wider"))) (arm (PCon "Ok" (PCon "Some" PWild)) () (EApp (EVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "units still read what moved after ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "partRounds")))) (ELit (LString " attempts"))))) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "whyPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "why")) ((GBool (EBinOp "/=" (EVar "why") (ELit (LString ""))))) (EApp (EVar "whole") (EVar "why"))) (arm PWild () (EVar "False")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "whole") (EVar "why"))))))))))) (lgb "whole" (clause ((PVar "why")) (EBlock (DoExpr (EApp (EVar "wholeSaid") (EVar "why"))) (DoExpr (EVar "False")))))) (EApp (EApp (EVar "go") (EVar "partRounds")) (EVar "plan"))))
+(DFunDef false "attemptPart" ((PVar "dir") (PVar "plan") (PVar "attempt")) (ELetGroup ((lgb "go" (clause ((PVar "rounds") (PVar "current")) (EBlock (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "askedPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "whyPath") (EVar "dir"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "attempted") (EApp (EApp (EVar "writeFile") (EApp (EVar "unservedPath") (EVar "dir"))) (ELit (LString ""))))) (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTryTo") (EApp (EVar "saidPath") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (EVar "current"))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EVar "saidPath") (EVar "dir"))))))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "partSaid") (EVar "plan")) (EVar "current")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "current") "ppEntryText"))) (DoExpr (EVar "True"))) (EIf (EBinOp "<=" (EVar "pid") (ELit (LInt 0))) (EVar "False") (EMatch (EApp (EVar "readFile") (EApp (EVar "unservedPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "mid")) ((GBool (EBinOp "/=" (EVar "mid") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EVar "againUnserved") (EVar "mid"))) (DoExpr (EVar "False")))) (arm PWild () (EApp (EApp (EVar "widened") (EVar "rounds")) (EVar "current"))))))))))) (lgb "widened" (clause ((PVar "rounds") (PVar "current")) (EMatch (EApp (EApp (EVar "joining") (EVar "current")) (EApp (EVar "askedPath") (EVar "dir"))) (arm (PCon "Ok" (PCon "Some" (PVar "wider"))) ((GBool (EBinOp ">" (EVar "rounds") (ELit (LInt 1))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "rounds") (ELit (LInt 1)))) (EVar "wider"))) (arm (PCon "Ok" (PCon "Some" PWild)) () (EApp (EVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "units still read what moved after ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "partRounds")))) (ELit (LString " attempts"))))) (arm (PCon "Ok" (PCon "None")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "whyPath") (EVar "dir"))) (arm (PCon "Ok" (PVar "why")) ((GBool (EBinOp "/=" (EVar "why") (ELit (LString ""))))) (EApp (EVar "whole") (EVar "why"))) (arm PWild () (EVar "False")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "whole") (EVar "why")))))) (lgb "whole" (clause ((PVar "why")) (EBlock (DoExpr (EApp (EVar "wholeSaid") (EVar "why"))) (DoExpr (EVar "False")))))) (EApp (EApp (EVar "go") (EVar "partRounds")) (EVar "plan"))))
 (DTypeSig false "joining" (TyFun (TyCon "PartPlan") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PartPlan")))))))
 (DFunDef false "joining" ((PVar "plan") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits"))) (EVar "omEmpty"))) (DoLet false false (PVar "asked") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EFieldAccess (EVar "plan") "ppChanged"))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "fileLines") (EVar "text")))) (EVar "omEmpty"))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "asked")) (EApp (EVar "Ok") (EVar "None")) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "recorded")))) (EVar "asked"))) (EApp (EVar "Err") (ELit (LString "a unit that read what moved is not in the record"))) (EIf (EBinOp ">" (EBinOp "+" (EApp (EMethodRef "length") (EFieldAccess (EVar "plan") "ppChanged")) (EApp (EMethodRef "length") (EVar "asked"))) (EVar "partWidest")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "asked"))))) (ELit (LString " more units read what moved ("))) (EApp (EVar "$core.display") (EApp (EVar "someOf") (EVar "asked")))) (ELit (LString "), and a part holds at most "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "partWidest")))) (ELit (LString "")))) (EApp (EVar "Ok") (EApp (EVar "Some") (ERecordUpdate (EVar "plan") ((fa "ppChanged" (EBinOp "++" (EFieldAccess (EVar "plan") "ppChanged") (EVar "asked"))))))))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig false "partSaid" (TyFun (TyCon "PartPlan") (TyFun (TyCon "PartPlan") (TyCon "String"))))

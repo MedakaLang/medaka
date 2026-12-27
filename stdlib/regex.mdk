@@ -258,6 +258,20 @@ nodeSize (NPlus _ b) = 1 + nodeSize b
 nodeSize (NOpt _ b) = 1 + nodeSize b
 nodeSize (NGroup _ b) = 2 + nodeSize b
 
+-- Whether the node can match without consuming a character.
+canBeEmpty : Node -> Bool
+canBeEmpty NEmpty = True
+canBeEmpty (NAssert _) = True
+canBeEmpty (NStar _ _) = True
+canBeEmpty (NOpt _ _) = True
+canBeEmpty (NChar _) = False
+canBeEmpty (NSet _ _) = False
+canBeEmpty (NAny _) = False
+canBeEmpty (NCat a b) = canBeEmpty a && canBeEmpty b
+canBeEmpty (NAlt a b) = canBeEmpty a || canBeEmpty b
+canBeEmpty (NPlus _ body) = canBeEmpty body
+canBeEmpty (NGroup _ body) = canBeEmpty body
+
 -- The literal runs every match contains, in pattern order: a subject that
 -- lacks one cannot match, which a substring search settles without starting
 -- the VM. The walk carries the finished runs and the run still open, all
@@ -914,11 +928,17 @@ compileNode (NAlt a b) pc =
   let out = pc + length code
   map (retargetAltExit out) code
 
-compileNode (NStar greedy body) pc =
-  let cb = compileNode body (pc + 1)
-  let out = pc + 1 + length cb + 1
-  let sp = if greedy then ISplit (pc + 1) out else ISplit out (pc + 1)
-  sp :: cb ++ [IJmp pc]
+compileNode (NStar greedy body) pc
+  -- Each instruction is reached once at a position, by its best thread, so a
+  -- pass through the body that consumes nothing cannot come back to the split
+  -- at the loop's head and leave from there: a later choice of the body would
+  -- win over it. `x*` is `(x+)?` for such a body, whose split follows it.
+  | canBeEmpty body = compileNode (NOpt greedy (NPlus greedy body)) pc
+  | otherwise =
+    let cb = compileNode body (pc + 1)
+    let out = pc + 1 + length cb + 1
+    let sp = if greedy then ISplit (pc + 1) out else ISplit out (pc + 1)
+    sp :: cb ++ [IJmp pc]
 compileNode (NPlus greedy body) pc =
   let cb = compileNode body pc
   let out = pc + length cb + 1
@@ -2182,7 +2202,7 @@ splitGo s (m :: rest) beg _ acc =
 -- None
 
 -- > (arrayLength (compileOrPanic "(a*)*b").prog, findSteps (compileOrPanic "(a*)*b") (repeat 5000 "a"))
--- (9, 50008)
+-- (9, 55009)
 
 -- > (arrayLength (compileOrPanic "(a|a)*b").prog, findSteps (compileOrPanic "(a|a)*b") (repeat 5000 "a"))
 -- (10, 55006)

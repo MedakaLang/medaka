@@ -87,6 +87,7 @@ propsOnly props = Ok GradedReport {
   props = props,
   propLines = [("law", 7)],
   tests = [],
+  notRun = [],
 }
 
 test "a law false is held while an XPASS and engine error remain failures" =
@@ -155,6 +156,7 @@ test "a property's row states its line" =
       props = gradeProps noPins [row],
       propLines = lines,
       tests = [],
+      notRun = [],
     }
     let envelope = cliGradedTestReportJson "main.mdk" [EngNative] report
     match J.atPath ["properties", "0", "line"] envelope

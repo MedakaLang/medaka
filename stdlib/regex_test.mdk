@@ -131,6 +131,33 @@ test "a nested alternation keeps source priority" =
 test "an empty last branch matches the empty string" =
   expectEqual (Some "") (foundText "a|b|" "x")
 
+-- # Repeating a body that can match the empty string
+
+-- `x*` is `(x+)?` when `x` can be empty, as in RE2: the body's first choice is
+-- the empty one, so it wins at the start of the loop too.
+test "a star over a body that prefers the empty string matches the empty string" =
+  expectEqual
+    [Some "", Some "", Some "", Some "", Some ""]
+    (map
+      (p => foundText p "aa")
+      ["(|a)*", "(?:|a)*", "(a??)*", "(a*?)*", "(|a){2,}"])
+
+test "a star over a body that prefers a character takes every one" =
+  expectEqual
+    [Some "aab", Some "aa", Some "aa", Some "aab", Some "aab"]
+    (map
+      (p => foundText p "aab")
+      ["(a|b*)*", "(a*)*", "(a?)*", "(?:a??)*?b", "(|a)*b"])
+
+test "a star and a plus over the same body match the same text where one is found" =
+  expectEqual
+    (map
+      (p => foundText (p ++ "+") "aab")
+      ["(|a)", "(a|)", "(b*|a)", "(a?)", "(^|a)"])
+    (map
+      (p => foundText (p ++ "*") "aab")
+      ["(|a)", "(a|)", "(b*|a)", "(a?)", "(^|a)"])
+
 -- # The required literal
 
 requiredOf : String -> List String

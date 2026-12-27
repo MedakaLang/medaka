@@ -1,13 +1,14 @@
 # META
-source_lines=226
+source_lines=247
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_json.mdk — the `medaka test --json` envelope: the graded
 -- rows of one file rendered as JSON.
 
 import tools.doctest.{
-  Example, ExResult(..), RunResult(..), Engine, engineName, runDetails,
-  runPassed, runFailed, runErrors, exampleInput, exampleLine, exResultJsonFields
+  Example, ExResult(..), NotRun(..), RunResult(..), Engine, engineName,
+  runDetails, runPassed, runFailed, runErrors, exampleInput, exampleLine,
+  exResultJsonFields
 }
 import tools.prop_runner.{
   propResultName, propResultDetail, propResultEngine, propResultSeed,
@@ -72,6 +73,22 @@ cliDoctestsJson runs =
 cliEngineExamplesJson : (Engine, RunResult) -> List Json
 cliEngineExamplesJson (engine, run) =
   map (cliExampleJson engine) (runDetails run)
+
+-- The comment lines that look like an example and were not run; no field when the
+-- file has none.
+export
+cliNotRunField : List NotRun -> List (String, Json)
+cliNotRunField [] = []
+cliNotRunField lines = [
+  (
+    "notRun",
+    jArray
+      (map
+        ((NotRun line text) =>
+          jObject [("line", JInt line), ("text", JString text)])
+        lines),
+  ),
+]
 
 cliTypeErrorField : Result TestReportError a -> List (String, Json)
 cliTypeErrorField (Err err) =
@@ -180,7 +197,8 @@ cliGradedTestReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 cliGradedTestReportJson path engines outcome =
-  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
+  let GradedReport { doctests, props, propLines, tests, notRun } =
+    gradedRows outcome
   let runEngines =
     if isOk outcome then cliDoctestRunEngineNames doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
@@ -195,6 +213,9 @@ cliGradedTestReportJson path engines outcome =
         ("doctests", cliDoctestsJson doctests),
         ("properties", jArray (map (cliGradedPropJson propLines) props)),
         ("tests", jArray (map cliGradedTestJson tests)),
+      ]
+      ++ cliNotRunField notRun
+      ++ [
         (
           "summary",
           jObject [
@@ -229,7 +250,7 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
     jObject (toList pairs ++ [("seed", JInt n)])
   _ => report
 # DESUGAR
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "RunResult" true) (mem "Engine" false) (mem "engineName" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "exResultJsonFields" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" true) (mem "RunResult" true) (mem "Engine" false) (mem "engineName" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "propFailureKindJson" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
@@ -248,6 +269,9 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliDoctestsJson" ((PVar "runs")) (EBlock (DoLet false false (PVar "run") (EApp (EVar "cliMergedDoctestRun") (EVar "runs"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "run")) (EApp (EVar "runFailed") (EVar "run"))) (EApp (EVar "runErrors") (EVar "run"))))) (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EApp (EVar "runPassed") (EVar "run")))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EApp (EVar "runFailed") (EVar "run")))) (ETuple (ELit (LString "errors")) (EApp (EVar "JInt") (EApp (EVar "runErrors") (EVar "run")))) (ETuple (ELit (LString "examples")) (EApp (EVar "jArray") (EApp (EApp (EVar "flatMap") (EVar "cliEngineExamplesJson")) (EVar "runs")))))))))
 (DTypeSig false "cliEngineExamplesJson" (TyFun (TyTuple (TyCon "Engine") (TyCon "RunResult")) (TyApp (TyCon "List") (TyCon "Json"))))
 (DFunDef false "cliEngineExamplesJson" ((PTuple (PVar "engine") (PVar "run"))) (EApp (EApp (EVar "map") (EApp (EVar "cliExampleJson") (EVar "engine"))) (EApp (EVar "runDetails") (EVar "run"))))
+(DTypeSig true "cliNotRunField" (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "cliNotRunField" ((PList)) (EListLit))
+(DFunDef false "cliNotRunField" ((PVar "lines")) (EListLit (ETuple (ELit (LString "notRun")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PCon "NotRun" (PVar "line") (PVar "text"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "text")) (EApp (EVar "JString") (EVar "text"))))))) (EVar "lines"))))))
 (DTypeSig false "cliTypeErrorField" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "cliTypeErrorField" ((PCon "Err" (PVar "err"))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EVar "renderTestReportError") (EVar "err"))))))
 (DFunDef false "cliTypeErrorField" ((PCon "Ok" PWild)) (EListLit))
@@ -281,11 +305,11 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliPinField" ((PCon "None")) (EListLit))
 (DFunDef false "cliPinField" ((PCon "Some" (PVar "detail"))) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "detail")))))
 (DTypeSig true "cliGradedTestReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
-(DFunDef false "cliGradedTestReportJson" ((PVar "path") (PVar "engines") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "runEngines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "engines"))) (DoLet false false (PVar "known") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests")))) (DoLet false false (PVar "merged") (EApp (EVar "cliMergedDoctestRun") (EVar "doctests"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "runEngines"))))) (EApp (EVar "cliTypeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "cliDoctestsJson") (EVar "doctests"))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EVar "cliGradedPropJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "cliGradedTestJson")) (EVar "tests")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "merged")) (EApp (EVar "cliCountPassedGradedProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EVar "merged")) (EApp (EVar "runErrors") (EVar "merged"))) (EApp (EVar "cliCountFailedGradedProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EVar "known"))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome")))))))))))))
+(DFunDef false "cliGradedTestReportJson" ((PVar "path") (PVar "engines") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None) (rf "notRun" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "runEngines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "engines"))) (DoLet false false (PVar "known") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests")))) (DoLet false false (PVar "merged") (EApp (EVar "cliMergedDoctestRun") (EVar "doctests"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "runEngines"))))) (EApp (EVar "cliTypeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "cliDoctestsJson") (EVar "doctests"))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EVar "cliGradedPropJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "cliGradedTestJson")) (EVar "tests")))))) (EApp (EVar "cliNotRunField") (EVar "notRun"))) (EListLit (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "merged")) (EApp (EVar "cliCountPassedGradedProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EVar "merged")) (EApp (EVar "runErrors") (EVar "merged"))) (EApp (EVar "cliCountFailedGradedProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EVar "known"))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome")))))))))))))
 (DTypeSig true "cliSeedOnFailure" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "Json")))))
 (DFunDef false "cliSeedOnFailure" ((PVar "outcome") (PVar "report")) (EMatch (ETuple (EVar "outcome") (EVar "report") (EUnOp "!" (EVar "testSeedRef"))) (arm (PTuple (PCon "Ok" PWild) (PCon "JObject" (PVar "pairs")) (PCon "Some" (PVar "n"))) ((GBool (EApp (EVar "not") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome"))))) (EApp (EVar "jObject") (EBinOp "++" (EApp (EVar "toList") (EVar "pairs")) (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))))) (arm PWild () (EVar "report"))))
 # MARK
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "RunResult" true) (mem "Engine" false) (mem "engineName" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "exResultJsonFields" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" true) (mem "RunResult" true) (mem "Engine" false) (mem "engineName" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "propFailureKindJson" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
@@ -304,6 +328,9 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliDoctestsJson" ((PVar "runs")) (EBlock (DoLet false false (PVar "run") (EApp (EVar "cliMergedDoctestRun") (EVar "runs"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "run")) (EApp (EVar "runFailed") (EVar "run"))) (EApp (EVar "runErrors") (EVar "run"))))) (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EApp (EVar "runPassed") (EVar "run")))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EApp (EVar "runFailed") (EVar "run")))) (ETuple (ELit (LString "errors")) (EApp (EVar "JInt") (EApp (EVar "runErrors") (EVar "run")))) (ETuple (ELit (LString "examples")) (EApp (EVar "jArray") (EApp (EApp (EDictApp "flatMap") (EVar "cliEngineExamplesJson")) (EVar "runs")))))))))
 (DTypeSig false "cliEngineExamplesJson" (TyFun (TyTuple (TyCon "Engine") (TyCon "RunResult")) (TyApp (TyCon "List") (TyCon "Json"))))
 (DFunDef false "cliEngineExamplesJson" ((PTuple (PVar "engine") (PVar "run"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "cliExampleJson") (EVar "engine"))) (EApp (EVar "runDetails") (EVar "run"))))
+(DTypeSig true "cliNotRunField" (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "cliNotRunField" ((PList)) (EListLit))
+(DFunDef false "cliNotRunField" ((PVar "lines")) (EListLit (ETuple (ELit (LString "notRun")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PCon "NotRun" (PVar "line") (PVar "text"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "text")) (EApp (EVar "JString") (EVar "text"))))))) (EVar "lines"))))))
 (DTypeSig false "cliTypeErrorField" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "cliTypeErrorField" ((PCon "Err" (PVar "err"))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EVar "renderTestReportError") (EVar "err"))))))
 (DFunDef false "cliTypeErrorField" ((PCon "Ok" PWild)) (EListLit))
@@ -337,6 +364,6 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliPinField" ((PCon "None")) (EListLit))
 (DFunDef false "cliPinField" ((PCon "Some" (PVar "detail"))) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "detail")))))
 (DTypeSig true "cliGradedTestReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
-(DFunDef false "cliGradedTestReportJson" ((PVar "path") (PVar "engines") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "runEngines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "engines"))) (DoLet false false (PVar "known") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests")))) (DoLet false false (PVar "merged") (EApp (EVar "cliMergedDoctestRun") (EVar "doctests"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "runEngines"))))) (EApp (EVar "cliTypeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "cliDoctestsJson") (EVar "doctests"))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EVar "cliGradedPropJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "cliGradedTestJson")) (EVar "tests")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "merged")) (EApp (EVar "cliCountPassedGradedProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EVar "merged")) (EApp (EVar "runErrors") (EVar "merged"))) (EApp (EVar "cliCountFailedGradedProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EVar "known"))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome")))))))))))))
+(DFunDef false "cliGradedTestReportJson" ((PVar "path") (PVar "engines") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None) (rf "notRun" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "runEngines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "engines"))) (DoLet false false (PVar "known") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests")))) (DoLet false false (PVar "merged") (EApp (EVar "cliMergedDoctestRun") (EVar "doctests"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "runEngines"))))) (EApp (EVar "cliTypeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "cliDoctestsJson") (EVar "doctests"))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EVar "cliGradedPropJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "cliGradedTestJson")) (EVar "tests")))))) (EApp (EVar "cliNotRunField") (EVar "notRun"))) (EListLit (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "merged")) (EApp (EVar "cliCountPassedGradedProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EVar "merged")) (EApp (EVar "runErrors") (EVar "merged"))) (EApp (EVar "cliCountFailedGradedProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EVar "known"))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome")))))))))))))
 (DTypeSig true "cliSeedOnFailure" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "Json")))))
 (DFunDef false "cliSeedOnFailure" ((PVar "outcome") (PVar "report")) (EMatch (ETuple (EVar "outcome") (EVar "report") (EUnOp "!" (EVar "testSeedRef"))) (arm (PTuple (PCon "Ok" PWild) (PCon "JObject" (PVar "pairs")) (PCon "Some" (PVar "n"))) ((GBool (EApp (EVar "not") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome"))))) (EApp (EVar "jObject") (EBinOp "++" (EApp (EMethodRef "toList") (EVar "pairs")) (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))))) (arm PWild () (EVar "report"))))

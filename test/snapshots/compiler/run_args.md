@@ -1,5 +1,5 @@
 # META
-source_lines=102
+source_lines=107
 stages=DESUGAR,MARK
 # SOURCE
 import list.{head, takeWhile, unique}
@@ -36,16 +36,21 @@ runArgvFilter (name :: rest)
   | isSwitch name || isGluedValued name = runArgvFilter rest
 runArgvFilter argv = argv
 
--- What to say where [args], the arguments of the program at [target], hold a flag of
--- `run` itself, which only counts before the file.  A `--` says that what follows is
+-- The flags that change what a run may do or what runs it.  The others of `run`, such as
+-- `--json`, are names a program often gives flags of its own.
+notedFlags : List String
+notedFlags = ["--policy", "--no-confine", "--engine"]
+
+-- What to say where [args], the arguments of the program at [target], hold one of
+-- `notedFlags`, which only counts before the file.  A `--` says that what follows is
 -- the program's.
 export
 misplacedFlagNote : String -> List String -> Option String
 misplacedFlagNote target args =
   match (args
     |> takeWhile (/= "--")
-    |> filter (a => isSwitch a || isValuedFlag a || isGluedValued a)
     |> filterMap (head << split "=")
+    |> filter (a => elem a notedFlags)
     |> unique)
     [] => None
     flags =>
@@ -122,8 +127,10 @@ runFlagGiven wanted (name :: rest)
 (DFunDef false "runArgvFilter" ((PCons (PVar "name") (PCons PWild (PVar "rest")))) (EIf (EApp (EVar "isValuedFlag") (EVar "name")) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "runArgvFilter" ((PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EVar "isSwitch") (EVar "name")) (EApp (EVar "isGluedValued") (EVar "name"))) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "runArgvFilter" ((PVar "argv")) (EVar "argv"))
+(DTypeSig false "notedFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "notedFlags" () (EListLit (ELit (LString "--policy")) (ELit (LString "--no-confine")) (ELit (LString "--engine"))))
 (DTypeSig true "misplacedFlagNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "misplacedFlagNote" ((PVar "target") (PVar "args")) (EMatch (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "args") (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "--")))))) (EApp (EVar "filter") (ELam ((PVar "a")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSwitch") (EVar "a")) (EApp (EVar "isValuedFlag") (EVar "a"))) (EApp (EVar "isGluedValued") (EVar "a")))))) (EApp (EVar "filterMap") (EBinOp "<<" (EVar "head") (EApp (EVar "split") (ELit (LString "=")))))) (EVar "unique")) (arm (PList) () (EVar "None")) (arm (PVar "flags") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "flags")))) (DoLet false false (PTuple (PVar "verb") (PVar "it")) (EMatch (EVar "flags") (arm (PList PWild) () (ETuple (ELit (LString "goes")) (ELit (LString "it")))) (arm PWild () (ETuple (ELit (LString "go")) (ELit (LString "them")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " after `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString " to the program, not to `medaka run`; write "))) (EApp (EVar "$core.display") (EVar "it"))) (ELit (LString " before `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`, or `--` before the program's arguments if that is meant")))))))))
+(DFunDef false "misplacedFlagNote" ((PVar "target") (PVar "args")) (EMatch (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "args") (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "--")))))) (EApp (EVar "filterMap") (EBinOp "<<" (EVar "head") (EApp (EVar "split") (ELit (LString "=")))))) (EApp (EVar "filter") (ELam ((PVar "a")) (EApp (EApp (EVar "elem") (EVar "a")) (EVar "notedFlags"))))) (EVar "unique")) (arm (PList) () (EVar "None")) (arm (PVar "flags") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "flags")))) (DoLet false false (PTuple (PVar "verb") (PVar "it")) (EMatch (EVar "flags") (arm (PList PWild) () (ETuple (ELit (LString "goes")) (ELit (LString "it")))) (arm PWild () (ETuple (ELit (LString "go")) (ELit (LString "them")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " after `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString " to the program, not to `medaka run`; write "))) (EApp (EVar "$core.display") (EVar "it"))) (ELit (LString " before `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`, or `--` before the program's arguments if that is meant")))))))))
 (DTypeSig false "prefixValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "prefixValue" ((PVar "wanted") (PVar "argv")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "value")) (EApp (EVar "Some") (EVar "value")))) (EVar "None")) (EApp (EApp (EVar "prefixValues") (EVar "wanted")) (EVar "argv"))))
 (DTypeSig false "prefixValues" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -156,8 +163,10 @@ runFlagGiven wanted (name :: rest)
 (DFunDef false "runArgvFilter" ((PCons (PVar "name") (PCons PWild (PVar "rest")))) (EIf (EApp (EVar "isValuedFlag") (EVar "name")) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "runArgvFilter" ((PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EVar "isSwitch") (EVar "name")) (EApp (EVar "isGluedValued") (EVar "name"))) (EApp (EVar "runArgvFilter") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "runArgvFilter" ((PVar "argv")) (EVar "argv"))
+(DTypeSig false "notedFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "notedFlags" () (EListLit (ELit (LString "--policy")) (ELit (LString "--no-confine")) (ELit (LString "--engine"))))
 (DTypeSig true "misplacedFlagNote" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "misplacedFlagNote" ((PVar "target") (PVar "args")) (EMatch (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "args") (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "--")))))) (EApp (EMethodRef "filter") (ELam ((PVar "a")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSwitch") (EVar "a")) (EApp (EVar "isValuedFlag") (EVar "a"))) (EApp (EVar "isGluedValued") (EVar "a")))))) (EApp (EMethodRef "filterMap") (EBinOp "<<" (EVar "head") (EApp (EVar "split") (ELit (LString "=")))))) (EVar "unique")) (arm (PList) () (EVar "None")) (arm (PVar "flags") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "flags")))) (DoLet false false (PTuple (PVar "verb") (PVar "it")) (EMatch (EVar "flags") (arm (PList PWild) () (ETuple (ELit (LString "goes")) (ELit (LString "it")))) (arm PWild () (ETuple (ELit (LString "go")) (ELit (LString "them")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " after `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString " to the program, not to `medaka run`; write "))) (EApp (EVar "$core.display") (EVar "it"))) (ELit (LString " before `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`, or `--` before the program's arguments if that is meant")))))))))
+(DFunDef false "misplacedFlagNote" ((PVar "target") (PVar "args")) (EMatch (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "args") (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "--")))))) (EApp (EMethodRef "filterMap") (EBinOp "<<" (EVar "head") (EApp (EVar "split") (ELit (LString "=")))))) (EApp (EMethodRef "filter") (ELam ((PVar "a")) (EApp (EApp (EDictApp "elem") (EVar "a")) (EVar "notedFlags"))))) (EVar "unique")) (arm (PList) () (EVar "None")) (arm (PVar "flags") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "flags")))) (DoLet false false (PTuple (PVar "verb") (PVar "it")) (EMatch (EVar "flags") (arm (PList PWild) () (ETuple (ELit (LString "goes")) (ELit (LString "it")))) (arm PWild () (ETuple (ELit (LString "go")) (ELit (LString "them")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " after `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "verb"))) (ELit (LString " to the program, not to `medaka run`; write "))) (EApp (EVar "$core.display") (EVar "it"))) (ELit (LString " before `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`, or `--` before the program's arguments if that is meant")))))))))
 (DTypeSig false "prefixValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "prefixValue" ((PVar "wanted") (PVar "argv")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "value")) (EApp (EVar "Some") (EVar "value")))) (EVar "None")) (EApp (EApp (EVar "prefixValues") (EVar "wanted")) (EVar "argv"))))
 (DTypeSig false "prefixValues" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))

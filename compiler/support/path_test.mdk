@@ -1,5 +1,8 @@
-import support.path.{hostText, hostTextAt, pathFailure}
-import test.{expectAll, expectEqual}
+import support.path.{
+  hostText, hostTextAt, pathFailure, canonicalOrSelf, newRealPaths, realPathIn
+}
+import test.{expectAll, expectEqual, expectTrue}
+import test_process.{withScratchDir}
 
 test "hostText drops a leading error token" = expectAll [
   expectEqual
@@ -43,3 +46,46 @@ test "pathFailure says the path once" =
   expectEqual
     "medaka doc: --out x: File exists"
     (pathFailure "medaka doc: --out" "x" "EEXIST: x: File exists")
+
+-- Whether [commands] ran in the shell at [dir].
+shellAt : String -> String -> <Exec> Bool
+shellAt dir commands =
+  match runCommand "sh" ["-c", "cd '\{dir}' && \{commands}"]
+    Ok (0, _, _) => True
+    _ => False
+
+-- `link` names the directory `a` when a load first asks, and `b` after: the
+-- load goes on with the answer it had, and another load's ask is the host's.
+test "a load's real path of a path is the one it first found, and another load's is the host's" = withScratchDir
+  (dir =>
+    let real = canonicalOrSelf dir
+    let made = shellAt dir "mkdir a b && ln -s a link"
+    let found = newRealPaths ()
+    let first = realPathIn found "\{dir}/link"
+    let moved = shellAt dir "rm link && ln -s b link"
+    expectAll [
+      expectTrue made,
+      expectEqual
+        ("\{real}/a", True, "\{real}/a")
+        (first, moved, realPathIn found "\{dir}/link"),
+      expectEqual "\{real}/b" (realPathIn (newRealPaths ()) "\{dir}/link"),
+    ])
+
+test "a load asks again for a path that had no real path" = withScratchDir
+  (dir =>
+    let real = canonicalOrSelf dir
+    let found = newRealPaths ()
+    let first = realPathIn found "\{dir}/late"
+    let made = shellAt dir "mkdir a && ln -s a late"
+    expectEqual
+      ("\{dir}/late", True, "\{real}/a")
+      (first, made, realPathIn found "\{dir}/late"))
+
+test "canonicalOrSelf asks the host each time" = withScratchDir (dir =>
+  let real = canonicalOrSelf dir
+  let made = shellAt dir "mkdir a b && ln -s a link"
+  let first = canonicalOrSelf "\{dir}/link"
+  let moved = shellAt dir "rm link && ln -s b link"
+  expectEqual
+    (True, "\{real}/a", True, "\{real}/b")
+    (made, first, moved, canonicalOrSelf "\{dir}/link"))

@@ -43,13 +43,9 @@
 -- like "this passed".
 --
 -- ── resuming ────────────────────────────────────────────────────────────────
--- A panic cannot be caught, so the probe's `main` enters a chain of per-test
--- runners at the test its program arguments name (`runnerDecls`,
--- `entryLines`).  When a run ends inside test j and tests remain, the driver
--- runs the same compiled probe again from test j + 1 (`resumeAfter`): one test
--- that aborts the process does not take the rest of the file with it.  An
--- argument rather than an environment variable, because `args` performs no
--- effect a policy would have to grant.
+-- The probe's `main` enters a chain of per-test runners at the test its program
+-- arguments name (`runnerDecls`, `entryLines`), so a run that ended inside a
+-- test is resumed at the next one (`resumeAfter`, `tools/probe_transcript.mdk`).
 
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
@@ -75,7 +71,7 @@ import tools.probe_group.{
 }
 import driver.loader.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
-import list.{drop, get, reverse, take}
+import list.{get, reverse}
 import string.{trimAscii}
 import tools.doctest.{ExResult(..), withPrinted}
 import tools.probe_backend.{
@@ -89,6 +85,7 @@ import tools.probe_backend.{
 }
 import tools.probe_transcript.{
   Chunk(..),
+  ProbeRun,
   Region(..),
   Section(..),
   Splice,
@@ -96,6 +93,7 @@ import tools.probe_transcript.{
   declsStart,
   decodeValue,
   endTag,
+  entryArms,
   freshProbeNonce,
   abortLine,
   linesIn,
@@ -103,6 +101,7 @@ import tools.probe_transcript.{
   mintNonce,
   noncedPrefix,
   probeNameNonce,
+  resumeAfter,
   runtimeAlias,
   runtimeDependencyName,
   runtimeDependencyPrefix,
@@ -362,7 +361,7 @@ runBuilt backend splice target paths selector tests nonce =
     Err e =>
       Err
         "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
-    Ok first => resumeAfter backend nonce 0 tests first run
+    Ok first => resumeAfter (testsEnded backend nonce) 0 tests first run
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
 -- per test, with the index of the test the run ended in when one had started
@@ -372,11 +371,9 @@ testsEnded : ProbeBackend ->
   String ->
   Int ->
   List (String, Int, Expr) ->
-  Int ->
-  String ->
-  String ->
+  (Int, String, String) ->
   Result String (List ExResult, Option Int)
-testsEnded backend nonce first tests code out errOut =
+testsEnded backend nonce first tests (code, out, errOut) =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl out)
   let errLines = splitNl errOut
@@ -395,51 +392,9 @@ testsEnded backend nonce first tests code out errOut =
   else
     Err (forgedTranscript backend)
 
--- The results of the run [ran] over the tests from [first] on, with every
--- test after one the run ended in taken from a further run, through [rerun],
--- that starts at the next test.  A further run that cannot be read leaves the
--- tests it would have run as this run reported them: not run.
-resumeAfter : ProbeBackend ->
-  String ->
-  Int ->
-  List (String, Int, Expr) ->
-  (Int, String, String) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
-  <IO> Result String (List ExResult)
-resumeAfter backend nonce first tests (code, out, errOut) rerun = do
-  (results, ended) <- testsEnded backend nonce first tests code out errOut
-  match ended
-    Some j if j - first + 1 < listLen tests =>
-      let done = j - first + 1
-      let rest =
-        resumedFrom
-          backend
-          nonce
-          (j + 1)
-          (drop done tests)
-          rerun
-          (drop done results)
-      Ok (take done results ++ rest)
-    _ => Ok results
-
--- The results of the tests [tests] from a further run through [rerun] that
--- starts at test [from]; [notRun] when that run cannot be read.
-resumedFrom : ProbeBackend ->
-  String ->
-  Int ->
-  List (String, Int, Expr) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
-  List ExResult ->
-  <IO> List ExResult
-resumedFrom backend nonce from tests rerun notRun =
-  match rerun (resumeArguments from)
-    Err _ => notRun
-    Ok again =>
-      resultOr notRun (resumeAfter backend nonce from tests again rerun)
-
 -- The probe's two streams as chunks: standard output, which carries every
 -- verdict, and standard error, which carries only the start tag of each test
--- (`mainLines`), so that what a test wrote there can be told from its
+-- (`runnerDecl`), so that what a test wrote there can be told from its
 -- neighbours'.
 data Streams = Streams (List Chunk) (List Chunk)
 
@@ -456,10 +411,10 @@ testResultsResumed : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   (Int, String, String) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
+  ProbeRun ->
   <IO> List ExResult
 testResultsResumed backend nonce first tests ran rerun =
-  match resumeAfter backend nonce first tests ran rerun
+  match resumeAfter (testsEnded backend nonce) first tests ran rerun
     Err reason => map (_ => Errored reason) tests
     Ok results => results
 
@@ -535,7 +490,7 @@ groupMemberSource nonce member tsrc tests =
         "\{groupEntryName nonce member} \{arguments} =",
         "  match \{arguments}",
       ]
-      ++ entryArms nonce 0 (listLen tests)
+      ++ entryArms (runnerName nonce) 0 (listLen tests)
       ++ [""])
 
 -- This engine's part of a probe, as `tools/native_probe.mdk` merges it with
@@ -555,10 +510,6 @@ testSection nonce first tests = Section {
     testBindings nonce first tests ++ runnerDecls nonce first (listLen tests),
   secEntry = entryLines nonce first (listLen tests),
 }
-
--- The program arguments of a run that starts at test [i].
-resumeArguments : Int -> List String
-resumeArguments i = [intToString i]
 
 -- The statement that writes [tag] to standard error.  It goes through the
 -- runtime catalog, as the report does: the catalog imports nothing, so a probe
@@ -683,19 +634,11 @@ runnerDecl nonce i = [
 ]
 
 -- The body of the probe's entry: the runner of the test its arguments name
--- (`resumeArguments`), or of the first test when they name none of the later
--- ones.
+-- (`entryArms`), or of the first test when they name none of the later ones.
 entryLines : String -> Int -> Int -> List String
 entryLines nonce first count =
-  ["  match \{runtimeAlias nonce}.args ()"] ++ entryArms nonce first count
-
--- The arms of the entry's match on the program arguments.
-entryArms : String -> Int -> Int -> List String
-entryArms nonce first count =
-  map
-      (i => "    [\"\{intToString i}\"] => \{runnerName nonce i} ()")
-      [first + 1..first + count]
-    ++ ["    _ => \{runnerName nonce first} ()"]
+  ["  match \{runtimeAlias nonce}.args ()"]
+    ++ entryArms (runnerName nonce) first count
 
 -- ── reading the probe's stdout back ─────────────────────────────────────────
 

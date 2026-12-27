@@ -15,7 +15,7 @@ import support.util.{joinNl}
 import tools.probe_backend.{ProbeBackend(..)}
 
 -- A probe of three examples as `probeSource` lays it out: the import, the
--- target's source, one binding per example, then `main`.
+-- target's source, one binding per example, then the runners.
 probeLines : List String
 probeLines = [
   "import rt.runtime as R",
@@ -27,7 +27,7 @@ probeLines = [
   "  1)",
   "\{probeBindingName "n1" 2} () = debug (double 3)",
   "",
-  "main =",
+  "__ndr_n1_0__ _ =",
   "  let _ = \{probeBindingName "n1" 2} ()",
   "",
 ]
@@ -80,7 +80,7 @@ test "an error outside every example's binding blames no example" = expectAll [
       (exampleBlames
         owners
         "/tmp/p/dt_a.mdk"
-        "error: /tmp/p/dt_a.mdk:11:2: in main")),
+        "error: /tmp/p/dt_a.mdk:11:2: in a runner")),
   expectEqual
     None
     (map
@@ -99,6 +99,42 @@ exampleOutput i printed value =
     ++ printed
     ++ ["\{sentinelBase}n@@ \{i}.value", value]
 
+-- The runs of these tests end at their last example, or before the first.
+noRerun : List String -> Result String (Int, String, String)
+noRerun _ = Err "no further run"
+
+test "the examples after one that ends the process are read from a further run" =
+  let examples = [
+    Example "f 1" (Some "1") 3,
+    Example "f 2" (Some "2") 6,
+    Example "f 3" (Some "3") 9,
+  ]
+  let rerun arguments = match arguments
+    ["2"] => Ok (
+      0,
+      joinNl (exampleOutput 2 [""] "\"3\"" ++ ["\{sentinelBase}n@@ END", ""]),
+      "",
+    )
+    _ => Err "asked for \{debug arguments}"
+  expectEqual
+    (Ok [
+      Ok "1",
+      Err
+        "native doctest run ended (probe exit 1) before this example was reported — m.mdk:2:4: runtime error [E-PANIC]: boom",
+      Ok "3",
+    ])
+    (doctestRendered
+      NativeProbe
+      "n"
+      examples
+      [Ok [], Ok [], Ok []]
+      (
+        1,
+        joinNl (exampleOutput 0 [""] "\"1\"" ++ ["\{sentinelBase}n@@ 1", ""]),
+        "printed by f 1\nm.mdk:2:4: runtime error [E-PANIC]: boom\n",
+      )
+      rerun)
+
 test "what an example prints is no part of its value" =
   let examples = [
     Example "println \"{}\"" (Some "()") 3,
@@ -110,7 +146,13 @@ test "what an example prints is no part of its value" =
       ++ ["\{sentinelBase}n@@ END", ""]
   expectEqual
     (Ok [Ok "()", Ok "2"])
-    (doctestRendered NativeProbe "n" examples [Ok [], Ok []] 0 (joinNl out) "")
+    (doctestRendered
+      NativeProbe
+      "n"
+      examples
+      [Ok [], Ok []]
+      (0, joinNl out, "")
+      noRerun)
 
 test "an example that stops while it prints has no value" =
   let examples = [Example "f 1" (Some "1") 3]
@@ -124,9 +166,8 @@ test "an example that stops while it prints has no value" =
       "n"
       examples
       [Ok []]
-      1
-      "\{sentinelBase}n@@ 0\n\"1\"\n"
-      "m.mdk:2:4: boom\n")
+      (1, "\{sentinelBase}n@@ 0\n\"1\"\n", "m.mdk:2:4: boom\n")
+      noRerun)
 
 test "a module that fails as it is initialised is told once, at the first example" =
   let examples = [Example "f 1" (Some "1") 3, Example "f 2" (Some "2") 6]
@@ -138,4 +179,10 @@ test "a module that fails as it is initialised is told once, at the first exampl
       Err
         "not run: the module failed as it was initialised (told at the first example)",
     ])
-    (doctestRendered NativeProbe "n" examples [Ok [], Ok []] 1 "" "\{panic}\n")
+    (doctestRendered
+      NativeProbe
+      "n"
+      examples
+      [Ok [], Ok []]
+      (1, "", "\{panic}\n")
+      noRerun)

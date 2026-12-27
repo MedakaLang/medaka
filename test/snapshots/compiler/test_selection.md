@@ -1,5 +1,5 @@
 # META
-source_lines=161
+source_lines=171
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_selection.mdk — which doctests, properties and
@@ -8,8 +8,8 @@ stages=DESUGAR,MARK
 -- known-red pins.
 
 import frontend.ast.{Decl(..), Expr}
-import tools.target_parse.{TestTarget, targetRaw, targetExamples}
-import tools.doctest.{Example, Engine, engineName, exampleInput}
+import tools.target_parse.{TestTarget, targetExamples, targetNotRun, targetRaw}
+import tools.doctest.{Example, Engine, NotRun(..), engineName, exampleInput}
 import tools.prop_runner.{
   hasProps, PropRequest(..), filterProps, filterPropsByName, propSeedValue
 }
@@ -66,6 +66,16 @@ filterExamplesByName : Option String -> List Example -> List Example
 filterExamplesByName None examples = examples
 filterExamplesByName (Some sub) examples =
   filterList (ex => substringMatch sub (exampleInput ex)) examples
+
+-- The lines of [target] that look like an example and are not run, those `--filter`
+-- would select.
+export
+notRunLines : Option String -> TestTarget -> List NotRun
+notRunLines None target = targetNotRun target.source
+notRunLines (Some sub) target =
+  filterList
+    ((NotRun _ text) => substringMatch sub text)
+    (targetNotRun target.source)
 
 -- The probe compiles the file's SOURCE, so it needs the RAW (parsed, not
 -- desugared, not elaborated) bodies: those are what `printer.declToString` can
@@ -166,8 +176,8 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetRaw" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "engineName" false) (mem "exampleInput" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetExamples" false) (mem "targetNotRun" false) (mem "targetRaw" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "NotRun" true) (mem "engineName" false) (mem "exampleInput" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
@@ -188,6 +198,9 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "filterExamplesByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "Example")))))
 (DFunDef false "filterExamplesByName" ((PCon "None") (PVar "examples")) (EVar "examples"))
 (DFunDef false "filterExamplesByName" ((PCon "Some" (PVar "sub")) (PVar "examples")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ex")) (EApp (EApp (EVar "substringMatch") (EVar "sub")) (EApp (EVar "exampleInput") (EVar "ex"))))) (EVar "examples")))
+(DTypeSig true "notRunLines" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyApp (TyCon "List") (TyCon "NotRun")))))
+(DFunDef false "notRunLines" ((PCon "None") (PVar "target")) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source")))
+(DFunDef false "notRunLines" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EApp (EVar "filterList") (ELam ((PCon "NotRun" PWild (PVar "text"))) (EApp (EApp (EVar "substringMatch") (EVar "sub")) (EVar "text")))) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source"))))
 (DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
 (DFunDef false "nativeRawTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetRaw") (EVar "tsrc"))))
 (DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))
@@ -218,8 +231,8 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetRaw" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "engineName" false) (mem "exampleInput" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetExamples" false) (mem "targetNotRun" false) (mem "targetRaw" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "NotRun" true) (mem "engineName" false) (mem "exampleInput" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
@@ -240,6 +253,9 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "filterExamplesByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "Example")))))
 (DFunDef false "filterExamplesByName" ((PCon "None") (PVar "examples")) (EVar "examples"))
 (DFunDef false "filterExamplesByName" ((PCon "Some" (PVar "sub")) (PVar "examples")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ex")) (EApp (EApp (EVar "substringMatch") (EMethodRef "sub")) (EApp (EVar "exampleInput") (EVar "ex"))))) (EVar "examples")))
+(DTypeSig true "notRunLines" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyApp (TyCon "List") (TyCon "NotRun")))))
+(DFunDef false "notRunLines" ((PCon "None") (PVar "target")) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source")))
+(DFunDef false "notRunLines" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EApp (EVar "filterList") (ELam ((PCon "NotRun" PWild (PVar "text"))) (EApp (EApp (EVar "substringMatch") (EMethodRef "sub")) (EVar "text")))) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source"))))
 (DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
 (DFunDef false "nativeRawTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetRaw") (EVar "tsrc"))))
 (DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))

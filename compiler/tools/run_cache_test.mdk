@@ -229,11 +229,11 @@ main =
   exit (length (args ()))
 """
     let none = runIn dir [] ["\{dir}/args.mdk"]
-    let two = runIn dir [] ["\{dir}/args.mdk", "x", "--engine"]
+    let two = runIn dir [] ["\{dir}/args.mdk", "x", "--json"]
     let one = runIn dir [] ["\{dir}/args.mdk", "y"]
     expectAll [
       expectEqual (0, "[]\n", "") none,
-      expectEqual (2, "[\"x\", \"--engine\"]\n", "") two,
+      expectEqual (2, "[\"x\", \"--json\"]\n", "") two,
       expectEqual (1, "[\"y\"]\n", "") one,
       expectEqual 1 (length (entries dir)),
     ])

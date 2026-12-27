@@ -627,6 +627,18 @@ chmod +x "$cache_test/fake-clang"
   pcg_evict_objects
   [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.o' | wc -l | tr -d ' ')" = 2 ] || exit 1
   [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.sha' | wc -l | tr -d ' ')" = 2 ] || exit 1
+  # The directory was counted a moment ago, so it is not counted again within the
+  # hour, and is once the mark is older than that.
+  for item in d e; do
+    printf x > "$PCG_OBJECT_CACHE_DIR/$item.o"
+    printf x > "$PCG_OBJECT_CACHE_DIR/$item.sha"
+  done
+  pcg_evict_objects
+  [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.o' | wc -l | tr -d ' ')" = 4 ] || exit 1
+  touch -t 202001010000 "$PCG_OBJECT_CACHE_DIR/.counted"
+  pcg_evict_objects
+  [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.o' | wc -l | tr -d ' ')" = 2 ] || exit 1
+  [ "$(find "$PCG_OBJECT_CACHE_DIR" -name '*.sha' | wc -l | tr -d ' ')" = 2 ] || exit 1
 ) || cache_ok=0
 if [ "$cache_ok" -eq 1 ]; then
   printf 'ok   %-16s hits, invalidation, corruption and fallback\n' bitcode_cache

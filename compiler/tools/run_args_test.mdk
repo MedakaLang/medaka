@@ -48,6 +48,7 @@ test "a flag of run among the program's arguments is noted" =
       (noteOf ["in.txt", "--engine=eval", "--no-confine", "--engine", "vm"]),
     expectEqual None (noteOf ["--", "--policy", "p.toml"]),
     expectEqual None (noteOf ["policy", "--help", "--out=x"]),
+    expectEqual None (noteOf ["--json", "--release", "--target=x"]),
     expectEqual None (noteOf []),
   ]
 

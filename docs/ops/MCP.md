@@ -374,7 +374,13 @@ what to do, and that compiler is not asked.
 **`medaka_explain`** answers the type at the position. It also checks the file from
 source, as `medaka_check` does, and when that check recorded a dispatch there, the
 answer is the type, a newline and the dispatches; it decides nothing itself. Where
-there is no dispatch the answer is the type alone. An operator or a literal is not a
+there is no dispatch the answer is the type alone; the type is read from an analysis
+that goes on past an error, so for a program with errors a note follows it: `medaka
+check` refuses the file, and the type is not one of a program that checks. A program
+with no error that its project's target profile refuses is judged as `medaka_check`
+judges it: a note says the profile refuses it, with every answer about it, and nothing
+is held back, its types and dispatches being those of the check (`targetRefusals`,
+`refusedBecause`). An operator or a literal is not a
 name, so its answer is the dispatches alone. The document of an answer with a
 dispatch is `{"type"?, "dispatch"}`, and `dispatch` has `answer: "dispatches"`, or is
 the list of matches of an ambiguous `symbol` of which one has a dispatch.
@@ -518,14 +524,14 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_check` of a change, or with `dependents` | `{"files": [{"file", "diagnostics"}], "projects": [{"root", "files", "dependentCount", "entries", "unchecked", "untyped", "tests", "warningsLeftOut", "profile"}]}`, with the same `"format"` and `"lint"` |
 | `"format"` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
 | `"lint"` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `doctests`, `properties`, `tests` (`{"name", "line", "status"}`, with `expected`, `actual`, `detail`, `issue` and `pin` where it did not pass), `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `doctests`, `properties`, `tests` (`{"name", "line", "status"}`, with `expected`, `actual`, `detail`, `issue` and `pin` where it did not pass), `notRun`? (`{"line", "text"}` of each comment line that looks like an example and is none), `summary` (the text form's `note` is left out) |
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
 | `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "unused"?, "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has no other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
-| `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?}` |
+| `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?, "errorCount"?, "withheldBecause"?, "targetRefusals"?, "refusedBecause"?}`: `errorCount` and `withheldBecause` for a program with errors, whose table holds only the goals the compiler could not answer; the last two for a program its target profile refuses, whose table is whole |
 | `medaka_find` with `file` and `what: "uses"` | `{"file", "exports": [{"name", "kind", "uses", "files", "doubtful"}], "private"}` |
 | `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "compared", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |

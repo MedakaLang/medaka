@@ -1,0 +1,10 @@
+#!/bin/sh
+# fp_vals.sh TREE: the five fingerprint streams of TREE's build script, hashed, by the functions as TREE has them.
+ROOT=$1; cd "$ROOT" || exit 1
+. "$ROOT/test/lib/emitter_fingerprint.sh"
+eval "$(sed -n '/^src_fingerprint_compiler() {/,/^}/p; /^src_fingerprint_runtime() {/,/^}/p; /^backend_sources() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+pcg_digest() { hash_stream | cut -d' ' -f1; }
+echo "full     $(src_fingerprint_full)"
+echo "compiler $(src_fingerprint_compiler)"
+echo "runtime  $(src_fingerprint_runtime)"
+echo "backend  $(backend_sources | hash_stream | cut -d' ' -f1)"

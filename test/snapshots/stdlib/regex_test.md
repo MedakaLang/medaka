@@ -1,5 +1,5 @@
 # META
-source_lines=472
+source_lines=499
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `^` anchor, alternation and the control-character escapes in
@@ -134,6 +134,33 @@ test "a nested alternation keeps source priority" =
 
 test "an empty last branch matches the empty string" =
   expectEqual (Some "") (foundText "a|b|" "x")
+
+-- # Repeating a body that can match the empty string
+
+-- `x*` is `(x+)?` when `x` can be empty, as in RE2: the body's first choice is
+-- the empty one, so it wins at the start of the loop too.
+test "a star over a body that prefers the empty string matches the empty string" =
+  expectEqual
+    [Some "", Some "", Some "", Some "", Some ""]
+    (map
+      (p => foundText p "aa")
+      ["(|a)*", "(?:|a)*", "(a??)*", "(a*?)*", "(|a){2,}"])
+
+test "a star over a body that prefers a character takes every one" =
+  expectEqual
+    [Some "aab", Some "aa", Some "aa", Some "aab", Some "aab"]
+    (map
+      (p => foundText p "aab")
+      ["(a|b*)*", "(a*)*", "(a?)*", "(?:a??)*?b", "(|a)*b"])
+
+test "a star and a plus over the same body match the same text where one is found" =
+  expectEqual
+    (map
+      (p => foundText (p ++ "+") "aab")
+      ["(|a)", "(a|)", "(b*|a)", "(a?)", "(^|a)"])
+    (map
+      (p => foundText (p ++ "*") "aab")
+      ["(|a)", "(a|)", "(b*|a)", "(a?)", "(^|a)"])
 
 -- # The required literal
 
@@ -502,6 +529,9 @@ test "a match from a position may run past the first window" =
 (DTest false "a wide alternation finds its branch in source order" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "w4")))) (EApp (EApp (EVar "foundText") (ELit (LString "w0|w1|w2|w3|w4|w5"))) (ELit (LString "xxw4w5")))))
 (DTest false "a nested alternation keeps source priority" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "a")))) (EApp (EApp (EVar "foundText") (ELit (LString "(a|ab)|abc"))) (ELit (LString "abc")))))
 (DTest false "an empty last branch matches the empty string" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "")))) (EApp (EApp (EVar "foundText") (ELit (LString "a|b|"))) (ELit (LString "x")))))
+(DTest false "a star over a body that prefers the empty string matches the empty string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EVar "p")) (ELit (LString "aa"))))) (EListLit (ELit (LString "(|a)*")) (ELit (LString "(?:|a)*")) (ELit (LString "(a??)*")) (ELit (LString "(a*?)*")) (ELit (LString "(|a){2,}"))))))
+(DTest false "a star over a body that prefers a character takes every one" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "aab"))) (EApp (EVar "Some") (ELit (LString "aa"))) (EApp (EVar "Some") (ELit (LString "aa"))) (EApp (EVar "Some") (ELit (LString "aab"))) (EApp (EVar "Some") (ELit (LString "aab"))))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EVar "p")) (ELit (LString "aab"))))) (EListLit (ELit (LString "(a|b*)*")) (ELit (LString "(a*)*")) (ELit (LString "(a?)*")) (ELit (LString "(?:a??)*?b")) (ELit (LString "(|a)*b"))))))
+(DTest false "a star and a plus over the same body match the same text where one is found" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EBinOp "++" (EVar "p") (ELit (LString "+")))) (ELit (LString "aab"))))) (EListLit (ELit (LString "(|a)")) (ELit (LString "(a|)")) (ELit (LString "(b*|a)")) (ELit (LString "(a?)")) (ELit (LString "(^|a)"))))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EBinOp "++" (EVar "p") (ELit (LString "*")))) (ELit (LString "aab"))))) (EListLit (ELit (LString "(|a)")) (ELit (LString "(a|)")) (ELit (LString "(b*|a)")) (ELit (LString "(a?)")) (ELit (LString "(^|a)"))))))
 (DTypeSig false "requiredOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "requiredOf" ((PVar "pattern")) (EFieldAccess (EApp (EVar "compileOrPanic") (EVar "pattern")) "required"))
 (DTest false "the required literals are the runs of characters every match contains" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "bc")) (ELit (LString "d"))) (EListLit (ELit (LString "abc"))) (EListLit) (EListLit) (EListLit (ELit (LString "ab"))) (EListLit (ELit (LString "call ")) (ELit (LString "@"))) (EListLit (ELit (LString "a"))) (EListLit) (EListLit (ELit (LString "ab"))))) (EListLit (EApp (EVar "requiredOf") (ELit (LString "a+bc.*d"))) (EApp (EVar "requiredOf") (ELit (LString "^abc$"))) (EApp (EVar "requiredOf") (ELit (LString "a|b"))) (EApp (EVar "requiredOf") (ELit (LString "(?i)abc"))) (EApp (EVar "requiredOf") (ELit (LString "x*(ab)+c?"))) (EApp (EVar "requiredOf") (ELit (LString "^(.*call [^@]*@)x?"))) (EApp (EVar "requiredOf") (ELit (LString "a?a"))) (EApp (EVar "requiredOf") (ELit (LString "a*"))) (EApp (EVar "requiredOf") (ELit (LString "a\\bb"))))))
@@ -571,6 +601,9 @@ test "a match from a position may run past the first window" =
 (DTest false "a wide alternation finds its branch in source order" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "w4")))) (EApp (EApp (EVar "foundText") (ELit (LString "w0|w1|w2|w3|w4|w5"))) (ELit (LString "xxw4w5")))))
 (DTest false "a nested alternation keeps source priority" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "a")))) (EApp (EApp (EVar "foundText") (ELit (LString "(a|ab)|abc"))) (ELit (LString "abc")))))
 (DTest false "an empty last branch matches the empty string" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "")))) (EApp (EApp (EVar "foundText") (ELit (LString "a|b|"))) (ELit (LString "x")))))
+(DTest false "a star over a body that prefers the empty string matches the empty string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EVar "p")) (ELit (LString "aa"))))) (EListLit (ELit (LString "(|a)*")) (ELit (LString "(?:|a)*")) (ELit (LString "(a??)*")) (ELit (LString "(a*?)*")) (ELit (LString "(|a){2,}"))))))
+(DTest false "a star over a body that prefers a character takes every one" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "aab"))) (EApp (EVar "Some") (ELit (LString "aa"))) (EApp (EVar "Some") (ELit (LString "aa"))) (EApp (EVar "Some") (ELit (LString "aab"))) (EApp (EVar "Some") (ELit (LString "aab"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EVar "p")) (ELit (LString "aab"))))) (EListLit (ELit (LString "(a|b*)*")) (ELit (LString "(a*)*")) (ELit (LString "(a?)*")) (ELit (LString "(?:a??)*?b")) (ELit (LString "(|a)*b"))))))
+(DTest false "a star and a plus over the same body match the same text where one is found" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EBinOp "++" (EVar "p") (ELit (LString "+")))) (ELit (LString "aab"))))) (EListLit (ELit (LString "(|a)")) (ELit (LString "(a|)")) (ELit (LString "(b*|a)")) (ELit (LString "(a?)")) (ELit (LString "(^|a)"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "foundText") (EBinOp "++" (EVar "p") (ELit (LString "*")))) (ELit (LString "aab"))))) (EListLit (ELit (LString "(|a)")) (ELit (LString "(a|)")) (ELit (LString "(b*|a)")) (ELit (LString "(a?)")) (ELit (LString "(^|a)"))))))
 (DTypeSig false "requiredOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "requiredOf" ((PVar "pattern")) (EFieldAccess (EApp (EVar "compileOrPanic") (EVar "pattern")) "required"))
 (DTest false "the required literals are the runs of characters every match contains" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "bc")) (ELit (LString "d"))) (EListLit (ELit (LString "abc"))) (EListLit) (EListLit) (EListLit (ELit (LString "ab"))) (EListLit (ELit (LString "call ")) (ELit (LString "@"))) (EListLit (ELit (LString "a"))) (EListLit) (EListLit (ELit (LString "ab"))))) (EListLit (EApp (EVar "requiredOf") (ELit (LString "a+bc.*d"))) (EApp (EVar "requiredOf") (ELit (LString "^abc$"))) (EApp (EVar "requiredOf") (ELit (LString "a|b"))) (EApp (EVar "requiredOf") (ELit (LString "(?i)abc"))) (EApp (EVar "requiredOf") (ELit (LString "x*(ab)+c?"))) (EApp (EVar "requiredOf") (ELit (LString "^(.*call [^@]*@)x?"))) (EApp (EVar "requiredOf") (ELit (LString "a?a"))) (EApp (EVar "requiredOf") (ELit (LString "a*"))) (EApp (EVar "requiredOf") (ELit (LString "a\\bb"))))))

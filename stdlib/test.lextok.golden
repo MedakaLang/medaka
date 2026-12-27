@@ -243,6 +243,16 @@ IDENT "e"
 IDENT "a"
 INDENT
 PIPE
+IDENT "e"
+EQ_EQ
+IDENT "a"
+EQUAL
+INTERP_OPEN "the two values are not equal, but both print as "
+IDENT "oneInFull"
+IDENT "e"
+INTERP_END ""
+NEWLINE
+PIPE
 IDENT "stringLength"
 IDENT "e"
 PLUS
@@ -355,6 +365,33 @@ IDENT "m"
 INTERP_END " characters long, too long to print whole"
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "oneInFull"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "oneInFull"
+IDENT "e"
+INDENT
+PIPE
+IDENT "stringLength"
+IDENT "e"
+LEQ
+IDENT "inFullLimit"
+EQUAL
+IDENT "e"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INTERP_OPEN "the same "
+IDENT "stringLength"
+IDENT "e"
+INTERP_END " characters, too long to print whole"
 NEWLINE
 DEDENT
 NEWLINE

@@ -1,7 +1,9 @@
 -- Unit tests for `tools/test_json.mdk`: the envelope of a run under several
 -- engines.
 
-import tools.doctest.{Engine(..), Example(..), ExResult(..), RunResult(..)}
+import tools.doctest.{
+  Engine(..), Example(..), ExResult(..), NotRun(..), RunResult(..)
+}
 import tools.test_report.{GradedReport(..)}
 import tools.test_json.{cliGradedTestReportJson}
 import test.{expectAll, expectEqual}
@@ -29,7 +31,13 @@ twoEngineReport engines =
       props = [],
       propLines = [],
       tests = [],
+      notRun = [NotRun 4 "> f 1"],
     })
+
+test "a line that looks like an example and was not run is in the envelope" =
+  expectEqual
+    (Some 4)
+    (intAt ["notRun", "0", "line"] (twoEngineReport [EngNative]))
 
 intAt : List String -> Json -> Option Int
 intAt path doc = match J.atPath path doc

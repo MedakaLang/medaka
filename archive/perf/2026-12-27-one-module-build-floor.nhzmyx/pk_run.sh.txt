@@ -1,0 +1,16 @@
+#!/bin/sh
+# pk_run.sh TAG [VAR=VALUE ...]: the stdlib package emission of tree rp under the given environment, three times.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+T=$S/rp
+tag=$1; shift
+cd $S/small/pk || exit 1
+out="$tag:"
+for i in 1 2 3; do
+  env MEDAKA_NO_INTERFACE=1 MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$@" \
+    /usr/bin/time -f '%M %e' -o rss.$tag perf stat -x, -e instructions:u,task-clock,user_time,system_time -o stat.$tag \
+    $T/medaka $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/stdlib > package.$tag.ll 2> err.$tag
+  rc=$?
+  out="$out $(awk -F, '/instructions/ { printf "%.2f G ", $1 / 1e9 } /task-clock/ { printf "%.2f CPU-s ", $1 / 1000 } /system_time/ { printf "(sys %.2f) ", $1 / 1e9 }' stat.$tag)$(awk '{ printf "%.0f MB %.2f s wall", $1 / 1024, $2 }' rss.$tag);"
+done
+cmp -s package.$tag.ll package.1.ll && same=same || same=DIFFERS
+echo "$out rc $rc, IR $same"
