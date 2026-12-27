@@ -56,6 +56,7 @@ import types.tc_grants.{
   grantOccOf,
   grantOrder,
   isTailGrantId,
+  ownTailIds,
   tailGrantId,
   tailGrantPairs,
   hasFileBoundValue,
@@ -610,11 +611,12 @@ readRow src scheme = MethodSchemeRow {
   msrMethodSlots = [],
 }
 
--- The grants recorded for the method `Cap.read`, as (arity, parameter names).
-readGrants : GraphCtx -> Option (Int, List String)
+-- The grants recorded for the method `Cap.read`, as (arity, the names of its
+-- authorities, the number of its tail grants).
+readGrants : GraphCtx -> Option (Int, List String, Int)
 readGrants gctx =
   map
-    (g => (g.mgArity, g.mgNames))
+    (g => (g.mgArity, g.mgNames, g.mgTails))
     (omLookup "probe::Cap#read" gctx.graphRun.grants.gsMethods.value)
 
 test "a method whose scheme quantifies authorities records its arity and parameter names in grant order" =
@@ -622,7 +624,7 @@ test "a method whose scheme quantifies authorities records its arity and paramet
   recordMethodGrants gctx [
     readRow "read : a -> Int -> Int" (twoGrantScheme [1, 2]),
   ]
-  expectEqual (Some (2, ["p2", "p1"])) (readGrants gctx)
+  expectEqual (Some (2, ["p2", "p1"], 0)) (readGrants gctx)
 
 test "a method that no longer quantifies an authority loses its recorded grants" =
   let gctx = probeGraphCtx ()
@@ -631,6 +633,28 @@ test "a method that no longer quantifies an authority loses its recorded grants"
   ]
   recordMethodGrants gctx [readRow "read : a -> Int -> Int" (twoGrantScheme [])]
   expectEqual None (readGrants gctx)
+
+bodyOf : Scheme -> Mono
+bodyOf (Forall _ _ _ _ _ body) = body
+
+test "a method whose scheme takes tail grants records how many, after its authorities' names" =
+  let gctx = probeGraphCtx ()
+  recordMethodGrants gctx [
+    readRow "read : a -> Int -> Int" (tailScheme [830, 831]),
+  ]
+  expectEqual (Some (2, [], 2)) (readGrants gctx)
+
+test "a method body's tail grants are the pairs of its type's row variables that are not the head's" = expectAll
+  [
+    expectEqual
+      [tailGrantId 830 "FileRead", tailGrantId 830 "FileWrite"]
+      (ownTailIds [] (bodyOf (tailScheme [830, 831]))),
+    expectEqual
+      []
+      (ownTailIds
+        [arrowOver (EffRow [] (Some (Ref (EUnbound 830 0))))]
+        (bodyOf (tailScheme [830, 831]))),
+  ]
 
 -- A graph whose driver has installed mark sets, which is what turns grant recording on.
 grantingGraph : Unit -> GraphCtx

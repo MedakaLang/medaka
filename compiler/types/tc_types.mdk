@@ -2950,11 +2950,13 @@ public export data GrantOcc = GrantOcc {
   goTails : List (String, EffRow),
 }
 
--- An interface method whose type quantifies authorities: the value arity its
--- written type spells, and the binder names of its authorities in grant order.
+-- An interface method that takes grants: the value arity its written type
+-- spells, the binder names of its authorities in grant order, and the number of
+-- tail grants that follow them.
 public export data MethodGrant = MethodGrant {
   mgArity : Int,
   mgNames : List String,
+  mgTails : Int,
 }
 
 -- What a use of a name denotes, for its grants: a source binding (grants lead its
@@ -2978,7 +2980,7 @@ public export data GrantState = GrantState {
   -- the scheme and authority substitution of the last value instantiation, with
   -- its row substitution, and of the last method candidate's
   gsLastInst : Ref (Option (Scheme, List (Int, Authority), List (Int, Ref Effvar))),
-  gsLastMethodInst : Ref (Option (Scheme, List (Int, Authority))),
+  gsLastMethodInst : Ref (Option (Scheme, List (Int, Authority), List (Int, Ref Effvar))),
   -- the authority variables no caller supplies: an existential a pattern opened,
   -- and an instance head's index inside the instance's method bodies
   gsSourceless : Ref (Map Int Unit),

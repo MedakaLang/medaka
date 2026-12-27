@@ -11,6 +11,7 @@ changesPackedFileBound : Bool -> Mono -> Mono -> Bool
 checkFileValueFlow : ModuleCtx -> (Option Loc, Mono, Mono) -> Unit
 clausesAt : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 clausesOf : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
+effvarIdsIn : Mono -> List Int -> List Int
 evOrdinal : EvId -> Int
 externCallee : String -> GrantCallee
 fileBoundKey : Loc -> String
@@ -38,10 +39,12 @@ isTailGrantId : Int -> Bool
 madeByInstance : Mono -> Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
+methodGrantCount : MethodGrant -> Int
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 moduleValueBounds : String -> Map String a -> Map String a
 oneAuthorityEach : EffRow -> EffRow -> Bool
+ownTailIds : List Mono -> Mono -> List Int
 packedFlow : (Option Loc, Mono, Mono) -> FileBoundCandidate
 performedRow : Int -> Mono -> Option EffRow
 performsWithin : Option EffRow -> Mono -> Bool
@@ -60,7 +63,7 @@ recordFunctionBoundAt : ModuleCtx -> ScopeId -> Expr -> Int -> Mono -> Unit
 recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> List (Int, Ref Effvar) -> Unit
 recordInstanceBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
 recordInstanceFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
-recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
+recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> List (Int, Ref Effvar) -> Unit
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> List (String, EffRow) -> Option Int -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
@@ -71,6 +74,7 @@ recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 refuseLostFileBounds : ModuleCtx -> String -> Unit
 refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
+rowEffvarIds : EffRow -> List Int -> List Int
 rowMayAbsorb : EffRow -> Bool
 rowMayBoundCall : EffRow -> Bool
 rowNamesAuthority : EffRow -> Bool
@@ -84,8 +88,8 @@ settleModuleFileBounds : ModuleCtx -> Unit
 tailCells : Scheme -> List (Int, Ref Effvar) -> List (String, EffRow)
 tailGrantId : Int -> String -> Int
 tailGrantPairs : Scheme -> List (Ref Effvar, String)
-tailPairsIn : List Int -> Mono -> List (Ref Effvar, String) -> List (Ref Effvar, String)
-tailPairsRow : List Int -> EffRow -> List (Ref Effvar, String) -> List (Ref Effvar, String)
+tailPairsIn : (Int -> Bool) -> Mono -> List (Ref Effvar, String) -> List (Ref Effvar, String)
+tailPairsRow : (Int -> Bool) -> EffRow -> List (Ref Effvar, String) -> List (Ref Effvar, String)
 unplacedFileBound : ModuleCtx -> String -> Unit
 unplacedSites : Map String Unit -> Map String a -> List (String, a)
 unsettledFileRow : EffRow -> EffRow -> Bool

@@ -244,7 +244,7 @@ binderFacts b = match b.brId
 withExtras : ModuleInterface -> ModuleInterface
 withExtras mi = { mi |
   miMethodGrants =
-    [("area", MethodGrant { mgArity = 2, mgNames = ["p", "q"] })],
+    [("area", MethodGrant { mgArity = 2, mgNames = ["p", "q"], mgTails = 1 })],
   miTopIds = [("total", [3, 4]), ("none", [])],
   miSticky = [
     (

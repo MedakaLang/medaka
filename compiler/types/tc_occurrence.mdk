@@ -776,13 +776,14 @@ inferMethodAtCell env name c =
       c.ecMeth
       c.ecInner
   match st.gsLastMethodInst.value
-    Some (scheme, subst) =>
+    Some (scheme, subst, rows) =>
       recordMethodGrantOcc
         env.teDyn.dcModule
         (originMethodName env.teDyn.dcModule name)
         c.ecId
         scheme
         subst
+        rows
     None => ()
   t
 
@@ -818,7 +819,7 @@ inferMethodAt env node name ifaceRef arityRef tagRef implRef methodRef innerRef 
       let occurrence = inst.mtiBody
       let subst = inst.mtiSubstitution
       env.teDyn.dcModule.mcGraph.graphRun.grants.gsLastMethodInst :=
-        Some (s, subst.misAuthSubst)
+        Some (s, subst.misAuthSubst, subst.misEffectSubst)
       arityRef := Some (funArity occurrence)
       ifaceRef := admittedIfaceWord env.teDyn.dcModule name
       let ret = match argDispatchOf env.teDyn.dcModule name
