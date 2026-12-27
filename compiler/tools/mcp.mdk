@@ -71,8 +71,8 @@ import tools.mcp_edits.{
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
-  Change(..), Changed(..), changedSince, checkWithDependents, inProject,
-  nothingChanged
+  Change(..), Changed(..), changeOf, changedSince, checkWithDependents,
+  inProject, nothingChanged
 }
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
@@ -819,6 +819,7 @@ runCheckTool session toolchain args = match (
           change.chFiles
             ++ change.chManifests
             ++ map (path => "\{path} (gone)") change.chGone
+            ++ map (path => "\{path} (a link)") change.chLinks
             ++ map (path => "\{path} (a repository of its own)") change.chRepos
         withStyle True toolchain args change.chFiles (() =>
           checkChanged
@@ -923,13 +924,7 @@ checkAsked session toolchain args paths = match firstUnreadable paths
       _ => any (inProject toolchain.tcStdlibDir) files
     withStyle False toolchain args files (() =>
       if dependents then
-        checkChanged session toolchain args [] Change {
-          chFiles = files,
-          chManifests = [],
-          chGone = [],
-          chAdded = [],
-          chRepos = [],
-        }
+        checkChanged session toolchain args [] (changeOf files [])
       else match checkedAlone toolchain paths
         Err reply => reply
         Ok (body, notices) => ToolReply {
@@ -1034,7 +1029,8 @@ checkChanged : Session ->
 checkChanged session toolchain args said change =
   let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
   let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
-  let found = checkWithDependents session toolchain limit (Some within) change
+  let found =
+    checkWithDependents session toolchain limit (Some within) "." change
   let alone = match found.cdAlone
     [] => Ok ("{\"files\":[]}", [])
     paths => checkedAlone toolchain paths

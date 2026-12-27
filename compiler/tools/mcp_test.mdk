@@ -5,15 +5,16 @@ import fs.{createSymlink, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
 import test.{
-  expectEach, expectEqual, expectNotEqual, expectOk, expectTextContainsAll,
-  fail, expectTrue, expectFalse
+  Expectation, expectAll, expectEach, expectEqual, expectNotEqual, expectOk,
+  expectTextContainsAll, fail, expectTrue, expectFalse
 }
 import string.{contains, unlines}
 import tools.agent_symbols.{Session, newSession}
 import tools.change_check_test.{toolchain}
 import tools.mcp.{runCheckTool}
 import tools.mcp_changed.{
-  Change(..), Changed(..), changedFiles, changedSince, checkWithDependents
+  Change(..), Changed(..), changeOf, changedFiles, changedSince,
+  checkWithDependents
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
@@ -170,13 +171,7 @@ ran args = match runCommand "git" args
   _ => False
 
 change : List String -> List String -> List String -> Change
-change files manifests gone = Change {
-  chFiles = files,
-  chManifests = manifests,
-  chGone = gone,
-  chAdded = [],
-  chRepos = [],
-}
+change files manifests gone = { changeOf files manifests | chGone = gone }
 
 test "a file that is gone is a change to the files that import it" =
   let result = withTempDir
@@ -201,6 +196,7 @@ test "a file that is gone is a change to the files that import it" =
             (toolchain ())
             50
             None
+            dir
             (resultOrElse (_ => change [] [] []) seen)
         [
           ("setup", expectTrue (renamed && removed)),
@@ -208,18 +204,19 @@ test "a file that is gone is a change to the files that import it" =
             "the new name is a changed file, and both old names are gone",
             expectEqual
               (Ok
-                (change
-                  ["\{dir}/tools.mdk"]
-                  []
-                  ["\{dir}/deep/part.mdk", "\{dir}/util.mdk"]))
+                ({ change ["\{dir}/tools.mdk"] [] ["\{dir}/deep/part.mdk", "\{dir}/util.mdk"] |
+                  chNames = ["part", "util"],
+                  chImporters = ["\{dir}/main.mdk", "\{dir}/other.mdk"],
+                }))
               seen,
           ),
           (
             "the importers of each are checked and refused",
             expectTextContainsAll
               [
-                "\{dir}/util.mdk is gone: the 1 file whose imports name `util` is checked as a changed file.",
-                "\{dir}/deep/part.mdk is gone: the 1 file whose imports name `part` is checked as a changed file.",
+                "\{dir}/util.mdk is gone.",
+                "\{dir}/deep/part.mdk is gone.",
+                "The 2 files under the working directory whose imports name `part`, `util` are checked as changed files.",
                 "main.mdk",
                 "other.mdk",
               ]
@@ -245,6 +242,7 @@ checkOf dir =
     (toolchain ())
     50
     None
+    dir
     (resultOrElse (_ => change [] [] []) (changedSince dir "HEAD"))
 
 usesShout : String -> String
@@ -285,7 +283,10 @@ test "a repository of its own that differs is a change to every file under it" =
             "git names the directory alone, and its files are the change",
             expectEqual
               (Ok ({ change ["\{dir}/dep/util.mdk"] [] [] |
+                chManifests = ["\{dir}/medaka.toml"],
                 chRepos = ["\{dir}/dep"],
+                chNames = ["dep"],
+                chImporters = ["\{dir}/main.mdk"],
               }))
               seen,
           ),
@@ -326,7 +327,11 @@ test "a new manifest is a change to the project its files left" =
         (
           "the manifest is a change, and a new one",
           expectEqual
-            (Ok ({ change [] [manifest] [] | chAdded = [manifest] }))
+            (Ok ({ change [] [manifest] [] |
+              chAdded = [manifest],
+              chNames = ["sub"],
+              chImporters = ["\{dir}/main.mdk"],
+            }))
             seen,
         ),
         (
@@ -365,14 +370,22 @@ test "a change reached through a link is a change to the link" =
         (
           "from the project, whose directory does not hold the file",
           expectEqual
-            (Ok (change ["\{dir}/app/util.mdk"] [] []))
+            (Ok ({ change ["\{dir}/app/util.mdk"] [] [] |
+              chLinks = ["\{dir}/app/util.mdk"],
+              chNames = ["util"],
+              chImporters = ["\{dir}/app/main.mdk"],
+            }))
             (changedSince "\{dir}/app" "HEAD"),
         ),
         (
           "and from above, beside the file itself",
           expectEqual
             (Ok
-              (change ["\{dir}/app/util.mdk", "\{dir}/shared/util.mdk"] [] []))
+              ({ change ["\{dir}/app/util.mdk", "\{dir}/shared/util.mdk"] [] [] |
+                chLinks = ["\{dir}/app/util.mdk"],
+                chNames = ["util"],
+                chImporters = ["\{dir}/app/main.mdk"],
+              }))
             (changedSince dir "HEAD"),
         ),
         (
@@ -386,6 +399,130 @@ test "a change reached through a link is a change to the link" =
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"
+
+-- What the change check finds after [edit], in a repository that holds
+-- [files] and what [prepare] adds to them, committed.
+afterEdit : List (String, String) ->
+  (String -> <IO> Bool) ->
+  (String -> <IO> Bool) ->
+  (String -> Changed -> Expectation) ->
+  <IO> Expectation
+afterEdit files prepare edit expected =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files)
+      && prepare dir
+      && all ran (gitSteps dir)
+      && edit dir then
+      expected dir (checkOf dir)
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+-- One error, in the file [importer] of the repository.
+refusedIn : String -> String -> Changed -> Expectation
+refusedIn importer dir found = expectAll [
+  expectEqual 1 found.cdErrors,
+  expectTextContainsAll ["\{dir}/\{importer}"] (unlines found.cdLines),
+]
+
+nothing : String -> <IO> Bool
+nothing _ = True
+
+package : String -> String
+package name = "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n"
+
+test "a module deleted from a dependency is a change to the project that imports it" =
+  afterEdit
+    [
+      (
+        "app/medaka.toml",
+        package "app" ++ "\n[dependencies]\ndep = \"../dep\"\n",
+      ),
+      ("app/main.mdk", usesShout "dep.util"),
+      ("dep/medaka.toml", package "dep"),
+      ("dep/util.mdk", shoutOf "String"),
+      ("dep/keep.mdk", "export\nkept : Int\nkept = 1\n"),
+    ]
+    nothing
+    (dir => ran ["-C", dir, "rm", "-q", "dep/util.mdk"])
+    (refusedIn "app/main.mdk")
+
+test "with no manifest, the program above a gone module is checked alone" =
+  afterEdit
+    [
+      ("main.mdk", usesShout "deep.util"),
+      ("deep/util.mdk", shoutOf "String"),
+      ("deep/other.mdk", "export\nkept : Int\nkept = 1\n"),
+    ]
+    nothing
+    (dir => ran ["-C", dir, "rm", "-q", "deep/util.mdk"])
+    (dir found => expectEqual ["\{dir}/main.mdk"] found.cdAlone)
+
+test "with no manifest, a changed module's readers are checked alone, and what reads them" =
+  afterEdit
+    [
+      ("main.mdk", "import mid.{loud}\n\nmain = println (loud \"x\")\n"),
+      ("mid.mdk", "import deep.util.{shout}\n\nexport\nloud = shout\n"),
+      ("deep/util.mdk", shoutOf "String"),
+      ("deep/other.mdk", "export\nkept : Int\nkept = 1\n"),
+      ("apart/main.mdk", usesShout "util"),
+      ("apart/util.mdk", shoutOf "String"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("deep/util.mdk", shoutOf "Int")))
+    (dir found => expectAll
+      [
+        -- `apart/main.mdk` imports a `util` too, its own.
+        expectEqual
+          ["\{dir}/deep/util.mdk", "\{dir}/mid.mdk", "\{dir}/main.mdk"]
+          found.cdAlone,
+        expectTextContainsAll
+          [
+            "The 2 files with no manifest above them that read a changed file through their imports are checked alone as well.",
+          ]
+          (unlines found.cdLines),
+      ])
+
+test "a link that changes on the way to a file is a change to the file's importers" =
+  afterEdit
+    [
+      ("app/medaka.toml", package "app"),
+      ("app/main.mdk", usesShout "util"),
+      ("v1/util.mdk", shoutOf "String"),
+      ("v2/util.mdk", shoutOf "Int"),
+    ]
+    (dir =>
+      isOk (createSymlink "v1" "\{dir}/cur")
+        && isOk (createSymlink "../cur/util.mdk" "\{dir}/app/util.mdk"))
+    (dir => runCommand "ln" ["-sfn", "v2", "\{dir}/cur"] == Ok (0, "", ""))
+    (refusedIn "app/main.mdk")
+
+test "a link whose target is gone is a change to the files that import the link" =
+  afterEdit
+    [
+      ("app/medaka.toml", package "app"),
+      ("app/main.mdk", usesShout "helper"),
+      ("shared/util.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "../shared/util.mdk" "\{dir}/app/helper.mdk"))
+    (dir => ran ["-C", dir, "rm", "-q", "shared/util.mdk"])
+    (refusedIn "app/main.mdk")
+
+test "a link that leads out of the repository is named and not entered" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) [("main.mdk", "main = println 1\n")])
+      && all ran (gitSteps dir)
+      && isOk (createSymlink "/" "\{dir}/r") then
+      expectEqual
+        (Ok ({ change [] [] [] |
+          chLinks = ["\{dir}/r"],
+          chOutside = ["\{dir}/r"],
+          chNames = ["r"],
+        }))
+        (changedSince dir "HEAD")
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
 
 test "a change to a manifest alone is a change to every file of its project" =
   let result = withTempDir "medaka-changed-" (dir =>
@@ -413,6 +550,7 @@ test "a change to a manifest alone is a change to every file of its project" =
           (toolchain ())
           50
           None
+          dir
           (change [] [manifest] [])
       [
         ("nothing differs at first", expectEqual (Ok (change [] [] [])) before),
@@ -495,6 +633,7 @@ test "a manifest that is gone leaves its files programs of their own, and they a
             (toolchain ())
             50
             None
+            dir
             (change ["\{dir}/./main.mdk"] [manifest] [])
         [
           ("setup", expectTrue renamed),

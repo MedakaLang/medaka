@@ -141,35 +141,46 @@ a tool error. The server continues handling subsequent requests.
   does, as far up as the top of the git repository. A manifest git ignores,
   and a project's files in a directory whose name starts with a dot, are not
   looked at.
-- **A file that is gone is a change to the files that import it.** A `.mdk`
-  file that was deleted or renamed since `since` is named in the first line as
-  `path (gone)`, and the answer says how many files are checked for it:
-  `src/util.mdk is gone: the 2 files whose imports name util are checked as
-  changed files.` They are files asked for, each with its own dependents. They
-  are found by the last segment of the module's name, which an import of it
-  has to write, so a file that imports another module of that name is checked
-  too: in a project from what each file's imports spell, and with no manifest
-  above from the files under the nearest directory still there that hold an
-  import and the name.
-- **A new manifest is a change to the project above it.** A `medaka.toml` that
-  is new since `since` takes the files under it out of the project above, whose
-  imports of them no longer resolve, so every file of that project is checked
-  too: `sub/medaka.toml is new: the files under it left the project at ., so
-  every file of that project is checked.`
-- **A repository of its own is taken whole.** Of a submodule, or a git
-  repository nested in the working directory and not tracked, git says only
-  that it differs. Every `.mdk` file under one that differs is taken as
-  changed, and the answer names it: `dep is a git repository of its own, and
-  differs: every .mdk file under it is taken as changed.`
-- **A change reached through a link is a change to the link.** Where a link git
-  tracks stands for a changed file, or for a directory above one, the path
-  through the link is a changed file too, wherever in the repository the file
-  itself is. A link git does not track is a new file, and is checked as one.
+- **A path that is gone, or stands for something else, is a change to the
+  files that import through it.** An import reads a module through a path: a
+  file, the directories above it, a link, a submodule. When one of these is
+  gone or stands for something else, the import reads another module or none,
+  and the file that writes it did not change. So each such path gives a name,
+  the last segment of the path without `.mdk`, which an import through it has
+  to write, and every file under the working directory whose imports write
+  that name is checked as a changed file, with its own dependents: `The 2 files
+  under the working directory whose imports name util are checked as changed
+  files.` A file that imports another module of that name is checked too. The
+  paths are:
+  - a `.mdk` file, a directory, a link or a submodule that was deleted or
+    renamed (`src/util.mdk is gone.`);
+  - a link that changed, or that reaches a changed path of the repository,
+    wherever that path is (`app/util.mdk is a link, and what it stands for
+    differs.`). The path through the link is a changed file too, and so is
+    every `.mdk` file under a link to a directory that changed. A link that
+    leads out of the repository is named and not entered;
+  - a submodule, or a git repository nested in the working directory and not
+    tracked, that differs. git says only that it differs, so every `.mdk` file
+    under it is taken as changed (`dep is a git repository of its own, and
+    differs: every .mdk file under it is taken as changed.`);
+  - the directory of a new `medaka.toml`, which takes the files under it out
+    of the project above. Every file of that project is checked as well.
+
+  A manifest under the working directory that writes such a directory, link
+  or repository in a quoted path is a changed manifest: its dependency reads
+  another package now. The files are those git tracks, or neither tracks nor
+  ignores; a file in a submodule or a nested repository is not searched for
+  imports.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. A file with no manifest above it is a program of its own and is checked
-  alone, under `Checked alone, with no project manifest above it:`. With several
-  projects, each part starts `In <root>:`.
+  alone, under `Checked alone, with no project manifest above it:`. No project says
+  what depends on it, so its readers are found by their imports: a file under the
+  working directory with no manifest above it, whose line `import a.b` names the
+  changed file from the file's own directory or one above it, is checked alone as
+  well, and so is what reads that file, eight imports far (`The 2 files with no
+  manifest above them that read a changed file through their imports are checked
+  alone as well.`). With several projects, each part starts `In <root>:`.
 - **A project that reads a changed one is checked too.** When a changed file is in a
   dependency of the project at the working directory, or of the project its own project
   lies inside, the files of that project that import a package the change reaches
