@@ -45,6 +45,22 @@ test "each test, property and example that parses is a function" =
         ]
         (map (e => e.teWhat) tests.tsEntries)
 
+-- `medaka test` reads an example that has a result line between brackets, so
+-- a tuple written without them is an example it runs.
+test "an example the test run reads between brackets is a function" =
+  match written "-- > 1, 2\n-- (1, 2)\nmain = 1\n"
+    Err e => fail e
+    Ok tests => expectAll [
+      expectEqual
+        ["the doctest example at line 1"]
+        (map (e => e.teWhat) tests.tsEntries),
+      expectEqual
+        (Ok ())
+        (map
+          (_ => ())
+          (mapErr (_ => "does not parse") (parseResult tests.tsSource))),
+    ]
+
 test "the written source parses, and holds the file's own text first" =
   match written sample
     Err e => fail e

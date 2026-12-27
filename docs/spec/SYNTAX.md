@@ -1627,9 +1627,7 @@ Each `FFI` atom in the extern's own row must have a binding for its host
 (`T-FFI-UNBOUND-HOST`), and each written `bind` clause's host must be named by
 an `FFI` atom of that row (`T-FFI-UNNAMED-HOST`): a declaration bound to both
 hosts writes `<FFI "c", FFI "js">`, since each target calls its own host's
-binding and the row is what a manifest states. The row is every row the
-signature's arrows carry, since a full call performs them all:
-`Int -> <FFI "c"> Int -> <FFI "js"> Int` names both hosts. A host bound twice is `T-FFI-DUPLICATE-HOST`; a host
+binding and the row is what a manifest states. A host bound twice is `T-FFI-DUPLICATE-HOST`; a host
 other than `c` or `js` is `T-FFI-UNKNOWN-HOST`. A C symbol is
 `[A-Za-z_][A-Za-z0-9_]*` (`T-FFI-C-SYMBOL`), a JavaScript name
 `[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is
@@ -1640,6 +1638,9 @@ Rules, each a located error when broken:
 - The row must name `FFI`, joined with whatever else it names
   (`String -> <FFI "c", Net "a.com/*"> String` is fine). Omitting it is
   `T-FFI-UNLABELLED`.
+- The row is written once, on the last arrow: the foreign function is called
+  when its last argument is given. A row on an earlier arrow
+  (`Int -> <FFI "c"> Int -> Int`) is `T-FFI-EARLY-ROW`.
 - Only the types in `compiler/FFI-ABI.md` §1 may cross: `Int`, `Float`, `Bool`,
   `Char`, `String`, `Array Int`, `Unit`. Anything else is `T-FFI-NONCROSSABLE`.
   An `Array Int` crosses as an argument only: a reached extern that returns one is

@@ -1,5 +1,5 @@
 # META
-source_lines=367
+source_lines=376
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
@@ -248,6 +248,15 @@ isJsIdentChar c = isJsIdentStart c || isDigit c
 
 -- ── messages ─────────────────────────────────────────────────────────────
 
+-- The refusal of a row on an arrow before the last of [d]'s signature.
+export
+ffiEarlyRowDiag : ExternDecl -> FfiDiag
+ffiEarlyRowDiag d =
+  FfiDiag
+    TFfiEarlyRow
+    (firstTyLoc d.edTy)
+    "foreign declaration `\{d.edName}` writes a row on an arrow before its last; the foreign function is called when its last argument is given, so a partial application performs nothing: write the row once, on the last arrow, as in `Int -> Int -> <FFI \"c\"> Int`"
+
 ffiNullaryMsg : String -> String
 ffiNullaryMsg n =
   "foreign declaration `\{n}` has no arrow in its signature, so it declares a foreign value rather than a foreign call; declare a call instead, `extern \{n} : Unit -> <FFI \"c\"> T`, invoked as `\{n} ()`"
@@ -428,6 +437,8 @@ ffiGeneratedNameMsg written =
 (DFunDef false "isJsIdentStart" ((PVar "c")) (EBinOp "||" (EApp (EVar "isCIdentStart") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "$")))))
 (DTypeSig false "isJsIdentChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isJsIdentChar" ((PVar "c")) (EBinOp "||" (EApp (EVar "isJsIdentStart") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig true "ffiEarlyRowDiag" (TyFun (TyCon "ExternDecl") (TyCon "FfiDiag")))
+(DFunDef false "ffiEarlyRowDiag" ((PVar "d")) (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiEarlyRow")) (EApp (EVar "firstTyLoc") (EFieldAccess (EVar "d") "edTy"))) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "edName"))) (ELit (LString "` writes a row on an arrow before its last; the foreign function is called when its last argument is given, so a partial application performs nothing: write the row once, on the last arrow, as in `Int -> Int -> <FFI \"c\"> Int`")))))
 (DTypeSig false "ffiNullaryMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ffiNullaryMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has no arrow in its signature, so it declares a foreign value rather than a foreign call; declare a call instead, `extern "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Unit -> <FFI \"c\"> T`, invoked as `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ()`"))))
 (DTypeSig false "ffiDeclaredLabelMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -525,6 +536,8 @@ ffiGeneratedNameMsg written =
 (DFunDef false "isJsIdentStart" ((PVar "c")) (EBinOp "||" (EApp (EVar "isCIdentStart") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "$")))))
 (DTypeSig false "isJsIdentChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isJsIdentChar" ((PVar "c")) (EBinOp "||" (EApp (EVar "isJsIdentStart") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig true "ffiEarlyRowDiag" (TyFun (TyCon "ExternDecl") (TyCon "FfiDiag")))
+(DFunDef false "ffiEarlyRowDiag" ((PVar "d")) (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiEarlyRow")) (EApp (EVar "firstTyLoc") (EFieldAccess (EVar "d") "edTy"))) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "d") "edName"))) (ELit (LString "` writes a row on an arrow before its last; the foreign function is called when its last argument is given, so a partial application performs nothing: write the row once, on the last arrow, as in `Int -> Int -> <FFI \"c\"> Int`")))))
 (DTypeSig false "ffiNullaryMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ffiNullaryMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has no arrow in its signature, so it declares a foreign value rather than a foreign call; declare a call instead, `extern "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Unit -> <FFI \"c\"> T`, invoked as `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ()`"))))
 (DTypeSig false "ffiDeclaredLabelMsg" (TyFun (TyCon "String") (TyCon "String")))

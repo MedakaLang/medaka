@@ -378,9 +378,18 @@ safe to delete, and `medaka new` gitignores it. `--cache` is a no-op alongside
 
 ## Editor setup
 
-`medaka lsp` speaks LSP over stdio and provides diagnostics, formatting,
-document symbols, hover, go-to-definition, highlights, completion, and inlay
-hints.
+`medaka lsp` speaks LSP over stdio. It provides:
+
+- diagnostics, for the open files and what they import; a file that git or another
+  program changes on disk is read again when the editor reports it
+- hover, signature help, inlay hints and semantic tokens
+- completion, which `.` also asks for: the fields of a value, the exports of a module
+- go to definition, references, highlights, document symbols, workspace symbols
+- rename, over the project and with the unsaved text of open files; it is refused where
+  `medaka_rename` refuses ([MCP.md](MCP.md))
+- code actions: a fix that a diagnostic or a lint finding carries, an import for a
+  missing name, and `source.fixAll.medaka`
+- formatting of a file or of the declarations in a range, and folding ranges
 
 ### VS Code / Cursor
 

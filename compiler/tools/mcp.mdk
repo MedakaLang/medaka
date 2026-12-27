@@ -66,8 +66,9 @@ import tools.mcp_dispatch.{
 import tools.change_check.{Toolchain(..)}
 import tools.agent_rename.{wordMentions}
 import tools.mcp_edits.{
-  fieldReaders, renameDescription, renameReply, renameSchema
+  defaultLimit, renameDescription, renameReply, renameSchema
 }
+import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
@@ -583,7 +584,7 @@ findReply state toolchain args =
       navigated
         ReferencesAnswer
         (referencesReply
-          (fieldReaders toolchain)
+          (snap => fieldReaders toolchain snap defaultLimit)
           wordMentions
           session
           stdlibDir

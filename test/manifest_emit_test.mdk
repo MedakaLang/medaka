@@ -969,8 +969,10 @@ test "manifest and check-policy refuse a main the target refuses" = withheldProj
     ),
   ])
 
--- A file whose `main`, `test` block, property and doctest example each read a
--- different file, and whose second example does not parse.
+-- A file whose `main`, `test` block, property and doctest examples each read a
+-- different file, and whose last example does not parse.  The second example
+-- is a tuple with no brackets and the third has several lines: the test run
+-- reads both, so the manifest does.
 testedProgram : String
 testedProgram =
   """
@@ -980,6 +982,14 @@ import test.{Expectation, expectEqual}
 --
 -- > load "data/doc"
 -- ""
+--
+-- > load "data/pair", 1
+-- ("", 1)
+--
+-- > match load "data/arm"
+-- >   "" => 0
+-- >   _ => 1
+-- 0
 --
 -- > load (
 load : (p : String) -> <FileRead p> String
@@ -1017,7 +1027,7 @@ test "manifest --tests: what a file's tests, properties and doctest examples per
       says
         ["manifest", "--tests", entry]
         0
-        "[package.capabilities]\nFileRead = [\"data/doc\", \"data/prop\", \"data/test\"]\n"
+        "[package.capabilities]\nFileRead = [\"data/arm\", \"data/doc\", \"data/pair\", \"data/prop\", \"data/test\"]\n"
         "",
       says
         ["manifest", entry]
@@ -1144,7 +1154,10 @@ test "manifest --tests: its capabilities are the policy `medaka test --policy` a
     [("tested.mdk", S.replaceAll "--\n-- > load (\n" "" testedProgram)]
     "tested.mdk"
     (entry =>
-      let whole = "FileRead = [\"data/doc\", \"data/prop\", \"data/test\"]\n"
+      let whole =
+        "FileRead = [\"data/arm\", \"data/doc\", \"data/pair\", \"data/prop\", \"data/test\"]\n"
+      let lacking =
+        "FileRead = [\"data/arm\", \"data/doc\", \"data/pair\", \"data/test\"]\n"
       expectAll [
         match heldTests entry whole
           Err e => fail e
@@ -1153,7 +1166,7 @@ test "manifest --tests: its capabilities are the policy `medaka test --policy` a
             expectTextContainsAll ["properties 2/2 passed", "1/1 passed"] said,
             expectEqual [] (filter (S.contains "a test performs") (lines said)),
           ],
-        match heldTests entry "FileRead = [\"data/doc\", \"data/test\"]\n"
+        match heldTests entry lacking
           Err e => fail e
           Ok (code, said) => expectAll [
             expectEqual 1 code,
