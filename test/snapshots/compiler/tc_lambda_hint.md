@@ -1,5 +1,5 @@
 # META
-source_lines=108
+source_lines=133
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_lambda_hint: what a refusal at a lambda parameter says of the parameter.
@@ -20,13 +20,15 @@ import frontend.ast.{
   Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
 }
 import frontend.ast_walk.{childExprs, declBodies, DeclBody(..)}
+import list.{head}
+import string.{split, stripPrefix}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.publish.{TcDiag(..)}
 import types.tc_error_causes.{localBinding}
 
--- The errors [diags] of the module [decls], each at a use of a lambda parameter with no
--- written type saying so in its help.
+-- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
+-- a lambda parameter with no written type saying so in its help.
 export
 lambdaParamHelps : List Decl -> List TcDiag -> List TcDiag
 lambdaParamHelps decls diags =
@@ -36,10 +38,33 @@ lambdaParamHelps decls diags =
   else
     diags
 
+-- An authority refusal is one at a bound.  An effect leak is one when a label it
+-- performs is a label its row holds, under a bound then: a leak of a label the row does
+-- not hold says nothing of the value at its place.
 refusesAtBound : TcDiag -> Bool
-refusesAtBound (TcDiag TEffectLeak _ _ _ _ _ _) = True
 refusesAtBound (TcDiag TAuthority _ _ _ _ _ _) = True
+refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfHeldLabel msg
 refusesAtBound _ = False
+
+-- Whether the effect leak message [msg] performs a label that its row holds.  The
+-- wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B> is
+-- allowed": a message worded otherwise is no such leak, so a change of that wording
+-- ends this help and nothing else.
+leakOfHeldLabel : String -> Bool
+leakOfHeldLabel msg = match split "> where only <" msg
+  [before, after] => match (
+    stripPrefix "performs <" before,
+    split "> is allowed" after,
+  )
+    (Some performed, allowed :: _) =>
+      let held = map labelOf (split ", " allowed)
+      any (atom => any (== labelOf atom) held) (split ", " performed)
+    _ => False
+  _ => False
+
+-- The label of an atom as a row prints it, a label and then its bound.
+labelOf : String -> String
+labelOf atom = optionOr atom (head (split " " atom))
 
 helpAt : OrdMap String -> TcDiag -> TcDiag
 helpAt uses (d@(TcDiag code sev (Some loc) msg help fix behind)) =
@@ -114,6 +139,8 @@ spanKey (Loc _ line col endLine endCol) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" true) (mem "stripLocE" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true))))
+(DUse false (UseGroup ("list") ((mem "head" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
@@ -121,9 +148,13 @@ spanKey (Loc _ line col endLine endCol) =
 (DTypeSig true "lambdaParamHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "lambdaParamHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (EVar "refusesAtBound")) (EVar "diags")) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "parameterUses") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "helpAt") (EVar "uses"))) (EVar "diags")))) (EVar "diags")))
 (DTypeSig false "refusesAtBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))
-(DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TEffectLeak") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TAuthority") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TEffectLeak") PWild PWild (PVar "msg") PWild PWild PWild)) (EApp (EVar "leakOfHeldLabel") (EVar "msg")))
 (DFunDef false "refusesAtBound" (PWild) (EVar "False"))
+(DTypeSig false "leakOfHeldLabel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "leakOfHeldLabel" ((PVar "msg")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "> where only <"))) (EVar "msg")) (arm (PList (PVar "before") (PVar "after")) () (EMatch (ETuple (EApp (EApp (EVar "stripPrefix") (ELit (LString "performs <"))) (EVar "before")) (EApp (EApp (EVar "split") (ELit (LString "> is allowed"))) (EVar "after"))) (arm (PTuple (PCon "Some" (PVar "performed")) (PCons (PVar "allowed") PWild)) () (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "map") (EVar "labelOf")) (EApp (EApp (EVar "split") (ELit (LString ", "))) (EVar "allowed")))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "atom")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "labelOf") (EVar "atom"))))) (EVar "held")))) (EApp (EApp (EVar "split") (ELit (LString ", "))) (EVar "performed")))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "labelOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "labelOf" ((PVar "atom")) (EApp (EApp (EVar "optionOr") (EVar "atom")) (EApp (EVar "head") (EApp (EApp (EVar "split") (ELit (LString " "))) (EVar "atom")))))
 (DTypeSig false "helpAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
 (DFunDef false "helpAt" ((PVar "uses") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "spanKey") (EVar "loc"))) (EVar "uses")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "refusesAtBound") (EVar "d")))) (EBlock (DoLet false false (PVar "hint") (EApp (EVar "parameterHelp") (EVar "name"))) (DoLet false false (PVar "both") (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "hint")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind"))))) (arm PWild () (EVar "d"))))
 (DFunDef false "helpAt" (PWild (PVar "d")) (EVar "d"))
@@ -149,6 +180,8 @@ spanKey (Loc _ line col endLine endCol) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" true) (mem "stripLocE" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true))))
+(DUse false (UseGroup ("list") ((mem "head" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
@@ -156,9 +189,13 @@ spanKey (Loc _ line col endLine endCol) =
 (DTypeSig true "lambdaParamHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "lambdaParamHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (EVar "refusesAtBound")) (EVar "diags")) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "parameterUses") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "helpAt") (EVar "uses"))) (EVar "diags")))) (EVar "diags")))
 (DTypeSig false "refusesAtBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))
-(DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TEffectLeak") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TAuthority") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "refusesAtBound" ((PCon "TcDiag" (PCon "TEffectLeak") PWild PWild (PVar "msg") PWild PWild PWild)) (EApp (EVar "leakOfHeldLabel") (EVar "msg")))
 (DFunDef false "refusesAtBound" (PWild) (EVar "False"))
+(DTypeSig false "leakOfHeldLabel" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "leakOfHeldLabel" ((PVar "msg")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "> where only <"))) (EVar "msg")) (arm (PList (PVar "before") (PVar "after")) () (EMatch (ETuple (EApp (EApp (EVar "stripPrefix") (ELit (LString "performs <"))) (EVar "before")) (EApp (EApp (EVar "split") (ELit (LString "> is allowed"))) (EVar "after"))) (arm (PTuple (PCon "Some" (PVar "performed")) (PCons (PVar "allowed") PWild)) () (EBlock (DoLet false false (PVar "held") (EApp (EApp (EMethodRef "map") (EVar "labelOf")) (EApp (EApp (EVar "split") (ELit (LString ", "))) (EVar "allowed")))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "atom")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "labelOf") (EVar "atom"))))) (EVar "held")))) (EApp (EApp (EVar "split") (ELit (LString ", "))) (EVar "performed")))))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
+(DTypeSig false "labelOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "labelOf" ((PVar "atom")) (EApp (EApp (EVar "optionOr") (EVar "atom")) (EApp (EVar "head") (EApp (EApp (EVar "split") (ELit (LString " "))) (EVar "atom")))))
 (DTypeSig false "helpAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
 (DFunDef false "helpAt" ((PVar "uses") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "spanKey") (EVar "loc"))) (EVar "uses")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "refusesAtBound") (EVar "d")))) (EBlock (DoLet false false (PVar "hint") (EApp (EVar "parameterHelp") (EVar "name"))) (DoLet false false (PVar "both") (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))) (arm (PCon "None") () (EVar "hint")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind"))))) (arm PWild () (EVar "d"))))
 (DFunDef false "helpAt" (PWild (PVar "d")) (EVar "d"))

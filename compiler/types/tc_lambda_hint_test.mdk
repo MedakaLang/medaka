@@ -128,6 +128,17 @@ test "a parameter with a written type that is refused is not told to write one" 
     ])
   [(5, False)]
 
+-- The leak is of `Stdout`, which the row does not hold: no type of `p` changes it.
+test "a leak of a label the row does not hold says nothing of the parameter" =
+  hinted
+    [
+      "f : (Int -> Unit) -> Int",
+      "f g = 0",
+      "",
+      "main = println (f (x => forEach (p => println p) [x]))",
+    ]
+    [(4, False), (4, False), (4, False)]
+
 test "a named function's parameter is not a lambda parameter" = hinted (reader
   ++ [
     "f : String -> <FileRead \"cfg/*\"> Int",

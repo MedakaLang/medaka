@@ -16,13 +16,15 @@ import frontend.ast.{
   Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
 }
 import frontend.ast_walk.{childExprs, declBodies, DeclBody(..)}
+import list.{head}
+import string.{split, stripPrefix}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.publish.{TcDiag(..)}
 import types.tc_error_causes.{localBinding}
 
--- The errors [diags] of the module [decls], each at a use of a lambda parameter with no
--- written type saying so in its help.
+-- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
+-- a lambda parameter with no written type saying so in its help.
 export
 lambdaParamHelps : List Decl -> List TcDiag -> List TcDiag
 lambdaParamHelps decls diags =
@@ -32,10 +34,33 @@ lambdaParamHelps decls diags =
   else
     diags
 
+-- An authority refusal is one at a bound.  An effect leak is one when a label it
+-- performs is a label its row holds, under a bound then: a leak of a label the row does
+-- not hold says nothing of the value at its place.
 refusesAtBound : TcDiag -> Bool
-refusesAtBound (TcDiag TEffectLeak _ _ _ _ _ _) = True
 refusesAtBound (TcDiag TAuthority _ _ _ _ _ _) = True
+refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfHeldLabel msg
 refusesAtBound _ = False
+
+-- Whether the effect leak message [msg] performs a label that its row holds.  The
+-- wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B> is
+-- allowed": a message worded otherwise is no such leak, so a change of that wording
+-- ends this help and nothing else.
+leakOfHeldLabel : String -> Bool
+leakOfHeldLabel msg = match split "> where only <" msg
+  [before, after] => match (
+    stripPrefix "performs <" before,
+    split "> is allowed" after,
+  )
+    (Some performed, allowed :: _) =>
+      let held = map labelOf (split ", " allowed)
+      any (atom => any (== labelOf atom) held) (split ", " performed)
+    _ => False
+  _ => False
+
+-- The label of an atom as a row prints it, a label and then its bound.
+labelOf : String -> String
+labelOf atom = optionOr atom (head (split " " atom))
 
 helpAt : OrdMap String -> TcDiag -> TcDiag
 helpAt uses (d@(TcDiag code sev (Some loc) msg help fix behind)) =
