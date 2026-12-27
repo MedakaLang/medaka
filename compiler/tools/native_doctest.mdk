@@ -108,6 +108,8 @@ import tools.doctest.{
   buildDetailsFrom,
   exampleExpected,
   exampleLine,
+  exampleNamed,
+  valueBinder,
   synthSrcNamed,
 }
 
@@ -415,8 +417,10 @@ blameAt : DoctestProbe ->
   Result String String
 blameAt probe blames i rendered = match M.get i blames
   Some text =>
+    let said = probeNamed probe.dpEntry probe.dpSplice probe.dpTarget text
+    let named = exampleNamed (probeBindingName probe.dpNonce i) said
     Err
-      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{probeNamed probe.dpEntry probe.dpSplice probe.dpTarget text}"
+      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{named}"
   None => rendered
 
 -- The example each line of a probe belongs to, by line number from 1: the
@@ -425,8 +429,14 @@ blameAt probe blames i rendered = match M.get i blames
 export
 bindingLines : String -> Int -> List String -> M.Map Int Int
 bindingLines nonce count lines =
+  -- An example of several lines has a binding for its value too.
   let names =
-    M.fromList (map (i => (probeBindingName nonce i, i)) [0..=count - 1])
+    M.fromList
+      (flatMap
+        (i =>
+          let name = probeBindingName nonce i
+          [(name, i), (valueBinder name, i)])
+        [0..=count - 1])
   go names 1 None lines (M.fromList [])
   where
     go _ _ _ [] out = out

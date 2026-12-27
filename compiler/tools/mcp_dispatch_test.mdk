@@ -12,7 +12,7 @@ import path as Path
 import string.{contains, endsWith, join, lines, unlines}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
-  expectTextContainsAll, expectTrue, fail
+  expectSatisfies, expectTextContainsAll, expectTrue, fail
 }
 import support.source_index.{indexSource, offsetToSourcePosition}
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
@@ -839,6 +839,30 @@ test "a withheld answer says the errors are why, and an unanswered goal carries 
     ]
     _ => fail "no answer")
 
+-- Every dispatch of [file], as a call with no line asks.
+wholeFile : String -> String -> <IO> Result String (String, Json)
+wholeFile dir file = do
+  let stdlib = "\{medakaRoot ()}/stdlib"
+  runtime <- mapErr debug (readFile "\{stdlib}/runtime.mdk")
+  core <- mapErr debug (readFile "\{stdlib}/core.mdk")
+  explainReply
+    runtime
+    core
+    stdlib
+    (JObject (arrayFromList [("file", JString (Path.join dir file))]))
+
+test "the table of a program with errors says it has them, and not that the typechecker decided" = withScratchDir
+  (dir => match andThen (writeAll dir) (_ => wholeFile dir "rejected.mdk")
+    Err e => fail e
+    Ok (said, doc) => expectAll [
+      expectTextContainsAll ["the program has 3 errors"] said,
+      expectSatisfies
+        "does not say the typechecker decided them"
+        (s => not (contains "decided them" s))
+        said,
+      expectEqual (Some 3) (andThen (get "errorCount" doc) asInt),
+    ])
+
 test "a file that does not parse is not said to have no dispatch" = withPrograms
   (at => expectEqual ["withheld"] (brief (at "broken.mdk" "f =" "f")))
 
@@ -857,9 +881,33 @@ test "a token or column the line does not have is said to be missing, with what 
 test "a call names one place in one readable file" = withScratchDir
   (dir => expectEach [
     ("no place", expectTrue (isErr (ask dir "none.mdk" 0 None None))),
-    (
-      "two places",
-      expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") (Some 0))),
-    ),
     ("no file", expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") None))),
   ])
+
+twice : String
+twice =
+  """interface Tag a where
+  tag : a -> Int
+impl Tag Int where
+  tag n = n
+impl Tag String where
+  tag _ = 0
+both = tag 1 + tag "a"
+"""
+
+test "a name with a column asks about the place of that name nearest the column" = withScratchDir
+  (dir => match writeFile (Path.join dir "twice.mdk") twice
+    Err e => fail (debug e)
+    Ok _ =>
+      let first = "method tag: Tag Int <- impl Tag Int in twice"
+      let second = "method tag: Tag String <- impl Tag String in twice"
+      let at col = brief (ask dir "twice.mdk" 6 (Some "tag") col)
+      expectEach [
+        (
+          "the name alone is both places",
+          expectEqual [first, second] (at None),
+        ),
+        ("a column in the first", expectEqual [first] (at (Some 8))),
+        ("a column nearer the second", expectEqual [second] (at (Some 13))),
+        ("a column past the line's end", expectEqual [second] (at (Some 90))),
+      ])
