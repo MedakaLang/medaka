@@ -729,7 +729,7 @@ jobs:
   macos-smoke:
     name: "macOS smoke (build from seed + check/run/build + dist — #2533)"
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write

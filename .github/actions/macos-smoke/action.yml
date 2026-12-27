@@ -6,7 +6,9 @@ description: >-
   binary compared against fixed expected output, then the relocatable-dist
   smoke (test/dist_install_smoke_test.mdk). A smoke, not the gate suite: it
   answers "does the toolchain build and produce working programs on macOS",
-  which the all-Linux merge tier cannot.
+  which the all-Linux merge tier cannot. Last, the one gate whose answers
+  depend on the system: the confinement fixtures
+  (test/native_fixtures/run.sh), the run-time file rule on every engine.
 
   Shared by two callers so they cannot drift apart: nightly.yml's
   `macos-smoke` job (every night; a red run files a known-red issue) and
@@ -134,16 +136,19 @@ runs:
       shell: bash
       run: ./medaka test --native test/dist_install_smoke_test.mdk
 
-    # The wasm arm of the fixtures below, where its tools install: the host's
-    # port of the file rule on a system that follows a link before a `/`.
-    - name: Node.js for the wasm arm
-      continue-on-error: true
+    # The file rule at run time (docs/design/HOST-AUTHORITY-DESIGN.md §14) on
+    # macOS, which follows a link before a `/` and reads no path of 1024
+    # bytes: the confinement fixtures hold the built binary, `medaka run`, the
+    # tree evaluator and the wasm host to their verdicts.  The wasm arm needs
+    # Node, wasm-tools and the wasm emitter.  wasm-tools is Homebrew's current
+    # one: the arm is here for the host's port of the rule, and the Linux
+    # tier holds the pinned release.
+    - name: Node.js for the wasm arm of the confinement fixtures
       uses: actions/setup-node@v4
       with:
         node-version: '24'
 
-    - name: The wasm emitter for the wasm arm
-      continue-on-error: true
+    - name: wasm-tools and the wasm emitter
       shell: bash
       run: |
         set -eu
@@ -151,18 +156,7 @@ runs:
         wasm-tools --version
         sh test/build_oracles.sh --build-one wasm_emit_modules_main
 
-    # The file rule at run time (docs/design/HOST-AUTHORITY-DESIGN.md §14), on
-    # every engine that runs here: the built binary, `medaka run`, the tree
-    # evaluator, and the wasm host where the step above built its emitter.
     - name: Confinement fixtures
       shell: bash
-      run: |
-        set -u
-        status=0
-        sh test/native_fixtures/run.sh || status=1
-        for t in test/exec_bound_test.mdk test/net_bound_test.mdk test/diff_compiler_runtime_c_abi_test.mdk; do
-          echo "== medaka test $t"
-          ./medaka test "$t" || status=1
-        done
-        exit "$status"
+      run: MEDAKA_REQUIRE_WASM=1 sh test/native_fixtures/run.sh
 

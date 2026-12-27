@@ -1846,6 +1846,9 @@ export function createHost(profile, opts = {}) {
       if (nulRefused(target, p)) return refuseNul();
       const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
+      // No link is made with an empty target: Linux answers for the target before it
+      // looks the path up, and macOS, which would make the link, is not asked.
+      if (target === '') return fail(`ENOENT: no such file or directory, symlink '' -> '${p}'`);
       try { host.vfs.symlink(target, p); return 1; } catch (e) { return fail(e); }
     },
     // setModifiedTime: the modification time (and the access time) of the path, which a

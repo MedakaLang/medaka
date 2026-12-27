@@ -4,7 +4,8 @@ name: macOS
 # macOS-only break ships green unless something here or in nightly.yml's
 # `macos-smoke` job catches it. This workflow covers the paths most likely to
 # break only on macOS, and nothing else: the C runtime, the build driver that
-# invokes clang, the bootstrap scripts, and the release packaging. A compiler
+# invokes clang, the bootstrap scripts, the release packaging, and the run-time
+# file rule with its two ports (the confinement fixtures). A compiler
 # change outside those paths is left to the nightly run, by design — a macOS
 # runner on every compiler PR is not worth what it costs.
 #
@@ -16,6 +17,10 @@ on:
   pull_request:
     paths:
       - 'runtime/**'
+      - 'test/native_fixtures/**'
+      - 'compiler/eval/file_place.mdk'
+      - 'playground/medaka_host.mjs'
+      - 'test/wasm/run.js'
       - 'compiler/driver/build_cmd.mdk'
       - 'test/build_native_medaka.sh'
       - 'test/bootstrap_from_seed.sh'
@@ -33,7 +38,7 @@ jobs:
   macos-smoke:
     name: macOS smoke (build from seed + check/run/build + dist)
     runs-on: macos-latest
-    timeout-minutes: 50
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:

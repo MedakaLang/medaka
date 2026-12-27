@@ -3674,8 +3674,9 @@ name = "native_fixtures/run"
 area = "infra"
 shard = "gates_1"
 project = "compiler"
-# `nightly`: nightly.yml's macos-smoke job also runs it, on macOS.
-tiers = ["merge", "nightly"]
+# `nightly`: nightly.yml's macos-smoke job also runs it, on macOS, where the
+# wasm arm is required as it is in the merge tier's shard.
+tiers = ["merge", "nightly/MEDAKA_REQUIRE_WASM=1"]
 cost = "cheap"
 kind = "exec"
 migration = "inverted-polarity"
