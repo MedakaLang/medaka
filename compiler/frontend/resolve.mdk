@@ -112,6 +112,7 @@ import support.ordmap.{
 import frontend.ast_walk.{firstExprLoc}
 import list.{findMap, groupBy, replicate, take, unique, zip}
 import support.opcount.{opBump}
+import frontend.typo_index.{TypoIndex, nearestName, typoIndexOf}
 import support.util.{
   contains, typoWithin, minI, maxI, listLen, escStr, joinNl, joinWith,
   lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
@@ -2156,11 +2157,9 @@ suggestName env scope n =
 suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestNameFuzzy env scope n
   | stringLength n < 3 = None
-  | otherwise =
-    let q = sugQueryOf n
-    match bestOfNames q (scopeNames scope)
-      Some best => Some best
-      None => bestOfPool q (sugValuePool env)
+  | otherwise = match bestOfNames (sugQueryOf n) (scopeNames scope)
+    Some best => Some best
+    None => bestOfPool n (sugValuePool env)
 
 -- `_` in an expression is the missing right operand of a section and nothing
 -- else: `(2 * _)` is a section, `(_ * 2)` is `_` applied as a name.
@@ -2303,7 +2302,7 @@ suggestType env n =
 suggestTypeFuzzy : Env -> String -> Option String
 suggestTypeFuzzy env n
   | stringLength n < 3 = None
-  | otherwise = bestOfPool (sugQueryOf n) (sugTypePool env)
+  | otherwise = bestOfPool n (sugTypePool env)
 
 -- "did you mean" for an unknown constructor: an exact curated alias match
 -- (e.g. `Just`→`Some`) takes priority; otherwise the nearest constructor in
@@ -2317,84 +2316,17 @@ suggestCtor env n =
 suggestCtorFuzzy : Env -> String -> Option String
 suggestCtorFuzzy env n
   | stringLength n < 3 = None
-  | otherwise = bestOfPool (sugQueryOf n) (sugCtorPool env)
+  | otherwise = bestOfPool n (sugCtorPool env)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
--- Rebuilding `nsNames env.values ++ nsNames env.ctors ++ nsNames env.imported` and
--- scoring every key of it, once per unbound name, is O(unbound × in-scope) on the
--- diagnostics path the LSP recomputes on every keystroke.
---
--- The pool is materialized at most ONCE per `Env` (`sugValuePool` /
--- `sugTypePool` — the same once-per-Env discipline as `fieldOwnersIdx`, but
--- demand-driven: see those two), and every entry carries
--- precomputed keys for constant-time prefilters without allocation, which reject a
--- candidate before `typoWithin` scores it:
---
---   * `len` — PROOF: `ed a b = d` means some sequence of `d` operations turns
---     `a` into `b`, and each operation changes the length by at most one
---     (insert +1, delete -1, substitute 0), so `|len a - len b| <= d`.  A
---     candidate whose length is outside `[len n - lim, len n + lim]` therefore
---     has `ed > lim` and would have been discarded anyway.
---   * mask — bit `hashChar c & 31` set for each character `c` of the name.
---     PROOF, in two steps.  (1) `ed a b <= k` implies the character SETS differ
---     in at most `2k` members: along the optimal edit path `a = x0 -> … -> xd = b`
---     (`d <= k`), one operation changes the set by at most one addition and one
---     removal, so `|S(x i-1) Δ S(x i)| <= 2`, and symmetric difference obeys the
---     triangle inequality, giving `|S a Δ S b| <= 2d <= 2k`.  (2) For ANY slot
---     map `p`, `|M a Δ M b| <= |S a Δ S b|` where `M x = { p c | c in S x }`: if
---     bit `j` is in `M a` but not `M b` then some `c in S a` has `p c = j` and
---     nothing in `S b` maps to `j`, so `c` is in `S a \ S b`; distinct such bits
---     have distinct `p`-values hence distinct witnesses, so the witness map is
---     injective (symmetrically for `M b \ M a`).  Composing: more than `2k`
---     differing mask bits implies `ed > k`.  `bitsAtMost` tests that in O(k)
---     with k <= 4.  Step (2) holds for any `p`, so slot COLLISIONS cannot break
---     the filter — they only shrink the left-hand side, making it strictly more
---     conservative.  The filter therefore does not depend on `hashChar` agreeing
---     across engines, only on it being deterministic within one.
---     THREE independent 32-slot projections of the same character set are kept
---     (hash bits [0,5), [5,10), [10,15)) and ALL THREE must pass.  The bound
---     above holds for ANY projection of the set, so each is exactly as sound.
---     Three, not one, because a 32-slot mask is coarser than it looks: `a`-`z`
---     alone collides down to 15-18 DISTINCT slots (measured, per projection —
---     plain birthday collisions), so one mask on a realistic 8-12 character
---     identifier saturates and admits a large slice of the pool.  Mean
---     Levenshtein scorings per unbound name on the perf gate's typos shape at
---     N=1000 (pool 2373): one mask 207, two 71, three 58.  The 2→3 gain is
---     small, which is the signal to stop adding projections: what survives is
---     converging on the IRREDUCIBLE set — candidates whose character sets really
---     do differ by ≤ 2k — and no projection of that set can reject those.  This
---     residue is a LINEAR cost (it is dominated by the fixed prelude, not by the
---     program's own names), so it does not restore the quadratic.
---
---   * `up` — does the name start uppercase.  Not a distance filter: it is the
---     pre-existing same-case-class reject (see `startsUpper`), precomputed
---     because deriving it needs `stringSlice`, which ALLOCATES.  Re-deriving it
---     per candidate per unbound name is itself an O(unbound × in-scope)
---     ALLOCATION, so leaving it out defeats the whole rewrite (measured: it alone
---     kept resolve allocation quadratic after the pool was hoisted).
---
--- Both distance filters are ONE-SIDED: they can only reject candidates whose
--- distance already exceeds `lim`, which `scoreCand` discards anyway.  The
--- candidate set that reaches `keepBetter` is unchanged, and the ranking below is
--- (distance, name)-lexicographic — i.e. order-independent — so the suggestion
--- text is byte-identical to the old exhaustive scan (verified over 931
--- suggestion-bearing diagnostics plus a whole-tree `medaka check` sweep).
---
--- ⚠️ WHAT THIS IS NOT: the pool is still SCANNED per unbound name, so the
--- prefilter itself remains O(unbound × in-scope) — about four machine ops per
--- pair, allocating nothing.  A true sub-linear index (deletion-neighbourhood /
--- BK-tree) was rejected: it costs O(pool × len²) STRINGS to build, on every
--- compile, to speed up a path that most compiles never take.  What the rewrite
--- removes is the ALLOCATING O(len²) DP from the inner loop, which was ~99.9% of
--- the cost.  The perf gate's typos shape grades that; nothing grades the
--- residual scan, on purpose.
-data SugCand = SugCand String Int Int Int Int Bool
-
--- A pool, and the answer to each name already looked up in it.
-data SugPool = SugPool (List SugCand) (Ref (OrdMap (Option String)))
+-- The names of a program's scope as an index of their letters, and the answer to
+-- each name already looked up in it.  Scoring every name in scope for each unbound
+-- name would be O(unbound × in-scope) on the diagnostics path the LSP recomputes on
+-- every keystroke.
+data SugPool = SugPool TypoIndex (Ref (OrdMap (Option String)))
 
 sugPoolOf : List String -> SugPool
-sugPoolOf ns = SugPool (map sugCandOf ns) (Ref omEmpty)
+sugPoolOf ns = SugPool (typoIndexOf ns) (Ref omEmpty)
 
 -- The two pools, ON DEMAND.  Both are a pure function of membership sets the
 -- `Env` already carries, so the memo cell stores no inputs: a miss derives the
@@ -2483,89 +2415,27 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
     expectTrue (beforeLookup && isSome !env.sugTypesMemo),
   ]
 
-sugCandOf : String -> SugCand
-sugCandOf n =
-  SugCand
-    n
-    (stringLength n)
-    (charMask 0 n)
-    (charMask 5 n)
-    (charMask 10 n)
-    (startsUpper n)
-
--- An unbound name prepared for a pool scan: the name, the distance cut
--- (≤ 2 absolutely AND ≤ max(1, len/3) relatively — unchanged), and its five
--- prefilter keys.
-data SugQuery = SugQuery String Int Int Int Int Int Bool
+-- An unbound name prepared for a scan: the name, the distance cut (≤ 2 absolutely
+-- AND ≤ max(1, len/3) relatively), its length and its case class.
+data SugQuery = SugQuery String Int Int Bool
 
 sugQueryOf : String -> SugQuery
-sugQueryOf n =
-  SugQuery
-    n
-    (minI 2 (maxI 1 (stringLength n / 3)))
-    (stringLength n)
-    (charMask 0 n)
-    (charMask 5 n)
-    (charMask 10 n)
-    (startsUpper n)
+sugQueryOf n = SugQuery n (typoLimitOf n) (stringLength n) (startsUpper n)
 
--- Character-set bitmask over 32 slots, taken from bits [sh, sh+5) of each
--- character's hash; see `SugCand`.  32 (not 64) because a Medaka Int is a 63-bit
--- tagged immediate, so `shiftLeft 1 63` would not fit — hence three narrow
--- projections rather than one wide mask.  Extra aliasing only ever merges two
--- characters onto one slot, which makes the filter more conservative, never
--- wrong; the exact hash therefore has no bearing on the suggestion chosen (it
--- need not even agree across engines).
-charMask : Int -> String -> Int
-charMask sh n = charMaskGo sh (stringToChars n) 0 0
+typoLimitOf : String -> Int
+typoLimitOf n = minI 2 (maxI 1 (stringLength n / 3))
 
-charMaskGo : Int -> Array Char -> Int -> Int -> Int
-charMaskGo sh cs i0 acc0 = go i0 acc0
-  where
-    go i acc
-      | i >= arrayLength cs = acc
-      | otherwise =
-        go
-          (i + 1)
-          (bitOr
-            acc
-            (shiftLeft
-              1
-              (bitAnd (shiftRight (hashChar (arrayGetUnsafe i cs)) sh) 31)))
+bestOfPool : String -> SugPool -> Option String
+bestOfPool n (SugPool names answers) = match omLookup n !answers
+  Some answer => answer
+  None =>
+    let answer = nearestName (typoLimitOf n) n names
+    answers := omInsert n answer !answers
+    answer
 
--- Does `x` have at most `k` bits set?  Clears the lowest set bit (`x & (x - 1)`)
--- at most `k` times — O(k) with k = 2*lim <= 4, never a full popcount.
-bitsAtMost : Int -> Int -> Bool
-bitsAtMost k x
-  | x == 0 = True
-  | k <= 0 = False
-  | otherwise = bitsAtMost (k - 1) (bitAnd x (x - 1))
-
--- The env-pool arm: every candidate carries its precomputed length, masks and
--- case class, so the reject test below allocates nothing.
-bestOfPool : SugQuery -> SugPool -> Option String
-bestOfPool q (SugPool cands answers) =
-  let (SugQuery n _ _ _ _ _ _) = q
-  match omLookup n !answers
-    Some answer => answer
-    None =>
-      let answer = map ((best, _) => best) (bestInPool q cands None)
-      answers := omInsert n answer !answers
-      answer
-
-bestInPool : SugQuery ->
-  List SugCand ->
-  Option (String, Int) ->
-  Option (String, Int)
-bestInPool _ [] acc = acc
-bestInPool q ((SugCand c clen cm1 cm2 cm3 cup) :: cs) acc
-  | sugRejects q c clen cm1 cm2 cm3 cup = bestInPool q cs acc
-  | otherwise = bestInPool q cs (scoreCand q c acc)
-
--- The local-scope arm: a plain name list, rebuilt constantly and small, so its
--- candidates carry no precomputed keys.  The O(1) length filter still applies
--- (same soundness argument); the mask does not, since deriving one costs about
--- as much as the DP it would save at this list's size.
+-- The local-scope arm: a plain name list, rebuilt constantly and small, so it is
+-- scanned.  A slip changes a name's length by at most one, so the length rejects most
+-- names before `typoWithin` reads them.
 bestOfNames : SugQuery -> List String -> Option String
 bestOfNames q ns = map ((best, _) => best) (bestInNames q ns None)
 
@@ -2578,48 +2448,21 @@ bestInNames q (c :: cs) acc
   | sugRejectsName q c = bestInNames q cs acc
   | otherwise = bestInNames q cs (scoreCand q c acc)
 
--- The pool arm's reject test.  Deliberately NOT written as `sugRejectsName q …
--- || <mask test>`: `q` would have to be re-boxed at every candidate, which is
--- the per-candidate allocation this rewrite exists to remove.  Cheapest tests
--- first (`c == n` is a String compare and is true at most once); the disjuncts
--- are pure, so their order cannot change the verdict.
--- lint-disable-next-line rule-duplicate-body
-sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
-sugRejects (SugQuery n lim qlen qm1 qm2 qm3 qup) c clen cm1 cm2 cm3 cup =
-  not (sameCase qup cup)
-    || clen < qlen - lim
-    || clen > qlen + lim
-    || not (bitsAtMost (2 * lim) (bitXor qm1 cm1))
-    || not (bitsAtMost (2 * lim) (bitXor qm2 cm2))
-    || not (bitsAtMost (2 * lim) (bitXor qm3 cm3))
-    || c == n
-
 -- The length goes first, since `startsUpper` allocates.
 sugRejectsName : SugQuery -> String -> Bool
-sugRejectsName (SugQuery n lim qlen _ _ _ qup) c =
+sugRejectsName (SugQuery n lim qlen qup) c =
   let clen = stringLength c
-  clen < qlen - lim
-    || clen > qlen + lim
-    || not (sameCase qup (startsUpper c))
-    || c == n
-
--- Monomorphic Bool equality: `==` here would be a dict-dispatched `Eq` method
--- call in the pool scan's inner loop (compiler/AGENTS.md, "the exception that is
--- NOT an exception").
-sameCase : Bool -> Bool -> Bool
-sameCase True True = True
-sameCase False False = True
-sameCase _ _ = False
+  clen < qlen - lim || clen > qlen + lim || qup /= startsUpper c || c == n
 
 -- A `$`-led candidate is a generated name (`$fallthrough`, `$sec$..`): no
--- source spelling reaches it, so it is never offered as a correction; every
--- suggestion search (pool, local scope, import members) scores through here.
+-- source spelling reaches it, so it is never offered as a correction, here (the local
+-- scope, import members) or in the pool (`typoIndexOf`).
 --
--- The one step that reads the letters of both names, so it runs only on candidates the
--- prefilters admitted.  `opBump` makes exactly that step visible to the perf gate's OP
+-- The one step that reads the letters of both names, so it runs only on candidates
+-- `sugRejectsName` admitted.  `opBump` makes exactly that step visible to the perf gate's OP
 -- arm: the count is the number of scorings.
 scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
-scoreCand (SugQuery n lim _ _ _ _ _) c acc
+scoreCand (SugQuery n lim _ _) c acc
   | startsWith "$" c = acc
   | otherwise =
     opBump ()
@@ -2633,8 +2476,6 @@ scoreCand (SugQuery n lim _ _ _ _ _) c acc
 -- never the intended correction — surfacing one is worse than suggesting
 -- nothing (a lowercase toString query must not surface the unrelated
 -- prelude constructor `RString`).
--- (`stringSlice` ALLOCATES, so this is precomputed into `SugCand`/`SugQuery`
--- rather than re-derived per candidate — see `SugCand`.)
 export
 startsUpper : String -> Bool
 startsUpper s =
