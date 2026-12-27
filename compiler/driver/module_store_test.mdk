@@ -415,6 +415,36 @@ test "a module refused beside another owner of its C symbol is accepted without 
       Err e => fail e
       Ok code => expectNotEqual 0 code)
 
+-- A check store hands a module it holds on as its heads, which nothing could
+-- check.  A module that binds a symbol another module of the program binds is
+-- therefore never handed on so (`serve_policy.symbolSharers`): here each of
+-- the two was checked and stored alone, and the check of both says what a check
+-- with no store says.
+test "two stored modules that bind one C symbol at two signatures are refused by a check together" = withScratchDir
+  (dir =>
+    let run = do
+      _ <- stageLabs "\{dir}/i" ["ints"]
+      _ <- stageLabs "\{dir}/f" ["floats"]
+      _ <- stageLabs "\{dir}/both" ["ints", "floats"]
+      _ <- checkOver "\{dir}/store" "\{dir}/i"
+      _ <- checkOver "\{dir}/store" "\{dir}/f"
+      stored <- checkOver "\{dir}/store" "\{dir}/both"
+      bare <- checkIn ["MEDAKA_NO_CHECK_STORE=1"] [] "\{dir}/both"
+      Ok (stored, bare)
+    match run
+      Err e => fail e
+      Ok (Checked code out said _, Checked bareCode bareOut bareSaid _) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (bareCode, 1) (code, 1)),
+          labelFail
+            "the refusal"
+            (expectTrue
+              (S.contains
+                "`floatLabs` binds the C symbol `labs`"
+                (out ++ said))),
+          labelFail "what it says" (expectEqual (bareOut, bareSaid) (out, said)),
+        ])
+
 -- ── a row the graph solves ─────────────────────────────────────────────────
 
 -- `cell` holds a `Ref` whose callback's row nothing in it bounds, so the modules

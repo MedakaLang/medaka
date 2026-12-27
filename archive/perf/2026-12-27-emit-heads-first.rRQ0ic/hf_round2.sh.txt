@@ -1,0 +1,23 @@
+#!/bin/sh
+# hf_round2.sh: populate private stores from the clean fc tree, add the experiment's module, emit under heads-first off
+# (A) and on (B) from copies of those stores, compare everything left, and restore the tree.  No build.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+ADDED=em_added1.mdk  # the module the experiment adds; fmt.with is tools/fmt.mdk importing it
+P=$S/small/hf; R=$S/fc
+cd "$R" || exit 1
+[ -z "$(git -C "$R" status --short)" ] || { echo "tree not clean"; exit 1; }
+rm -rf "$P/ms0" "$P/us0" "$P/msA" "$P/usA" "$P/msB" "$P/usB"; mkdir -p "$P/ms0" "$P/us0"
+sh "$S/imp/hf.sh" "$P/ms0" "$P/us0" pop
+cp "$P/fmt.with" compiler/tools/fmt.mdk; cp "$P/em_added1.mdk" "compiler/tools/$ADDED"
+cp -a "$P/ms0" "$P/msA"; cp -a "$P/us0" "$P/usA"; cp -a "$P/ms0" "$P/msB"; cp -a "$P/us0" "$P/usB"
+sh "$S/imp/hf.sh" "$P/msA" "$P/usA" A MEDAKA_HEADS_FIRST=0
+sh "$S/imp/hf.sh" "$P/msB" "$P/usB" B
+git -C "$R" checkout -q -- compiler/tools/fmt.mdk; rm "$R/compiler/tools/$ADDED"
+cmp "$P/emit.A/out.ll" "$P/emit.B/out.ll" && echo "entry IR identical"
+sed "s#$P/usA#US#" "$P/emit.A/units/manifest" > "$P/mA"; sed "s#$P/usB#US#" "$P/emit.B/units/manifest" > "$P/mB"
+cmp "$P/mA" "$P/mB" && echo "manifest identical modulo store path"
+echo "unit store files differing: $(diff -rq "$P/usA" "$P/usB" | wc -l); new: $(diff -rq "$P/us0" "$P/usA" | wc -l)"
+grep -a -v "^\[stage\]" "$P/emit.A/err" > "$P/eA"; grep -a -v "^\[stage\]" "$P/emit.B/err" > "$P/eB"
+echo "stderr lines differing: $(diff "$P/eA" "$P/eB" | wc -l); lines: $(wc -l < "$P/eA")"
+grep -a "emit.heads" "$P/emit.B/err"
+git -C "$R" status --short

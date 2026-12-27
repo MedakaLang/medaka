@@ -2731,10 +2731,15 @@ typecheckDiagsFold : DriveOutputs ->
   List (String, List Diag) ->
   List (String, List Diag)
 typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid buckets =
+  -- The rows the drive's caller read of a module it seeded from a file stand
+  -- for that module's raw-tree diagnostics when the drive served it.
+  let seeded = restrictedPairs outputs.doServed outputs.doCarried
   let (warnings, carried) = match allWarnings
-    ServedWarnings base rows stored =>
-      (base, omFromPairs (restrictedPairs outputs.doServed stored) rows)
-    _ => (allWarnings, omEmpty)
+    ServedWarnings base rows stored => (
+      base,
+      omFromPairs (restrictedPairs outputs.doServed stored ++ seeded) rows,
+    )
+    _ => (allWarnings, omFromPairs seeded omEmpty)
   let served = match warnings
     CachedWarnings key => Some key
     _ => None

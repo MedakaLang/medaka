@@ -23,13 +23,16 @@
 import string as S
 import list.{sortBy, take}
 import support.path.{cacheRootOf, dirOf, joinPath}
-import support.util.{envOr}
+import support.util.{dedup, envOr}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
 }
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
-import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
+import driver.loader.{
+  LoadedDecls, ModuleParser, loadedSourceDigest, loadedSourceOf
+}
+import frontend.visibility.{useModuleIds}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}
 import driver.source_closure.{MadeBy(..), makerOf}
@@ -38,7 +41,7 @@ import driver.interface_files.{
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
   loadPreludeElab, preludeInterfaceKey, FactSeed(..), seedStoredFactFiles,
   savedSyntaxFile, seedStoredTreeFiles, shippedInputsFor, StoredHeads,
-  savedHeadsFile, preludeSourceHash, recordedNow
+  TreeSeed(..), savedHeadsFile, preludeSourceHash, recordedNow
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -51,8 +54,8 @@ import types.module_interface.{
   fileKeyText, moduleInterfaceIdentity, retainModuleInterfaces
 }
 import types.module_interface_sexp.{
-  ModuleSection(..), encodeModuleFileCarrying, encodeModuleFileWith,
-  observedIdentity, observedInterfaceText, factsFileCodec
+  ModuleSection(..), encodeModuleFileCarrying, observedIdentity,
+  observedInterfaceText, factsFileCodec
 }
 import types.module_tree_sexp.{treeFileCodec}
 import types.interface_sexp.{
@@ -361,42 +364,124 @@ writeStorePrelude inputs elab = match currentPreludeInterface ()
 -- What a drive owes the store when it ends without error: each module of the
 -- graph before the entry with its key and the path its files hang off, the
 -- identity each seeded one was given, and the parses the store did not hold.
+-- [spAgreeing] names the seeded modules whose imports were seeded as their
+-- files record (`interface_files.TreeSeed`), and [spCarried] holds the
+-- raw-tree rows each seeded module's file carries.  [spObserved] holds, for each
+-- module the seed read the whole tree of, its source path, the file that
+-- keeps the digest of what its importers read (`savedObservedOf`) and that
+-- digest.
 public export data StorePending = StorePending {
   spStore : ModuleStore,
   spModules : List (LoadedModule, FileKey, String),
   spSeeded : OrdMap String,
+  spAgreeing : OrdMap String,
+  spCarried : OrdMap (List TcDiag),
   spContent : OrdMap String,
   spParsed : List ParsedMiss,
+  spObserved : List (String, String, String),
 }
 
 -- Seed the module cache from [store] for the modules of [loaded] (the loader's
 -- triples, entry last), [desugared] being their desugared trees.  The keys are
 -- computed for [inputs], the store's prelude inputs.  A module [headed] names
 -- is seeded without the bodies of its tree: the caller lowers no unit of it.
+-- [saved] names the modules handed on as their heads, each with the digest
+-- kept of what its importers read (`savedObservedOf`): such a module is seeded
+-- from its facts file alone.
 export
 seedStore : ModuleStore ->
   OrdMap Unit ->
+  OrdMap String ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
   List ParsedMiss ->
   <IO> StorePending
-seedStore store headed inputs loaded desugared parsed =
-  let (seeded, content, keyed) =
+seedStore store headed saved inputs loaded desugared parsed =
+  let cutoff = storeCutsOff ()
+  let found : TreeSeed =
     seedStoredTreeFiles
-      (getEnv storeCutoffEnv == Some "1")
+      cutoff
       headed
+      saved
       (storedModulePath store)
       inputs
       loaded
       desugared
+  let among = amongOf loaded
   StorePending {
     spStore = store,
-    spModules = map ((m, key) => (m, key, storedModulePath store key)) keyed,
-    spSeeded = seeded,
-    spContent = content,
+    spModules =
+      map ((m, key) => (m, key, storedModulePath store key)) found.tsKeyed,
+    spSeeded = found.tsSeeded,
+    spAgreeing = found.tsAgreeing,
+    spCarried = found.tsCarried,
+    spContent = found.tsContent,
     spParsed = parsed,
+    spObserved =
+      filterMap
+        ((m, _) => match omLookup m.lmId found.tsContent
+          Some digest if not (omHasKey m.lmId saved) => Some (
+            m.lmPath,
+            observedDigestPath
+              store
+              inputs
+              (emitterAsk
+                among
+                m.lmId
+                (loadedSourceDigest m.lmPath m.lmSource)
+                m.lmImports),
+            digest,
+          )
+          _ => None)
+        found.tsKeyed,
   }
+
+-- Whether this process's store names a module by what its importers read
+-- (`storeCutoffEnv`).
+export
+storeCutsOff : Unit -> <IO> Bool
+storeCutsOff () = getEnv storeCutoffEnv == Some "1"
+
+-- The ids of the modules [loaded] holds.
+amongOf : List LoadedDecls -> OrdMap Unit
+amongOf loaded = omFromNames (map ((mid, _, _) => mid) loaded) omEmpty
+
+-- What an emitter's store keeps the digest of a module under: its id, its
+-- source's digest, the ids its imports are loaded under and whether its test
+-- sibling is among the modules loaded with it.  An emitter's digest is a
+-- function of those and of nothing else an `ObservedAsk` holds
+-- (`frontend.observed_decls.observedDecls`).
+emitterAsk : OrdMap Unit -> String -> String -> List String -> ObservedAsk
+emitterAsk among mid source imports = ObservedAsk {
+  oaModule = mid,
+  oaSource = source,
+  oaImports = imports,
+  oaOwned = False,
+  oaSibling = omHasKey "\{mid}_test" among,
+  oaTrusted = False,
+}
+
+-- The digest [store] keeps of what importers read of the module [loaded]
+-- holds, one of a program of the modules [among]: what a drive that hands the
+-- module on as its heads finds its stored files by.  An emission that read
+-- the module whole kept it (`persistStore`).
+export
+savedObservedOf : ModuleStore ->
+  PreludeInputs ->
+  OrdMap Unit ->
+  LoadedDecls ->
+  <IO> Option String
+savedObservedOf store inputs among (mid, path, decls) = do
+  src <- loadedSourceOf path
+  savedObserved
+    store
+    inputs
+    (emitterAsk
+      among
+      mid
+      (loadedSourceDigest path src)
+      (dedup (useModuleIds decls)))
 
 -- [pending] without the modules and the parses of the files under the
 -- directory [under], a path that ends in `/`.  The scratch modules of a
@@ -413,15 +498,19 @@ withoutFilesUnder under pending = { pending |
     filter
       ((ParsedMiss path _ _) => not (S.startsWith under path))
       pending.spParsed,
+  spObserved =
+    filter ((path, _, _) => not (S.startsWith under path)) pending.spObserved,
 }
 
 -- Write what the drive just run checked and recorded, and the parses it made.  A
 -- module still under the identity it was seeded with was not checked; one the
 -- drive left unrecorded has no interface in the cache.  The cache is emptied: this
--- process drives no second time.
+-- process drives no second time.  [rows] gives the raw-tree rows the report
+-- holds of a module (`diagnostics.rawPassRows`): its facts file carries them,
+-- and they stand for its raw-tree diagnostics in a run that seeds it.
 export
-persistStore : StorePending -> <IO> Unit
-persistStore pending =
+persistStore : (LoadedModule -> List TcDiag) -> StorePending -> <IO> Unit
+persistStore rows pending =
   let store = pending.spStore
   let recorded =
     omFromPairs
@@ -436,20 +525,33 @@ persistStore pending =
   let join = driveJoin ()
   let writable =
     fold
-      (ok row => persistModule join recorded pending.spSeeded ok row)
+      (ok row => persistModule rows join recorded pending.spSeeded ok row)
       True
       pending.spModules
-  let _ = fold (persistParse store) writable pending.spParsed
+  let parsed = fold (persistParse store) writable pending.spParsed
+  ensureDirs [joinPath store.stDir "observed"]
+  let _ =
+    fold
+      (ok (_, file, digest) =>
+        if fileExists file then
+          ok
+        else
+          storeWriteCounted "modstore.observed.write" True ok (_ => [
+            (file, "\{digest}\n"),
+          ]))
+      parsed
+      pending.spObserved
   ()
 
 -- Both writers take whether the store is still writable and answer it.
-persistModule : List Atom ->
+persistModule : (LoadedModule -> List TcDiag) ->
+  List Atom ->
   OrdMap ModuleInterface ->
   OrdMap String ->
   Bool ->
   (LoadedModule, FileKey, String) ->
   <IO> Bool
-persistModule join recorded seeded writable (m, key, base) =
+persistModule rows join recorded seeded writable (m, key, base) =
   match omLookup m.lmId recorded
     None =>
       stageBump "modstore.unrecorded"
@@ -465,10 +567,17 @@ persistModule join recorded seeded writable (m, key, base) =
           -- every id this process minted or read is below its counters, so a
           -- later process that reads the files mints none of them again
           let high = max (highWaterOfSections sections) (interfaceHighWater ())
+          -- both files carry the rows: a seed reads one or the other
+          let carried = rows m
           let facts =
-            encodeModuleFileCarrying factsFileCodec key high [] sections
+            encodeModuleFileCarrying factsFileCodec key high carried sections
           let trees =
-            encodeModuleFileWith (treeFileCodec facts) key high sections
+            encodeModuleFileCarrying
+              (treeFileCodec facts)
+              key
+              high
+              carried
+              sections
           let observed =
             if mi.miContent == "" then
               []
