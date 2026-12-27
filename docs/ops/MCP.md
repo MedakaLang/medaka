@@ -141,6 +141,30 @@ a tool error. The server continues handling subsequent requests.
   does, as far up as the top of the git repository. A manifest git ignores,
   and a project's files in a directory whose name starts with a dot, are not
   looked at.
+- **A file that is gone is a change to the files that import it.** A `.mdk`
+  file that was deleted or renamed since `since` is named in the first line as
+  `path (gone)`, and the answer says how many files are checked for it:
+  `src/util.mdk is gone: the 2 files whose imports name util are checked as
+  changed files.` They are files asked for, each with its own dependents. They
+  are found by the last segment of the module's name, which an import of it
+  has to write, so a file that imports another module of that name is checked
+  too: in a project from what each file's imports spell, and with no manifest
+  above from the files under the nearest directory still there that hold an
+  import and the name.
+- **A new manifest is a change to the project above it.** A `medaka.toml` that
+  is new since `since` takes the files under it out of the project above, whose
+  imports of them no longer resolve, so every file of that project is checked
+  too: `sub/medaka.toml is new: the files under it left the project at ., so
+  every file of that project is checked.`
+- **A repository of its own is taken whole.** Of a submodule, or a git
+  repository nested in the working directory and not tracked, git says only
+  that it differs. Every `.mdk` file under one that differs is taken as
+  changed, and the answer names it: `dep is a git repository of its own, and
+  differs: every .mdk file under it is taken as changed.`
+- **A change reached through a link is a change to the link.** Where a link git
+  tracks stands for a changed file, or for a directory above one, the path
+  through the link is a changed file too, wherever in the repository the file
+  itself is. A link git does not track is a new file, and is checked as one.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. A file with no manifest above it is a program of its own and is checked

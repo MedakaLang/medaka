@@ -71,7 +71,8 @@ import tools.mcp_edits.{
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
-  Changed(..), changedSince, checkWithDependents, inProject
+  Change(..), Changed(..), changedSince, checkWithDependents, inProject,
+  nothingChanged
 }
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
@@ -808,13 +809,17 @@ runCheckTool session toolchain args = match (
       Err why =>
         toolArgError
           "medaka_check: no `paths` were given, and \{why}, so which files changed is not known. Pass `paths`: the files you edited, and `dependents: true` to check every file that depends on them too."
-      Ok ([], []) =>
+      Ok change if nothingChanged change =>
         succeeded
           (PlainText
             "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
-      Ok (files, manifests) =>
-        let changed = files ++ manifests
-        withStyle True toolchain args files (() =>
+      Ok change =>
+        let changed =
+          change.chFiles
+            ++ change.chManifests
+            ++ map (path => "\{path} (gone)") change.chGone
+            ++ map (path => "\{path} (a repository of its own)") change.chRepos
+        withStyle True toolchain args change.chFiles (() =>
           checkChanged
             session
             toolchain
@@ -822,8 +827,7 @@ runCheckTool session toolchain args = match (
             [
               "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
             ]
-            files
-            manifests)
+            change)
   (Some path, None, None) => checkAsked session toolchain args [path]
   (None, Some _, None) => match pathsArg args
     None | Some [] =>
@@ -918,7 +922,13 @@ checkAsked session toolchain args paths = match firstUnreadable paths
       _ => any (inProject toolchain.tcStdlibDir) files
     withStyle False toolchain args files (() =>
       if dependents then
-        checkChanged session toolchain args [] files []
+        checkChanged session toolchain args [] Change {
+          chFiles = files,
+          chManifests = [],
+          chGone = [],
+          chAdded = [],
+          chRepos = [],
+        }
       else match checkedAlone toolchain paths
         Err reply => reply
         Ok (body, notices) => ToolReply {
@@ -1012,19 +1022,18 @@ joined before checked after =
       notices = checked.notices ++ flatMap ((_, reply) => reply.notices) parts,
     }
 
--- [files] with the files that depend on them, after the lines [said] first.
+-- The check of [change], with the files that depend on its files, after the
+-- lines [said] first.
 checkChanged : Session ->
   Toolchain ->
   Json ->
   List String ->
-  List String ->
-  List String ->
+  Change ->
   <IO> ToolReply
-checkChanged session toolchain args said files manifests =
+checkChanged session toolchain args said change =
   let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
   let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
-  let found =
-    checkWithDependents session toolchain limit (Some within) files manifests
+  let found = checkWithDependents session toolchain limit (Some within) change
   let alone = match found.cdAlone
     [] => Ok ("{\"files\":[]}", [])
     paths => checkedAlone toolchain paths

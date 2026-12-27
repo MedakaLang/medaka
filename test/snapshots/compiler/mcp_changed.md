@@ -1,5 +1,5 @@
 # META
-source_lines=489
+source_lines=679
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_changed.mdk — the check of a change: some files, with every file of
@@ -26,11 +26,12 @@ import string.{
   contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
 }
 import support.cli_targets.{collectMdkFiles}
-import support.path.{canonicalOrSelf, dirOf}
+import support.path.{baseOf, canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
   Coverage(..), Session, Source(..), coverageOf, isCurrent, openSnapshot,
-  pathInSnapshot, projectSources, rootOf, snapshotRoot, sourceText
+  pathInSnapshot, projectSources, rootOf, snapshotRoot, sourceText,
+  writtenImports
 }
 import tools.change_check.{
   ScopeCheck(..), Toolchain(..), checkScope, packageReaders, reachingPackages
@@ -44,15 +45,40 @@ import tools.mcp_summary.{counted, fileLines, items}
 -- that git does not track and does not ignore.  A file that was deleted is not one.
 export
 changedFiles : String -> String -> <IO> Result String (List String)
-changedFiles dir since = map fst (changedSince dir since)
+changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 
--- The same, and beside them the manifests (`medaka.toml`) that differ, are new,
--- or are gone: those under [dir], and the one above it that governs it.  A
--- manifest decides the target and the dependencies of every file of its project,
--- so a change to one is a change to them all, and with it gone the files it held
--- are another project's or programs of their own.
+-- What differs from a commit.  [chFiles] are the `.mdk` files that differ or are
+-- new.  [chManifests] are the manifests (`medaka.toml`) that differ, are new or
+-- are gone: a manifest decides the target and the dependencies of every file of
+-- its project, so a change to one is a change to them all, and with it gone the
+-- files it held are another project's or programs of their own.  [chGone] are
+-- the `.mdk` files that are gone, deleted or renamed: the files that import one
+-- no longer resolve it.  [chAdded] are the manifests among [chManifests] that are
+-- new: one takes the files under it out of the project above.  [chRepos] are the
+-- directories that are git repositories of their own, a submodule or one nested
+-- and untracked, and differ: git says no more of one than that, so every `.mdk`
+-- file under it is among [chFiles].
+public export data Change = Change {
+  chFiles : List String,
+  chManifests : List String,
+  chGone : List String,
+  chAdded : List String,
+  chRepos : List String,
+} deriving (Eq, Debug)
+
+-- Whether [change] holds nothing.
 export
-changedSince : String -> String -> <IO> Result String (List String, List String)
+nothingChanged : Change -> Bool
+nothingChanged change =
+  isEmpty change.chFiles
+    && isEmpty change.chManifests
+    && isEmpty change.chGone
+    && isEmpty change.chRepos
+
+-- What differs from the commit [since] under the directory [dir], and the
+-- manifest above it that governs it.
+export
+changedSince : String -> String -> <IO> Result String Change
 changedSince dir since =
   if startsWith "-" since || trim since == "" then
     Err "`since` names a commit, such as `HEAD` or `origin/main`"
@@ -63,12 +89,84 @@ changedSince dir since =
       "diff", "--name-only", "--no-renames", "--relative", "-z", since, "--"
     ]
     others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
+    added <- gitNames dir [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--diff-filter=A",
+      "--relative",
+      "-z",
+      since,
+      "--",
+    ]
+    linked <- throughLinks dir since
     let under = if dir == "." then identity else path => "\{dir}/\{path}"
-    let paths = map under (unique (sort (tracked ++ others)))
-    Ok (
-      filter (path => endsWith ".mdk" path && fileExists path) paths,
-      filter isManifest paths ++ manifestAbove dir since,
-    )
+    -- git names a repository of its own as a directory: a submodule by its
+    -- path, one nested and untracked with a `/` after it.
+    let named = map (name => under (optionOr name (stripSuffix "/" name)))
+    let listed = named (tracked ++ others)
+    let repos = unique (sort (filter isDirectory listed))
+    let paths =
+      unique (sort (listed ++ linked ++ flatMap collectMdkFiles repos))
+    let sources = filter (endsWith ".mdk") paths
+    Ok Change {
+      chFiles = filter fileExists sources,
+      chManifests = filter isManifest paths ++ manifestAbove dir since,
+      chGone = filter (path => not (fileExists path)) sources,
+      chAdded =
+        unique
+          (sort
+            (filter fileExists (filter isManifest (named (added ++ others))))),
+      chRepos = repos,
+    }
+
+isDirectory : String -> <IO> Bool
+isDirectory path = isOk (listDir path)
+
+-- The paths under [dir] that reach a changed file through a link git tracks: the
+-- link when it stands for the file, and the path through it when it stands for
+-- a directory above the file.  The changed files are the whole repository's: a
+-- link can lead out of [dir].
+throughLinks : String -> String -> <IO> Result String (List String)
+throughLinks dir since = do
+  entries <- gitNames dir ["ls-files", "-s", "-z"]
+  let under = if dir == "." then identity else path => "\{dir}/\{path}"
+  let links = map under (filterMap linkEntry entries)
+  if isEmpty links then
+    Ok []
+  else do
+    top <- gitNames dir ["rev-parse", "--show-toplevel"]
+    tracked <- gitNames dir [
+      "diff", "--name-only", "--no-renames", "-z", since, "--"
+    ]
+    others <- gitNames dir [
+      "ls-files", "--others", "--exclude-standard", "-z", "--full-name", "--",
+      ":/"
+    ]
+    let above = trim (optionOr "." (head top))
+    let real =
+      map (name => canonicalOrSelf "\{above}/\{name}") (tracked ++ others)
+    Ok (flatMap (reached real) links)
+
+-- The path of a `git ls-files -s` entry that is a link (mode 120000).
+linkEntry : String -> Option String
+linkEntry entry = match split "\t" entry
+  [about, path] if startsWith "120000 " about => Some path
+  _ => None
+
+-- [link], or the paths through it, for each of the real paths [changed] it
+-- reaches.
+reached : List String -> String -> <IO> List String
+reached changed link =
+  let target = canonicalOrSelf link
+  flatMap
+    (path =>
+      if path == target then
+        [link]
+      else match stripPrefix "\{target}/" path
+        Some rest => ["\{link}/\{rest}"]
+        None => [])
+    changed
 
 -- The manifest above [dir] that governs it, when it differs from [since], is new
 -- or is gone.  The nearest decides: one further up is another project's, and with
@@ -134,20 +232,23 @@ public export data Changed = Changed {
 mostNamed : Int
 mostNamed = 20
 
--- The check of [files], each with the files of its project that depend on it, and
--- of every file of a project whose manifest is one of [manifests]; where a manifest
--- is gone and no project is above it, of each file under its directory as a program
--- of its own.  The checks of dependents load about [limit] files in all, and with
--- [within] none that the files do not need is started after that many seconds.
+-- The check of the files of [change], each with the files of its project that
+-- depend on it, and of every file of a project whose manifest is one of its
+-- manifests; where a manifest is gone and no project is above it, of each file
+-- under its directory as a program of its own.  A file that imports a module that
+-- is gone is checked as a changed file is.  The checks of dependents load about
+-- [limit] files in all, and with [within] none that the files do not need is
+-- started after that many seconds.
 export
 checkWithDependents : Session ->
   Toolchain ->
   Int ->
   Option Int ->
-  List String ->
-  List String ->
+  Change ->
   <IO> Changed
-checkWithDependents session toolchain limit within files manifests =
+checkWithDependents session toolchain limit within change =
+  let files = change.chFiles
+  let manifests = change.chManifests
   let stdlibDir = toolchain.tcStdlibDir
   let started = monotonicSec ()
   let mayStart () = match within
@@ -163,24 +264,80 @@ checkWithDependents session toolchain limit within files manifests =
       if isNone (hmGet real standing) then
         hmSet real () standing
         alone := file :: !alone
+  let listed = hmNew ()
+  let changedIn =
+    root file =>
+      let real = canonicalOrSelf file
+      if isNone (hmGet real listed) then
+        hmSet real () listed
+        if isNone (hmGet root roots) then order := root :: !order
+        hmSet root (file :: optionOr [] (hmGet root roots)) roots
   each
     (file =>
       let root = rootOf stdlibDir file
-      if isProject stdlibDir root then
-        if isNone (hmGet root roots) then order := root :: !order
-        hmSet root (file :: optionOr [] (hmGet root roots)) roots
-      else
-        standAlone file)
+      if isProject stdlibDir root then changedIn root file else standAlone file)
     files
+  -- A module that is gone is resolved by no import.  The files whose imports
+  -- name it are found by its last segment, which an import of it has to
+  -- write: in a project from what each file's imports spell, and with no
+  -- manifest above, where an import resolves a module beside it, from the text
+  -- of the files under the nearest directory that is still there.
+  let goneLines =
+    map
+      (gone =>
+        let stem = moduleStem gone
+        let place = standingDir (dirAt gone)
+        let root = rootOf stdlibDir place
+        if isProject stdlibDir root then
+          let snap = openSnapshot session stdlibDir root
+          let names spelling = any (== stem) (split "." spelling)
+          let readers =
+            filter
+              (path => any (any names) (writtenImports snap path))
+              (map (s => s.scPath) (projectSources snap))
+          each (changedIn root) readers
+          goneLine gone stem (length readers)
+        else
+          let readers =
+            filter
+              (file =>
+                not (isProject stdlibDir (rootOf stdlibDir file))
+                  && mentions stem file)
+              (collectMdkFiles place)
+          each standAlone readers
+          goneLine gone stem (length readers))
+      change.chGone
   let governed = hmNew ()
+  let govern =
+    root =>
+      hmSet (canonicalOrSelf root) () governed
+      if isNone (hmGet root roots) then
+        order := root :: !order
+        hmSet root [] roots
+  -- A new manifest takes the files under it out of the project above, whose
+  -- imports of them no longer resolve.
+  let addedLines =
+    flatMap
+      (manifest =>
+        let above = rootOf stdlibDir (dirAbove (dirAt manifest))
+        if isProject stdlibDir above then
+          govern above
+          [
+            "\{manifest} is new: the files under it left the project at \{above}, so every file of that project is checked.",
+          ]
+        else
+          [])
+      change.chAdded
+  let repoLines =
+    map
+      (repo =>
+        "\{repo} is a git repository of its own, and differs: every .mdk file under it is taken as changed.")
+      change.chRepos
   each
     (manifest =>
       let root = rootOf stdlibDir (dirAt manifest)
       if isProject stdlibDir root then
-        hmSet (canonicalOrSelf root) () governed
-        if isNone (hmGet root roots) then
-          order := root :: !order
-          hmSet root [] roots
+        govern root
       else
         -- A file under a manifest of its own further down is that project's
         -- still, and that project did not change.  The directory can be gone
@@ -241,13 +398,46 @@ checkWithDependents session toolchain limit within files manifests =
   Changed {
     cdFiles = flatMap (r => r.prFiles) reports,
     cdLines =
-      flatMap
-        (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
-        reports,
+      repoLines
+        ++ addedLines
+        ++ goneLines
+        ++ flatMap
+          (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
+          reports,
     cdProjects = map (r => r.prJson) reports,
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
   }
+
+-- What the answer says of the file [gone], whose module's last segment [stem]
+-- the imports of [readers] files name.
+goneLine : String -> String -> Int -> String
+goneLine gone stem 0 = "\{gone} is gone, and no import names `\{stem}`."
+goneLine gone stem 1 =
+  "\{gone} is gone: the 1 file whose imports name `\{stem}` is checked as a changed file."
+goneLine gone stem n =
+  "\{gone} is gone: the \{intToString n} files whose imports name `\{stem}` are checked as changed files."
+
+-- [dir], or the nearest directory above it that is there: a directory can be
+-- gone with the file it held.
+standingDir : String -> <IO> String
+standingDir dir = match listDir dir
+  Ok _ => dir
+  Err _ =>
+    let above = if startsWith "/" dir && dirOf dir == "" then "/" else dirAt dir
+    if above == dir then dir else standingDir above
+
+-- The last segment of the module the file [path] is.
+moduleStem : String -> String
+moduleStem path =
+  let name = baseOf path
+  optionOr name (stripSuffix ".mdk" name)
+
+-- Whether the text of [file] names [stem] and holds an import.
+mentions : String -> String -> <IO> Bool
+mentions stem file = match readFile file
+  Ok text => contains "import" text && contains stem text
+  Err _ => False
 
 -- The directory that holds the file [path].
 dirAt : String -> String
@@ -499,18 +689,31 @@ listed what given =
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Source" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Source" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "writtenImports" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ScopeCheck" true) (mem "Toolchain" true) (mem "checkScope" false) (mem "packageReaders" false) (mem "reachingPackages" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "import_hints") ((mem "withImportHints" false))))
 (DUse false (UseGroup ("tools" "mcp_edits") ((mem "findingFiles" false) (mem "profileText" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "fileLines" false) (mem "items" false))))
 (DTypeSig true "changedFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "changedSince") (EVar "dir")) (EVar "since"))))
-(DTypeSig true "changedSince" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "changedSince" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "paths") (EApp (EApp (EVar "map") (EVar "under")) (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EVar "tracked") (EVar "others"))))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))))) (EVar "paths")) (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "isManifest")) (EVar "paths")) (EApp (EApp (EVar "manifestAbove") (EVar "dir")) (EVar "since")))))))))))))
+(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EApp (EApp (EVar "map") (ELam ((PVar "change")) (EFieldAccess (EVar "change") "chFiles"))) (EApp (EApp (EVar "changedSince") (EVar "dir")) (EVar "since"))))
+(DData Public "Change" () ((variant "Change" (ConNamed (field "chFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "chManifests" (TyApp (TyCon "List") (TyCon "String"))) (field "chGone" (TyApp (TyCon "List") (TyCon "String"))) (field "chAdded" (TyApp (TyCon "List") (TyCon "String"))) (field "chRepos" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "Change")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Change" ((rf "chFiles" (PVar "$der$a0")) (rf "chManifests" (PVar "$der$a1")) (rf "chGone" (PVar "$der$a2")) (rf "chAdded" (PVar "$der$a3")) (rf "chRepos" (PVar "$der$a4"))) false) (PRec "Change" ((rf "chFiles" (PVar "$der$b0")) (rf "chManifests" (PVar "$der$b1")) (rf "chGone" (PVar "$der$b2")) (rf "chAdded" (PVar "$der$b3")) (rf "chRepos" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
+(DImpl true "Debug" ((TyCon "Change")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Change" ((rf "chFiles" (PVar "$der$a0")) (rf "chManifests" (PVar "$der$a1")) (rf "chGone" (PVar "$der$a2")) (rf "chAdded" (PVar "$der$a3")) (rf "chRepos" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Change {")) (ELit (LString " chFiles = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", chManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", chGone = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", chAdded = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", chRepos = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DTypeSig true "nothingChanged" (TyFun (TyCon "Change") (TyCon "Bool")))
+(DFunDef false "nothingChanged" ((PVar "change")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmpty") (EFieldAccess (EVar "change") "chFiles")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "change") "chManifests"))) (EApp (EVar "isEmpty") (EFieldAccess (EVar "change") "chGone"))) (EApp (EVar "isEmpty") (EFieldAccess (EVar "change") "chRepos"))))
+(DTypeSig true "changedSince" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Change"))))))
+(DFunDef false "changedSince" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--diff-filter=A")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "added")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "throughLinks") (EVar "dir")) (EVar "since"))) (ELam ((PVar "linked")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "named") (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EVar "under") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "name")))))) (ELet false (PVar "listed") (EApp (EVar "named") (EBinOp "++" (EVar "tracked") (EVar "others"))) (ELet false (PVar "repos") (EApp (EVar "unique") (EApp (EVar "sort") (EApp (EApp (EVar "filter") (EVar "isDirectory")) (EVar "listed")))) (ELet false (PVar "paths") (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EBinOp "++" (EVar "listed") (EVar "linked")) (EApp (EApp (EVar "flatMap") (EVar "collectMdkFiles")) (EVar "repos"))))) (ELet false (PVar "sources") (EApp (EApp (EVar "filter") (EApp (EVar "endsWith") (ELit (LString ".mdk")))) (EVar "paths")) (EApp (EVar "Ok") (ERecordCreate "Change" ((fa "chFiles" (EApp (EApp (EVar "filter") (EVar "fileExists")) (EVar "sources"))) (fa "chManifests" (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "isManifest")) (EVar "paths")) (EApp (EApp (EVar "manifestAbove") (EVar "dir")) (EVar "since")))) (fa "chGone" (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "path"))))) (EVar "sources"))) (fa "chAdded" (EApp (EVar "unique") (EApp (EVar "sort") (EApp (EApp (EVar "filter") (EVar "fileExists")) (EApp (EApp (EVar "filter") (EVar "isManifest")) (EApp (EVar "named") (EBinOp "++" (EVar "added") (EVar "others")))))))) (fa "chRepos" (EVar "repos")))))))))))))))))))))
+(DTypeSig false "isDirectory" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "isDirectory" ((PVar "path")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "path"))))
+(DTypeSig false "throughLinks" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "throughLinks" ((PVar "dir") (PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "-s")) (ELit (LString "-z"))))) (ELam ((PVar "entries")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "links") (EApp (EApp (EVar "map") (EVar "under")) (EApp (EApp (EVar "filterMap") (EVar "linkEntry")) (EVar "entries"))) (EIf (EApp (EVar "isEmpty") (EVar "links")) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "--show-toplevel"))))) (ELam ((PVar "top")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z")) (ELit (LString "--full-name")) (ELit (LString "--")) (ELit (LString ":/"))))) (ELam ((PVar "others")) (ELet false (PVar "above") (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "head") (EVar "top")))) (ELet false (PVar "real") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EVar "canonicalOrSelf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "above"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (EBinOp "++" (EVar "tracked") (EVar "others"))) (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (EApp (EVar "reached") (EVar "real"))) (EVar "links")))))))))))))))))
+(DTypeSig false "linkEntry" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "linkEntry" ((PVar "entry")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "entry")) (arm (PList (PVar "about") (PVar "path")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "120000 "))) (EVar "about")))) (EApp (EVar "Some") (EVar "path"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "reached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "reached" ((PVar "changed") (PVar "link")) (EBlock (DoLet false false (PVar "target") (EApp (EVar "canonicalOrSelf") (EVar "link"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "target")) (EListLit (EVar "link")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "/")))) (EVar "path")) (arm (PCon "Some" (PVar "rest")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "link"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))))) (EVar "changed")))))
 (DTypeSig false "manifestAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "manifestAbove" ((PVar "dir") (PVar "since")) (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EListLit) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "dir") (ELit (LString "rev-parse")) (ELit (LString "--show-cdup"))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "up") PWild)) () (EApp (EApp (EApp (EVar "nearestAbove") (EVar "since")) (EApp (EVar "dirAbove") (EVar "dir"))) (EApp (EApp (EVar "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ".."))))) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EApp (EVar "trim") (EVar "up")))))) (arm PWild () (EListLit)))))
 (DTypeSig false "nearestAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
@@ -524,8 +727,18 @@ listed what given =
 (DData Public "Changed" () ((variant "Changed" (ConNamed (field "cdFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdLines" (TyApp (TyCon "List") (TyCon "String"))) (field "cdProjects" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdErrors" (TyCon "Int")) (field "cdAlone" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "mostNamed" (TyCon "Int"))
 (DFunDef false "mostNamed" () (ELit (LInt 20)))
-(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Changed")))))))))
-(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "within") (PVar "files") (PVar "manifests")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "started") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false true (PVar "mayStart") (ELam ((PLit LUnit)) (EMatch (EVar "within") (arm (PCon "Some" (PVar "seconds")) () (EBinOp "<" (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "started")) (EApp (EVar "intToFloat") (EVar "seconds")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "standing") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "standAlone") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "standing"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "standing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone")))))) (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (EApp (EVar "standAlone") (EVar "file"))))))) (EVar "files"))) (DoLet false false (PVar "governed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAt") (EVar "manifest")))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "governed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EListLit)) (EVar "roots")))) (ELit LUnit)))) (EMatch (EApp (EVar "listDir") (EApp (EVar "dirAt") (EVar "manifest"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EVar "standAlone") (EVar "file")) (ELit LUnit)))) (EApp (EVar "collectMdkFiles") (EApp (EVar "dirAt") (EVar "manifest"))))) (arm (PCon "Err" PWild) () (ELit LUnit)))))))) (EVar "manifests"))) (DoLet false false (PVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoLet false false (PVar "changed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "root")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "changed")))) (EVar "changedRoots"))) (DoLet false false (PVar "around") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "readingRoots") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "place")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "home"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "around"))) (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "home"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EVar "around"))) (DoExpr (EMatch (EApp (EApp (EVar "reachingPackages") (EVar "home")) (EVar "changed")) (arm (PList) () (ELit LUnit)) (arm (PVar "packages") () (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "home"))) (DoExpr (EMatch (EApp (EApp (EVar "packageReaders") (EVar "snap")) (EVar "packages")) (arm (PList) () (ELit LUnit)) (arm (PVar "files") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EVar "packages")) (fa "rdFiles" (EVar "files"))))) (EVar "around"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "$setRef") (EVar "readingRoots")) (EBinOp "::" (EVar "home") (EUnOp "!" (EVar "readingRoots")))) (ELit LUnit)))))))))))) (ELit LUnit)))))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EVar "map") (EVar "dirAbove")) (EVar "changedRoots"))))) (DoLet false false (PVar "reports") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (ETuple (EVar "within") (EVar "mayStart"))) (EVar "root")) (EApp (EApp (EVar "optionOr") (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "around")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "governed")))) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EBinOp "++" (EVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "readingRoots")))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EVar "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports"))) (fa "cdProjects" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Change") (TyEffect ("IO") None (TyCon "Changed"))))))))
+(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "within") (PVar "change")) (EBlock (DoLet false false (PVar "files") (EFieldAccess (EVar "change") "chFiles")) (DoLet false false (PVar "manifests") (EFieldAccess (EVar "change") "chManifests")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "started") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false true (PVar "mayStart") (ELam ((PLit LUnit)) (EMatch (EVar "within") (arm (PCon "Some" (PVar "seconds")) () (EBinOp "<" (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "started")) (EApp (EVar "intToFloat") (EVar "seconds")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "standing") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "standAlone") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "standing"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "standing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone")))))) (ELit LUnit)))))) (DoLet false false (PVar "listed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "changedIn") (ELam ((PVar "root") (PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "listed"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "listed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EApp (EApp (EVar "changedIn") (EVar "root")) (EVar "file")) (EApp (EVar "standAlone") (EVar "file"))))))) (EVar "files"))) (DoLet false false (PVar "goneLines") (EApp (EApp (EVar "map") (ELam ((PVar "gone")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "moduleStem") (EVar "gone"))) (DoLet false false (PVar "place") (EApp (EVar "standingDir") (EApp (EVar "dirAt") (EVar "gone")))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "root"))) (DoLet false true (PVar "names") (ELam ((PVar "spelling")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "stem")))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "spelling"))))) (DoLet false false (PVar "readers") (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (EApp (EVar "any") (EVar "names"))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "changedIn") (EVar "root"))) (EVar "readers"))) (DoExpr (EApp (EApp (EApp (EVar "goneLine") (EVar "gone")) (EVar "stem")) (EApp (EVar "length") (EVar "readers"))))) (EBlock (DoLet false false (PVar "readers") (EApp (EApp (EVar "filter") (ELam ((PVar "file")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EApp (EVar "mentions") (EVar "stem")) (EVar "file"))))) (EApp (EVar "collectMdkFiles") (EVar "place")))) (DoExpr (EApp (EApp (EVar "each") (EVar "standAlone")) (EVar "readers"))) (DoExpr (EApp (EApp (EApp (EVar "goneLine") (EVar "gone")) (EVar "stem")) (EApp (EVar "length") (EVar "readers")))))))))) (EFieldAccess (EVar "change") "chGone"))) (DoLet false false (PVar "governed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "govern") (ELam ((PVar "root")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "governed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EListLit)) (EVar "roots")))) (ELit LUnit)))))) (DoLet false false (PVar "addedLines") (EApp (EApp (EVar "flatMap") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "above") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAbove") (EApp (EVar "dirAt") (EVar "manifest"))))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "above")) (EBlock (DoExpr (EApp (EVar "govern") (EVar "above"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString " is new: the files under it left the project at "))) (EApp (EVar "$core.display") (EVar "above"))) (ELit (LString ", so every file of that project is checked.")))))) (EListLit)))))) (EFieldAccess (EVar "change") "chAdded"))) (DoLet false false (PVar "repoLines") (EApp (EApp (EVar "map") (ELam ((PVar "repo")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "repo"))) (ELit (LString " is a git repository of its own, and differs: every .mdk file under it is taken as changed."))))) (EFieldAccess (EVar "change") "chRepos"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAt") (EVar "manifest")))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EApp (EVar "govern") (EVar "root")) (EMatch (EApp (EVar "listDir") (EApp (EVar "dirAt") (EVar "manifest"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EVar "standAlone") (EVar "file")) (ELit LUnit)))) (EApp (EVar "collectMdkFiles") (EApp (EVar "dirAt") (EVar "manifest"))))) (arm (PCon "Err" PWild) () (ELit LUnit)))))))) (EVar "manifests"))) (DoLet false false (PVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoLet false false (PVar "changed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "root")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "changed")))) (EVar "changedRoots"))) (DoLet false false (PVar "around") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "readingRoots") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "place")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "home"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "around"))) (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "home"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EVar "around"))) (DoExpr (EMatch (EApp (EApp (EVar "reachingPackages") (EVar "home")) (EVar "changed")) (arm (PList) () (ELit LUnit)) (arm (PVar "packages") () (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "home"))) (DoExpr (EMatch (EApp (EApp (EVar "packageReaders") (EVar "snap")) (EVar "packages")) (arm (PList) () (ELit LUnit)) (arm (PVar "files") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EVar "packages")) (fa "rdFiles" (EVar "files"))))) (EVar "around"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "$setRef") (EVar "readingRoots")) (EBinOp "::" (EVar "home") (EUnOp "!" (EVar "readingRoots")))) (ELit LUnit)))))))))))) (ELit LUnit)))))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EVar "map") (EVar "dirAbove")) (EVar "changedRoots"))))) (DoLet false false (PVar "reports") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (ETuple (EVar "within") (EVar "mayStart"))) (EVar "root")) (EApp (EApp (EVar "optionOr") (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "around")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "governed")))) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EBinOp "++" (EVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "readingRoots")))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EVar "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "repoLines") (EVar "addedLines")) (EVar "goneLines")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports")))) (fa "cdProjects" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig false "goneLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone, and no import names `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "`."))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PLit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone: the 1 file whose imports name `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "` is checked as a changed file."))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone: the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files whose imports name `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "` are checked as changed files."))))
+(DTypeSig false "standingDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "standingDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EVar "dir")) (arm (PCon "Err" PWild) () (EBlock (DoLet false false (PVar "above") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EBinOp "==" (EApp (EVar "dirOf") (EVar "dir")) (ELit (LString "")))) (ELit (LString "/")) (EApp (EVar "dirAt") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "above") (EVar "dir")) (EVar "dir") (EApp (EVar "standingDir") (EVar "above"))))))))
+(DTypeSig false "moduleStem" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleStem" ((PVar "path")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "baseOf") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "name"))))))
+(DTypeSig false "mentions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "mentions" ((PVar "stem") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "import"))) (EVar "text")) (EApp (EApp (EVar "contains") (EVar "stem")) (EVar "text")))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "dirAt" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirAt" ((PVar "path")) (EMatch (EApp (EVar "dirOf") (EVar "path")) (arm (PLit (LString "")) () (ELit (LString "."))) (arm (PVar "dir") () (EVar "dir"))))
 (DTypeSig false "dirAbove" (TyFun (TyCon "String") (TyCon "String")))
@@ -562,18 +775,31 @@ listed what given =
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Source" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Source" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "writtenImports" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ScopeCheck" true) (mem "Toolchain" true) (mem "checkScope" false) (mem "packageReaders" false) (mem "reachingPackages" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "import_hints") ((mem "withImportHints" false))))
 (DUse false (UseGroup ("tools" "mcp_edits") ((mem "findingFiles" false) (mem "profileText" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "fileLines" false) (mem "items" false))))
 (DTypeSig true "changedFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "changedSince") (EVar "dir")) (EVar "since"))))
-(DTypeSig true "changedSince" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "changedSince" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "paths") (EApp (EApp (EMethodRef "map") (EVar "under")) (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EVar "tracked") (EVar "others"))))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))))) (EVar "paths")) (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "isManifest")) (EVar "paths")) (EApp (EApp (EVar "manifestAbove") (EVar "dir")) (EVar "since")))))))))))))
+(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "change")) (EFieldAccess (EVar "change") "chFiles"))) (EApp (EApp (EVar "changedSince") (EVar "dir")) (EVar "since"))))
+(DData Public "Change" () ((variant "Change" (ConNamed (field "chFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "chManifests" (TyApp (TyCon "List") (TyCon "String"))) (field "chGone" (TyApp (TyCon "List") (TyCon "String"))) (field "chAdded" (TyApp (TyCon "List") (TyCon "String"))) (field "chRepos" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DImpl true "Eq" ((TyCon "Change")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Change" ((rf "chFiles" (PVar "$der$a0")) (rf "chManifests" (PVar "$der$a1")) (rf "chGone" (PVar "$der$a2")) (rf "chAdded" (PVar "$der$a3")) (rf "chRepos" (PVar "$der$a4"))) false) (PRec "Change" ((rf "chFiles" (PVar "$der$b0")) (rf "chManifests" (PVar "$der$b1")) (rf "chGone" (PVar "$der$b2")) (rf "chAdded" (PVar "$der$b3")) (rf "chRepos" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
+(DImpl true "Debug" ((TyCon "Change")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Change" ((rf "chFiles" (PVar "$der$a0")) (rf "chManifests" (PVar "$der$a1")) (rf "chGone" (PVar "$der$a2")) (rf "chAdded" (PVar "$der$a3")) (rf "chRepos" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Change {")) (ELit (LString " chFiles = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", chManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", chGone = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", chAdded = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", chRepos = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
+(DTypeSig true "nothingChanged" (TyFun (TyCon "Change") (TyCon "Bool")))
+(DFunDef false "nothingChanged" ((PVar "change")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "change") "chFiles")) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "change") "chManifests"))) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "change") "chGone"))) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "change") "chRepos"))))
+(DTypeSig true "changedSince" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Change"))))))
+(DFunDef false "changedSince" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "--diff-filter=A")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "added")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "throughLinks") (EVar "dir")) (EVar "since"))) (ELam ((PVar "linked")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "named") (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EVar "under") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "name")))))) (ELet false (PVar "listed") (EApp (EVar "named") (EBinOp "++" (EVar "tracked") (EVar "others"))) (ELet false (PVar "repos") (EApp (EVar "unique") (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (EVar "isDirectory")) (EVar "listed")))) (ELet false (PVar "paths") (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EBinOp "++" (EVar "listed") (EVar "linked")) (EApp (EApp (EDictApp "flatMap") (EVar "collectMdkFiles")) (EVar "repos"))))) (ELet false (PVar "sources") (EApp (EApp (EMethodRef "filter") (EApp (EVar "endsWith") (ELit (LString ".mdk")))) (EVar "paths")) (EApp (EVar "Ok") (ERecordCreate "Change" ((fa "chFiles" (EApp (EApp (EMethodRef "filter") (EVar "fileExists")) (EVar "sources"))) (fa "chManifests" (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "isManifest")) (EVar "paths")) (EApp (EApp (EVar "manifestAbove") (EVar "dir")) (EVar "since")))) (fa "chGone" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "path"))))) (EVar "sources"))) (fa "chAdded" (EApp (EVar "unique") (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (EVar "fileExists")) (EApp (EApp (EMethodRef "filter") (EVar "isManifest")) (EApp (EVar "named") (EBinOp "++" (EVar "added") (EVar "others")))))))) (fa "chRepos" (EVar "repos")))))))))))))))))))))
+(DTypeSig false "isDirectory" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "isDirectory" ((PVar "path")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "path"))))
+(DTypeSig false "throughLinks" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "throughLinks" ((PVar "dir") (PVar "since")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "-s")) (ELit (LString "-z"))))) (ELam ((PVar "entries")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (ELet false (PVar "links") (EApp (EApp (EMethodRef "map") (EVar "under")) (EApp (EApp (EMethodRef "filterMap") (EVar "linkEntry")) (EVar "entries"))) (EIf (EApp (EMethodRef "isEmpty") (EVar "links")) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "--show-toplevel"))))) (ELam ((PVar "top")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--no-renames")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z")) (ELit (LString "--full-name")) (ELit (LString "--")) (ELit (LString ":/"))))) (ELam ((PVar "others")) (ELet false (PVar "above") (EApp (EVar "trim") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "head") (EVar "top")))) (ELet false (PVar "real") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EVar "canonicalOrSelf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "above"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (EBinOp "++" (EVar "tracked") (EVar "others"))) (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reached") (EVar "real"))) (EVar "links")))))))))))))))))
+(DTypeSig false "linkEntry" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "linkEntry" ((PVar "entry")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "entry")) (arm (PList (PVar "about") (PVar "path")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "120000 "))) (EVar "about")))) (EApp (EVar "Some") (EVar "path"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "reached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "reached" ((PVar "changed") (PVar "link")) (EBlock (DoLet false false (PVar "target") (EApp (EVar "canonicalOrSelf") (EVar "link"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "target")) (EListLit (EVar "link")) (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "/")))) (EVar "path")) (arm (PCon "Some" (PVar "rest")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "link"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))))) (EVar "changed")))))
 (DTypeSig false "manifestAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "manifestAbove" ((PVar "dir") (PVar "since")) (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EListLit) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "dir") (ELit (LString "rev-parse")) (ELit (LString "--show-cdup"))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "up") PWild)) () (EApp (EApp (EApp (EVar "nearestAbove") (EVar "since")) (EApp (EVar "dirAbove") (EVar "dir"))) (EApp (EApp (EDictApp "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ".."))))) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EApp (EVar "trim") (EVar "up")))))) (arm PWild () (EListLit)))))
 (DTypeSig false "nearestAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
@@ -587,8 +813,18 @@ listed what given =
 (DData Public "Changed" () ((variant "Changed" (ConNamed (field "cdFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdLines" (TyApp (TyCon "List") (TyCon "String"))) (field "cdProjects" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdErrors" (TyCon "Int")) (field "cdAlone" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "mostNamed" (TyCon "Int"))
 (DFunDef false "mostNamed" () (ELit (LInt 20)))
-(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Changed")))))))))
-(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "within") (PVar "files") (PVar "manifests")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "started") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false true (PVar "mayStart") (ELam ((PLit LUnit)) (EMatch (EVar "within") (arm (PCon "Some" (PVar "seconds")) () (EBinOp "<" (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "started")) (EApp (EVar "intToFloat") (EVar "seconds")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "standing") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "standAlone") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "standing"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "standing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone")))))) (ELit LUnit)))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (EApp (EVar "standAlone") (EVar "file"))))))) (EVar "files"))) (DoLet false false (PVar "governed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAt") (EVar "manifest")))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "governed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EListLit)) (EVar "roots")))) (ELit LUnit)))) (EMatch (EApp (EVar "listDir") (EApp (EVar "dirAt") (EVar "manifest"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EVar "standAlone") (EVar "file")) (ELit LUnit)))) (EApp (EVar "collectMdkFiles") (EApp (EVar "dirAt") (EVar "manifest"))))) (arm (PCon "Err" PWild) () (ELit LUnit)))))))) (EVar "manifests"))) (DoLet false false (PVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoLet false false (PVar "changed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "root")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "changed")))) (EVar "changedRoots"))) (DoLet false false (PVar "around") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "readingRoots") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "place")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "home"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "around"))) (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "home"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EVar "around"))) (DoExpr (EMatch (EApp (EApp (EVar "reachingPackages") (EVar "home")) (EVar "changed")) (arm (PList) () (ELit LUnit)) (arm (PVar "packages") () (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "home"))) (DoExpr (EMatch (EApp (EApp (EVar "packageReaders") (EVar "snap")) (EVar "packages")) (arm (PList) () (ELit LUnit)) (arm (PVar "files") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EVar "packages")) (fa "rdFiles" (EVar "files"))))) (EVar "around"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "$setRef") (EVar "readingRoots")) (EBinOp "::" (EVar "home") (EUnOp "!" (EVar "readingRoots")))) (ELit LUnit)))))))))))) (ELit LUnit)))))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EMethodRef "map") (EVar "dirAbove")) (EVar "changedRoots"))))) (DoLet false false (PVar "reports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (ETuple (EVar "within") (EVar "mayStart"))) (EVar "root")) (EApp (EApp (EVar "optionOr") (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "around")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "governed")))) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EBinOp "++" (EVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "readingRoots")))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EMethodRef "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports"))) (fa "cdProjects" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Change") (TyEffect ("IO") None (TyCon "Changed"))))))))
+(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "within") (PVar "change")) (EBlock (DoLet false false (PVar "files") (EFieldAccess (EVar "change") "chFiles")) (DoLet false false (PVar "manifests") (EFieldAccess (EVar "change") "chManifests")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "started") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false true (PVar "mayStart") (ELam ((PLit LUnit)) (EMatch (EVar "within") (arm (PCon "Some" (PVar "seconds")) () (EBinOp "<" (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "started")) (EApp (EVar "intToFloat") (EVar "seconds")))) (arm (PCon "None") () (EVar "True"))))) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "standing") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "standAlone") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "standing"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "standing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone")))))) (ELit LUnit)))))) (DoLet false false (PVar "listed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "changedIn") (ELam ((PVar "root") (PVar "file")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "file"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "listed"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ELit LUnit)) (EVar "listed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (ELit LUnit)))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EApp (EApp (EVar "changedIn") (EVar "root")) (EVar "file")) (EApp (EVar "standAlone") (EVar "file"))))))) (EVar "files"))) (DoLet false false (PVar "goneLines") (EApp (EApp (EMethodRef "map") (ELam ((PVar "gone")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "moduleStem") (EVar "gone"))) (DoLet false false (PVar "place") (EApp (EVar "standingDir") (EApp (EVar "dirAt") (EVar "gone")))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "root"))) (DoLet false true (PVar "names") (ELam ((PVar "spelling")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "stem")))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "spelling"))))) (DoLet false false (PVar "readers") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (EApp (EDictApp "any") (EVar "names"))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap"))))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "changedIn") (EVar "root"))) (EVar "readers"))) (DoExpr (EApp (EApp (EApp (EVar "goneLine") (EVar "gone")) (EVar "stem")) (EApp (EMethodRef "length") (EVar "readers"))))) (EBlock (DoLet false false (PVar "readers") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "file")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EApp (EVar "mentions") (EVar "stem")) (EVar "file"))))) (EApp (EVar "collectMdkFiles") (EVar "place")))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "standAlone")) (EVar "readers"))) (DoExpr (EApp (EApp (EApp (EVar "goneLine") (EVar "gone")) (EVar "stem")) (EApp (EMethodRef "length") (EVar "readers")))))))))) (EFieldAccess (EVar "change") "chGone"))) (DoLet false false (PVar "governed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "govern") (ELam ((PVar "root")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "governed"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EListLit)) (EVar "roots")))) (ELit LUnit)))))) (DoLet false false (PVar "addedLines") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "above") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAbove") (EApp (EVar "dirAt") (EVar "manifest"))))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "above")) (EBlock (DoExpr (EApp (EVar "govern") (EVar "above"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString " is new: the files under it left the project at "))) (EApp (EVar "$core.display") (EVar "above"))) (ELit (LString ", so every file of that project is checked.")))))) (EListLit)))))) (EFieldAccess (EVar "change") "chAdded"))) (DoLet false false (PVar "repoLines") (EApp (EApp (EMethodRef "map") (ELam ((PVar "repo")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "repo"))) (ELit (LString " is a git repository of its own, and differs: every .mdk file under it is taken as changed."))))) (EFieldAccess (EVar "change") "chRepos"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "manifest")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EApp (EVar "dirAt") (EVar "manifest")))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EApp (EVar "govern") (EVar "root")) (EMatch (EApp (EVar "listDir") (EApp (EVar "dirAt") (EVar "manifest"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file")))) (EApp (EVar "standAlone") (EVar "file")) (ELit LUnit)))) (EApp (EVar "collectMdkFiles") (EApp (EVar "dirAt") (EVar "manifest"))))) (arm (PCon "Err" PWild) () (ELit LUnit)))))))) (EVar "manifests"))) (DoLet false false (PVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoLet false false (PVar "changed") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "root")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELit LUnit)) (EVar "changed")))) (EVar "changedRoots"))) (DoLet false false (PVar "around") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "readingRoots") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "place")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "place"))) (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "home"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "around"))) (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "home"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EVar "around"))) (DoExpr (EMatch (EApp (EApp (EVar "reachingPackages") (EVar "home")) (EVar "changed")) (arm (PList) () (ELit LUnit)) (arm (PVar "packages") () (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "home"))) (DoExpr (EMatch (EApp (EApp (EVar "packageReaders") (EVar "snap")) (EVar "packages")) (arm (PList) () (ELit LUnit)) (arm (PVar "files") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (ERecordCreate "Reading" ((fa "rdPackages" (EVar "packages")) (fa "rdFiles" (EVar "files"))))) (EVar "around"))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "$setRef") (EVar "readingRoots")) (EBinOp "::" (EVar "home") (EUnOp "!" (EVar "readingRoots")))) (ELit LUnit)))))))))))) (ELit LUnit)))))) (EBinOp "::" (ELit (LString ".")) (EApp (EApp (EMethodRef "map") (EVar "dirAbove")) (EVar "changedRoots"))))) (DoLet false false (PVar "reports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (ETuple (EVar "within") (EVar "mayStart"))) (EVar "root")) (EApp (EApp (EVar "optionOr") (ERecordCreate "Reading" ((fa "rdPackages" (EListLit)) (fa "rdFiles" (EListLit))))) (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "around")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "governed")))) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EBinOp "++" (EVar "changedRoots") (EApp (EVar "reverse") (EUnOp "!" (EVar "readingRoots")))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EMethodRef "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "repoLines") (EVar "addedLines")) (EVar "goneLines")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports")))) (fa "cdProjects" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig false "goneLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PLit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone, and no import names `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "`."))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PLit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone: the 1 file whose imports name `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "` is checked as a changed file."))))
+(DFunDef false "goneLine" ((PVar "gone") (PVar "stem") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gone"))) (ELit (LString " is gone: the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files whose imports name `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "` are checked as changed files."))))
+(DTypeSig false "standingDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "standingDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EVar "dir")) (arm (PCon "Err" PWild) () (EBlock (DoLet false false (PVar "above") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EBinOp "==" (EApp (EVar "dirOf") (EVar "dir")) (ELit (LString "")))) (ELit (LString "/")) (EApp (EVar "dirAt") (EVar "dir")))) (DoExpr (EIf (EBinOp "==" (EVar "above") (EVar "dir")) (EVar "dir") (EApp (EVar "standingDir") (EVar "above"))))))))
+(DTypeSig false "moduleStem" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleStem" ((PVar "path")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "baseOf") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "name"))))))
+(DTypeSig false "mentions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "mentions" ((PVar "stem") (PVar "file")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "import"))) (EVar "text")) (EApp (EApp (EVar "contains") (EVar "stem")) (EVar "text")))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "dirAt" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dirAt" ((PVar "path")) (EMatch (EApp (EVar "dirOf") (EVar "path")) (arm (PLit (LString "")) () (ELit (LString "."))) (arm (PVar "dir") () (EVar "dir"))))
 (DTypeSig false "dirAbove" (TyFun (TyCon "String") (TyCon "String")))
