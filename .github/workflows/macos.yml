@@ -18,6 +18,7 @@ on:
     paths:
       - 'runtime/**'
       - 'test/native_fixtures/**'
+      - 'test/vm/**'
       - 'compiler/eval/file_place.mdk'
       - 'playground/medaka_host.mjs'
       - 'test/wasm/run.js'

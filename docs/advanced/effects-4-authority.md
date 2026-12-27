@@ -369,9 +369,11 @@ The check has limits, each listed under "Open edges" in the
   so a symlink swapped inside `cfg/` while the call is made reaches nothing
   outside it. That covers reading, writing and listing, the calls that act
   on a directory entry, such as removing or renaming one, and the calls that
-  ask what a file is. Under the tree evaluator every call checks the path
-  and then uses it, and a symlink swapped between the two steps can reach a
-  file outside `cfg/`.
+  ask what a file is. A path under `/proc`, or one of the names `/dev` has
+  for the program's own open files, is judged another way, which the
+  [threat model](effects-8-threat-model.md) describes with its limit. Under
+  the tree evaluator every call checks the path and then uses it, and a
+  symlink swapped between the two steps can reach a file outside `cfg/`.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
   and by the bounds around it, `main`'s included. Making or moving a link

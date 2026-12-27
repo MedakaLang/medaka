@@ -1321,7 +1321,7 @@ canonical form on every call. Stage 3 measured what that costs and left it.
 ### Stage 3: macOS, and what the measurements left
 
 **macOS.** The macOS job (`.github/actions/macos-smoke`: every night, and on
-a pull request that touches the runtime, the fixtures,
+a pull request that touches the runtime, the fixtures, the VM's C tests,
 `compiler/eval/file_place.mdk` or the wasm host) ran #3585's attack already,
 since `bc_vm_test.mdk` links `test/vm/file_place_test.c`: names moved under
 reads, under a call that asks what a file is and under removals. The tests
@@ -1401,7 +1401,14 @@ of which Linux carries out, and macOS has no `/proc`. The ports judge the
 entry too now (`canonicalEntry` in `compiler/eval/eval.mdk`, `judgeEntry` in
 the wasm host), and the built binary, `medaka run`, the tree evaluator and
 the wasm host print the same on the 714 cells through `/proc` and on the
-714 without.
+714 without. The runtime judges the entry where it can hold a directory
+without reading it, which is on Linux. On macOS, where `/dev/fd` and the
+three names beside it keep §5's check, it judges such a path once and makes
+the call by the path, and the ports judge it twice, so there the ports
+refuse the more: a link before the `/` that leads into the bound from
+outside it. In one error that is no refusal the tree evaluator names the
+other path: `rename` through `/proc` to a name in an absent directory is
+`ENOENT` on every engine, and the evaluator's text names the source.
 
 **The walk's cost.** 200,000 reads of one small file in a built binary take
 about 11 µs each under a pattern bound (27 system calls) and 6 µs under a
