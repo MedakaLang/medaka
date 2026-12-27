@@ -165,8 +165,9 @@ not say which of the two it means. That holds for the language's own labels too,
 no module declares: `"store.FileRead"` beside `FileRead` is refused.
 
 The flag goes before the program's file. Everything after the file is the
-program's own arguments, so `medaka run echo.mdk --policy policy.toml` runs
-`echo.mdk` under no policy and hands it the two words.
+program's own arguments, so `medaka run echo.mdk --policy policy.toml` is a run
+of `echo.mdk` under no policy with the two words as its arguments. `medaka run`
+says so in a note, and refuses this program as it refuses it with no flag.
 
 A run under `--policy` does not read `allow-internal` from the program's own
 `medaka.toml`: a program that names an internal primitive is refused, unless the

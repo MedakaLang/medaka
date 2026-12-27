@@ -1,0 +1,158 @@
+-- compiler/tools/load_reach.mdk — what on disk the loads of a project can read.
+--
+-- A session keeps what a check found for as long as what the check read is what
+-- it was.  A load reads more than the sources it compiles.  It lists a directory
+-- to find a module, and one that has only come to exist can shadow a dependency.
+-- It reads the manifests above the real file of a link, to learn which package
+-- the file is in.  It starts a program that is a link from the directory the
+-- file is really in.  So the lines here are of every place a load can be led to,
+-- found the way a load finds them: the trees it is given, the directory a link
+-- in one of them leads into with the package around it, and the dependencies of
+-- each package met, until no place is new.
+--
+-- Inside a tree, a directory that holds a manifest is another package and is not
+-- entered, as no load enters it from there: it is read when a dependency names
+-- it or a link leads into it.  A manifest is there when a load says so
+-- (`manifestThere`), which a link that leads nowhere is.  An entry whose name begins with `.` is not read
+-- either, and a link into such a directory leads to that directory.
+
+import driver.loader.{readDeps}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{reverse, sort}
+import string.{endsWith, startsWith}
+import support.manifest.{manifestThere}
+import support.path.{dirOf}
+
+-- [rcPackages] and [rcLed] are the places still to read: the directories of
+-- packages, and the directories links lead into, whose packages are still to be
+-- found.
+data Reach = Reach {
+  rcVisited : HashMap String Unit,
+  rcLines : Ref (List String),
+  rcLeft : Ref Int,
+  rcPackages : Ref (List String),
+  rcLed : Ref (List String),
+}
+
+{- | A line for each directory, source and manifest that the loads of the packages
+   at [given] can read, and whether all of them were read: fewer than [limit]
+   entries were met.  [held] says of a source's real path that its text is
+   digested by the caller, so its line has no digest. -}
+export
+reachLines : Int ->
+  (String -> <IO> Bool) ->
+  List String ->
+  <IO> (List String, Bool)
+reachLines limit held given =
+  let reach = Reach {
+    rcVisited = hmNew (),
+    rcLines = Ref [],
+    rcLeft = Ref limit,
+    rcPackages = Ref (map realOf given),
+    rcLed = Ref [],
+  }
+  drain held reach
+  (reverse !reach.rcLines, !reach.rcLeft > 0)
+
+drain : (String -> <IO> Bool) -> Reach -> <IO> Unit
+drain held reach = go ()
+  where
+    go () = match (!reach.rcPackages, !reach.rcLed)
+      (dir :: rest, _) =>
+        reach.rcPackages := rest
+        packageAt held reach dir
+        go ()
+      ([], dir :: rest) =>
+        reach.rcLed := rest
+        ledTo held reach dir
+        go ()
+      ([], []) => ()
+
+-- The real path of [path] when that text names it, and [path] when it has none
+-- or the text names nothing: a name that is not UTF-8 reads back as other text,
+-- and a load reads such a place by the path as written.
+realOf : String -> <IO> String
+realOf path = match canonicalizePath path
+  Ok real if pathEntryExists real => real
+  _ => path
+
+say : Reach -> String -> Unit
+say reach line = reach.rcLines := line :: !reach.rcLines
+
+packageLater : Reach -> String -> Unit
+packageLater reach dir = reach.rcPackages := dir :: !reach.rcPackages
+
+ledLater : Reach -> String -> Unit
+ledLater reach dir = reach.rcLed := dir :: !reach.rcLed
+
+manifestIn : String -> String
+manifestIn dir = "\{dir}/medaka.toml"
+
+digestAt : String -> <IO> String
+digestAt path = optionOr "?" (map hashStringHex (toOption (readFile path)))
+
+-- A package's directory: its manifest, the packages that names, and its tree.
+packageAt : (String -> <IO> Bool) -> Reach -> String -> <IO> Unit
+packageAt held reach dir =
+  if isNone (hmGet dir reach.rcVisited) then
+    let manifest = manifestIn dir
+    if manifestThere dir then
+      say reach "m \{manifest} \{digestAt manifest}"
+      each ((_, dep) => packageLater reach (realOf dep)) (readDeps dir)
+    walk held reach dir
+
+-- The directory a link leads into.  The manifests from it upwards say which
+-- package its files are in, and a program started there reads its imports from
+-- that package; with no manifest above it, from the directory itself.
+ledTo : (String -> <IO> Bool) -> Reach -> String -> <IO> Unit
+ledTo held reach dir =
+  if isNone (hmGet dir reach.rcVisited) then
+    if manifestThere dir then
+      packageLater reach dir
+    else
+      above reach (dirOf dir)
+      walk held reach dir
+
+-- The nearest manifest at or above [dir]: a line for each directory that has
+-- none, and the package of the one that has.
+above : Reach -> String -> <IO> Unit
+above reach dir =
+  if dir /= "" && dir /= "." then
+    if manifestThere dir then
+      packageLater reach dir
+    else
+      say reach "- \{manifestIn dir}"
+      above reach (dirOf dir)
+
+walk : (String -> <IO> Bool) -> Reach -> String -> <IO> Unit
+walk held reach dir =
+  if isNone (hmGet dir reach.rcVisited) && !reach.rcLeft > 0 then
+    hmSet dir () reach.rcVisited
+    match listDir dir
+      Err _ => say reach "? \{dir}"
+      Ok names =>
+        each
+          (entry held reach dir)
+          (sort (filter (name => not (startsWith "." name)) names))
+
+entry : (String -> <IO> Bool) -> Reach -> String -> String -> <IO> Unit
+entry held reach dir name =
+  if !reach.rcLeft > 0 then
+    reach.rcLeft := !reach.rcLeft - 1
+    let full = "\{dir}/\{name}"
+    match listDir full
+      Ok _ =>
+        let real = realOf full
+        say reach "d \{full} \{real}"
+        if real /= full then
+          ledLater reach real
+        else if manifestThere full then
+          say reach "m \{manifestIn full} \{digestAt (manifestIn full)}"
+        else
+          walk held reach full
+      Err _ =>
+        if endsWith ".mdk" name then
+          let real = realOf full
+          let text = if held real then "" else " \{digestAt full}"
+          say reach "f \{full} \{real}\{text}"
+          if real /= full then ledLater reach (dirOf real)

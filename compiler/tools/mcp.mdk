@@ -72,6 +72,7 @@ import tools.mcp_edits.{
 }
 import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
+import tools.mcp_schema.{argumentFault}
 import tools.mcp_summary.{counted, diagnosticsSummary, fileLines}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
@@ -537,14 +538,17 @@ callTool state runtimeSrc coreSrc stdlibDir name given =
   let (McpSyntaxState _ _ _ session) = !state
   let args = lineFromZero given
   match lookupTool name mcpTools
-    Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
-      findReply state toolchain args
-    else if name == "medaka_rename" then
-      renameReply session toolchain args
-    else if name == "medaka_check" then
-      runCheckTool session toolchain args
-    else
-      handler runtimeSrc coreSrc stdlibDir args)
+    Some (McpTool _ _ schema handler) => Some (match argumentFault schema given
+      Some fault => toolArgError "\{name}: \{fault}"
+      None =>
+        if name == "medaka_find" then
+          findReply state toolchain args
+        else if name == "medaka_rename" then
+          renameReply session toolchain args
+        else if name == "medaka_check" then
+          runCheckTool session toolchain args
+        else
+          handler runtimeSrc coreSrc stdlibDir args)
     None =>
       map
         (now => toolArgError "\{name} is \{now} in this server")

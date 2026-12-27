@@ -480,9 +480,12 @@ runCommand : (program : String) -> List String -> <Exec program> Result String (
 
 Runs a program with arguments and waits for it. `Ok` carries the exit
 code, the captured standard output, and the captured standard error; a
-non-zero exit code is still `Ok`. `Err` carries the host's message when
-the program could not be started, and begins `ENOTCAPABLE` when the file
-that would run is outside an `Exec` bound of the call. A `program` written
+non-zero exit code is still `Ok`. A program that cannot be executed (no
+file of that name, or one that is not executable) is `Ok` too, with the exit
+code 127 and the host's message as its standard error. `Err` carries the
+host's message when the run could not be started or its exit status could
+not be read back, and begins `ENOTCAPABLE` when the file that would run is
+outside an `Exec` bound of the call. A `program` written
 without a `/` is looked up in `PATH`. The program inherits the environment,
 the working directory, and the standard input. The captured output is read as UTF-8:
 bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
