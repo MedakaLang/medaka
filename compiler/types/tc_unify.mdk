@@ -2835,8 +2835,7 @@ export
 freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshSubst _mctx [] = []
 freshSubst mctx (id :: rest) =
-  let v = freshVar mctx ()
-  if isPoisoned mctx id then poisonMismatchVars mctx v v
+  let v = if isPoisoned mctx id then refusedVar mctx else freshVar mctx ()
   (id, v) :: freshSubst mctx rest
 
 -- The quantified id of an error-recovery scheme for an ambiguous import.
@@ -2855,6 +2854,7 @@ export
 refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
 refusedTvMap mctx names = map (n => (n, refusedVar mctx)) names
 
+export
 refusedVar : ModuleCtx -> Mono
 refusedVar mctx =
   let id = ambiguousImportTyvarId - 1 - newTyvarId mctx.mcGraph ()

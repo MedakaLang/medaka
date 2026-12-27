@@ -58,6 +58,7 @@ import types.tc_types.{
   ImplRow(..),
   LocalAbs,
   MethodPredicateSlot,
+  WalkMemo(..),
   MethodPredicateTemplate,
   MethodReturnRequest,
   MethodRow,
@@ -90,6 +91,7 @@ import types.tc_mono.{
   matchStep,
   matchTyMono,
   monoHeadIsDecl,
+  mintMarks,
   monoMintedBefore,
   monoSameGiven,
   monoSizes,
@@ -107,6 +109,7 @@ import types.tc_mono.{
   substMono,
   tconBuiltin,
   tyvarId,
+  walkMonosRenamed,
   walkMonosSame,
   unrigidSig,
 }
@@ -181,7 +184,8 @@ import types.tc_solve_givens.{
 import types.tc_solve_entail.{
   goalVectorClosed,
   hasOpenIndex,
-  selectedHeadRowsDiffer,
+  rowHoldsAt,
+  selectedHeadDiffers,
   determinedGoalInstance,
   directSuperGoals,
   enteredGoalKey,
@@ -197,6 +201,8 @@ import types.tc_solve_entail.{
   reqWalkMemo,
   reqWalkStart,
   rowFollowUps,
+  firstMeeting,
+  noGoalsMet,
   selectionDepth,
   routeOfD,
   rowCountsFor,
@@ -580,11 +586,11 @@ currentModuleMarks gctx _ = match gctx.graphRun.moduleRanges.value
 -- Has the obligation walk [walk] already checked goal [iface] [args], entered with
 -- the fuel [walk] has left?
 export
-walkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Bool
-walkGoalJudged walk iface args =
+walkGoalJudged : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalJudged gctx walk iface args =
   let memo = reqWalkMemo walk
   anyListM
-    ((otherIface, otherArgs) => walkGoalSame otherIface otherArgs iface args)
+    (walkGoalRenamed gctx memo iface args)
     (optionOr [] (omLookup (enteredGoalKey walk) memo.wmJudged.value))
 
 export
@@ -640,10 +646,9 @@ solvedOnWalk mctx walk iface args solve =
 export
 solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 solvedReusably mctx monosOf act =
-  let tyvars = mctx.mcGraph.graphRun.tyvarCounter.value
-  let effvars = mctx.mcGraph.graphRun.effvarCounter.value
+  let marks = mintMarks mctx.mcGraph
   let result = act ()
-  (allList (monoMintedBefore tyvars effvars) (monosOf result), result)
+  (allList (monoMintedBefore marks) (monosOf result), result)
 
 -- [goals] with each goal kept at its first occurrence (`walkGoalSame`).
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
@@ -668,11 +673,11 @@ dedupWalkGoalsGo ((iface, args) :: rest) seen acc =
 -- Has the prerequisite walk [walk] already followed the goal [iface] [args] it has
 -- just entered?
 export
-walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool
-walkGoalFollowed walk iface args =
+walkGoalFollowed : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalFollowed gctx walk iface args =
   let memo = reqWalkMemo walk
   anyListM
-    ((otherIface, otherArgs) => walkGoalSame otherIface otherArgs iface args)
+    (walkGoalRenamed gctx memo iface args)
     (optionOr [] (omLookup (enteredGoalKey walk) memo.wmFollowed.value))
 
 export
@@ -694,6 +699,17 @@ noteWalkGoalFollowed walk iface args =
 walkGoalSame : IfaceRef -> List Mono -> IfaceRef -> List Mono -> Bool
 walkGoalSame iface args otherIface otherArgs =
   sameIfaceDecl iface otherIface && walkMonosSame args otherArgs
+
+-- Two goals of one walk that are one up to the variables the walk itself minted.
+walkGoalRenamed : GraphCtx ->
+  WalkMemo ->
+  IfaceRef ->
+  List Mono ->
+  (IfaceRef, List Mono) ->
+  Bool
+walkGoalRenamed gctx memo iface args (otherIface, otherArgs) =
+  sameIfaceDecl iface otherIface
+    && walkMonosRenamed gctx memo.wmMarks args otherArgs
 
 export
 isLocalAbsName : String -> Bool
@@ -958,8 +974,11 @@ equateAnswered : DynCtx ->
   Unit
 equateAnswered dyn declared scope goal = go selectionDepth goal
   where
+    met = noGoalsMet ()
     go depth (iface, args)
-      | depth <= 0 || not (hasOpenIndex args) = ()
+      | depth <= 0
+        || not (hasOpenIndex args)
+        || not (firstMeeting met depth iface args) = ()
       | otherwise = match scopeEvidence dyn.dcModule declared scope iface args
         EvidenceMayAnswer => ()
         EvidenceByTypes vector =>
@@ -986,10 +1005,12 @@ export
 goalsCarried : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 goalsCarried mctx scope iface0 args0 = go selectionDepth (iface0, args0)
   where
+    met = noGoalsMet ()
     go depth (iface, args)
       | goalVectorClosed args
         || answersAsItStands mctx iface args scope
-        || goalIsProjection args (goalRows mctx iface args) = []
+        || goalIsProjection args (goalRows mctx iface args)
+        || not (firstMeeting met depth iface args) = []
       | depth <= 0 = args
       | otherwise = match answeringRow mctx iface args
         None => match annotatedTypesAt mctx iface args scope
@@ -1234,7 +1255,7 @@ methodReturnEvidenceRoute sx encl scope prerequisite =
         KeepNone
         first
         more
-        (reqWalkStart ())
+        (reqWalkStart sx.sxModule.mcGraph)
     [] => RNone
 
 export
@@ -1318,6 +1339,13 @@ rigidHeadInstanceContext sx headIds iface args =
       iface
       (rigidArgs sx headIds args))
 
+-- Whether the head of [row] is the goal [args] of an impl declaration, whose variables
+-- [headIds] are rigid, rows and authorities included.
+export
+declaredRowHolds : SiteCtx -> OrdMap Unit -> List Mono -> ImplRow -> Bool
+declaredRowHolds sx headIds args row =
+  rowHoldsAt sx.sxModule (rigidArgs sx headIds args) row
+
 -- [args] with the head variables [headIds] held rigid.
 rigidArgs : SiteCtx -> OrdMap Unit -> List Mono -> List Mono
 rigidArgs sx headIds args =
@@ -1330,12 +1358,12 @@ rigidArgs sx headIds args =
 -- why none does.
 public export data DeclaredHeadInstance =
   | DeclaredContext (List (IfaceRef, List Mono))
-  | DeclaredRowsDiffer
+  | DeclaredHeadDiffers
   | DeclaredNoMatch
 
--- `rigidHeadInstanceContext` for the goals of an impl declaration, whose rows are all
--- written: an instance whose head writes another row than the goal does not answer it,
--- and neither does any other (`selectedHeadRowsDiffer`).
+-- `rigidHeadInstanceContext` for the goals of an impl declaration, whose rows and
+-- authorities are all written: an instance whose head writes another one than the goal
+-- does not answer it, and neither does any other (`selectedHeadDiffers`).
 export
 declaredHeadInstance : SiteCtx ->
   OrdMap Unit ->
@@ -1343,8 +1371,8 @@ declaredHeadInstance : SiteCtx ->
   List Mono ->
   DeclaredHeadInstance
 declaredHeadInstance sx headIds iface args
-  | selectedHeadRowsDiffer sx iface (rigidArgs sx headIds args) =
-    DeclaredRowsDiffer
+  | selectedHeadDiffers sx iface (rigidArgs sx headIds args) =
+    DeclaredHeadDiffers
   | otherwise = match rigidHeadInstanceContext sx headIds iface args
     Some context => DeclaredContext context
     None => DeclaredNoMatch
@@ -1361,7 +1389,7 @@ routeOf : SiteCtx ->
   Mono ->
   Route
 routeOf sx iface encl useScope policy m =
-  routeOfD sx iface encl useScope policy m [] (reqWalkStart ())
+  routeOfD sx iface encl useScope policy m [] (reqWalkStart sx.sxModule.mcGraph)
 
 -- TOP-LEVEL constraint routes (a constrained-fn CALL site, e.g. `roundtrip 10`).
 -- Like routesOfMonos but passes the CountImpls policy to routeOf, so the UNDETERMINED
@@ -1429,7 +1457,15 @@ topRouteV : SiteCtx ->
   Route
 topRouteV sx encl useScope iface m goals = match vectorGoal iface goals
   Some (g0, gs) =>
-    routeOfD sx iface encl useScope (CountImpls iface) g0 gs (reqWalkStart ())
+    routeOfD
+      sx
+      iface
+      encl
+      useScope
+      (CountImpls iface)
+      g0
+      gs
+      (reqWalkStart sx.sxModule.mcGraph)
   None => routeOf sx iface encl useScope (CountImpls iface) m
 
 -- `Some (arg0, tail)` exactly when the widening applies: a NON-EMPTY argument vector
@@ -1470,7 +1506,15 @@ slotRoutes sx encl scope slots = map (slotRoute sx encl scope) slots
 slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
 slotRoute sx encl scope slot = match slot.psArgs
   PSArgsKnown (g0 :: gs) =>
-    routeOfD sx slot.psIface encl scope KeepNone g0 gs (reqWalkStart ())
+    routeOfD
+      sx
+      slot.psIface
+      encl
+      scope
+      KeepNone
+      g0
+      gs
+      (reqWalkStart sx.sxModule.mcGraph)
   _ => RNone
 
 -- The sole production decision for a complete ordinary return.  The request keeps
@@ -1939,12 +1983,63 @@ determineHeldGoal : ModuleCtx ->
   Bool
 determineHeldGoal mctx held window o args =
   commitSoleCandidate
-    mctx
-    held
-    [window]
-    o
-    args
-    (determinationCandidates mctx window args)
+      mctx
+      held
+      [window]
+      o
+      args
+      (determinationCandidates mctx window args)
+    || commitSoleGiven mctx held window o args
+
+-- The same for a goal no instance's head unifies with, of the one predicate in scope that
+-- does, when each instance the goal can reach at other types of its rigid variables gives
+-- it that predicate's types too.  Two predicates that both could answer it commit nothing.
+commitSoleGiven : ModuleCtx ->
+  HeldVars ->
+  GoalWindow ->
+  UObligation ->
+  List Mono ->
+  Bool
+commitSoleGiven mctx (HeldVars { hvConstant, hvRigid }) window o args
+  | monoVectorClosed args || goalVarsAllHeld hvConstant args = False
+  | otherwise = match ifaceVectorsAt mctx o.pred.iface args o.uoScope
+    [] => False
+    vectors =>
+      let rows = goalRows mctx o.pred.iface args
+      let couldAnswer vector =
+        vectorUnifies mctx (withVarsOf vector hvRigid) args vector (Ref [])
+      let sole = match filterList couldAnswer vectors
+        vector :: more if allList (walkMonosSame vector) more => Some vector
+        _ => None
+      match sole
+        Some vector if not (goalIsProjection args rows)
+          && isEmptyL (goalCandidates mctx hvRigid args rows)
+          && allList
+            (cand => givesTypesOf mctx args vector (snd cand))
+            (goalCandidates mctx omEmpty args rows) =>
+          commitHead
+            mctx
+            (withVarsOf vector hvConstant)
+            [window]
+            o
+            args
+            (_ => vector)
+            (_ => ())
+        _ => False
+
+-- Whether the goal [args] has the types of [vector] under [subst], which unifies it with an
+-- instance's head, at the types [subst] gives the variables the two share.
+givesTypesOf : ModuleCtx -> List Mono -> List Mono -> List (Int, Mono) -> Bool
+givesTypesOf mctx args vector subst =
+  let reached = map (cohApply (Ref subst)) args
+  let shared = flatMap monoUnboundIds args
+  let own =
+    filterList (i => not (elem i shared)) (flatMap monoUnboundIds vector)
+  let held =
+    omFromNames
+      (map intToString (own ++ flatMap monoUnboundIds reached))
+      omEmpty
+  vectorUnifies mctx held reached vector (Ref [])
 
 -- [counted] keeps the candidates that count, of the instances that unify with the goal,
 -- and [windows] hold the goals beside it.
@@ -1967,24 +2062,41 @@ commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args count
     match counted unifying
       [(row, _)] if rowBindsNone mctx hvConstant args row
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
-        let cells = distinctCells (flatMap monoVarCells args)
-        let sizeBefore = monoSizes args
-        -- Minted inside the boundary's level, and as deep as the goal: a goal
-        -- variable unified with one of these keeps its level and still generalizes,
-        -- and one whose scope has ended is no news to it.
-        enterLevel mctx ()
-        let heads = atDepthOf mctx args (_ => freshRowHeads mctx row)
-        exitLevel mctx ()
-        commitImprovement
-          (dynFor (mctxAt o.loc mctx))
+        commitHead
+          mctx
           hvConstant
-          (zip args heads)
-        fileDeterminedRow mctx row args
-        let nowIds = dedupI (flatMap monoUnboundIds args)
-        let bound = filterMap variableBecame cells
-        each (window => fileUnderBound window bound) windows
-        monoSizes args /= sizeBefore || listLen nowIds /= listLen cells
+          windows
+          o
+          args
+          (_ => freshRowHeads mctx row)
+          (_ => fileDeterminedRow mctx row args)
       _ => False
+
+-- Unifies the goal [args] with [head]'s types, binding no variable of [constantIds], and
+-- files it again under what its variables became; True when that changed its shape.
+-- [head]'s variables are minted inside the boundary's level, and as deep as the goal: a
+-- goal variable unified with one of these keeps its level and still generalizes, and one
+-- whose scope has ended is no news to it.
+commitHead : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  UObligation ->
+  List Mono ->
+  (Unit -> List Mono) ->
+  (Unit -> Unit) ->
+  Bool
+commitHead mctx constantIds windows o args head committed =
+  let cells = distinctCells (flatMap monoVarCells args)
+  let sizeBefore = monoSizes args
+  enterLevel mctx ()
+  let types = atDepthOf mctx args head
+  exitLevel mctx ()
+  commitImprovement (dynFor (mctxAt o.loc mctx)) constantIds (zip args types)
+  committed ()
+  let nowIds = dedupI (flatMap monoUnboundIds args)
+  let bound = filterMap variableBecame cells
+  each (window => fileUnderBound window bound) windows
+  monoSizes args /= sizeBefore || listLen nowIds /= listLen cells
 
 -- Determines the prerequisite [o] of an instance a goal of [windows] selected as it
 -- stands (DICT-SEMANTICS §3); True when that changed its shape.  Every instance that

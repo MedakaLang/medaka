@@ -1,0 +1,8 @@
+-- EFFECTS §6.9: a declared constraint answers an operator whose callback row is not yet known
+-- where it is used.  Hand-derived: the instance's line.
+data C = C
+impl Index C Int (Unit -> <Stdout> Unit) where
+  index _ _ = _ => println "from index"
+apply : Index c Int (Unit -> <Stdout> Unit) => c -> <Stdout> Unit
+apply c = c[0] ()
+main = apply C

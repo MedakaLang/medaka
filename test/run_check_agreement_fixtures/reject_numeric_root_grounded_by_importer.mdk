@@ -1,0 +1,6 @@
+-- DICT-SEMANTICS §6.2 T5 and §6.3 D1: `lib.lrq_a`'s `e20` does not generalize, so its
+-- `Num` variable is `Int` where its module ends, and this use at `Float` is refused in
+-- every program that loads the module.
+import lib.lrq_a.{e20}
+
+main = println (e20 2.5)

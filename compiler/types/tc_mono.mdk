@@ -79,8 +79,8 @@ import types.effect_rows.{
 import types.tc_types.{
   LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
   HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
-  MStep(..), Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
-  SiteKind(..), Windowed(..)
+  MStep(..), MintMarks(..), Obligation(..), Predicate(..), QualifierDebt(..),
+  RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map}
@@ -94,6 +94,7 @@ import support.util.{
   joinWith,
   lenKey,
   listLen,
+  isEmptyL,
   minI,
   orElseOpt,
   reverseL,
@@ -103,7 +104,7 @@ import types.registry.{HeadKey(..), headKeyIdent, headKeyOfCon, headKeyTag}
 import types.route_key.{funHeadTag}
 import types.invocation_basis.{authorityParamSubst}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
-import list.{sort, take, zip}
+import list.{sort, take, zip, zipWith}
 
 export
 effectCells : Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -892,11 +893,19 @@ monoSizes : List Mono -> Int
 monoSizes [] = 0
 monoSizes (m :: rest) = monoSize m + monoSizes rest
 
--- Every unbound type variable in [m] is numbered below [tyvars] and every effect
--- variable below [effvars], so neither counter had reached it yet.
+-- Where the counters that number variables stand now.
 export
-monoMintedBefore : Int -> Int -> Mono -> Bool
-monoMintedBefore tyvars effvars m0 = go m0
+mintMarks : GraphCtx -> MintMarks
+mintMarks gctx = MintMarks {
+  mmTyvars = gctx.graphRun.tyvarCounter.value,
+  mmEffvars = gctx.graphRun.effvarCounter.value,
+}
+
+-- Every unbound type and effect variable in [m] is numbered below the marks, so
+-- neither counter had reached it yet.
+export
+monoMintedBefore : MintMarks -> Mono -> Bool
+monoMintedBefore (MintMarks { mmTyvars = tyvars, mmEffvars = effvars }) m0 = go m0
   where
     go m = match normalize m
       TVar cell => tyvarId cell < tyvars
@@ -909,6 +918,50 @@ monoMintedBefore tyvars effvars m0 = go m0
 rowMintedBefore : Int -> EffRow -> Bool
 rowMintedBefore effvars r =
   allList (cell => effvarId cell < effvars) (snd (rowFlat r))
+
+-- Whether [xs] and [ys] are the same types once the variables of [xs] minted since
+-- [marks] are given the names of those of [ys] minted since, one for one.  An authority
+-- variable is numbered by the effect counter.
+export
+walkMonosRenamed : GraphCtx -> MintMarks -> List Mono -> List Mono -> Bool
+walkMonosRenamed gctx marks xs ys = walkMonosSame xs ys || option False sameRenamed renaming
+  where
+    tyCells ts =
+      fold
+        (acc cell => IdMap.insert (tyvarId cell) cell acc)
+        IdMap.empty
+        (flatMap monoVarCells ts)
+    effCells ts = fold (acc t => effectCells t acc) IdMap.empty ts
+    authCells ts = fold (acc t => authCellsIn t acc) IdMap.empty ts
+    renaming = do
+      tys <- mintedPairs marks.mmTyvars (tyCells xs) (tyCells ys)
+      effs <- mintedPairs marks.mmEffvars (effCells xs) (effCells ys)
+      auths <- mintedPairs marks.mmEffvars (authCells xs) (authCells ys)
+      Some (tys, effs, auths)
+    sameRenamed (tys, effs, auths) =
+      let rename =
+        substMono
+          gctx
+          (map (p => (fst p, TVar (snd p))) tys)
+          effs
+          (map (p => (fst p, AVar (snd p))) auths)
+      not (isEmptyL tys && isEmptyL effs && isEmptyL auths)
+        && walkMonosSame (map rename xs) ys
+
+-- The cells of [xs] numbered from [mark] on, each with the one of [ys] that is as far
+-- from it; `None` when the two do not have as many.
+mintedPairs : Int ->
+  Map Int (Ref a) ->
+  Map Int (Ref a) ->
+  Option (List (Int, Ref a))
+mintedPairs mark xs ys =
+  let minted cells = filterList (e => fst e >= mark) (IdMap.entries cells)
+  let mine = minted xs
+  let theirs = minted ys
+  if listLen mine == listLen theirs then
+    Some (zipWith (m t => (fst m, snd t)) mine theirs)
+  else
+    None
 
 export
 walkMonosSame : List Mono -> List Mono -> Bool

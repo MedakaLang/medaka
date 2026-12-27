@@ -1,0 +1,4 @@
+import lib.{r}
+export
+put : (Unit -> <Stdout> Unit) -> Unit
+put f = r := Some f

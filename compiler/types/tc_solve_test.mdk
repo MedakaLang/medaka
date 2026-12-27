@@ -354,22 +354,22 @@ test "an occurrence's dispatch monos keep every interface position, an omitted o
       (sigsOf (parse "x : a -> Int")))
 
 test "a walk has judged the goal it noted, under the same interface and arguments only" =
-  let walk = reqWalkSeed (ifaceOf "A") [intM]
-  let before = walkGoalJudged walk (ifaceOf "A") [intM]
+  let walk = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM]
+  let before = walkGoalJudged (probeGraphCtx ()) walk (ifaceOf "A") [intM]
   noteWalkGoalJudged walk (ifaceOf "A") [intM]
   expectEach [
     ("before noting", expectFalse before),
     (
       "the same goal",
-      expectTrue (walkGoalJudged walk (ifaceOf "A") [intM]),
+      expectTrue (walkGoalJudged (probeGraphCtx ()) walk (ifaceOf "A") [intM]),
     ),
     (
       "another interface",
-      expectFalse (walkGoalJudged walk (ifaceOf "B") [intM]),
+      expectFalse (walkGoalJudged (probeGraphCtx ()) walk (ifaceOf "B") [intM]),
     ),
     (
       "other arguments",
-      expectFalse (walkGoalJudged walk (ifaceOf "A") [boolM]),
+      expectFalse (walkGoalJudged (probeGraphCtx ()) walk (ifaceOf "A") [boolM]),
     ),
   ]
 
@@ -399,22 +399,24 @@ routeDictsOf (RKey _ _ reqs _) = map routeKeyOf reqs
 routeDictsOf _ = []
 
 test "a walk has followed the goal it noted, under the same interface and arguments only" =
-  let walk = reqWalkSeed (ifaceOf "A") [intM]
-  let before = walkGoalFollowed walk (ifaceOf "A") [intM]
+  let walk = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM]
+  let before = walkGoalFollowed (probeGraphCtx ()) walk (ifaceOf "A") [intM]
   noteWalkGoalFollowed walk (ifaceOf "A") [intM]
   expectEach [
     ("before noting", expectFalse before),
     (
       "the same goal",
-      expectTrue (walkGoalFollowed walk (ifaceOf "A") [intM]),
+      expectTrue (walkGoalFollowed (probeGraphCtx ()) walk (ifaceOf "A") [intM]),
     ),
     (
       "another interface",
-      expectFalse (walkGoalFollowed walk (ifaceOf "B") [intM]),
+      expectFalse
+        (walkGoalFollowed (probeGraphCtx ()) walk (ifaceOf "B") [intM]),
     ),
     (
       "other arguments",
-      expectFalse (walkGoalFollowed walk (ifaceOf "A") [boolM]),
+      expectFalse
+        (walkGoalFollowed (probeGraphCtx ()) walk (ifaceOf "A") [boolM]),
     ),
   ]
 

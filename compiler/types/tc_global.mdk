@@ -76,10 +76,7 @@ import types.tc_mono.{
   monoUnboundIds,
   peelQual,
   sigTvarIds,
-  stripTyWrap,
   tyAppSpine,
-  tyStep,
-  tyStructEq,
   tyvarId,
   tyVarNames,
 }
@@ -145,6 +142,7 @@ import types.tc_env.{
   kindIsIndex,
   extendVars,
   ieRowIface,
+  sameIfaceDecl,
   ieRowInst,
   ieRowLoc,
   ieRowOrd,
@@ -188,8 +186,10 @@ import types.tc_decls_types.{
   KindScope,
   bindingForceFromAst,
   fromAstTypeE,
+  kindScopeOf,
   kindsEq,
   recoveredScope,
+  refuseImplHeadRows,
   reportIfaceArity,
   reportMixedVariables,
   reportWrittenKinds,
@@ -230,6 +230,7 @@ import types.tc_solve.{
   improveByUniqueImpl,
   settleDeterminedReads,
   declaredHeadInstance,
+  declaredRowHolds,
   DeclaredHeadInstance(..),
   solvedOnWalk,
   uOblArgs,
@@ -389,20 +390,37 @@ checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
       if reportIfaceArity mctx sc o iface site (listLen tys) then
         ()
       else
-        checkGradedImplTys mctx ce cur o iface 0 tys
-        reportMixedVariables
-          mctx
-          []
-          site
-          (tys ++ flatMap (r => r.requireArgs) wellFormed)
-        reportWrittenKinds
+        checkImplHeadKinds
           mctx
           sc
-          []
+          ce
+          cur
+          IfaceRef { irName = iface, irOrigin = o }
           site
-          (implSlotKinds ce cur o iface 0 tys
-            ++ flatMap (requireSlotKinds sc) wellFormed)
+          tys
+          wellFormed
     go _ = ()
+
+-- The kinds of the head [tys] of an impl of [iface], and of the arguments of its `requires`
+-- clauses [reqs].
+checkImplHeadKinds : ModuleCtx ->
+  KindScope ->
+  ClassEnv ->
+  Int ->
+  IfaceRef ->
+  Option Loc ->
+  List Ty ->
+  List Require ->
+  Unit
+checkImplHeadKinds mctx sc ce cur (IfaceRef { irName = iface, irOrigin = o }) site tys reqs =
+  checkGradedImplTys mctx ce cur o iface 0 tys
+  reportMixedVariables mctx [] site (tys ++ flatMap (r => r.requireArgs) reqs)
+  reportWrittenKinds
+    mctx
+    sc
+    []
+    site
+    (implSlotKinds ce cur o iface 0 tys ++ flatMap (requireSlotKinds sc) reqs)
 
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
 requireArityWrong mctx sc (Require { requireHead = n, requireArgs = args, requireOrigin = o, requireLoc = loc }) =
@@ -1294,7 +1312,8 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- leaf that is no given is reported at the impl.  A super goal no given answers and
 -- no impl row covers (`superRowExists`) is a missing super impl, reported at the impl
 -- whether its head is concrete or parametric.  Direct supers suffice because every
--- impl is checked, the super's own impl included.
+-- impl is checked, the super's own impl included.  An impl whose head is refused is not
+-- checked: a super goal at that head asks for an impl no program may write.
 --
 -- A finding is at the interface name of a written `impl`; a derived one is reported at the `data`/`newtype` declaration that produced it, and
 -- its remedies are a `deriving` clause or a hand-written impl, since a `deriving`
@@ -1317,7 +1336,16 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
     WrittenImpl at => (False, at)
     DerivedImpl _ => (True, derivedImplDeclLoc declLocs tys)
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
-    Some r if listLen (ceRowTyparams r) == listLen tys =>
+    Some r if listLen (ceRowTyparams r) == listLen tys
+      && isNonEmptyL (ceRowSupers r)
+      && not
+        (implHeadRefused
+          mctx
+          ce
+          cur
+          IfaceRef { irName = iface, irOrigin = o }
+          implSource
+          tys) =>
       let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
       let roots = implHeadTypeVarRoots implTvMap
       let headIds = omFromNames (map (p => intToString (snd p)) roots) omEmpty
@@ -1336,7 +1364,6 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
         scLoc = loc,
         scDerived = derived,
       }
-      let subst = zip (ceRowTyparams r) tys
       let argsOf =
         sup =>
           mapAll
@@ -1346,13 +1373,39 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
         (_ sup => match argsOf sup
           Some supArgs =>
             let supRef = superIfaceRef sup
-            let covered = _ => superRowExists (ieRowsAll ie) subst sup
+            let covered =
+              _ =>
+                superRowExists
+                  (siteFor mctx)
+                  headIds
+                  (ieRowsAll ie)
+                  supRef
+                  supArgs
             checkSuperInstanceContext mctx check supRef supArgs covered
           None => ())
         ()
         (ceRowSupers r)
     _ => ()
 checkImplSuperContexts _mctx _ _ _ _ _ = ()
+
+-- Whether the declaration checks refuse the head [tys] of an impl of [iface]: the same
+-- judgments again, read off the detection counter, which a report already made still moves.
+-- Those made for every impl before this one are asked again only in a program that has an
+-- error.
+implHeadRefused : ModuleCtx ->
+  ClassEnv ->
+  Int ->
+  IfaceRef ->
+  ImplSource ->
+  List Ty ->
+  Bool
+implHeadRefused mctx ce cur iface source tys =
+  let site = implIfaceLoc source
+  let judged _ =
+    refuseImplHeadRows mctx site tys
+    checkImplHeadKinds mctx (kindScopeOf mctx) ce cur iface site tys []
+  fst (erredDuring mctx (_ => implHeadMonos mctx tys))
+    || mctx.mcGraph.typeErrorsSticky.value && fst (erredDuring mctx judged)
 
 -- The span of the `data`/`newtype` declaration a derived impl's head names.
 derivedImplDeclLoc : OrdMap Loc -> List Ty -> Option Loc
@@ -1385,7 +1438,7 @@ data SuperCheck = SuperCheck {
 
 -- The goals below [iface] [args] that no given answers: a goal over variables alone,
 -- or one no instance selects with the head variables rigid, or one whose selected
--- instance writes another effect row (EFFECTS-SEMANTICS §6.9).  Bounded by the shared
+-- instance writes another effect row or authority (EFFECTS-SEMANTICS §6.9).  Bounded by the shared
 -- `requires` measure, a cycle or a runaway chain reported at the impl's span.  Each
 -- goal is solved once per walk (`solvedOnWalk`).
 checkSuperInstanceContext : ModuleCtx ->
@@ -1397,11 +1450,11 @@ checkSuperInstanceContext : ModuleCtx ->
 checkSuperInstanceContext mctx sc sup supArgs covered
   | anyList (givenAnswers sup supArgs) sc.scGivens = ()
   | otherwise = match declaredHeadInstance site sc.scHeadIds sup supArgs
-    DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
+    DeclaredHeadDiffers => reportMissingSuperImpl mctx sc sup supArgs
     DeclaredNoMatch =>
       if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
     DeclaredContext ctx =>
-      let walk = reqWalkStart ()
+      let walk = reqWalkStart mctx.mcGraph
       let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
       fold (_ leaf => reportSuperContextLeaf mctx sc sup supArgs leaf) () leaves
   where
@@ -1419,17 +1472,28 @@ checkSuperInstanceContext mctx sc sup supArgs covered
             iface
             args
             (_ => match declaredHeadInstance site sc.scHeadIds iface args
-              DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
+              DeclaredHeadDiffers | DeclaredNoMatch => [(iface, args)]
               DeclaredContext ctx =>
                 flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
 
--- Whether some impl row of the super covers the super goal at the impl's head
--- (`superHeadCovers`).  Rows are graph-wide, so a super impl declared downstream
--- counts.
-superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
-superRowExists rows subst (Super { superHead = n, superParams = ps, superOrigin = so }) =
-  let tys = substParams ps subst
-  listLen tys /= listLen ps || superImplExists rows (ifaceTabKey so n) n tys
+-- Whether some impl of the super [sup] holds at the super goal [supArgs], the impl's head
+-- variables rigid: one substitution for the whole vector, rows and authorities included,
+-- so `impl D (Pair a a)` covers neither `D (Pair a b)` nor `D (Pair Int Bool)`, and
+-- `impl D a a` does not cover two arrows whose rows differ.  Rows are graph-wide, so a
+-- super impl declared downstream counts.  A super goal that several impls hold at is
+-- covered, whichever a use selects.
+superRowExists : SiteCtx ->
+  OrdMap Unit ->
+  List ImplRow ->
+  IfaceRef ->
+  List Mono ->
+  Bool
+superRowExists site headIds rows sup supArgs =
+  anyList
+    (row =>
+      sameIfaceDecl (ieRowIface row) sup
+        && declaredRowHolds site headIds supArgs row)
+    rows
 
 -- The printed-name table a super-context finding renders its goals with.
 superNamed : SuperCheck -> Ref TypeNames
@@ -1597,54 +1661,6 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
         "method `\{mname}` of interface `\{ifaceName}` does not mention the interface \{noun} \{join ", " (map backticked typarams)}, so it cannot be dispatched",
       ),
     ]
-
--- map each super-param NAME through [subst] to its Ty, dropping any unmapped (so a
--- short result vs [params] signals an incomplete substitution → caller skips).
-substParams : List String -> List (String, Ty) -> List Ty
-substParams [] _ = []
-substParams (p :: rest) subst = match lookupAssoc p subst
-  Some t => t :: substParams rest subst
-  None => substParams rest subst
-
--- does an `impl superName <head>` covering [goal] exist among [rows]?  [rows] are
--- `IE`'s rows in the reader's scope; [superKey] is the super's identity and
--- [superName] its bare spelling.
---
--- It compares the identity leg, never the buckets.  `ieFileRow` indexes every row
--- under `oblIfaceKeys`, which mints two keys: the identity key and a bare-spelling
--- compatibility leg that #1438 still rides on.  Looking [superKey] up in
--- `ieConcrete`/`ieHeadless` would therefore answer with both same-spelled interfaces'
--- rows.  Reading `ieRows` and testing each row's own `IfaceRef` cannot reach the bare
--- bucket.
-superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
-superImplExists rows superKey superName goal =
-  anyList (implRowMatchesSuper superKey superName goal) rows
-
--- Name first, then identity: `ifaceTabKey` allocates (it goes through `mkIdent`), and
--- this runs once per row per (impl x super) in a GC-bound stage.  Bare-name equality
--- is a necessary condition for key equality (`tabKeyOf` puts the same name into both
--- the `TkIdent` and the `TkBare` arm), so gating on it is sound; the identity compare
--- decides.
-implRowMatchesSuper : TabKey -> String -> List Ty -> ImplRow -> Bool
-implRowMatchesSuper superKey superName goal (ImplRow _ _ ir tys _ _ _) =
-  ir.irName == superName
-    && listLen tys == listLen goal
-    && ifaceTabKey ir.irOrigin ir.irName == superKey
-    && superHeadCovers tys goal
-
--- Whether the impl head [pats] covers the super goal [goal], which is the checked
--- impl's own head with its variables rigid: one substitution for the whole vector
--- (`matchOneSided`, as the min⊑ selector's `tySubsumesV` and the use site's
--- `matchTyMonos` match), so a variable [pats] repeats must bind equal types, and a
--- variable of [goal] matches only a variable of [pats].  `impl D (Pair a a)` does not
--- cover `D (Pair a b)` or `D (Pair Int Bool)`.  Effect rows are transparent on both
--- sides here; the instance selected must hold at the goal's (`declaredHeadInstance`).  Type constructors compare by identity (`tyStep`), as at the use site.
-superHeadCovers : List Ty -> List Ty -> Bool
-superHeadCovers pats goal =
-  isSome (matchOneSided superHeadStep (==) tyStructEq (zip pats goal) [])
-
-superHeadStep : Ty -> Ty -> MStep String Ty Ty
-superHeadStep pat t = tyStep pat (stripTyWrap t)
 
 -- ── D3 / WS-2 part-2: GLOBAL (cross-module) coherence ──────────────────────
 -- Per-module coherence accepts two DIFFERENT modules that
@@ -3132,7 +3148,7 @@ checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
     let leaves =
       goalResiduals
         { sx | sxSite = loc }
-        (reqWalkStart ())
+        (reqWalkStart sx.sxModule.mcGraph)
         headIds
         (goal vector => anyList (givenAnswers goal vector) givens)
         (goal vector =>

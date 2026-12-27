@@ -1,5 +1,0 @@
-import lib.{r}
-import mid.{f}
-main =
-  r := Some 1
-  println (f True)

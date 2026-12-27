@@ -1,0 +1,490 @@
+-- HM-CORE-SEMANTICS §1, clause 6: an exported binding leaves no type variable open at its
+-- module's end (`closeExports`, types/tc_module.mdk).  Programs of one or more modules
+-- are checked over the real prelude, in the order given.
+import types.tc_types.{DriveInputs(..), StepKeys(..)}
+import types.publish.{TcDiag(..)}
+import types.typecheck.{checkModulesDiagsChain, defaultDriveInputs}
+import frontend.desugar.{desugar, desugarPrelude}
+import frontend.parser.{parse, parseLocated}
+import frontend.resolve.{openWalk, resolveGraph}
+import frontend.ast.{SiblingPair(..)}
+import support.diag_codes.{codeText}
+import support.ordmap.{omFromNames, omEmpty}
+import test.{expectAll, expectEqual}
+
+-- Each error of [modules], as its module, its code, its message and its help.
+errorsWith : DriveInputs ->
+  List (String, String) ->
+  <FileRead> Result String (List (String, String, String, String))
+errorsWith inputs modules = do
+  runtime <- readFile "stdlib/runtime.mdk"
+  core <- readFile "stdlib/core.mdk"
+  let walk = openWalk (desugar (parse runtime)) (desugarPrelude (parse core))
+  let parsed = map ((mid, src) => (mid, desugar (parseLocated src))) modules
+  let rows =
+    checkModulesDiagsChain inputs "" (Recording []) (resolveGraph walk parsed)
+  Ok
+    (flatMap
+      ((mid, (_, errors, _)) =>
+        map
+          ((TcDiag code _ _ msg help _ _) =>
+            (mid, codeText code, msg, optionOr "" help))
+          errors)
+      rows)
+
+errorsOf : List (String, String) ->
+  <FileRead> Result String (List (String, String, String, String))
+errorsOf = modules => errorsWith defaultDriveInputs modules
+
+codesOf : List (String, String) ->
+  <FileRead> Result String (List (String, String))
+codesOf modules =
+  map (map ((mid, code, _, _) => (mid, code))) (errorsOf modules)
+
+open : String
+open = "T-EXPORT-OPEN-TYPE"
+
+-- One module, `lib`.
+libCodes : String -> <FileRead> Result String (List String)
+libCodes src = map (map snd) (codesOf [("lib", src)])
+
+rankBase : String -> String
+rankBase cell =
+  """
+    export
+    interface Rank a b where
+      rank : List a -> b -> b
+    impl Rank String b where
+      rank _ y = y
+    impl Rank Int b where
+      rank _ y = y
+    export
+    \{cell}
+    """
+
+rankUser : (String, String)
+rankUser = (
+  "user",
+  """
+    import base.{Rank, rank, cell}
+    export
+    q : Unit -> Int
+    q () = rank cell.value 1
+    """,
+)
+
+rankSetter : (String, String)
+rankSetter = (
+  "setter",
+  """
+    import base.{cell}
+    export
+    set : Unit -> Unit
+    set () = cell := ["s"]
+    """,
+)
+
+test "an exported open cell is refused at its binding whichever importer comes first" =
+  let base = ("base", rankBase "cell = Ref []")
+  expectAll [
+    expectEqual (Ok [("base", open)]) (codesOf [base, rankUser, rankSetter]),
+    expectEqual (Ok [("base", open)]) (codesOf [base, rankSetter, rankUser]),
+    expectEqual (Ok [("base", open)]) (codesOf [base]),
+  ]
+
+test "an annotated cell is accepted in both orders" =
+  let base = ("base", rankBase "cell : Ref (List String)\ncell = Ref []")
+  expectAll [
+    expectEqual (Ok []) (codesOf [base, rankUser, rankSetter]),
+    expectEqual (Ok []) (codesOf [base, rankSetter, rankUser]),
+  ]
+
+-- #5795: `mid`'s function reads the open cell, and its context would hold a goal on the
+-- cell's element, which only `main` fixes.
+relayed : String -> List (String, String)
+relayed cell = [
+  (
+    "base",
+    """
+      export interface Cv a b where
+        cv : a -> b -> String
+      impl Cv Bool Int where
+        cv _ _ = "BI"
+      impl Cv Bool Bool where
+        cv _ _ = "BB"
+      export
+      cvS : Cv c d => c -> d -> String
+      cvS z w = cv z w
+      export
+      \{cell}
+      """,
+  ),
+  (
+    "mid",
+    """
+      import base.{cell, cvS, Cv}
+      export
+      f x = match cell.value
+        Some y => cvS x y
+        None => "none"
+      export
+      again = cell
+      """,
+  ),
+  (
+    "main",
+    """
+      import base.{cell}
+      import mid.{f, again}
+      main =
+        cell := Some 1
+        again := Some 2
+        println (f True)
+      """,
+  ),
+]
+
+test "nothing an importer builds on an open cell is a second error" = expectAll
+  [
+    expectEqual (Ok [("base", open)]) (codesOf (relayed "cell = Ref None")),
+    expectEqual
+      (Ok [])
+      (codesOf (relayed "cell : Ref (Option Int)\ncell = Ref None")),
+  ]
+
+test "the error names the binding, and its help writes no signature with a blank in it" =
+  expectEqual
+    (Ok [
+      (
+        "lib",
+        open,
+        "exported binding `cell` has the type `Ref (List _)`, and nothing in this module determines the part shown as `_`; an importing module cannot determine it",
+        "give `cell` a type signature that says what stands at each `_`",
+      ),
+    ])
+    (errorsOf [("lib", "export\ncell = Ref []\n")])
+
+test "a function that reads a private open cell is refused, and the help names the cell" =
+  expectEqual
+    (Ok [
+      (
+        "lib",
+        open,
+        "exported binding `get` has the type `Unit -> List _`, and nothing in this module determines the part shown as `_`, which belongs to the value `cell`; an importing module cannot determine it",
+        "give `cell`, whose type here is `Ref (List _)`, a type signature that says what stands at each `_`",
+      ),
+    ])
+    (errorsOf [
+      (
+        "lib",
+        """
+          cell = Ref []
+          export
+          get () = cell.value
+          export
+          put x = cell := x :: cell.value
+          """,
+      ),
+    ])
+
+test "an open variable in the context alone is refused" =
+  expectEqual
+    (Ok [open])
+    (libCodes
+      """
+        cell = Ref None
+        export
+        interface Conv a b where
+          conv : Option a -> b -> Int
+        impl Conv a Int where
+          conv _ _ = 1
+        impl Conv a String where
+          conv _ _ = 2
+        export
+        c y = conv cell.value y
+        """)
+
+contextLib : String -> (String, String)
+contextLib cell = (
+  "lib",
+  """
+    public export data Dir (p : Authority FileRead) = Dir (String @p)
+    export
+    interface Conv a b where
+      conv : a -> b -> Int
+    r = \{cell}
+    export
+    f x = match r.value
+      Some d => conv x d
+      None => 0
+    """,
+)
+
+contextUser : String -> String -> (String, String)
+contextUser name context = (
+  name,
+  """
+    import lib.{f, Conv, Dir}
+    export
+    \{name} : Conv a (\{context}) => a -> Int
+    \{name} x = f x
+    """,
+)
+
+test "an open authority or row in the context alone is refused, and no importer settles it" = expectAll
+  [
+    expectEqual
+      (Ok [("lib", "T-EXPORT-UNSOLVED-AUTHORITY")])
+      (codesOf [
+        contextLib "Ref (None : Option (Dir p))",
+        contextUser "a" "Dir \"a/*\"",
+        contextUser "b" "Dir \"b/*\"",
+      ]),
+    expectEqual
+      (Ok [("lib", "T-EXPORT-UNSOLVED-AUTHORITY")])
+      (codesOf [
+        contextLib "Ref (None : Option (Dir p))",
+        contextUser "b" "Dir \"b/*\"",
+        contextUser "a" "Dir \"a/*\"",
+      ]),
+    expectEqual
+      (Ok [("lib", open)])
+      (codesOf [
+        contextLib "Ref (None : Option (Unit -> <e> Int))",
+        contextUser "a" "Unit -> <Stdout> Int",
+        contextUser "b" "Unit -> <Env> Int",
+      ]),
+  ]
+
+test "a function made by application may take a parameter instead" =
+  expectEqual
+    (Ok [
+      "give `total` a type signature that says what stands at each `_`. If `total` should work at every type, give it a parameter instead",
+    ])
+    (map
+      (map ((_, _, _, help) => help))
+      (errorsOf [("lib", "export\ntotal = fold (+) 0\n")]))
+
+test "a private open cell nothing exported mentions is accepted" =
+  expectEqual
+    (Ok [])
+    (libCodes """
+        cell = Ref []
+        clear () = cell := []
+        export
+        one = 1
+        """)
+
+test "a later use in the module determines the cell" = expectAll [
+  expectEqual
+    (Ok [])
+    (libCodes """
+      export
+      cell = Ref []
+      add x = cell := x + 1 :: cell.value
+      """),
+  expectEqual
+    (Ok [])
+    (libCodes
+      """
+        export
+        cell = Ref None
+        export
+        isOne () = match cell.value
+          Some 1 => True
+          _ => False
+        """),
+  expectEqual
+    (Ok [])
+    (libCodes
+      """
+        export interface Holder a where
+          fill : a -> Unit
+        export
+        cell = Ref []
+        impl Holder Int where
+          fill n = cell := [n]
+        """),
+]
+
+-- The signature the first error asks for fixes the type too.
+test "a binding left open in an authority and in a type is one error" = expectAll
+  [
+    expectEqual
+      (Ok ["T-EXPORT-UNSOLVED-AUTHORITY"])
+      (libCodes "export\nreadAll = map (p => readFile p)\n"),
+    expectEqual
+      (Ok ["T-EXPORT-UNSOLVED-AUTHORITY", open])
+      (libCodes
+        "export\nreadAll = map (p => readFile p)\nexport\ncell = Ref []\n"),
+  ]
+
+test "a value that generalizes is no open export" =
+  expectEqual
+    (Ok [])
+    (libCodes
+      """
+      export
+      none = None
+      export
+      empties = ([], None)
+      export
+      self x = x
+      """)
+
+-- `add`'s literal makes the cell numeric, so it is `Int` at `lib`'s end and no importer
+-- makes it `Float`.
+test "a numeric cell defaults at its own module's end whichever importer comes first" =
+  let lib = (
+    "lib",
+    """
+      cell = Ref None
+      export
+      add x = cell := Some (x + 1)
+      """,
+  )
+  let floats = (
+    "floats",
+    """
+      import lib.{add}
+      export
+      f : Unit -> Unit
+      f () = add 1.5
+      """,
+  )
+  let ints = (
+    "ints",
+    """
+      import lib.{add}
+      export
+      i : Unit -> Unit
+      i () = add 1
+      """,
+  )
+  expectAll [
+    expectEqual
+      (Ok [("floats", "T-TYPE-MISMATCH")])
+      (codesOf [lib, floats, ints]),
+    expectEqual
+      (Ok [("floats", "T-TYPE-MISMATCH")])
+      (codesOf [lib, ints, floats]),
+  ]
+
+test "a goal on a numeric cell is read at the default" =
+  expectEqual
+    (Ok [])
+    (libCodes
+      """
+        export
+        cell = Ref None
+        add x = cell := Some (x + 1)
+        export
+        shown () = display cell.value
+        """)
+
+-- EFFECTS-SEMANTICS §6.9: the default gives the goal its instance, and the instance
+-- solves the row and the authority of what is exported.
+test "the row and the authority of a goal follow the type defaulting gave it" =
+  let lib = (
+    "lib",
+    """
+      export
+      interface Key k a b where
+        key : List k -> a -> b
+      impl Key Int a a where
+        key _ x = x
+      impl Key String a a where
+        key _ x = x
+      loud : Unit -> <Stdout> Int
+      loud () =
+        println "loud"
+        1
+      cell = Ref []
+      export
+      add x = cell := x + 1 :: cell.value
+      export
+      run = key cell.value loud
+      slim : List (String @FileRead "a/*")
+      slim = ["a/x"]
+      export
+      paths = key cell.value slim
+      """,
+  )
+  let user =
+    own => (
+      "user",
+      """
+      import lib.{run, paths}
+      ran : (Unit -> \{own} Int) -> \{own} Int
+      ran f = f ()
+      count : List (String @FileRead "\{if own == "<>" then "b" else "a"}/*") -> Int
+      count = length
+      main = println (ran run + count paths)
+      """,
+    )
+  expectAll [
+    expectEqual (Ok []) (codesOf [lib, user "<Stdout>"]),
+    expectEqual
+      (Ok [("user", "T-EFFECT-LEAK"), ("user", "T-AUTHORITY")])
+      (codesOf [lib, user "<>"]),
+  ]
+
+-- The only module that sees a private name is the module's test sibling, so no second
+-- importer can disagree with it.
+test "a test sibling may use a private open cell" =
+  let inputs = { defaultDriveInputs |
+    diSibling = [SiblingPair { spSibling = "lib_test", spSubject = "lib" }],
+  }
+  expectEqual
+    (Ok [])
+    (errorsWith inputs [
+      ("lib", "cell = Ref []\nexport\none = 1\n"),
+      (
+        "lib_test",
+        """
+          import lib.{cell}
+          use : Unit -> Unit
+          use () = cell := ["s"]
+          """,
+      ),
+    ])
+
+-- `main` is the program body, which no binding may read.
+test "an exported main is accepted whatever its type leaves open" =
+  expectAll
+    (map
+      (body => expectEqual (Ok []) (libCodes "export\nmain = \{body}\n"))
+      ["exit 0", "panic \"x\"", "\n  println \"a\"\n  exit 1", "Ref None"])
+
+test "a value beside main that it reads is still refused" =
+  expectEqual
+    (Ok [open])
+    (libCodes "export\ncell = Ref []\nexport\nmain = cell\n")
+
+test "an importer reads an open main at Unit whichever importer comes first" =
+  let lib = ("lib", "export\nmain = panic \"x\"\n")
+  let user mid ty = (
+    mid,
+    "import lib.{main as body}\nexport\nuse : \{ty}\nuse = body\n",
+  )
+  let mismatches modules =
+    map
+      (filter ((_, code) => code == "T-TYPE-MISMATCH"))
+      (codesOf (lib :: modules))
+  let int = user "int" "Int"
+  let unit = user "unit" "Unit"
+  let text = user "text" "String"
+  expectAll [
+    expectEqual
+      (Ok [("int", "T-TYPE-MISMATCH"), ("text", "T-TYPE-MISMATCH")])
+      (mismatches [unit, int, text]),
+    expectEqual
+      (Ok [("text", "T-TYPE-MISMATCH"), ("int", "T-TYPE-MISMATCH")])
+      (mismatches [text, int, unit]),
+  ]
+
+test "an input of a session is left to the session" =
+  let inputs = { defaultDriveInputs |
+    diIncrements = omFromNames ["lib"] omEmpty,
+  }
+  expectEqual (Ok []) (errorsWith inputs [("lib", "export\ncell = Ref []\n")])

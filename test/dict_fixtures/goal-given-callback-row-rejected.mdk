@@ -1,0 +1,7 @@
+-- The refused twin of `goal-given-callback-row.mdk`: the row is the constraint's.
+data C = C
+impl Index C Int (Unit -> <Stdout> Unit) where
+  index _ _ = _ => println "from index"
+apply : Index c Int (Unit -> <Stdout> Unit) => c -> <> Unit
+apply c = c[0] ()
+main = apply C

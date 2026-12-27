@@ -11,7 +11,8 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omInsert, omLookup, omHasKey
 }
 import support.util.{
-  allList, anyList, dedup, initList, filterList, joinNl, listLen, zipL
+  allList, anyList, dedup, initList, filterList, isNonEmptyL, joinNl, listLen,
+  zipL
 }
 import types.chain_key.{graphKeyOfRows, interfaceRows, moduleRows}
 import types.invocation_basis.{readInvocationView}
@@ -226,8 +227,8 @@ generationLine chain = match lines chain
 
 -- A keyed diagnostics drive's serve policy.  A module before the entry whose
 -- `ModuleKey` matches its interface's is served from it.  A miss is checked, and it
--- is left unrecorded when its own check leaves a live root or an exported row open,
--- which a later module is to ground (`ownRootsOpen`, `holdsOpenRow`), or when a module
+-- is left unrecorded when its own check leaves a private live root or an exported row open,
+-- which another module is to ground (`ownRootsOpen`, `holdsOpenRow`), or when a module
 -- it imports is unrecorded: either could not be replayed without a module outside its
 -- interface.  Every other miss records, including one after an unrecorded module,
 -- which does not import it.  A recording
@@ -337,7 +338,7 @@ serveChecked st mid prog prev next =
                 || anyList
                   (m => omHasKey m st.ssUnrecorded)
                   (map fst key.mkImports)
-                || ownRootsOpen st.ssOps mctx.mcGraph mid mark
+                || ownRootsOpen st.ssOps mctx.mcGraph mark
                 || anyList (snd >> holdsOpenRow) own then
                 unrecorded done
               else
@@ -361,7 +362,7 @@ lookupStep st heads prev mid source imports =
         mkModule = mid,
         mkSource = source,
         mkImports = importIdentities policy imports,
-        mkGraph = graphPart policy prev mid,
+        mkGraph = graphPart policy prev,
       }
       (key, servable st heads (moduleCacheHit key))
   match omLookup mid st.ssSeeded
@@ -494,19 +495,14 @@ isSubject prev mid = isSubjectIn prev.mcGraph.config.value.tcSibling mid
 -- bare name whether or not it imports their declarer.  A read-only drive's is the
 -- drive's IO join alone, rendered as the interface file's section it was read
 -- from was stamped (`interface_files.seedModuleFiles`): a module's file content is
--- a function of its import closure and the join it was checked under.  A module
--- compiled at once says so, since its numeric roots were defaulted at its own end.
-graphPart : ServeState -> ModuleCtx -> String -> String
-graphPart st prev mid
+-- a function of its import closure and the join it was checked under.
+graphPart : ServeState -> ModuleCtx -> String
+graphPart st prev
   | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
   | st.ssForFiles = "files"
   | otherwise =
     let graph = joinNl (st.ssGraph :: st.ssIfaces)
-    let kept = if st.ssTrees then "\{graph}\ntrees" else graph
-    if omHasKey mid prev.mcGraph.config.value.tcCompiled then
-      "\{kept}\ncompiled"
-    else
-      kept
+    if st.ssTrees then "\{graph}\ntrees" else graph
 
 -- A drive that replays a body needs its recording to carry the marked tree,
 -- unless the module was handed on as its heads ([heads]): it has no body to
@@ -590,8 +586,6 @@ knownIdentity st key mi =
 data QueueMark = QueueMark {
   qmCtxs : Int,
   qmRoots : Int,
-  qmNumRoots : Int,
-  qmNumGoals : Int,
   qmBinders : Int,
   qmEvidence : Int,
 }
@@ -602,30 +596,21 @@ queueMarkOf gctx =
   QueueMark {
     qmCtxs = listLen g.stampCtxs.value,
     qmRoots = listLen g.liveRoots.value,
-    qmNumRoots = listLen g.liveNumRoots.value,
-    qmNumGoals = listLen g.liveNumGoals.value,
     qmBinders = listLen g.binderPending.value,
     qmEvidence = g.evCounter.value,
   }
 
--- Some live root the module's own check queued still has a variable a later module
--- could ground.  In a module compiled at once (`DriveInputs.diCompiled`) a numeric
--- root is not one: the drain that records the module defaults it.
-ownRootsOpen : ServeOps -> GraphCtx -> String -> QueueMark -> Bool
-ownRootsOpen ops gctx mid mark =
-  let g = gctx.graphRun
-  let settled =
-    if omHasKey mid gctx.config.value.tcCompiled then
-      flatMap ops.soUnboundIds (queueNewer mark.qmNumRoots g.liveNumRoots.value)
-    else
-      []
+-- Some live root the module's own check queued still has a variable the module's test
+-- sibling could ground.
+ownRootsOpen : ServeOps -> GraphCtx -> QueueMark -> Bool
+ownRootsOpen ops gctx mark =
   anyList
-    (m => anyList (i => not (elem i settled)) (ops.soUnboundIds m))
-    (queueNewer mark.qmRoots g.liveRoots.value)
+    (m => isNonEmptyL (ops.soUnboundIds m))
+    (queueNewer mark.qmRoots gctx.graphRun.liveRoots.value)
 
--- [binding]'s type holds an effect row no quantifier binds.  The first importer
--- whose uses constrain it solves it for the whole graph
--- (`EffectSolver.closeRootRows`), so its cell must be the one every importer reads.
+-- [binding]'s type holds an effect row no quantifier binds, as only an input of a REPL
+-- session may export (`closeExports`, `types/tc_module.mdk`).  A later input solves it, so
+-- its cell must be the one every importer reads.
 holdsOpenRow : ExportBinding -> Bool
 holdsOpenRow binding =
   anyList
@@ -657,16 +642,12 @@ recordScoped st key before mctx own private done mark =
   let mid = key.mkModule
   let ctxs = queueOlder mark.qmCtxs g.stampCtxs.value
   let roots = queueOlder mark.qmRoots g.liveRoots.value
-  let numRoots = queueOlder mark.qmNumRoots g.liveNumRoots.value
-  let numGoals = queueOlder mark.qmNumGoals g.liveNumGoals.value
   let binders = queueOlder mark.qmBinders g.binderPending.value
   let goals = filterList (lg => lg.lgModule /= mid) g.liveGoals.value
   let judged = g.evJudged.value
   let from = max judged mark.qmEvidence
   g.stampCtxs := queueNewer mark.qmCtxs g.stampCtxs.value
   g.liveRoots := queueNewer mark.qmRoots g.liveRoots.value
-  g.liveNumRoots := queueNewer mark.qmNumRoots g.liveNumRoots.value
-  g.liveNumGoals := queueNewer mark.qmNumGoals g.liveNumGoals.value
   g.binderPending := queueNewer mark.qmBinders g.binderPending.value
   g.liveGoals := filterList (lg => lg.lgModule == mid) g.liveGoals.value
   g.evJudged := from
@@ -675,8 +656,6 @@ recordScoped st key before mctx own private done mark =
   g.evJudged := judged
   g.stampCtxs := g.stampCtxs.value ++ ctxs
   g.liveRoots := g.liveRoots.value ++ roots
-  g.liveNumRoots := g.liveNumRoots.value ++ numRoots
-  g.liveNumGoals := g.liveNumGoals.value ++ numGoals
   g.binderPending := g.binderPending.value ++ binders
   g.liveGoals := g.liveGoals.value ++ goals
   result

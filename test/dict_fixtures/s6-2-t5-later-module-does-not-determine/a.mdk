@@ -1,4 +1,4 @@
 export cell = Ref None
 
--- `Display (Option ?a)`: nothing in this module grounds `?a`.
+-- `Display (Option ?a)`: nothing in this module grounds `?a`, which `cell` holds.
 export shown u = display !cell

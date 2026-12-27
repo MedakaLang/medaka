@@ -173,6 +173,7 @@ refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseBoundOffText : ModuleCtx -> Ty -> List EffParamTy -> Option Loc -> Mono -> Unit
 refuseContextRows : ModuleCtx -> Ty -> Unit
 refuseHeadRow : ModuleCtx -> String -> Option Loc -> Ty -> Unit
+refuseImplHeadRows : ModuleCtx -> Option Loc -> List Ty -> Unit
 refusePredicateRows : ModuleCtx -> List Constraint -> Unit
 refuseStrayRow : ModuleCtx -> RowPlace -> SigVars -> List EffAtomTy -> List String -> Unit
 refuseUnplacedParams : ModuleCtx -> Ty -> Unit

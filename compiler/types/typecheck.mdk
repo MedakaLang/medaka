@@ -515,7 +515,6 @@ defaultDriveInputs = DriveInputs {
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diIncrements = omEmpty,
-  diCompiled = omEmpty,
   diFlatEntryIsStdlib = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,

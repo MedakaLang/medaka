@@ -1,5 +1,0 @@
-import lib.{r, cvS, Cv}
-export
-f x = match r.value
-  Some y => cvS x y
-  None => "none"

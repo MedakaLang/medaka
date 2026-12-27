@@ -172,6 +172,7 @@ public export data DiagCode =
   | TEffectParam
   | TEffectParamVariance
   | TEffectUndetermined
+  | TExportOpenType
   | TExportUnsolvedAuthority
   | TFfiCSymbol
   | TFfiDuplicateHost
@@ -398,6 +399,7 @@ codeText TEffectLeak = "T-EFFECT-LEAK"
 codeText TEffectParam = "T-EFFECT-PARAM"
 codeText TEffectParamVariance = "T-EFFECT-PARAM-VARIANCE"
 codeText TEffectUndetermined = "T-EFFECT-UNDETERMINED"
+codeText TExportOpenType = "T-EXPORT-OPEN-TYPE"
 codeText TExportUnsolvedAuthority = "T-EXPORT-UNSOLVED-AUTHORITY"
 codeText TFfiCSymbol = "T-FFI-C-SYMBOL"
 codeText TFfiDuplicateHost = "T-FFI-DUPLICATE-HOST"
@@ -538,11 +540,11 @@ allDiagCodes = [
   TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
   TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
-  TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
-  TFfiCSymbol, TFfiDuplicateHost, TFfiEarlyRow, TFfiIoRow, TFfiJsName,
-  TFfiNoHost, TFfiNoncrossable, TFfiNullary, TFfiReservedName,
-  TFfiSymbolSignature, TFfiUnboundHost, TFfiUnknownHost, TFfiUnlabelled,
-  TFfiUnnamedHost, TFieldNotInAllCtors, TFieldPositionDiffers,
+  TEffectParamVariance, TEffectUndetermined, TExportOpenType,
+  TExportUnsolvedAuthority, TFfiCSymbol, TFfiDuplicateHost, TFfiEarlyRow,
+  TFfiIoRow, TFfiJsName, TFfiNoHost, TFfiNoncrossable, TFfiNullary,
+  TFfiReservedName, TFfiSymbolSignature, TFfiUnboundHost, TFfiUnknownHost,
+  TFfiUnlabelled, TFfiUnnamedHost, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
   TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
   TInternalRoot, TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid,
