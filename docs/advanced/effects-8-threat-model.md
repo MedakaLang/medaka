@@ -147,8 +147,10 @@ gives in full:
   `FileLink`. A program whose manifest has no `FileLink` makes no link and
   moves none, so the only links it meets are ones the host made, or ones an
   earlier program made that you gave `FileLink`.
-- A dangling link is refused, wherever it points. A name that simply does not
-  exist inside the bound is `ENOENT`.
+- A call that follows a dangling link is refused, wherever the link points. A
+  call on the link itself (`entryKind`, `readLink`, `removeFile`) follows
+  nothing, so it is made. A name that simply does not exist inside the bound
+  is `ENOENT`.
 - A name on the way that is absent, is no directory, or may not be searched
   is the system's error, and the call is not made. So is a path that leads
   more than 127 directories below the bound's.
