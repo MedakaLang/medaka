@@ -1,56 +1,32 @@
--- #1617/#1618 REGRESSION REPRO — the new machinery is PRESENT, and this fixture
--- reproduces #1618 directly. It is not a bystander; do not simplify or delete it.
+-- #1617 bystander: unrelated code still behaves when an arrow-headed impl and
+-- a context-headed one are present, never dispatched to. The head tags are
+-- consulted by every dispatch in the program, not only by the ones that need
+-- it, and by acceptance as well as by routing, so the fixture asserts both.
 --
--- "The feature works" is what the sibling fixtures test. This one asks whether
--- code the change perturbs is still correct. The change adds a new head-tag bucket
--- (`__fun__`) and makes `headTyNode` peel effect rows. Both are consulted by EVERY
--- dispatch in the program, not only by the ones that need them. The impls marked
--- "never dispatched to" below are read by acceptance, not by routing.
+-- The multi-parameter `Conv` block is the acceptance half, in a fixture that
+-- must also build: determination fixes `b` by asking for the one `Conv` impl
+-- whose first position is `Int`. `impl Conv (Eq a => Int) String` is beside
+-- it, a head that reaches `Int` only through its context, and must not be a
+-- second match, or `b` stays undetermined. A build that got this wrong died
+-- in the built binary with a memory fault while `check` and `run` were right,
+-- which is why this runs on every engine.
 --
--- 🚨 AN EARLIER VERSION OF THIS FIXTURE COULD NOT FAIL, and an adversarial
--- reviewer falsified it by adding ONE method to its own interface. It declared
--- an arrow impl and an effect impl and then asserted only ORDINARY dispatch,
--- where the goal head is concrete — so the readers the change actually
--- perturbed were never consulted at all. Those readers do not decide ROUTING,
--- they decide ACCEPTANCE.
+-- The impl-head count behind `T-AMBIGUOUS-INSTANCE` on an undetermined
+-- constraint is asserted in a check-only corpus,
+-- `test/check_json_fixtures/impl_head_census_acceptance.mdk`: a program with
+-- an undetermined constraint is refused, so it cannot be built here.
 --
--- The multi-param `Conv` block below is one of them, reachable from a fixture
--- that must also BUILD: determination fixes `b` by asking for the
--- UNIQUE `Conv` impl at head tag `Int`, and if the effect-headed sibling were
--- counted there would be two matches and `b` would stay undetermined — on an
--- impl that is never dispatched to.
+-- Expected `(48, True, True)`, hand-derived slot by slot:
+--   1. `unwrap (Box 41)` = 41; `sz True` = 7 through `impl Sz Bool` (not the
+--      arrow impl, which `Bool` cannot match, and not the one at `Float`);
+--      41 + 7 = 48.
+--   2. `[1, 2, 3] == [1, 2, 3]` = `True`, prelude dispatch.
+--   3. `conv 1` fixes `b` from the one `Conv` impl whose first position is
+--      `Int`, `impl Conv Int Bool`, so `conv 1` is `1 > 0` = `True`.
 --
--- Measured on the commit that had the narrowing (`a8a226cb`), this file segfaults, and the
--- shape of that failure is why this fixture is worth more than a rejection would be. There:
--- `check` exits 0, `run` prints the right `(48, True, True)`, `build` exits 0, and the BUILT
--- BINARY dies with `E-FATAL-SIGNAL: fatal memory fault (segmentation fault)`, reproducibly.
--- The ungrounded obligation is also a missing dict parameter, so the front end accepts a
--- program the emitter then mis-elaborates. On base `aaa43716` the program builds, but the
--- BUILT binary segfaults (`E-FATAL-SIGNAL`, exit 139). After the #1618 fix all four cells
--- agree on `(48, True, True)`.
---
--- ⚠️ THE SECOND ACCEPTANCE READER — the impl-head COUNT behind
--- `T-AMBIGUOUS-INSTANCE` on an UNDETERMINED constraint — is NOT asserted here,
--- deliberately, and the reason is not that it does not matter. An undetermined
--- constraint leaves the site's route unstamped, and the emitter then E-PANICs
--- `no impl of method '…' for type '…'` on EVERY arm including the pre-change
--- base — a single-impl interface with no arrow and no effect anywhere still
--- fails to `build` on base `aaa43716` — so a fixture in a corpus that BUILDS
--- cannot carry that shape without going red for a defect it does not own. It is
--- asserted where it belongs, in a CHECK-only corpus:
--- `test/check_json_fixtures/impl_head_census_acceptance.mdk`, whose golden is
--- an EMPTY diagnostics array and which `a8a226cb` reddens.
---
--- Expected `(48, True, True)`, hand-derived slot by slot. The built binary on base
--- `aaa43716` segfaulted instead (see above):
---   1. `unwrap (Box 41)` = 41; `sz True` = 7 via `impl Sz Bool` (NOT the arrow
---      impl, which `Bool` cannot match, and NOT the effect impl, whose head
---      peels to `Float`); 41 + 7 = 48.
---   2. `[1, 2, 3] == [1, 2, 3]` = `True` — prelude dispatch that predates all
---      of this.
---   3. `conv 1` grounds `b` from the UNIQUE `Conv` impl at head `Int` — the
---      effect-headed `Conv (<Stdout> Int) String` is not counted — giving
---      `impl Conv Int Bool`, so `conv 1` is `1 > 0` = `True`.
+-- The two impls marked below once led their heads with a row
+-- where they now write a context (`impl Sz (<Stdout> Float)`); a row is refused
+-- (`test/effect_builtin_param_fixtures/row_leading_head_reject.mdk`).
 interface Sz a where
   sz : a -> Int
 
@@ -62,7 +38,7 @@ impl Sz (Int -> Int) where
   sz _ = 5
 
 -- present, never dispatched to
-impl Sz (<Stdout> Float) where
+impl Sz (Eq a => Float) where
   sz _ = 6
 
 interface Conv a b where
@@ -72,7 +48,7 @@ impl Conv Int Bool where
   conv n = n > 0
 
 -- present, never dispatched to
-impl Conv (<Stdout> Int) String where
+impl Conv (Eq a => Int) String where
   conv _ = "never"
 
 data Box a = Box a

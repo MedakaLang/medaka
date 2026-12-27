@@ -209,7 +209,7 @@ route is listed under NOT YET COVERED below; it would add route-kind
   accepted and runs to completion on every verb, so there is no exit code
   to assert against. A value change here is the signal to re-pin, not a
   regression in section 4.
-* s3-fn-typed-impl-heads-discriminated / s3-effect-carrying-impl-head-routes --
+* s3-fn-typed-impl-heads-discriminated / s3-effect-carrying-impl-head-rejected --
   #1617 (S0) and #1618 (S1) are FIXED and BOTH rows arrive here as DRAINS, from
   `test/must_fail_fixtures/1617-…` and `…/1618-…`. Recorded together because they
   are two members of ONE arm set -- `headTyconTy`'s `_ => None` wildcard in
@@ -224,6 +224,12 @@ route is listed under NOT YET COVERED below; it would add route-kind
       impl and nothing to be ambiguous about. Fix: reconcile the projections.
     - #1180 (bare `TyVar`) is the arm where None is the DOCUMENTED INTENT; that
       program must be REJECTED and neither fix repairs it.
+    - A row leading an impl head is REFUSED since 2026-12-27 (ruling on the
+      impl-head row; EFFECTS-SEMANTICS, "a written row is read in two places"),
+      so the #1618 row is now `s3-effect-carrying-impl-head-rejected` and the
+      stacked row `s3-constrained-effect-impl-head-rejected`: REJECT on every
+      verb, T-EFFECT-KIND-MISMATCH. The engines still read such a head at the
+      type under the row, which is what keeps the refusal the only report.
     - #1630 (FIXED; was OPEN when the two rows above landed) is the SAME arm set
       at a headed `TyConstrained` body. Fix: one more arm on the same node walk,
       `headTyNode (TyConstrained _ t) = headTyNode t`. It has THREE rows below,
@@ -231,7 +237,7 @@ route is listed under NOT YET COVERED below; it would add route-kind
         `s3-constrained-impl-head-routes` -- ONE impl, `Eq a => Int`. Pre-fix
           `check=0 run=0 build=1`, byte-identically to #1618. Load-bearing cell:
           build.
-        `s3-constrained-effect-impl-head-routes` -- `Eq a => <Stdout> Int`. Exists
+        `s3-constrained-effect-impl-head-rejected` -- `Eq a => <Stdout> Int`. Existed
           because a fix special-casing the reported shape `TyConstrained cs
           (TyCon …)` would green the first row and RED this one.
         `s3-constrained-headed-impl-vs-plain-sibling` -- TWO impls. The SILENT-
