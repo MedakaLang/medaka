@@ -2330,9 +2330,10 @@ module_store_evict() {
 #
 # The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
 # lint checks the passes of the compiler that runs it, which are the builder's
-# here. This tree's passes are linted where they run: over the stdlib package the
-# new binary emits in every one-stage build, and over the same program in the
-# tree's own compiler in a two-stage build, which CI takes (emit_graph). Off, the emit of
+# here. This tree's passes are linted where the tree's own compiler emits the CLI
+# graph: in a two-stage build, which CI takes (emit_graph). The stdlib package the
+# new binary emits in a one-stage build runs under no lint (pkg_emit sets none, and
+# the emitter's default is never). Off, the emit of
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
 # (2026-12-22, two alternating pairs), and printed the same IR.
 #

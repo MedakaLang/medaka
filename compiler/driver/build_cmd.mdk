@@ -1336,23 +1336,36 @@ withBuildScratch build = match makeTempDir ()
     res
 
 -- The build verb's root set: the plain P0-13 roots with nothing extra appended.
+-- Under `MEDAKA_BUILD_BUILDER=1` a program of a development tree's own project
+-- is emitted by the tree's builder, as a test's probe is (`builderOf`), and
+-- whole by this compiler's own emitter when the builder does not build it.
 runBuildNativeIn : BuildPaths ->
   String ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
 runBuildNativeIn paths tmpDir options frontGate =
-  runBuildNativeRootsGo
-    paths
-    tmpDir
-    { defaultBuildOptions |
-      boKeepIr = options.boKeepIr,
-      boQuietEmit = options.boQuietEmit,
-      boStamp = options.boStamp,
-      boConfine = options.boConfine,
-    }
-    frontGate
-    None
+  let asked = { defaultBuildOptions |
+    boKeepIr = options.boKeepIr,
+    boQuietEmit = options.boQuietEmit,
+    boStamp = options.boStamp,
+    boConfine = options.boConfine,
+  }
+  let builder =
+    if envOr builderBuildEnv "" == "1" then
+      builderOf paths asked (Some paths.bpInput)
+    else
+      None
+  match builder
+    None => runBuildNativeRootsGo paths tmpDir asked frontGate None
+    Some probe =>
+      match runBuildNativeRootsGo paths tmpDir asked frontGate (Some probe)
+        Ok report => Ok report
+        Err report =>
+          let why = optionOr "" (head (lines report.status))
+          ePutStrLn
+            "medaka build: the builder did not build \{paths.bpInput} (\{why}); this compiler's own emitter builds it"
+          runBuildNativeRootsGo paths tmpDir asked frontGate None
 
 -- Probe the C compiler before the link, so a missing/misconfigured `cc`
 -- (respects CC — never hardcodes "clang") is diagnosed as such instead of
@@ -1441,15 +1454,32 @@ builderEnvFile = "probe.env"
 builderProbeEnv : String
 builderProbeEnv = "MEDAKA_TEST_BUILDER"
 
--- The builder a probe built under [options] is emitted by, when there is one:
--- the build is a probe's, nothing in the environment chose an emitter or a way
--- to split the program, the tree holds a builder and the environment of its
--- last emission, and the test's project names its trap sites from the tree's
+-- `MEDAKA_BUILD_BUILDER=1` has `medaka build` hand a program to the builder
+-- where a probe would be handed to it.  A build says so itself: its program
+-- may be the thing under test, and then the tree's own emitter is what the
+-- test is of.  `test/build_oracles.sh` sets it for the oracles, which are
+-- programs over the compiler's own modules that a gate runs and does not
+-- compare the machine code of.
+builderBuildEnv : String
+builderBuildEnv = "MEDAKA_BUILD_BUILDER"
+
+-- The builder a probe built under [options] is emitted by, when there is one.
+builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
+builderProbe paths options = builderOf paths options (probeTarget options)
+
+-- The builder the program that stands for the file [target] is emitted by,
+-- when there is one: nothing in the environment chose an emitter or a way to
+-- split the program, the tree holds a builder and the environment of its last
+-- emission, and the file's project names its trap sites from the tree's
 -- root, as the build names the compiler's.  Under any other root a module's
 -- unit would be another than the build's, kept under a name only this path
--- gives.
-builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
-builderProbe paths options =
+-- gives.  A program built to hold itself reads the same units: the profile is
+-- in the entry's unit alone (`tools.emit_units.KeyConfig`).
+builderOf : BuildPaths ->
+  BuildOptions ->
+  Option String ->
+  <IO> Option BuilderProbe
+builderOf paths options target =
   let root = paths.bpRoot
   let dir = joinPath (joinPath root ".medaka") "builder"
   let emitter = joinPath dir "medaka_emitter"
@@ -1459,12 +1489,11 @@ builderProbe paths options =
       || envOr builderProbeEnv "" == "0"
       || envOr "MEDAKA_NO_OBJ_CACHE" "" /= ""
       || preludeObjOf () /= ""
-      || options.boConfine
       || options.boKeepIr
   if chosen || not (fileExists emitter) then
     None
   else do
-    real <- probeTarget options
+    real <- target
     project <- findProjectRoot (entryDirOf (joinPath root "stdlib") real)
     base <- match manifestSiteRoot project
       Ok (Some rel) => Some (canonicalOrSelf (joinPath project rel))

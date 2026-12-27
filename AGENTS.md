@@ -227,7 +227,7 @@ make preflight                                     # gates + oracles derived fro
 sh test/run_gates.sh 'diff_compiler_parse*'        # targeted (multiple patterns OK; no braces)
 sh test/run_gates.sh --build '<pattern>'           # the same, building the oracles they read first
 sh test/build_oracles.sh --for --list '<pattern>'  # derive oracle names only
-sh test/build_oracles.sh --for 'diff_compiler_*'   # fresh-worktree oracle build, ~2 min
+sh test/build_oracles.sh --for 'diff_compiler_*'   # oracle build: ~20 s from the tree's units, ~2 min whole
 FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>
 ```
 - ⚠️ **[L-DERIVE-ONLY]** `--list` must come immediately after `--for`. Reversed, it silently
