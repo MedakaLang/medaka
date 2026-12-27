@@ -525,19 +525,12 @@ beta = "../beta"
 x = "y"
 """)
 
-test "a form feed on the key side is trimmed like any ASCII whitespace" =
+test "a form feed after a key is refused, as `toml.parse` refuses it" =
   expectEqual
-    [
-      DepLine {
-        dlManifest = "r/medaka.toml",
-        dlLine = 2,
-        dlName = "dep",
-        dlPath = "../dep",
-        dlSource = PathSource,
-        dlRoot = "r/../dep",
-      },
-    ]
-    (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+    [("dep", BadSource (NotAString None))]
+    (map
+      (l => (l.dlName, l.dlSource))
+      (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n"))
 
 -- ── the project above a directory ────────────────────────────────────────────
 

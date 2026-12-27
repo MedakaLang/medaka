@@ -1560,3 +1560,28 @@ test "a table that a longer header made is no array of tables" = expectEach [
       (parse "[a.b]\nx = 1\n[a]\ny = 2"),
   ),
 ]
+
+-- # White space
+
+test "a tab and a space are the white space around a key, a header and a value" =
+  expectEqual
+    (Ok (Toml [("t.a.b", TInt 1)]))
+    (parse "\t[ t\t.\ta ] \n \t\n b\t= \t1 \t")
+
+test "a form feed, a vertical tab and a stray carriage return are not white space" =
+  expectEqual
+    []
+    (filter
+      (text => isOk (parse text))
+      [
+        "\u{0C}a = 1",
+        "a\u{0B}= 1",
+        "a = \u{0C}1",
+        "a = 1\u{0B}",
+        "a = true\r ",
+        "a = 1\n\u{0C}\nb = 2",
+        "\u{0B}[t]\na = 1",
+        "[t]\r \na = 1",
+        "[t\u{0C}]\na = 1",
+        "a \r. b = 1",
+      ])

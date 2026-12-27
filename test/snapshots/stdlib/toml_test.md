@@ -1,5 +1,5 @@
 # META
-source_lines=1562
+source_lines=1587
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -1564,6 +1564,31 @@ test "a table that a longer header made is no array of tables" = expectEach [
       (parse "[a.b]\nx = 1\n[a]\ny = 2"),
   ),
 ]
+
+-- # White space
+
+test "a tab and a space are the white space around a key, a header and a value" =
+  expectEqual
+    (Ok (Toml [("t.a.b", TInt 1)]))
+    (parse "\t[ t\t.\ta ] \n \t\n b\t= \t1 \t")
+
+test "a form feed, a vertical tab and a stray carriage return are not white space" =
+  expectEqual
+    []
+    (filter
+      (text => isOk (parse text))
+      [
+        "\u{0C}a = 1",
+        "a\u{0B}= 1",
+        "a = \u{0C}1",
+        "a = 1\u{0B}",
+        "a = true\r ",
+        "a = 1\n\u{0C}\nb = 2",
+        "\u{0B}[t]\na = 1",
+        "[t]\r \na = 1",
+        "[t\u{0C}]\na = 1",
+        "a \r. b = 1",
+      ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
@@ -1662,6 +1687,8 @@ test "a table that a longer header made is no array of tables" = expectEach [
 (DTest false "an integer has no leading zeros" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "zeros before it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = 007"))))) (ETuple (ELit (LString "after a sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = -01"))))) (ETuple (ELit (LString "zero itself")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "b")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "c")) (EApp (EVar "TInt") (ELit (LInt 10)))))))) (EApp (EVar "parse") (ELit (LString "a = 0\nb = -0\nc = +10"))))))))
 (DTest false "a control character in a comment is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "after a value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: raw control character U+0001 in a comment is not allowed in TOML")))) (EApp (EVar "parse") (ELit (LString "a = 1\nb = 2 # x\u{01}"))))) (ETuple (ELit (LString "on a line of its own")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+007f"))) (EApp (EVar "parse") (ELit (LString "#"))))) (ETuple (ELit (LString "a tab is allowed")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "#\ta"))))))))
 (DTest false "a table that a longer header made is no array of tables" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "its parent")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[[a]]\ny = 2"))))) (ETuple (ELit (LString "the holder of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "the header on line 1 makes it a table"))) (EApp (EVar "parse") (ELit (LString "[[a.b]]\n[[a]]"))))) (ETuple (ELit (LString "the array first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.y")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a.0.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\ny = 2\n[a.b]\nx = 1"))))) (ETuple (ELit (LString "a table after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.y")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[a]\ny = 2"))))))))
+(DTest false "a tab and a space are the white space around a key, a header and a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "t.a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\t[ t\t.\ta ] \n \t\n b\t= \t1 \t")))))
+(DTest false "a form feed, a vertical tab and a stray carriage return are not white space" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "text")) (EApp (EVar "isOk") (EApp (EVar "parse") (EVar "text"))))) (EListLit (ELit (LString "\u{0c}a = 1")) (ELit (LString "a\u{0b}= 1")) (ELit (LString "a = \u{0c}1")) (ELit (LString "a = 1\u{0b}")) (ELit (LString "a = true\r ")) (ELit (LString "a = 1\n\u{0c}\nb = 2")) (ELit (LString "\u{0b}[t]\na = 1")) (ELit (LString "[t]\r \na = 1")) (ELit (LString "[t\u{0c}]\na = 1")) (ELit (LString "a \r. b = 1"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
@@ -1760,3 +1787,5 @@ test "a table that a longer header made is no array of tables" = expectEach [
 (DTest false "an integer has no leading zeros" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "zeros before it")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = 007"))))) (ETuple (ELit (LString "after a sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "an integer has no leading zeros in TOML"))) (EApp (EVar "parse") (ELit (LString "a = -01"))))) (ETuple (ELit (LString "zero itself")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "b")) (EApp (EVar "TInt") (ELit (LInt 0)))) (ETuple (ELit (LString "c")) (EApp (EVar "TInt") (ELit (LInt 10)))))))) (EApp (EVar "parse") (ELit (LString "a = 0\nb = -0\nc = +10"))))))))
 (DTest false "a control character in a comment is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "after a value")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 2: raw control character U+0001 in a comment is not allowed in TOML")))) (EApp (EVar "parse") (ELit (LString "a = 1\nb = 2 # x\u{01}"))))) (ETuple (ELit (LString "on a line of its own")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+007f"))) (EApp (EVar "parse") (ELit (LString "#"))))) (ETuple (ELit (LString "a tab is allowed")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit)))) (EApp (EVar "parse") (ELit (LString "#\ta"))))))))
 (DTest false "a table that a longer header made is no array of tables" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "its parent")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 3: 'a' is opened as an array of tables (`[[a]]`), but the header on line 1 makes it a table; a TOML document uses one form for a name")))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[[a]]\ny = 2"))))) (ETuple (ELit (LString "the holder of an array of tables")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "the header on line 1 makes it a table"))) (EApp (EVar "parse") (ELit (LString "[[a.b]]\n[[a]]"))))) (ETuple (ELit (LString "the array first")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.y")) (EApp (EVar "TInt") (ELit (LInt 2)))) (ETuple (ELit (LString "a.0.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\ny = 2\n[a.b]\nx = 1"))))) (ETuple (ELit (LString "a table after it")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.x")) (EApp (EVar "TInt") (ELit (LInt 1)))) (ETuple (ELit (LString "a.y")) (EApp (EVar "TInt") (ELit (LInt 2)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nx = 1\n[a]\ny = 2"))))))))
+(DTest false "a tab and a space are the white space around a key, a header and a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "t.a.b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\t[ t\t.\ta ] \n \t\n b\t= \t1 \t")))))
+(DTest false "a form feed, a vertical tab and a stray carriage return are not white space" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "text")) (EApp (EVar "isOk") (EApp (EVar "parse") (EVar "text"))))) (EListLit (ELit (LString "\u{0c}a = 1")) (ELit (LString "a\u{0b}= 1")) (ELit (LString "a = \u{0c}1")) (ELit (LString "a = 1\u{0b}")) (ELit (LString "a = true\r ")) (ELit (LString "a = 1\n\u{0c}\nb = 2")) (ELit (LString "\u{0b}[t]\na = 1")) (ELit (LString "[t]\r \na = 1")) (ELit (LString "[t\u{0c}]\na = 1")) (ELit (LString "a \r. b = 1"))))))
