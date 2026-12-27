@@ -108,6 +108,7 @@ import tools.doctest.{
   buildDetailsFrom,
   exampleExpected,
   exampleLine,
+  exampleNamed,
   synthSrcNamed,
 }
 
@@ -415,8 +416,10 @@ blameAt : DoctestProbe ->
   Result String String
 blameAt probe blames i rendered = match M.get i blames
   Some text =>
+    let said = probeNamed probe.dpEntry probe.dpSplice probe.dpTarget text
+    let named = exampleNamed (probeBindingName probe.dpNonce i) said
     Err
-      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{probeNamed probe.dpEntry probe.dpSplice probe.dpTarget text}"
+      "\{probeLabel probe.dpBackend} doctest runner: could not build this example \{probeBuiltHow probe.dpBackend}\n\{named}"
   None => rendered
 
 -- The example each line of a probe belongs to, by line number from 1: the

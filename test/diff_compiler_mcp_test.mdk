@@ -1761,6 +1761,57 @@ stdlibTypeAtReply dir request =
 test "mcp medaka_explain names a stdlib function for a server started in a project" =
   withScratchDir stdlibTypeAtRun
 
+-- A type is read from an analysis that goes on past an error, so the tool has
+-- one for a file `medaka check` refuses.  The answer says the file is refused.
+refusedTypeRun : String -> <Exec, IO, FileRead> Expectation
+refusedTypeRun dir =
+  let request = "\{dir}/refused.jsonl"
+  let main = "\{dir}/app/main.mdk"
+  let call =
+    coordinateCall
+      1
+      "medaka_explain"
+      (jObject [
+        ("file", JString main),
+        ("line", JInt 8),
+        ("symbol", JString "main"),
+      ])
+  let source =
+    """import fs.{readFile}
+
+peek : Unit -> <> Unit
+peek _ =
+  let _text = readFile "etc/x"
+  ()
+
+main = peek ()
+"""
+  match (
+    makeDirAll "\{dir}/app",
+    writeOk "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n",
+    writeOk main source,
+    writeOk request (stringConcat [call, "\n"]),
+  )
+    (Ok _, Ok _, Ok _, Ok _) =>
+      let args =
+        ["-c", projectScript, "sh", "\{dir}/app", medakaBin (), request]
+      match boundedVerbSeconds 60 "sh" args
+        Err e => fail e
+        Ok (code, out, _) =>
+          if code /= 0 then
+            fail "medaka mcp exited \{intToString code}"
+          else
+            expectTextContainsAll
+              [
+                "main : Unit",
+                "the program has 1 error, so `medaka check` refuses it",
+              ]
+              (join "\n" (filterMap coordinateResponse (split "\n" out)))
+    _ => fail "could not stage the project"
+
+test "mcp medaka_explain says so when the type it gives is of a file that does not check" =
+  withScratchDir refusedTypeRun
+
 inlineHomeCalls : List (Int, String)
 inlineHomeCalls = [
   (2, """import util.{f}

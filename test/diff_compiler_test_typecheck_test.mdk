@@ -1735,3 +1735,34 @@ test "a compiled run of a clean test file is judged by `medaka check` over the c
             fail
               "exit codes \{debug [firstCode, againCode, withoutCode, brokenCode]}: the clean runs exit 0 and the broken one does not",
         ])
+
+-- A refusal names the binding it is in, and an example's binding is one the
+-- runner made: the reader is told of the example, on each engine.
+test "an example over a declared bound is refused as this example, not under a runner's name" =
+  inTree
+    [
+      (
+        "docbound/peek.mdk",
+        """import fs.{readFile}
+
+-- | The length of a config file.
+--
+-- > peek "etc/y"
+-- 0
+export
+peek : String @FileRead "cfg/*" -> <FileRead "cfg/*"> Int
+peek path = match readFile path
+  Ok text => stringLength text
+  Err _ => 0
+""",
+      ),
+    ]
+    (dir =>
+      docCaseOnBoth
+        "\{dir}/docbound/peek.mdk"
+        1
+        [
+          "this example reaches \"etc/y\" where its declared bound admits only \"cfg/*\"",
+          "0/1 passed (0 failed, 1 errors)",
+        ]
+        ["E-PANIC", "$dt$", "__ndt_"])

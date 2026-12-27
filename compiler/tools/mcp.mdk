@@ -1409,10 +1409,20 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
   else match typeAt runtimeSrc coreSrc stdlibDir args
     TypeRefused reply => reply
     found =>
-      let dispatch = match explainReply runtimeSrc coreSrc stdlibDir args
+      let explained = explainReply runtimeSrc coreSrc stdlibDir args
+      let dispatch = match explained
         Ok (text, doc) if saysDispatch doc => Some (text, doc)
         _ => None
+      let errors = match explained
+        Ok (_, doc) => errorCountOf doc
+        Err _ => 0
       match (found, dispatch)
+        -- The type is read from an analysis that goes on past an error, so it is
+        -- given for a file `medaka check` refuses: the answer says so.
+        (TypeIs ty, None) if errors > 0 =>
+          let note =
+            "Note: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, so `medaka check` refuses it, and this type is not one of a program that checks: an error can change a type anywhere. medaka_check lists the errors."
+          succeeded (PlainText "\{ty}\n\{note}")
         (TypeIs ty, Some (text, doc)) =>
           succeeded
             (Worded
@@ -1427,6 +1437,18 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
 -- What the type lookup found at a place.  [NoNameThere] says what names the line
 -- has: an operator or a literal is such a place, and may have a dispatch all the same.
 data TypeAt = TypeIs String | NoNameThere String | TypeRefused ToolReply
+
+-- The errors a dispatch answer counted in the program, of the one place it is
+-- about or of the first of several.
+errorCountOf : Json -> Int
+errorCountOf doc =
+  let counted d = andThen (get "errorCount" d) asInt
+  let places = option [] toList (andThen (get "matches" doc) asArray)
+  optionOr
+    0
+    (orElse
+      (counted doc)
+      (head (filterMap (place => andThen (get "result" place) counted) places)))
 
 saysDispatch : Json -> Bool
 saysDispatch doc =

@@ -36,7 +36,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
-import string.{padLeft, repeat, toUpper, trimAscii}
+import string.{padLeft, repeat, replaceAll, toUpper, trimAscii}
 import list.{dropWhileEnd, partition, takeWhile, uniqueBy}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -546,6 +546,13 @@ bindExample _ _ ds = ds
 export
 synthBinderName : Int -> String
 synthBinderName i = "$dt$" ++ intToString i
+
+-- [text] with [binder], the name a runner gave an example's binding, written as
+-- the reader knows it.  A diagnostic names the binding it is in, and the reader
+-- wrote none.
+export
+exampleNamed : String -> String -> String
+exampleNamed binder = replaceAll "`\{binder}`" "this example"
 
 -- An example whose doctest line carries a message in [lineErrors] fails with
 -- that message instead of running: its binding is dropped from the decls every

@@ -16,7 +16,7 @@ import eval.eval.{
 }
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
-  exampleLine, synthBinderName
+  exampleLine, exampleNamed, synthBinderName
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
@@ -155,7 +155,9 @@ renderOneExample : ExampleEnv ->
 renderOneExample _ (Err synthMsg) _ _ = Err synthMsg
 renderOneExample env (Ok _) i ex =
   match omLookup (intToString (exampleLine ex)) env.refused
-    Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
+    Some msg =>
+      Err
+        "could not evaluate: \{exampleLabel ex}: \{exampleNamed (synthBinderName i) msg}"
     None => match lookupBinding (synthBinderName i) env.bindings
       None => Err ("could not evaluate: " ++ exampleLabel ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))

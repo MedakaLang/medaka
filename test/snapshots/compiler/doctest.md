@@ -1,5 +1,5 @@
 # META
-source_lines=741
+source_lines=748
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -40,7 +40,7 @@ import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
-import string.{padLeft, repeat, toUpper, trimAscii}
+import string.{padLeft, repeat, replaceAll, toUpper, trimAscii}
 import list.{dropWhileEnd, partition, takeWhile, uniqueBy}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -551,6 +551,13 @@ export
 synthBinderName : Int -> String
 synthBinderName i = "$dt$" ++ intToString i
 
+-- [text] with [binder], the name a runner gave an example's binding, written as
+-- the reader knows it.  A diagnostic names the binding it is in, and the reader
+-- wrote none.
+export
+exampleNamed : String -> String -> String
+exampleNamed binder = replaceAll "`\{binder}`" "this example"
+
 -- An example whose doctest line carries a message in [lineErrors] fails with
 -- that message instead of running: its binding is dropped from the decls every
 -- engine elaborates, and it is reported from its synth result.  An example
@@ -755,7 +762,7 @@ isUse _ = False
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
-(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "repeat" false) (mem "toUpper" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "toUpper" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "partition" false) (mem "takeWhile" false) (mem "uniqueBy" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
@@ -885,6 +892,8 @@ isUse _ = False
 (DFunDef false "bindExample" (PWild PWild (PVar "ds")) (EVar "ds"))
 (DTypeSig true "synthBinderName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "synthBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
+(DTypeSig true "exampleNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "exampleNamed" ((PVar "binder")) (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "binder"))) (ELit (LString "`")))) (ELit (LString "this example"))))
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
@@ -960,7 +969,7 @@ isUse _ = False
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
-(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "repeat" false) (mem "toUpper" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "toUpper" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "partition" false) (mem "takeWhile" false) (mem "uniqueBy" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
@@ -1090,6 +1099,8 @@ isUse _ = False
 (DFunDef false "bindExample" (PWild PWild (PVar "ds")) (EVar "ds"))
 (DTypeSig true "synthBinderName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "synthBinderName" ((PVar "i")) (EBinOp "++" (ELit (LString "$dt$")) (EApp (EVar "intToString") (EVar "i"))))
+(DTypeSig true "exampleNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "exampleNamed" ((PVar "binder")) (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "binder"))) (ELit (LString "`")))) (ELit (LString "this example"))))
 (DTypeSig true "withLineErrors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "withLineErrors" (PWild (PList) PWild) (EListLit))
 (DFunDef false "withLineErrors" (PWild PWild (PList)) (EListLit))
