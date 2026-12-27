@@ -42,7 +42,9 @@ import eval.eval.{
   installCtorFieldOrders,
   recordCreateValue,
 }
+import eval.file_place.{heldElement, Held(..)}
 import list.{lookup}
+import string.{repeat}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -457,3 +459,24 @@ test "selecting an instance keeps its partial method clauses together" =
     expectEqual None (map ppValue (applyOpt selected (VInt 3))),
     expectEqual "99" (ppValue (applyValue (partial "other") (VInt 3))),
   ]
+
+-- The runtime gives an authority's element of PATH_MAX bytes no text
+-- (`mdk_element_parse`), so it admits nothing, its own text included; the
+-- evaluator reads such an element the same way, whatever place it names.
+-- The two elements here are of 4096 bytes and of 4095.
+test "an element too long to be a path names no place" =
+  let named =
+    match (heldElement
+      (_ _ => Some "/w/cfg/a.txt")
+      (Some "/w")
+      "cfg/\{repeat 2044 "./"}a.tx")
+      HeldExact None None None => "no place"
+      _ => "a place"
+  let short =
+    match (heldElement
+      (_ _ => Some "/w/cfg/a.txt")
+      (Some "/w")
+      "cfg/\{repeat 2044 "./"}a.t")
+      HeldExact (Some text) _ _ => text
+      _ => "no place"
+  expectAll [expectEqual "no place" named, expectEqual "/w/cfg/a.t" short]

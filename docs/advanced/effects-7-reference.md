@@ -94,13 +94,14 @@ the design intends, where it is stricter than it needs to be, or where a
 guarantee stops short. Where an issue is filed, its number is the thing to
 search for.
 
-- **Some file calls check a path, then use it.** A call that opens a file's
-  contents or lists a directory walks beneath the granted directory and acts
-  where the walk ends, so nothing swapped in between moves it. The calls that
-  act on a directory entry, or ask what a file is, are checked by the same
-  walk and then made by the path. On Linux they judge what they hold. On
-  macOS, and for every call under the tree evaluator, a symlink swapped
-  between the check and the call can escape the granted tree.
+- **A name that changes while a file call is made.** A file call walks
+  beneath the granted directory and acts where the walk ends, on one name in
+  a directory it holds, so nothing swapped in between moves it. That covers
+  the calls that open a file, the calls that act on a directory entry and
+  the calls that ask what a file is. `rename` still looks at its source and
+  then moves it, and a path under `/proc` is still opened by its path. Under
+  the tree evaluator every call checks a path and then uses it, and a
+  symlink swapped between the two can escape the granted tree.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A bound is read when its function is entered.** A program cannot move a
   bound it is running under by putting a link at a name the bound is spelled

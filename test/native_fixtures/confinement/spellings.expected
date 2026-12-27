@@ -1,0 +1,100 @@
+an entry: makeDir removeDir removeFile rename-from rename-to(file) rename-to(dir) createSymlink createNew
+absent      x           ok          ENOENT      ENOENT      ENOENT      ok          ok          ok          ok
+absent      x/          ok          ENOENT      ENOENT      ENOENT      ENOTDIR     ok          ENOENT      EISDIR
+absent      x/.         ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/..        ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+absent      x//         ok          ENOENT      ENOENT      ENOENT      ENOTDIR     ok          ENOENT      EISDIR
+absent      x/./        ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/../       ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+dir         x           EEXIST      ok          EISDIR      ok          EISDIR      ok          EEXIST      EEXIST
+dir         x/          EEXIST      ok          EISDIR      ok          ENOTDIR     ok          EEXIST      EISDIR
+dir         x/.         EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+dir         x/..        EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+dir         x//         EEXIST      ok          EISDIR      ok          ENOTDIR     ok          EEXIST      EISDIR
+dir         x/./        EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+dir         x/../       EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+full        x           EEXIST      ENOTEMPTY   EISDIR      ok          EISDIR      ENOTEMPTY   EEXIST      EEXIST
+full        x/          EEXIST      ENOTEMPTY   EISDIR      ok          ENOTDIR     ENOTEMPTY   EEXIST      EISDIR
+full        x/.         EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+full        x/..        EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+full        x//         EEXIST      ENOTEMPTY   EISDIR      ok          ENOTDIR     ENOTEMPTY   EEXIST      EISDIR
+full        x/./        EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+full        x/../       EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+file        x           EEXIST      ENOTDIR     ok          ok          ok          ENOTDIR     EEXIST      EEXIST
+file        x/          EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+file        x/.         ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/..        ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x//         EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+file        x/./        ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/../       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+ldir        x           EEXIST      ENOTDIR     ok          ENOTCAPABLE ok          ENOTDIR     EEXIST      EEXIST
+ldir        x/          EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+ldir        x/.         EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+ldir        x/..        EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+ldir        x//         EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+ldir        x/./        EEXIST      EINVAL      EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+ldir        x/../       EEXIST      ENOTEMPTY   EISDIR      EBUSY       EBUSY       EBUSY       EEXIST      EEXIST
+lfile       x           EEXIST      ENOTDIR     ok          ENOTCAPABLE ok          ENOTDIR     EEXIST      EEXIST
+lfile       x/          EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+lfile       x/.         ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/..        ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x//         EEXIST      ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     EEXIST      EISDIR
+lfile       x/./        ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/../       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+dangling    x           EEXIST      ENOTDIR     ok          ENOTCAPABLE ok          ENOTDIR     EEXIST      EEXIST
+dangling    x/          ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/.         ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/..        ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+dangling    x//         ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/./        ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/../       ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT      ENOENT
+what a file is: fileMode fileExists,pathEntryExists isSymlink readLink setFileMode setModifiedTime
+absent      x           ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/          ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/.         ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/..        ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x//         ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/./        ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+absent      x/../       ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+dir         x           ok          yes,yes     no          EINVAL      ok          ok
+dir         x/          ok          yes,yes     no          EINVAL      ok          ok
+dir         x/.         ok          yes,yes     no          EINVAL      ok          ok
+dir         x/..        ok          yes,yes     no          EINVAL      ok          ok
+dir         x//         ok          yes,yes     no          EINVAL      ok          ok
+dir         x/./        ok          yes,yes     no          EINVAL      ok          ok
+dir         x/../       ok          yes,yes     no          EINVAL      ok          ok
+full        x           ok          yes,yes     no          EINVAL      ok          ok
+full        x/          ok          yes,yes     no          EINVAL      ok          ok
+full        x/.         ok          yes,yes     no          EINVAL      ok          ok
+full        x/..        ok          yes,yes     no          EINVAL      ok          ok
+full        x//         ok          yes,yes     no          EINVAL      ok          ok
+full        x/./        ok          yes,yes     no          EINVAL      ok          ok
+full        x/../       ok          yes,yes     no          EINVAL      ok          ok
+file        x           ok          yes,yes     no          EINVAL      ok          ok
+file        x/          ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/.         ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/..        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x//         ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/./        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+file        x/../       ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+ldir        x           ok          yes,yes     link        ok          ENOTSUP     ok
+ldir        x/          ok          yes,yes     no          EINVAL      ok          ok
+ldir        x/.         ok          yes,yes     no          EINVAL      ok          ok
+ldir        x/..        ok          yes,yes     no          EINVAL      ok          ok
+ldir        x//         ok          yes,yes     no          EINVAL      ok          ok
+ldir        x/./        ok          yes,yes     no          EINVAL      ok          ok
+ldir        x/../       ok          yes,yes     no          EINVAL      ok          ok
+lfile       x           ok          yes,yes     link        ok          ENOTSUP     ok
+lfile       x/          ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/.         ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/..        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x//         ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/./        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+lfile       x/../       ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
+dangling    x           ENOTCAPABLE -           link        ok          ENOTSUP     ENOTCAPABLE
+dangling    x/          ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/.         ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/..        ENOENT      -           ENOENT      ENOENT      ENOENT      ENOENT
+dangling    x//         ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/./        ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
+dangling    x/../       ENOENT      -           ENOENT      ENOENT      ENOENT      ENOENT

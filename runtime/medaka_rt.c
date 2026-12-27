@@ -4772,16 +4772,19 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
  * `cwd` when relative, with `.` and empty names dropped.  A `..` removes the
  * name before it only while that name is one of `cwd`'s own, which is no link,
  * and at the root it is dropped; any other `..` stays.  0 when the result
- * does not fit PATH_MAX. */
+ * does not fit PATH_MAX.  What is written can be of any length: a path
+ * longer than the system reads is judged by the place it names, as any
+ * other is, and the system's answer for its length comes after. */
 static int mdk_path_text(const char *cwd, const char *p, char *out) {
-  char buf[2 * PATH_MAX + 2];
-  char *names[PATH_MAX + 1];
+  char held[2 * PATH_MAX + 2];
+  char *names[PATH_MAX];
   size_t cl = p[0] == '/' ? 0 : strlen(cwd), pl = strlen(p);
-  if (cl + pl + 2 > sizeof buf) return 0;
+  char *buf = cl + pl + 2 > sizeof held ? (char *)malloc(cl + pl + 2) : held;
+  if (!buf) return 0;
   memcpy(buf, cwd, cl);
   buf[cl] = '/';
   memcpy(buf + cl + 1, p, pl + 1);
-  int n = 0, own = 0;
+  int n = 0, own = 0, fits = 1;
   for (char *at = buf; *at;) {
     if (*at == '/') { at++; continue; }
     char *end = at + strcspn(at, "/");
@@ -4791,6 +4794,12 @@ static int mdk_path_text(const char *cwd, const char *p, char *out) {
       if (n > 0) n--;
       own = n;
     } else if (strcmp(at, ".") != 0) {
+      /* More names than PATH_MAX bytes spell.  The count never falls from
+       * here: a `..` removes only a name of `cwd`'s, and those are fewer. */
+      if (n == PATH_MAX) {
+        fits = 0;
+        break;
+      }
       names[n++] = at;
       if (at < buf + cl) own = n;
     }
@@ -4798,16 +4807,22 @@ static int mdk_path_text(const char *cwd, const char *p, char *out) {
     at = end + 1;
   }
   size_t len = 0;
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; fits && i < n; i++) {
     size_t nl = strlen(names[i]);
-    if (len + nl + 2 > PATH_MAX) return 0;
+    if (len + nl + 2 > PATH_MAX) {
+      fits = 0;
+      break;
+    }
     out[len++] = '/';
     memcpy(out + len, names[i], nl);
     len += nl;
   }
-  if (n == 0) out[len++] = '/';
-  out[len] = '\0';
-  return 1;
+  if (fits) {
+    if (n == 0) out[len++] = '/';
+    out[len] = '\0';
+  }
+  if (buf != held) free(buf);
+  return fits;
 }
 
 /* What follows the directory `root` in `text`, both from mdk_path_text; 0
@@ -4820,16 +4835,18 @@ static const char *mdk_text_beneath(const char *text, const char *root) {
   return text[n] == '/' ? text + n + 1 : 0;
 }
 
-/* Whether the path, as written, names a directory by what it leads to: 1
- * when it ends in `/` and 2 when it ends in the name `.`, both of which
- * mdk_path_text drops, else 0.  The system then follows the name before, and
- * no call on such a path is one on an entry.  The two differ in one answer:
- * a file made by a path that ends in `/` is EISDIR whatever is there. */
+/* Whether the path, as written, names a directory by what it leads to: 2
+ * when its last name is `.`, whatever `/` follows it, and else 1 when it ends
+ * in `/`; mdk_path_text drops both.  The system then follows the name before,
+ * and no call on such a path is one on an entry.  The two differ in one
+ * answer: a file made by a path whose last name is no `.` and that ends in
+ * `/` is EISDIR whatever is there.  0 for any other path. */
 static int mdk_text_names_directory(const char *p) {
-  size_t n = strlen(p);
-  if (n == 0) return 0;
-  if (p[n - 1] == '/') return 1;
-  return p[n - 1] == '.' && (n == 1 || p[n - 2] == '/') ? 2 : 0;
+  const char *end = p + strlen(p), *last = end;
+  while (last > p && last[-1] == '/') last--;
+  if (last == p) return end > p;
+  if (last[-1] == '.' && (last - p == 1 || last[-2] == '/')) return 2;
+  return last < end;
 }
 
 /* Whether the absolute text `t` is `dir` or lies under it. */
@@ -6639,9 +6656,10 @@ static enum mdk_walk mdk_walk_beneath(int root, const char *rest, int entry,
       if (tl == 0) { error = ENOENT; goto done; }
       target[tl] = '\0';
       if (target[0] == '/') { result = MDK_WALK_OUTSIDE; goto done; }
-      /* A target that ends in `/` or `.` names a directory, as a path does. */
-      if (last && mdk_text_names_directory(target))
-        place->as_dir = mdk_text_names_directory(target);
+      /* A target that ends in `/` or `.` names a directory, as a path does.
+       * The first such spelling the system comes to is the one it answers
+       * for, so a later link's does not replace it. */
+      if (last && !place->as_dir) place->as_dir = mdk_text_names_directory(target);
       size_t left = strlen(at);
       if ((size_t)tl + 1 + left >= sizeof pending) { error = ENAMETOOLONG; goto done; }
       /* The target takes the link's place, before what is left of the path. */
@@ -6967,11 +6985,13 @@ enum mdk_judged {
 
 /* Judges a file call: the grant made at the call first, then the bounds of
  * the kind from the innermost out, and the first to refuse is the one the
- * refusal names.  Each authority that names a place must name the same one. */
-static enum mdk_judged mdk_judge(long long path, long long grant, int entry, int writing,
-                                 struct mdk_place *place, long long *refused) {
+ * refusal names.  Each authority that names a place must name the same one.
+ * `p` is the path judged, and `path` the one a refusal names: the call's
+ * own, of which `p` can be a part. */
+static enum mdk_judged mdk_judge_text(long long path, const char *p, long long grant, int entry,
+                                      int writing, struct mdk_place *place,
+                                      long long *refused) {
   if (!mdk_file_bounded(grant, writing)) return MDK_JUDGED_PLAIN;
-  const char *p = (const char *)path + 24;
   char cwd_text[PATH_MAX], text[PATH_MAX];
   const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
   long long refusing = grant;
@@ -7037,24 +7057,23 @@ refuse:
   return MDK_JUDGED_REFUSED;
 }
 
-/* Judges a call that is then made by the path's name: 0 when the call's
- * grant and the bounds in force admit the path, 1 with the refusal, and -1
- * with errno when the system failed the walk.  A failed walk found no place,
- * and the name may lead somewhere the walk never reached, so the call is not
- * made: it fails with that error. */
-static int mdk_confine_bounds(long long path, long long grant, int entry, int write,
-                              long long *refused) {
-  struct mdk_place place;
-  *refused = 0;
-  switch (mdk_judge(path, grant, entry, write, &place, refused)) {
-  case MDK_JUDGED_PLACED: mdk_place_drop(&place); return 0;
-  case MDK_JUDGED_PLAIN: return 0;
-  case MDK_JUDGED_REFUSED: return 1;
-  case MDK_JUDGED_CANONICAL:
-    *refused = mdk_confine_canonical(path, grant, entry, write);
-    return *refused ? 1 : 0;
-  default: return -1;
-  }
+static enum mdk_judged mdk_judge(long long path, long long grant, int entry, int writing,
+                                 struct mdk_place *place, long long *refused) {
+  return mdk_judge_text(path, (const char *)path + 24, grant, entry, writing, place, refused);
+}
+
+/* Whether the system would read none of a call's path, once the authorities
+ * have placed it: it reads no path of PATH_MAX bytes, however short the
+ * place it names when its `.` and empty names are dropped.  It is asked
+ * last, as a call made by path would ask it, so a refusal and a failure of
+ * the walk come first.  1 with the place let go, the log's line written and
+ * errno set. */
+static int mdk_place_unread(long long path, struct mdk_place *place) {
+  if (strlen((const char *)path + 24) < PATH_MAX) return 0;
+  mdk_place_drop(place);
+  mdk_performed_line("refused\n", 8);
+  errno = ENAMETOOLONG;
+  return 1;
 }
 
 /* Why the system starts nothing by a name that ends in a `/`: it names a
@@ -7443,15 +7462,6 @@ static int mdk_name_has_nul(long long name) {
   return 1;
 }
 
-#define MDK_CONFINE(path, grant, entry, write)                       \
-  do {                                                        \
-    if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL); \
-    long long refused_ = 0;                                   \
-    int judged_ = mdk_confine_bounds((path), (grant), (entry), (write), &refused_); \
-    if (judged_ > 0) return mdk_err_token("ENOTCAPABLE", refused_); \
-    if (judged_ < 0) return mdk_err_errno_path(errno, (path)); \
-  } while (0)
-
 static int mdk_stream_grant_admits(const char *canonical, long long grant);
 
 /* What judging an open file by its own path found. */
@@ -7569,8 +7579,7 @@ static enum mdk_held_verdict mdk_descriptor_place(int fd, const char *name, char
 }
 
 static void mdk_held_refusal(enum mdk_held_verdict verdict, long long path,
-                             const char *canonical, long long refusing, int entry,
-                             long long *refused);
+                             long long refusing, int entry, long long *refused);
 
 /* open(2) for a primitive that reads or writes the file `path` names, a path
  * mdk_text_special names that mdk_confine_canonical admitted by its name.  With
@@ -7607,7 +7616,7 @@ static int mdk_open_held(long long path, long long grant, int writing, int flags
     error = errno;
     close(fd);
   }
-  mdk_held_refusal(verdict, path, canonical, refusing, 0, refused);
+  mdk_held_refusal(verdict, path, refusing, 0, refused);
   errno = error;
   return -1;
 }
@@ -7619,17 +7628,34 @@ struct mdk_taken_place {
   struct mdk_place place;
 };
 
-/* Judges the call and keeps its place.  0, or -1 with `*refused` the refusal
- * when an authority does not admit the path, and errno the reason
- * otherwise. */
-static int mdk_place_take(long long path, long long grant, int writing,
-                          struct mdk_taken_place *taken, long long *refused) {
-  taken->how = mdk_judge(path, grant, 0, writing, &taken->place, refused);
+/* Judges the call, as one on an entry when `entry`, and keeps its place.  0,
+ * or -1 with `*refused` the refusal when an authority does not admit the
+ * path, and errno the reason otherwise.  The path's length is not asked
+ * about: mdk_place_take_as does that. */
+static int mdk_place_take_unmeasured(long long path, long long grant, int entry, int writing,
+                                     struct mdk_taken_place *taken, long long *refused) {
+  taken->how = mdk_judge(path, grant, entry, writing, &taken->place, refused);
   if (taken->how == MDK_JUDGED_CANONICAL) {
-    *refused = mdk_confine_canonical(path, grant, 0, writing);
+    *refused = mdk_confine_canonical(path, grant, entry, writing);
     if (*refused) taken->how = MDK_JUDGED_REFUSED;
   }
   return taken->how == MDK_JUDGED_REFUSED || taken->how == MDK_JUDGED_FAILED ? -1 : 0;
+}
+
+/* mdk_place_take_unmeasured, and then the question of the path's length. */
+static int mdk_place_take_as(long long path, long long grant, int entry, int writing,
+                             struct mdk_taken_place *taken, long long *refused) {
+  if (mdk_place_take_unmeasured(path, grant, entry, writing, taken, refused) < 0) return -1;
+  if (taken->how == MDK_JUDGED_PLACED && mdk_place_unread(path, &taken->place)) {
+    taken->how = MDK_JUDGED_FAILED;
+    return -1;
+  }
+  return 0;
+}
+
+static int mdk_place_take(long long path, long long grant, int writing,
+                          struct mdk_taken_place *taken, long long *refused) {
+  return mdk_place_take_as(path, grant, 0, writing, taken, refused);
 }
 
 /* open(2) at a place taken: the last name in the directory held, with no
@@ -7667,7 +7693,7 @@ static int mdk_place_open(const struct mdk_taken_place *taken, long long path, l
   if (fd < 0 && creating && (errno == ENOENT || errno == ENOTDIR)) errno = EISDIR;
   if (fd < 0 && (errno == ELOOP || errno == EMLINK)) {
     int kept = errno;
-    mdk_held_refusal(MDK_HELD_MOVED, path, "", 0, 0, refused);
+    mdk_held_refusal(MDK_HELD_MOVED, path, 0, 0, refused);
     errno = kept;
   }
   return fd;
@@ -7697,16 +7723,17 @@ static int mdk_open_placed(long long path, long long grant, int writing, int fla
     return placed_refused_ ? mdk_err_token("ENOTCAPABLE", placed_refused_)      \
                            : mdk_err_errno_path(errno, (path))
 
-/* What a refused hold says, into `*refused`: the place outside the authority,
- * or that the name did not stay put while the file, or for an `entry` its
- * directory, was opened. */
+/* What a refused hold says, into `*refused`: that the path is outside the
+ * authority, or that the name did not stay put while the file, or for an
+ * `entry` its directory, was opened.  What was opened is somewhere the
+ * authority does not admit, and the refusal names the path as the program
+ * wrote it and never that place. */
 static void mdk_held_refusal(enum mdk_held_verdict verdict, long long path,
-                             const char *canonical, long long refusing, int entry,
-                             long long *refused) {
+                             long long refusing, int entry, long long *refused) {
   if (verdict == MDK_HELD_FAILED) return;
   mdk_performed_line("refused\n", 8);
   *refused = verdict == MDK_HELD_OUTSIDE
-                 ? mdk_refusal(mdk_str_cstr(canonical), refusing, 1)
+                 ? mdk_refusal(path, refusing, 1)
                  : mdk_string_append(path, mdk_str_cstr(
                        entry ? " is in a directory that did not stay one directory while it"
                                " was opened, so the granted authority cannot admit it"
@@ -7714,49 +7741,82 @@ static void mdk_held_refusal(enum mdk_held_verdict verdict, long long path,
                                " authority cannot admit it"));
 }
 
-/* Whether the system resolves the last name of `p`, links included, when it
- * looks the path up: the path ends in `/`, `.` or `..`, or is empty.  A
- * primitive that inspects an entry, or sets its mode, then acts on what the
- * path leads to and holds that (mdk_object_hold). */
-static int mdk_path_resolves_last(const char *p) {
-  const char *end = p + strlen(p);
-  if (end == p || end[-1] == '/') return 1;
-  const char *leaf = end;
+/* How a path spells its last name, which is what the system reads to decide
+ * whether a call on the path is one on an entry.  Its trailing `/` aside, a
+ * path ends in a name, in `.` or in `..`, or has no component at all. */
+enum mdk_spelt {
+  MDK_SPELT_NAME,   /* a name ends the path: the call is on that entry */
+  MDK_SPELT_SLASH,  /* a name and then only `/`: that entry, which must be a directory */
+  MDK_SPELT_DOT,    /* `.` is last: the directory the path leads to, by itself */
+  MDK_SPELT_DOTDOT, /* `..` is last: the same */
+  MDK_SPELT_ROOT    /* no component: `/`, or no text */
+};
+
+/* `*stem` gets the length of `p` without its trailing `/`. */
+static enum mdk_spelt mdk_path_spelt(const char *p, size_t *stem) {
+  const char *end = p + strlen(p), *last = end;
+  while (last > p && last[-1] == '/') last--;
+  *stem = (size_t)(last - p);
+  if (last == p) return MDK_SPELT_ROOT;
+  const char *leaf = last;
   while (leaf > p && leaf[-1] != '/') leaf--;
-  return strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0;
+  size_t n = (size_t)(last - leaf);
+  if (n == 1 && leaf[0] == '.') return MDK_SPELT_DOT;
+  if (n == 2 && leaf[0] == '.' && leaf[1] == '.') return MDK_SPELT_DOTDOT;
+  return last == end ? MDK_SPELT_NAME : MDK_SPELT_SLASH;
 }
 
-/* An entry held by the directory it is in: the primitives that make, remove,
- * move or inspect an entry make their call on `leaf` in `dir` (unlinkat,
- * mkdirat, renameat and the like).  A name is judged before the call, and the
- * directories on the way to it can change before the system walks them again;
- * a directory held open cannot come to be another.
+/* Whether the system resolves the last name of `p`, links included, when it
+ * looks the path up: any spelling but a name at the end.  A primitive that
+ * inspects an entry, or sets its mode, then acts on what the path leads to
+ * (mdk_place_object). */
+static int mdk_path_resolves_last(const char *p) {
+  size_t stem;
+  return mdk_path_spelt(p, &stem) != MDK_SPELT_NAME;
+}
+
+/* An entry a primitive makes, removes, moves or inspects, as the name its
+ * call is made on (`leaf`) in a directory (`dir`): unlinkat, mkdirat,
+ * renameat and the like.
  *
- * `leaf` keeps the slashes written after the name: the calls that make,
- * remove or move an entry follow no link there, with or without them.
+ * A call an authority holds to a place is made on one name in the directory
+ * the walk holds, and the system is handed no `/` to read: `leaf` is the
+ * entry's name, or `.` for a directory by itself, and `spelt` is how the path
+ * spelt it.  What the system would have read off the spelling, the primitive
+ * answers for.
  *
- * `dir` is AT_FDCWD and `leaf` the path as written when nothing is judged, on
- * a system that cannot hold a directory without reading it, and for a path
- * whose last name is `.` or `..` or that has none.  The system makes, removes
- * and moves no such entry, so those calls fail as written. */
+ * A call nothing holds to a place is made by its path as written: `dir` is
+ * AT_FDCWD, `leaf` the path and `spelt` MDK_SPELT_NAME, since the system
+ * reads the spelling itself.  So it is after mdk_entry_hold, whose `leaf`
+ * keeps the slashes written after the name. */
 struct mdk_entry_at {
   int dir;
   const char *leaf;
+  enum mdk_spelt spelt;
+  int placed; /* the walk gave a place, whether or not the call could then be made there */
+  int leads_to_dir; /* a path that ends in `/` after a name: a directory is what it leads to */
+  char name[NAME_MAX + 1];
 };
 
-/* Holds the directory of the entry `path` names, after MDK_CONFINE admitted
- * the name: the directory is opened, its own path read from the descriptor,
- * and the entry judged there.  The call's own grant is resolved anew for
- * that, as it was for the name: a grant names what its elements lead to when
- * the call is made, and what keeps an element naming one place is a bound
- * around the call, whose forms were fixed when it was entered.  0 with `at`
- * set; -1 on failure, with `*refused` the refusal when the authority does not
- * admit where the entry is, and errno the reason otherwise. */
+/* Holds the directory of the entry `path` names, for a path its canonical
+ * form judges (mdk_text_special) and that form admitted: the directory is
+ * opened by name, its own path read from the descriptor, and the entry
+ * judged there.  The call's own grant is resolved anew for that, as it was
+ * for the name: a grant names what its elements lead to when the call is
+ * made, and what keeps an element naming one place is a bound around the
+ * call, whose forms were fixed when it was entered.  0 with `at` set; -1 on
+ * failure, with `*refused` the refusal when the authority does not admit
+ * where the entry is, and errno the reason otherwise.
+ *
+ * A path whose last name is `.` or `..`, or that has none, is left to the
+ * path as written, and so is every path on a system that cannot hold a
+ * directory without reading it. */
 static int mdk_entry_hold(long long path, long long grant, int writing,
                           struct mdk_entry_at *at, long long *refused) {
   const char *p = (const char *)path + 24;
   at->dir = AT_FDCWD;
   at->leaf = p;
+  at->spelt = MDK_SPELT_NAME;
 #ifdef O_PATH
   if (!mdk_file_bounded(grant, writing)) return 0;
   const char *end = p + strlen(p);
@@ -7802,7 +7862,7 @@ static int mdk_entry_hold(long long path, long long grant, int writing,
     error = errno;
     close(fd);
   }
-  mdk_held_refusal(verdict, path, canonical, refusing, 1, refused);
+  mdk_held_refusal(verdict, path, refusing, 1, refused);
   errno = error;
   return -1;
 #else
@@ -7811,7 +7871,90 @@ static int mdk_entry_hold(long long path, long long grant, int writing,
 #endif
 }
 
-/* Lets go of a held entry's directory; errno stays as the call left it. */
+/* Judges a call on an entry and takes the entry at its place.
+ *
+ * A path that ends in a name is judged as an entry, and the entry is that
+ * name in the directory the walk held.
+ *
+ * One that ends in `/` after a name is judged twice.  As written it is
+ * judged by what it leads to, which is where a system that follows a link
+ * before a `/` would act.  The call itself is on the entry, as Linux makes
+ * it, so the path without its `/` is judged as an entry too, and the entry
+ * is taken there.  A first judging that fails is the call's failure: the
+ * walk giving up on a link does not show that the system would.
+ *
+ * Any other names a directory by itself: it is judged by what it leads to,
+ * that directory is held, and the call is made on `.` in it.
+ *
+ * 0 with `at` set; -1 on failure, with `*refused` the refusal when an
+ * authority does not admit the path, and errno the reason otherwise. */
+static int mdk_entry_take(long long path, long long grant, int writing,
+                          struct mdk_entry_at *at, long long *refused) {
+  const char *p = (const char *)path + 24;
+  size_t stem;
+  enum mdk_spelt spelt = mdk_path_spelt(p, &stem);
+  int names_entry = spelt == MDK_SPELT_NAME || spelt == MDK_SPELT_SLASH;
+  struct mdk_place place;
+  at->dir = AT_FDCWD;
+  at->leaf = p;
+  at->spelt = MDK_SPELT_NAME;
+  at->placed = 0;
+  at->leads_to_dir = 0;
+  at->name[0] = '\0';
+  enum mdk_judged how = mdk_judge(path, grant, names_entry, writing, &place, refused);
+  if (how == MDK_JUDGED_PLACED && spelt == MDK_SPELT_SLASH) {
+    /* What the path leads to is looked at where the walk placed it, with
+     * no link followed.  The path without its `/` can be longer than the
+     * system reads. */
+    struct stat led;
+    at->leads_to_dir = fstatat(place.dir, place.name[0] ? place.name : ".", &led,
+                               AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(led.st_mode);
+    char *named = (char *)malloc(stem + 1);
+    mdk_place_drop(&place);
+    if (!named) {
+      mdk_performed_line("refused\n", 8);
+      errno = ENOMEM;
+      return -1;
+    }
+    memcpy(named, p, stem);
+    named[stem] = '\0';
+    how = mdk_judge_text(path, named, grant, 1, writing, &place, refused);
+    int kept = errno;
+    free(named);
+    errno = kept;
+  }
+  switch (how) {
+  case MDK_JUDGED_PLAIN: return 0;
+  case MDK_JUDGED_PLACED: break;
+  case MDK_JUDGED_CANONICAL:
+    *refused = mdk_confine_canonical(path, grant, 1, writing);
+    return *refused ? -1 : mdk_entry_hold(path, grant, writing, at, refused);
+  default: return -1;
+  }
+  at->placed = 1;
+  if (mdk_place_unread(path, &place)) return -1;
+  if (!names_entry && place.name[0]) {
+    /* The walk left the directory as a name it read as no link. */
+    int dir = mdk_open_dir_at(place.dir, place.name);
+    if (dir < 0) {
+      int kept = errno;
+      if (kept == ELOOP) mdk_held_refusal(MDK_HELD_MOVED, path, 0, 0, refused);
+      mdk_place_drop(&place);
+      errno = kept;
+      return -1;
+    }
+    close(place.dir);
+    place.dir = dir;
+    place.name[0] = '\0';
+  }
+  at->dir = place.dir;
+  strcpy(at->name, place.name);
+  at->leaf = at->name[0] ? at->name : ".";
+  at->spelt = spelt;
+  return 0;
+}
+
+/* Lets go of a taken entry's directory; errno stays as the call left it. */
 static void mdk_entry_release(struct mdk_entry_at *at) {
   if (at->dir == AT_FDCWD) return;
   int kept = errno;
@@ -7819,29 +7962,35 @@ static void mdk_entry_release(struct mdk_entry_at *at) {
   errno = kept;
 }
 
-/* `at` from mdk_entry_hold, or the Err of its failure returned to the caller. */
-#define MDK_HOLD_ENTRY(at, path, grant, writing)                                \
+/* `at` from mdk_entry_take, or the Err of its failure returned to the caller. */
+#define MDK_TAKE_ENTRY(at, path, grant, writing)                                \
   struct mdk_entry_at at;                                                       \
   do {                                                                          \
     long long entry_refused_ = 0;                                               \
-    if (mdk_entry_hold((path), (grant), (writing), &at, &entry_refused_) < 0)   \
+    if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);                   \
+    if (mdk_entry_take((path), (grant), (writing), &at, &entry_refused_) < 0)   \
       return entry_refused_ ? mdk_err_token("ENOTCAPABLE", entry_refused_)      \
                             : mdk_err_errno_path(errno, (path));                \
   } while (0)
 
-/* Ok () when the call on a held entry returned 0, else the Err of its errno;
- * the hold is let go either way. */
+/* Ok () when the call on a taken entry returned 0, else the Err of its errno;
+ * the entry is let go either way. */
 static long long mdk_entry_result(struct mdk_entry_at *at, int returned, long long path) {
   mdk_entry_release(at);
   return returned == 0 ? mdk_ok(1) : mdk_err_errno_path(errno, path);
 }
 
-/* Holds the file `path` leads to, links followed, for a primitive that reads
- * or changes what the file is and not what it holds (its mode, its times,
- * whether it is there): the file is opened without the right to read or
- * write it and judged by its own path, which `canonical` (PATH_MAX bytes)
- * gets.  The descriptor; -2 when nothing is judged or the system has no such
- * open, and the caller uses the name; -1 on failure, as mdk_entry_hold. */
+/* What is at a taken entry, no link followed. */
+static int mdk_entry_look(const struct mdk_entry_at *at, struct stat *st) {
+  return fstatat(at->dir, at->leaf, st, AT_SYMLINK_NOFOLLOW);
+}
+
+/* Holds the file `path` leads to, links followed, for a path its canonical
+ * form judges (mdk_text_special): the file is opened by name without the
+ * right to read or write it and judged by its own path, which `canonical`
+ * (PATH_MAX bytes) gets.  The descriptor; -2 when nothing is judged or the
+ * system has no such open, and the caller uses the name; -1 on failure, as
+ * mdk_entry_hold. */
 static int mdk_object_hold(long long path, long long grant, int writing, char *canonical,
                            long long *refused) {
 #ifdef O_PATH
@@ -7858,7 +8007,7 @@ static int mdk_object_hold(long long path, long long grant, int writing, char *c
     error = errno;
     close(fd);
   }
-  mdk_held_refusal(verdict, path, canonical, refusing, 0, refused);
+  mdk_held_refusal(verdict, path, refusing, 0, refused);
   errno = error;
   return -1;
 #else
@@ -7867,33 +8016,141 @@ static int mdk_object_hold(long long path, long long grant, int writing, char *c
 #endif
 }
 
-/* `fd` from mdk_object_hold, or the Err of its failure returned to the caller. */
-#define MDK_HOLD_OBJECT(fd, canonical, path, grant, writing)                    \
-  char canonical[PATH_MAX];                                                     \
-  long long object_refused_ = 0;                                                \
-  int fd = mdk_object_hold((path), (grant), (writing), canonical, &object_refused_); \
-  if (fd == -1)                                                                 \
-    return object_refused_ ? mdk_err_token("ENOTCAPABLE", object_refused_)      \
-                           : mdk_err_errno_path(errno, (path))
+/* The file a path leads to, links followed, for a primitive that reads or
+ * changes what the file is and not what it holds: its mode, its times,
+ * whether it is there.  It is had in one of three ways:
+ *  - `fd`, the file itself, opened without the right to read or write it;
+ *  - where the system has no such open, `leaf` in `dir`: the name the walk
+ *    read as no link, asked with no link followed, and an empty `leaf` for
+ *    the directory `dir` itself;
+ *  - `leaf` the path as written and `dir` AT_FDCWD, when nothing holds the
+ *    call to a place.
+ * `st` is the file's, read as it was taken, in the first two. */
+struct mdk_object_at {
+  int fd, dir;
+  const char *leaf;
+  struct stat st;
+  char name[NAME_MAX + 1];
+};
 
-static int mdk_object_stat(int fd, long long path, struct stat *st);
+static void mdk_object_release(struct mdk_object_at *obj) {
+  int kept = errno;
+  if (obj->fd >= 0) close(obj->fd);
+  if (obj->dir != AT_FDCWD) close(obj->dir);
+  obj->fd = -1;
+  obj->dir = AT_FDCWD;
+  errno = kept;
+}
 
-/* lstat(2) of the entry `path` names, for a primitive that inspects it: in
- * the directory held, or of the file held when the system resolves the last
- * name.  -1 on failure, as mdk_entry_hold. */
+/* The file at a place taken (mdk_place_take), which this lets go.  The walk
+ * followed the last name, so the place's name was read as no link: a link
+ * found there now was put there since, and is refused.  A path that names a
+ * directory, by its spelling or by the last link's, must lead to one.  -1 on
+ * failure, as mdk_place_take. */
+static int mdk_place_object(struct mdk_taken_place *taken, long long path, long long grant,
+                            int writing, struct mdk_object_at *obj, long long *refused) {
+  obj->fd = -1;
+  obj->dir = AT_FDCWD;
+  obj->leaf = (const char *)path + 24;
+  if (taken->how == MDK_JUDGED_PLAIN) return 0;
+  if (taken->how == MDK_JUDGED_CANONICAL) {
+    char canonical[PATH_MAX];
+    int fd = mdk_object_hold(path, grant, writing, canonical, refused);
+    if (fd == -1) return -1;
+    if (fd >= 0 && fstat(fd, &obj->st) != 0) {
+      int kept = errno;
+      close(fd);
+      errno = kept;
+      return -1;
+    }
+    if (fd >= 0) obj->fd = fd;
+    return 0;
+  }
+  struct mdk_place *place = &taken->place;
+  int as_dir = place->as_dir;
+#ifdef O_PATH
+  /* A directory by itself is the descriptor the walk holds. */
+  int fd = place->dir;
+  if (place->name[0]) {
+    fd = openat(place->dir, place->name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    mdk_place_drop(place);
+  }
+  place->dir = -1;
+  if (fd < 0) return -1;
+  obj->fd = fd;
+  if (fstat(fd, &obj->st) != 0) {
+    mdk_object_release(obj);
+    return -1;
+  }
+#else
+  int found = place->name[0]
+                  ? fstatat(place->dir, place->name, &obj->st, AT_SYMLINK_NOFOLLOW)
+                  : fstat(place->dir, &obj->st);
+  obj->dir = place->dir;
+  place->dir = -1;
+  strcpy(obj->name, place->name);
+  obj->leaf = obj->name;
+  if (found != 0) {
+    mdk_object_release(obj);
+    return -1;
+  }
+#endif
+  if (S_ISLNK(obj->st.st_mode)) {
+    mdk_object_release(obj);
+    mdk_held_refusal(MDK_HELD_MOVED, path, 0, 0, refused);
+    errno = ELOOP;
+    return -1;
+  }
+  if (as_dir && !S_ISDIR(obj->st.st_mode)) {
+    mdk_object_release(obj);
+    errno = ENOTDIR;
+    return -1;
+  }
+  return 0;
+}
+
+/* Judges a call on what a path leads to and takes the file at its place. */
+static int mdk_object_take(long long path, long long grant, int writing,
+                           struct mdk_object_at *obj, long long *refused) {
+  struct mdk_taken_place taken;
+  if (mdk_place_take(path, grant, writing, &taken, refused) < 0) return -1;
+  return mdk_place_object(&taken, path, grant, writing, obj, refused);
+}
+
+/* `obj` from mdk_object_take, or the Err of its failure returned to the
+ * caller. */
+#define MDK_TAKE_OBJECT(obj, path, grant, writing)                              \
+  struct mdk_object_at obj;                                                     \
+  do {                                                                          \
+    long long object_refused_ = 0;                                              \
+    if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);                   \
+    if (mdk_object_take((path), (grant), (writing), &obj, &object_refused_) < 0) \
+      return object_refused_ ? mdk_err_token("ENOTCAPABLE", object_refused_)    \
+                             : mdk_err_errno_path(errno, (path));               \
+  } while (0)
+
+/* stat(2) of the file taken, which is let go: by the path when nothing holds
+ * the call to a place. */
+static int mdk_object_stat(struct mdk_object_at *obj, struct stat *st) {
+  if (obj->fd < 0 && obj->dir == AT_FDCWD) return stat(obj->leaf, st);
+  *st = obj->st;
+  mdk_object_release(obj);
+  return 0;
+}
+
+/* lstat(2) of the entry `path` names, for a primitive that inspects it: of
+ * the name in the directory held, or of what the path leads to when the
+ * system resolves its last name.  -1 on failure, as mdk_entry_take. */
 static int mdk_entry_lstat(long long path, long long grant, struct stat *st,
                            long long *refused) {
-  const char *p = (const char *)path + 24;
-  if (mdk_path_resolves_last(p)) {
-    char canonical[PATH_MAX];
-    int fd = mdk_object_hold(path, grant, 0, canonical, refused);
-    if (fd == -1) return -1;
-    if (fd == -2) return lstat(p, st);
-    return mdk_object_stat(fd, path, st);
+  if (mdk_path_resolves_last((const char *)path + 24)) {
+    struct mdk_object_at obj;
+    if (mdk_object_take(path, grant, 0, &obj, refused) < 0) return -1;
+    return mdk_object_stat(&obj, st);
   }
   struct mdk_entry_at at;
-  if (mdk_entry_hold(path, grant, 0, &at, refused) < 0) return -1;
-  int found = fstatat(at.dir, at.leaf, st, AT_SYMLINK_NOFOLLOW);
+  if (mdk_entry_take(path, grant, 0, &at, refused) < 0) return -1;
+  int found = mdk_entry_look(&at, st);
   mdk_entry_release(&at);
   return found;
 }
@@ -8363,29 +8620,18 @@ long long mdk_write_file_mode(long long path, long long mode_tagged, long long c
   return mdk_ok(1);  /* Ok () — Unit field, value irrelevant */
 }
 
-/* stat(2) of the file a primitive holds as `fd`, which is let go; of the name
- * when it holds none. */
-static int mdk_object_stat(int fd, long long path, struct stat *st) {
-  if (fd < 0) return stat((const char *)path + 24, st);
-  int returned = fstat(fd, st), kept = errno;
-  close(fd);
-  errno = kept;
-  return returned;
-}
-
 /* fileMode : String -> Result String Int — st_mode's permission bits (& 07777),
  * as a tagged Int inside Ok.  stat(2), so a symlink reports its target. */
 long long mdk_file_mode(long long path, long long grant) {
   mdk_performed_extern("fileMode", 1, path);
-  MDK_CONFINE(path, grant, 0, 0);
-  MDK_HOLD_OBJECT(fd, canonical, path, grant, 0);
+  MDK_TAKE_OBJECT(obj, path, grant, 0);
   struct stat st;
-  if (mdk_object_stat(fd, path, &st) != 0) return mdk_err_errno_path(errno, path);
+  if (mdk_object_stat(&obj, &st) != 0) return mdk_err_errno_path(errno, path);
   return mdk_ok(((((long long)st.st_mode) & 07777) << 1) | 1);
 }
 
-/* A presence that could not be asked: the hold needs a descriptor, and with
- * none left "absent" would be a guess a caller acts on. */
+/* A presence that could not be asked: the walk and the file taken need
+ * descriptors, and with none left "absent" would be a guess a caller acts on. */
 static void mdk_presence_unasked(long long path) {
   if (errno != EMFILE && errno != ENFILE && errno != ENOMEM) return;
   mdk_panic(mdk_string_append(path, mdk_string_append(mdk_str_cstr(": "),
@@ -8394,29 +8640,20 @@ static void mdk_presence_unasked(long long path) {
 
 static long long path_present(long long path, long long grant, int entry) {
   if (mdk_name_has_nul(path)) return 0;
-  const char *name = (const char *)path + 24;
-  /* A trailing slash or dot requires the host to resolve the preceding link. */
-  const char *last = entry ? strrchr(name, '/') : NULL;
-  const char *leaf = last ? last + 1 : name;
-  int inspect_entry = entry && *leaf && strcmp(leaf, ".") != 0;
   long long refused = 0;
-  int judged = mdk_confine_bounds(path, grant, inspect_entry, 0, &refused);
-  if (judged > 0) mdk_panic(refused);
-  /* Nothing is found by a path the system could not walk. */
-  if (judged < 0) return 0;
   if (entry) {
     struct stat st;
     if (mdk_entry_lstat(path, grant, &st, &refused) == 0) return 1;
   } else {
-    char canonical[PATH_MAX];
-    int fd = mdk_object_hold(path, grant, 0, canonical, &refused);
-    if (fd == -2) return access(name, F_OK) == 0;
-    if (fd >= 0) {
-      close(fd);
-      return 1;
+    struct mdk_object_at obj;
+    if (mdk_object_take(path, grant, 0, &obj, &refused) == 0) {
+      int by_name = obj.fd < 0 && obj.dir == AT_FDCWD;
+      mdk_object_release(&obj);
+      return by_name ? access((const char *)path + 24, F_OK) == 0 : 1;
     }
   }
   if (refused) mdk_panic(refused);
+  /* Nothing is found by a path the system could not walk. */
   mdk_presence_unasked(path);
   return 0;
 }
@@ -8435,23 +8672,65 @@ long long mdk_path_entry_exists(long long path, long long grant) {
  * "ERRNO: msg" when realpath fails. */
 long long mdk_canonicalize_path(long long path, long long grant) {
   mdk_performed_extern("canonicalizePath", 1, path);
-  MDK_CONFINE(path, grant, 0, 0);
-  MDK_HOLD_OBJECT(fd, canonical, path, grant, 0);
-  /* The path the file was judged by is the answer.  A pipe or a socket is
-   * judged by the name of its descriptor, which is no path to answer with. */
-  if (fd >= 0) {
-    int placed = 1;
-#ifdef __linux__
-    struct stat held;
-    placed = fstat(fd, &held) == 0 && mdk_path_is_file(canonical, &held);
-#endif
-    close(fd);
-    return placed ? mdk_ok(mdk_str_cstr(canonical)) : mdk_err_errno_path(ENOENT, path);
-  }
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
+  /* realpath(3) walks the names itself and the system is asked of the whole
+   * path after, so a path longer than the system reads is answered for
+   * what it leads to first: the length is asked about last. */
+  struct mdk_taken_place taken;
+  struct mdk_object_at obj;
+  long long unadmitted = 0;
+  if (mdk_place_take_unmeasured(path, grant, 0, 0, &taken, &unadmitted) < 0 ||
+      mdk_place_object(&taken, path, grant, 0, &obj, &unadmitted) < 0)
+    return unadmitted ? mdk_err_token("ENOTCAPABLE", unadmitted)
+                      : mdk_err_errno_path(errno, path);
   const char *p = (const char *)path + 24;
-  char buf[PATH_MAX];
-  if (mdk_realpath(p, buf)) return mdk_ok(mdk_str_cstr(buf));
-  return mdk_err_errno_path(errno, path);
+  char canonical[PATH_MAX];
+  if (obj.fd < 0 && obj.dir == AT_FDCWD) {
+    if (mdk_realpath(p, canonical)) return mdk_ok(mdk_str_cstr(canonical));
+    return mdk_err_errno_path(errno, path);
+  }
+  /* The file is there, so what is left to say of a path the system cannot
+   * read is its length.  It is said before the file's path is asked for:
+   * where the system gives none for a file it holds, the name is read
+   * again by the path as written, which it cannot read. */
+  if (strlen(p) >= PATH_MAX) {
+    mdk_object_release(&obj);
+    return mdk_err_errno_path(ENAMETOOLONG, path);
+  }
+  /* The answer is the path of the file taken, and it is text, so the
+   * canonical check judges it: a file that left its bound while the call
+   * walked to it has a path outside.  Where the system gives no path for a
+   * file it holds, the name is read again and must lead to the file taken.
+   * A pipe or a socket is judged by the name of its descriptor, which is no
+   * path to answer with. */
+  enum mdk_held_verdict verdict = MDK_HELD_ADMITTED;
+  long long refusing = 0, refused = 0;
+  int placed = 1, failure = 0;
+  if (obj.fd >= 0) {
+    verdict = mdk_descriptor_judged(obj.fd, p, grant, 0, canonical, &refusing);
+    failure = errno;
+#ifdef __linux__
+    placed = verdict == MDK_HELD_ADMITTED && mdk_path_is_file(canonical, &obj.st);
+#endif
+  } else {
+    struct stat named;
+    errno = 0;
+    if (!mdk_canon_path(p, 0, canonical) || stat(canonical, &named) < 0) {
+      failure = errno ? errno : EIO;
+      verdict = MDK_HELD_FAILED;
+    } else if (named.st_dev != obj.st.st_dev || named.st_ino != obj.st.st_ino) {
+      verdict = MDK_HELD_MOVED;
+    } else if ((refusing = mdk_held_refusing(canonical, grant, 0, 0)) != 0) {
+      verdict = MDK_HELD_OUTSIDE;
+    }
+  }
+  mdk_object_release(&obj);
+  if (verdict == MDK_HELD_FAILED) return mdk_err_errno_path(failure, path);
+  if (verdict != MDK_HELD_ADMITTED) {
+    mdk_held_refusal(verdict, path, refusing, 0, &refused);
+    return mdk_err_token("ENOTCAPABLE", refused);
+  }
+  return placed ? mdk_ok(mdk_str_cstr(canonical)) : mdk_err_errno_path(ENOENT, path);
 }
 
 /* listDir : String -> Result String (List String).
@@ -8477,11 +8756,13 @@ long long mdk_list_dir(long long path, long long grant) {
 /* Create exclusively with private permissions. EEXIST is a retryable collision. */
 long long mdk_create_private_entry(long long path, long long directory, long long grant) {
   mdk_performed_extern("createPrivateEntryRaw", 1, path);
-  MDK_CONFINE(path, grant, 1, 1);
-  MDK_HOLD_ENTRY(at, path, grant, 1);
+  MDK_TAKE_ENTRY(at, path, grant, 1);
   int made = 0;
   if (directory == 3) {
     made = mkdirat(at.dir, at.leaf, 0700) == 0;
+  } else if (at.spelt == MDK_SPELT_SLASH) {
+    /* A file is made by no path that ends in `/`, whatever is there. */
+    errno = EISDIR;
   } else {
     int flags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_CLOEXEC
@@ -8505,16 +8786,29 @@ long long mdk_create_private_entry(long long path, long long directory, long lon
 /* makeDir : String -> Result String Unit — mkdir 0755. */
 long long mdk_make_dir(long long path, long long grant) {
   mdk_performed_extern("makeDir", 1, path);
-  MDK_CONFINE(path, grant, 1, 1);
-  MDK_HOLD_ENTRY(at, path, grant, 1);
+  MDK_TAKE_ENTRY(at, path, grant, 1);
   return mdk_entry_result(&at, mkdirat(at.dir, at.leaf, 0755), path);
 }
+
+/* What unlink(2) says of a directory. */
+#ifdef __linux__
+#define MDK_UNLINK_DIR EISDIR
+#else
+#define MDK_UNLINK_DIR EPERM
+#endif
 
 /* removeFile : String -> Result String Unit — unlink(2). */
 long long mdk_remove_file(long long path, long long grant) {
   mdk_performed_extern("removeFile", 1, path);
-  MDK_CONFINE(path, grant, 1, 1);
-  MDK_HOLD_ENTRY(at, path, grant, 1);
+  MDK_TAKE_ENTRY(at, path, grant, 1);
+  if (at.spelt == MDK_SPELT_SLASH) {
+    /* The `/` asks for a directory, and unlink(2) removes none: the answer
+     * is the system's for what is there, and the call is never made, so
+     * nothing put at the name after the look is removed. */
+    struct stat st;
+    if (mdk_entry_look(&at, &st) == 0) errno = S_ISDIR(st.st_mode) ? MDK_UNLINK_DIR : ENOTDIR;
+    return mdk_entry_result(&at, -1, path);
+  }
   return mdk_entry_result(&at, unlinkat(at.dir, at.leaf, 0), path);
 }
 
@@ -8525,24 +8819,73 @@ long long mdk_remove_file(long long path, long long grant) {
  * replaced like any other entry: that removes a link and moves none. */
 static long long mdk_rename_entry(long long oldp, long long newp, long long grant_src,
                                   long long grant_dst, int link) {
-  if (mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
-  MDK_CONFINE(oldp, grant_src, 1, 1);
-  MDK_CONFINE(newp, grant_dst, 1, 1);
-  MDK_HOLD_ENTRY(from, oldp, grant_src, 1);
+  if (mdk_name_has_nul(oldp) || mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
+  /* Both paths are judged, the source's and then the destination's, before
+   * either is answered for.  A path the walk placed and where the call then
+   * could not be made (its directory was none, or the path is longer than
+   * the system reads) is one the move itself would have failed on, so its
+   * answer waits: the source's comes first, and then the destination's
+   * after the look at the source, as where nothing holds the call. */
+  struct mdk_entry_at from, to;
+  long long refused = 0;
+  int from_unheld = 0, unheld = 0;
+  if (mdk_entry_take(oldp, grant_src, 1, &from, &refused) < 0) {
+    if (refused) return mdk_err_token("ENOTCAPABLE", refused);
+    if (!from.placed) return mdk_err_errno_path(errno, oldp);
+    from_unheld = errno;
+  }
+  if (mdk_entry_take(newp, grant_dst, 1, &to, &refused) < 0) {
+    unheld = !refused && to.placed ? errno : 0;
+    if (!unheld) {
+      mdk_entry_release(&from);
+      return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, newp);
+    }
+  }
+  if (from_unheld) {
+    mdk_entry_release(&to);
+    return mdk_err_errno_path(from_unheld, oldp);
+  }
+  /* The source is looked at before the move, to tell a link from another
+   * entry, so an absent source is ENOENT whatever else the system would
+   * have said first.  A source that names a directory by its spelling leads
+   * to no link; one that ends in `/` must be a directory, and so must what
+   * is moved to a path that ends in `/`.  Of a link that leads to a
+   * directory the system says the first of these last, after its answers
+   * for the destination, so that one waits; of anything else that is no
+   * directory it says so when the source is looked at. */
   struct stat st;
   long long wrong = 0;
-  if (fstatat(from.dir, from.leaf, &st, AT_SYMLINK_NOFOLLOW) != 0)
+  int slashed = 0;
+  if (link && mdk_path_resolves_last((const char *)oldp + 24)) {
+    struct mdk_object_at led;
+    int found = mdk_object_take(oldp, grant_src, 1, &led, &refused);
+    if (found == 0) found = mdk_object_stat(&led, &st);
+    wrong = refused ? mdk_err_token("ENOTCAPABLE", refused)
+                    : mdk_err_errno_path(found == 0 ? EINVAL : errno, oldp);
+  } else if (mdk_entry_look(&from, &st) != 0)
     wrong = mdk_err_errno_path(errno, oldp);
-  else if (S_ISLNK(st.st_mode) && !link)
+  else if (from.spelt == MDK_SPELT_SLASH && !S_ISDIR(st.st_mode)) {
+    if (from.leads_to_dir) slashed = 1;
+    else wrong = mdk_err_errno_path(ENOTDIR, oldp);
+  } else if (S_ISLNK(st.st_mode) && !link)
     wrong = mdk_err_token("ENOTCAPABLE",
         mdk_string_append(oldp, mdk_str_cstr(" is a symbolic link, which rename does not move; renameLink moves one")));
   else if (!S_ISLNK(st.st_mode) && link)
     wrong = mdk_err_errno_path(EINVAL, oldp);
-  struct mdk_entry_at to;
-  long long refused = 0;
-  if (!wrong && mdk_entry_hold(newp, grant_dst, 1, &to, &refused) < 0)
-    wrong = refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, newp);
+  else if (to.spelt == MDK_SPELT_SLASH && !S_ISDIR(st.st_mode))
+    wrong = mdk_err_errno_path(ENOTDIR, oldp);
+  if (!wrong && unheld) wrong = mdk_err_errno_path(unheld, oldp);
+  if (!wrong && slashed) {
+    /* A destination that names a directory by itself is the system's to
+     * answer for first: no move onto `.` is made by any system, so the
+     * call below returns that answer and moves nothing. */
+    size_t unused;
+    enum mdk_spelt onto = mdk_path_spelt((const char *)newp + 24, &unused);
+    if (onto == MDK_SPELT_NAME || onto == MDK_SPELT_SLASH)
+      wrong = mdk_err_errno_path(ENOTDIR, oldp);
+  }
   if (wrong) {
+    mdk_entry_release(&to);
     mdk_entry_release(&from);
     return wrong;
   }
@@ -8570,9 +8913,13 @@ long long mdk_rename_link(long long oldp, long long newp, long long grant_src,
 /* removeDir : String -> Result String Unit — rmdir(2); empty dir only. */
 long long mdk_remove_dir(long long path, long long grant) {
   mdk_performed_extern("removeDir", 1, path);
-  MDK_CONFINE(path, grant, 1, 1);
-  MDK_HOLD_ENTRY(at, path, grant, 1);
-  return mdk_entry_result(&at, unlinkat(at.dir, at.leaf, AT_REMOVEDIR), path);
+  MDK_TAKE_ENTRY(at, path, grant, 1);
+  int removed = unlinkat(at.dir, at.leaf, AT_REMOVEDIR);
+  /* A directory by itself is removed by no spelling, and the system says
+   * which it was given: here it was given `.` each time. */
+  if (removed != 0 && errno == EINVAL && at.spelt == MDK_SPELT_DOTDOT) errno = ENOTEMPTY;
+  if (removed != 0 && errno == EINVAL && at.spelt == MDK_SPELT_ROOT) errno = EBUSY;
+  return mdk_entry_result(&at, removed, path);
 }
 
 /* isSymlink : String -> Result String Bool — lstat(2): whether the entry
@@ -8580,7 +8927,7 @@ long long mdk_remove_dir(long long path, long long grant) {
  * as an entry, so a link's own location is what the grant must admit. */
 long long mdk_is_symlink(long long path, long long grant) {
   mdk_performed_extern("isSymlink", 1, path);
-  MDK_CONFINE(path, grant, 1, 0);
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
   struct stat st;
   long long refused = 0;
   if (mdk_entry_lstat(path, grant, &st, &refused) != 0)
@@ -8588,47 +8935,74 @@ long long mdk_is_symlink(long long path, long long grant) {
   return mdk_ok(S_ISLNK(st.st_mode) ? 3 : 1);  /* Bool: True=3, False=1 */
 }
 
-/* setFileMode : String -> Int -> Result String Unit — chmod(2) on the entry
- * itself.  fchmodat with AT_SYMLINK_NOFOLLOW never follows a final link: on
- * Linux it refuses a link (EOPNOTSUPP) and on macOS it changes the link's own
- * mode.  A libc whose fchmodat refuses the flag for every path gets the entry
- * opened as itself and its mode set through the descriptor; where no such
- * open exists, a chmod after an lstat that found no link. */
-long long mdk_set_file_mode(long long path, long long mode_tagged, long long grant) {
-  mdk_performed_extern("setFileMode", 1, path);
-  MDK_CONFINE(path, grant, 1, 1);
-  long long bits = mode_tagged >> 1;
-  if (bits < 0 || bits > 07777) return mdk_err_errno_path(EINVAL, path);
-#ifdef O_PATH
-  if (mdk_path_resolves_last((const char *)path + 24)) {
-    /* The system resolves the last name, so what it leads to is held. */
-    MDK_HOLD_OBJECT(fd, canonical, path, grant, 1);
-    if (fd >= 0)
-      return mdk_descriptor_chmod(fd, (mode_t)bits) == 0 ? mdk_ok(1)
-                                                         : mdk_err_errno_path(errno, path);
-  }
-#endif
-  MDK_HOLD_ENTRY(at, path, grant, 1);
-  int set = fchmodat(at.dir, at.leaf, (mode_t)bits, AT_SYMLINK_NOFOLLOW);
+/* chmod(2) of the entry `leaf` in `dir`.  fchmodat with AT_SYMLINK_NOFOLLOW
+ * never follows a final link: on Linux it refuses a link (EOPNOTSUPP) and on
+ * macOS it changes the link's own mode.  A libc whose fchmodat refuses the
+ * flag for every path gets the entry opened as itself and its mode set
+ * through the descriptor.  Where no such open exists the refusal stands: a
+ * chmod made after a look would follow a link put there in between. */
+static int mdk_chmod_at(int dir, const char *leaf, mode_t bits) {
+  int set = fchmodat(dir, leaf, bits, AT_SYMLINK_NOFOLLOW);
   int failure = errno;
-#ifdef ENOTSUP
+#if defined(ENOTSUP) && defined(O_PATH)
   if (set != 0 && (failure == ENOTSUP || failure == EOPNOTSUPP)) {
-#ifdef O_PATH
-    int fd = openat(at.dir, at.leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    int fd = openat(dir, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0) {
-      set = mdk_descriptor_chmod(fd, (mode_t)bits);
+      set = mdk_descriptor_chmod(fd, bits);
       failure = errno;
     }
-#else
-    struct stat st;
-    if (fstatat(at.dir, at.leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISLNK(st.st_mode)
-        && fchmodat(at.dir, at.leaf, (mode_t)bits, 0) == 0)
-      set = 0;
-#endif
   }
 #endif
   errno = failure;
-  return mdk_entry_result(&at, set, path);
+  return set;
+}
+
+/* chmod(2) of the file taken, which is let go. */
+static int mdk_object_chmod(struct mdk_object_at *obj, mode_t bits) {
+#ifdef O_PATH
+  if (obj->fd >= 0) {
+    int fd = obj->fd;
+    obj->fd = -1;
+    return mdk_descriptor_chmod(fd, bits);
+  }
+#endif
+  int set = obj->dir != AT_FDCWD && !obj->leaf[0] ? fchmod(obj->dir, bits)
+                                                  : mdk_chmod_at(obj->dir, obj->leaf, bits);
+  mdk_object_release(obj);
+  return set;
+}
+
+/* setFileMode : String -> Int -> Result String Unit — chmod(2) on the entry
+ * itself. */
+long long mdk_set_file_mode(long long path, long long mode_tagged, long long grant) {
+  mdk_performed_extern("setFileMode", 1, path);
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
+  long long bits = mode_tagged >> 1, refused = 0;
+  int valid = bits >= 0 && bits <= 07777;
+  if (mdk_path_resolves_last((const char *)path + 24)) {
+    /* The system resolves the last name, so the mode is set on what the
+     * path leads to. */
+    struct mdk_taken_place taken;
+    struct mdk_object_at obj;
+    if (mdk_place_take(path, grant, 1, &taken, &refused) < 0)
+      return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
+    if (!valid) {
+      mdk_place_release(&taken);
+      return mdk_err_errno_path(EINVAL, path);
+    }
+    if (mdk_place_object(&taken, path, grant, 1, &obj, &refused) < 0)
+      return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
+    return mdk_object_chmod(&obj, (mode_t)bits) == 0 ? mdk_ok(1)
+                                                     : mdk_err_errno_path(errno, path);
+  }
+  struct mdk_entry_at at;
+  if (mdk_entry_take(path, grant, 1, &at, &refused) < 0)
+    return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
+  if (!valid) {
+    mdk_entry_release(&at);
+    return mdk_err_errno_path(EINVAL, path);
+  }
+  return mdk_entry_result(&at, mdk_chmod_at(at.dir, at.leaf, (mode_t)bits), path);
 }
 
 /* makeTempDir : String -> Result String String — mkdtemp(3) under $TMPDIR, or
@@ -8685,7 +9059,7 @@ long long mdk_make_temp_dir(long long prefix) {
  * a target of any length comes back whole.  The path is judged as an entry. */
 long long mdk_read_link(long long path, long long grant) {
   mdk_performed_extern("readLink", 1, path);
-  MDK_CONFINE(path, grant, 1, 0);
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
   if (mdk_path_resolves_last((const char *)path + 24)) {
     /* What the system resolves such a path to is no link. */
     struct stat st;
@@ -8694,7 +9068,7 @@ long long mdk_read_link(long long path, long long grant) {
       return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
     return mdk_err_errno_path(EINVAL, path);
   }
-  MDK_HOLD_ENTRY(at, path, grant, 0);
+  MDK_TAKE_ENTRY(at, path, grant, 0);
   size_t cap = 256;
   for (;;) {
     char *buf = (char *)malloc(cap);
@@ -8722,10 +9096,29 @@ long long mdk_read_link(long long path, long long grant) {
  * never resolved; an existing path is EEXIST.  Only the path is an authority. */
 long long mdk_create_symlink(long long target, long long path, long long grant) {
   mdk_performed_extern("createSymlink", 1, path);
-  if (mdk_name_has_nul(target)) return mdk_err_errno(EINVAL);
-  MDK_CONFINE(path, grant, 1, 1);
+  if (mdk_name_has_nul(target) || mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
   const char *t = (const char *)target + 24;
-  MDK_HOLD_ENTRY(at, path, grant, 1);
+  /* The system reads the target's text before it looks the path up, so a
+   * target it takes none of is its answer wherever the walk found a place,
+   * whether or not the directory there could then be held. */
+  int unread = t[0] == '\0' ? ENOENT : strlen(t) >= PATH_MAX ? ENAMETOOLONG : 0;
+  struct mdk_entry_at at;
+  long long refused = 0;
+  if (mdk_entry_take(path, grant, 1, &at, &refused) < 0) {
+    if (refused) return mdk_err_token("ENOTCAPABLE", refused);
+    return mdk_err_errno_path(unread && at.placed ? unread : errno, path);
+  }
+  if (unread) {
+    errno = unread;
+    return mdk_entry_result(&at, -1, path);
+  }
+  if (at.spelt == MDK_SPELT_SLASH) {
+    /* No link is made by a path that ends in `/`: the system says whether
+     * an entry is there. */
+    struct stat st;
+    if (mdk_entry_look(&at, &st) == 0) errno = EEXIST;
+    return mdk_entry_result(&at, -1, path);
+  }
   return mdk_entry_result(&at, symlinkat(t, at.dir, at.leaf), path);
 }
 
@@ -8735,11 +9128,17 @@ long long mdk_create_symlink(long long target, long long path, long long grant) 
  * that is not finite, is negative or does not fit a time_t is EINVAL. */
 long long mdk_set_modified_time(long long path, double seconds, long long grant) {
   mdk_performed_extern("setModifiedTime", 1, path);
-  MDK_CONFINE(path, grant, 0, 1);
-  const char *p = (const char *)path + 24;
-  if (!isfinite(seconds) || seconds < 0.0 || seconds >= 9.0e18)
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
+  struct mdk_taken_place taken;
+  struct mdk_object_at obj;
+  long long refused = 0;
+  if (mdk_place_take(path, grant, 1, &taken, &refused) < 0)
+    return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
+  if (!isfinite(seconds) || seconds < 0.0 || seconds >= 9.0e18) {
+    mdk_place_release(&taken);
     return mdk_err_token("EINVAL", mdk_string_append(path,
       mdk_str_cstr(": modification time must be a finite, non-negative number of seconds")));
+  }
   double whole = floor(seconds);
   long nanos = (long)((seconds - whole) * 1e9 + 0.5);
   if (nanos >= 1000000000L) { whole += 1.0; nanos -= 1000000000L; }
@@ -8747,24 +9146,26 @@ long long mdk_set_modified_time(long long path, double seconds, long long grant)
   times[0].tv_sec = (time_t)whole;
   times[0].tv_nsec = nanos;
   times[1] = times[0];
-  MDK_HOLD_OBJECT(fd, canonical, path, grant, 1);
+  if (mdk_place_object(&taken, path, grant, 1, &obj, &refused) < 0)
+    return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
   int set = -1;
-  if (fd < 0) set = utimensat(AT_FDCWD, p, times, 0);
+  if (obj.fd < 0 && obj.dir == AT_FDCWD) set = utimensat(AT_FDCWD, obj.leaf, times, 0);
+  else if (obj.fd < 0)
+    set = obj.leaf[0] ? utimensat(obj.dir, obj.leaf, times, AT_SYMLINK_NOFOLLOW)
+                      : futimens(obj.dir, times);
 #ifdef O_PATH
   else {
     /* On the file held.  A kernel before 5.8 has no such call on a
      * descriptor, and is asked through the descriptor's own entry. */
-    set = utimensat(fd, "", times, AT_EMPTY_PATH);
+    set = utimensat(obj.fd, "", times, AT_EMPTY_PATH);
     if (set != 0 && (errno == EINVAL || errno == ENOENT)) {
       char entry[40];
-      snprintf(entry, sizeof entry, "/proc/self/fd/%d", fd);
+      snprintf(entry, sizeof entry, "/proc/self/fd/%d", obj.fd);
       set = utimensat(AT_FDCWD, entry, times, 0);
     }
-    int kept = errno;
-    close(fd);
-    errno = kept;
   }
 #endif
+  mdk_object_release(&obj);
   if (set == 0) return mdk_ok(1);  /* Ok () */
   return mdk_err_errno_path(errno, path);
 }
@@ -9428,10 +9829,9 @@ long long mdk_build_date(long long unit_ignored) {
  * Bool uses the native tagged encoding (True=3, False=1); Float is boxed. */
 long long mdk_stat_file(long long path, long long grant) {
   mdk_performed_extern("statFile", 1, path);
-  MDK_CONFINE(path, grant, 0, 0);
-  MDK_HOLD_OBJECT(fd, canonical, path, grant, 0);
+  MDK_TAKE_OBJECT(obj, path, grant, 0);
   struct stat st;
-  if (mdk_object_stat(fd, path, &st) != 0) return mdk_err_errno_path(errno, path);
+  if (mdk_object_stat(&obj, &st) != 0) return mdk_err_errno_path(errno, path);
   long long *tup = (long long *)mdk_alloc(5 * 8);
   tup[0] = MDK_TUPLE_TAG;
   tup[1] = (((long long)st.st_size) << 1) | 1;   /* tagged Int size */
@@ -12422,15 +12822,19 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
                                       int append) {
   if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = 0;
-  int judged = mdk_confine_bounds(path, grant, 0, writing, &refused);
-  if (judged > 0) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
-  if (judged < 0) return mdk_file_error(errno);
+  struct mdk_taken_place taken;
+  if (mdk_place_take(path, grant, writing, &taken, &refused) < 0)
+    return refused ? mdk_file_error_message(MDK_NOT_CAPABLE, refused) : mdk_file_error(errno);
   const char *p = (const char *)path + 24;
   long long path_len = ((const long long *)path)[1];
   mdk_file_stream *stream = (mdk_file_stream *)malloc(sizeof(*stream));
-  if (!stream) return mdk_file_error(ENOMEM);
+  if (!stream) {
+    mdk_place_release(&taken);
+    return mdk_file_error(ENOMEM);
+  }
   stream->path = (char *)malloc((size_t)path_len + 1);
   if (!stream->path) {
+    mdk_place_release(&taken);
     free(stream);
     return mdk_file_error(ENOMEM);
   }
@@ -12441,25 +12845,26 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   stream->writing = writing;
   stream->failed = 0;
   if (pthread_mutex_init(&stream->lock, NULL) != 0) {
+    mdk_place_release(&taken);
     free(stream->path);
     free(stream);
     return mdk_file_error(ENOMEM);
   }
+  /* Opened at its place, and not cut there: the file is cut once the stream
+   * has it (below). */
   int flags = writing ? O_WRONLY | O_CREAT : O_RDONLY;
   if (append) flags |= O_APPEND;
-#ifdef O_CLOEXEC
-  flags |= O_CLOEXEC;
-#endif
   int fd;
   do {
-    fd = open(p, flags, 0666);
-  } while (fd < 0 && errno == EINTR);
+    fd = mdk_place_open(&taken, path, grant, writing, flags, 0666, &refused);
+  } while (fd < 0 && !refused && errno == EINTR);
+  mdk_place_release(&taken);
   if (fd < 0) {
     int saved = errno;
     pthread_mutex_destroy(&stream->lock);
     free(stream->path);
     free(stream);
-    return mdk_file_error(saved);
+    return refused ? mdk_file_error_message(MDK_NOT_CAPABLE, refused) : mdk_file_error(saved);
   }
   struct stat st;
   int stat_result = fstat(fd, &st);
@@ -12497,9 +12902,9 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     return mdk_file_error(ENOMEM);
   }
   if (verdict == MDK_HELD_OUTSIDE) {
-    long long message = mdk_string_append(
-        mdk_str_cstr(stream->canonical),
-        mdk_str_cstr(" is outside the granted authority"));
+    /* The file left its bound while it was opened: the refusal names the
+     * path as written, and not where the file is now. */
+    long long message = mdk_refusal(path, refusing, 1);
     close(fd);
     pthread_mutex_destroy(&stream->lock);
     free(stream->path);
@@ -12579,8 +12984,10 @@ static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
   long long refused = mdk_confine_canonical(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
+    /* The refusal names the path the stream was opened by: where that led
+     * is outside the bound now in force, and is not told. */
     long long message = mdk_string_append(
-        mdk_str_cstr(stream->canonical ? stream->canonical : stream->path),
+        mdk_str_cstr(stream->path),
         mdk_str_cstr(stream->canonical ? " is outside the granted authority"
                                        : " was opened as a file with no path, which no bound admits"));
     return mdk_file_error_message(MDK_NOT_CAPABLE, message);

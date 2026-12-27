@@ -1,24 +1,38 @@
 /* A primitive that makes, removes, moves or inspects an entry acts in the
- * directory it judged, and one that reads or changes what a file is acts on
- * the file it judged.
+ * directory its walk held, and one that reads or changes what a file is acts
+ * on the file it took there.
  *
- * Linked with -Wl,--wrap=open,--wrap=openat,--wrap=fstatat, so the runtime's
- * open of the directory (or of the file) it is about to hold comes through
- * here.  The runtime has judged the name by then.
+ * Linked with -Wl,--wrap=openat,--wrap=fstatat,--wrap=syscall, so the walk's
+ * look at a name (fstatat) and its open of that name in the directory it
+ * holds (openat) come through here, and so does the one call that opens an
+ * exact element's directory (openat2).
  *
  * In an `early-` case the name is made to lead out of the grant just before
- * that open: what the runtime holds is outside, and the call is refused with
- * nothing outside changed.  In a `late-` case the name is changed just after
- * it: the call goes ahead in the directory, or on the file, that was held,
- * and still changes nothing outside.  A `steady-` case leaves the name alone.
- * What is inside and what is outside differ in size, mode or kind, so a call
- * made by the name after the hold prints something else.
+ * the walk looks at it: the walk reads a link that leads out, and the call
+ * is refused with nothing outside changed.  In a `mid-` case it is changed
+ * between the look and the open: the walk finds a link where it saw a
+ * directory and fails, and a file taken is found to be a link and refused.
+ * In a `late-` case it is changed just after the open: the call goes ahead
+ * in the directory, or on the file, that is held, and still changes nothing
+ * outside.  A `steady-` case leaves the name alone.  What is inside and what
+ * is outside differ in size, mode or kind, so a call made by the name after
+ * the open prints something else.
+ *
+ * A call on an entry whose path ends in `/` walks twice, once for what the
+ * path leads to and once for the entry.  Its `late-` case changes the name
+ * after the second walk's open, and its `between-` case after the first's:
+ * the second walk then reads a link that leads out, and the call is refused.
  *
  * `framed-remove` has a grant of one exact name and a bound of the same grant
  * entered before the name changes: the bound keeps naming the place it named
- * when it was entered.  `leaf-chmod` sets the mode of an entry that is a link
- * when the call starts, a file when the runtime looks at it, and a link out
- * of the grant afterwards.
+ * when it was entered.  `late-framed-remove` changes the name once that
+ * place's directory is held.  `leaf-chmod` sets the mode of an entry that is
+ * a link when the call starts, a file when the runtime looks at it, and a
+ * link out of the grant afterwards.  In `late-remove-slash` a directory
+ * becomes a file after `removeFile` of its name and a `/` looked at it: the
+ * call removes nothing.
+ *
+ * A case that asks for a change the runtime never reaches fails.
  *
  * Run as `probe <case> <dir>`, where <dir> is an empty absolute directory.
  * The probe lays out
@@ -42,6 +56,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
@@ -67,39 +82,65 @@ extern long long mdk_canonicalize_path(long long path, long long grant);
 extern long long mdk_file_exists(long long path, long long grant);
 extern long long mdk_path_entry_exists(long long path, long long grant);
 
-extern int __real_open(const char *path, int flags, ...);
 extern int __real_openat(int dir, const char *path, int flags, ...);
 extern int __real_fstatat(int dir, const char *path, struct stat *st, int flags);
+extern long __real_syscall(long number, ...);
+
+/* The moments a name can change at: before the walk looks at it, after a
+ * look, before it is opened in the directory held, and after that open. */
+enum swap_moment { BEFORE_LOOK, AFTER_LOOK, BEFORE_OPEN, AFTER_OPEN };
 
 static const char *swap_name;   /* the name to redirect, or NULL when not armed */
-static const char *swap_on;     /* the path whose open redirects it */
-static const char *swap_target; /* where it leads afterwards */
-static int swap_late;           /* after the open, not before it */
+static const char *swap_leaf;   /* its last component: what the runtime looks at and opens */
+static const char *swap_target; /* where it leads afterwards; NULL to put an empty file there */
+static enum swap_moment swap_when;
+static int swap_skip;           /* the moments of that kind that pass first */
 
 static void swap_now(void) {
   char aside[4096];
   const char *name = swap_name;
   swap_name = NULL;
   snprintf(aside, sizeof aside, "%s.was", name);
-  if (rename(name, aside) != 0 || symlink(swap_target, name) != 0) {
+  int moved = rename(name, aside);
+  if (moved == 0 && swap_target) moved = symlink(swap_target, name);
+  else if (moved == 0) {
+    int fd = __real_openat(AT_FDCWD, name, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    moved = fd < 0 ? -1 : close(fd);
+  }
+  if (moved != 0) {
     perror("swap");
     exit(90);
   }
 }
 
-int __wrap_open(const char *path, int flags, ...) {
-  mode_t mode = 0;
-  if (flags & O_CREAT) {
-    va_list ap;
-    va_start(ap, flags);
-    mode = (mode_t)va_arg(ap, int);
-    va_end(ap);
+/* Whether the name changes now: `path` is what the runtime gave the call. */
+static int swap_due(const char *path, enum swap_moment moment) {
+  if (!swap_name || swap_when != moment || strcmp(path, swap_leaf) != 0) return 0;
+  if (swap_skip > 0) {
+    swap_skip--;
+    return 0;
   }
-  int ours = swap_name && strcmp(path, swap_on) == 0;
-  if (ours && !swap_late) swap_now();
-  int fd = __real_open(path, flags, mode);
-  if (ours && swap_late) swap_now();
-  return fd;
+  return 1;
+}
+
+/* openat2 of the whole path of a directory: an exact element's.  The name
+ * changes after it, when that is the moment asked for. */
+long __wrap_syscall(long number, ...) {
+  va_list ap;
+  va_start(ap, number);
+  long a = va_arg(ap, long), b = va_arg(ap, long), c = va_arg(ap, long);
+  long d = va_arg(ap, long), e = va_arg(ap, long), f = va_arg(ap, long);
+  va_end(ap);
+  long returned = __real_syscall(number, a, b, c, d, e, f);
+#ifdef SYS_openat2
+  if (number == SYS_openat2 && swap_name && swap_when == AFTER_OPEN
+      && strcmp((const char *)b, swap_name) == 0) {
+    int kept = errno;
+    swap_now();
+    errno = kept;
+  }
+#endif
+  return returned;
 }
 
 /* `leaf-chmod`: the entry `leaf_name` of `leaf_dir` is a link when the call
@@ -110,7 +151,7 @@ static const char *leaf_name, *leaf_dir, *leaf_target;
 static void leaf_before(const char *path) {
   if (!leaf_name || strcmp(path, leaf_name) != 0) return;
   if (unlinkat(AT_FDCWD, leaf_dir, 0) != 0) { perror("leaf"); exit(91); }
-  int fd = __real_open(leaf_dir, O_WRONLY | O_CREAT | O_EXCL, 0644);
+  int fd = __real_openat(AT_FDCWD, leaf_dir, O_WRONLY | O_CREAT | O_EXCL, 0644);
   if (fd < 0 || close(fd) != 0) { perror("leaf"); exit(91); }
 }
 
@@ -129,15 +170,23 @@ int __wrap_openat(int dir, const char *path, int flags, ...) {
     va_end(ap);
   }
   leaf_before(path);
+  if (swap_due(path, BEFORE_OPEN)) swap_now();
   int fd = __real_openat(dir, path, flags, mode);
+  int kept = errno;
+  if (swap_due(path, AFTER_OPEN)) swap_now();
   leaf_after(path);
+  errno = kept;
   return fd;
 }
 
 int __wrap_fstatat(int dir, const char *path, struct stat *st, int flags) {
   leaf_before(path);
+  if (swap_due(path, BEFORE_LOOK)) swap_now();
   int found = __real_fstatat(dir, path, st, flags);
+  int kept = errno;
+  if (swap_due(path, AFTER_LOOK)) swap_now();
   leaf_after(path);
+  errno = kept;
   return found;
 }
 
@@ -190,7 +239,7 @@ static void entry(const char *label, const char *rest) {
 }
 
 static void file(const char *rest, const char *text, mode_t mode) {
-  int fd = __real_open(at(rest), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  int fd = __real_openat(AT_FDCWD, at(rest), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0 || write(fd, text, strlen(text)) < 0 || fchmod(fd, mode) != 0 || close(fd) != 0) {
     perror("layout");
     exit(93);
@@ -221,13 +270,27 @@ int mdk_program_main(int argc, char **argv) {
   long long grant = mdk_cons(str(at("in/*")), mdk_nil());
   /* Where the entries of `in/dir` are once its name is changed. */
   const char *inside = "in/dir";
-  int entry_swap = 0, file_swap = 0, framed = 0, leaf = 0;
+  int entry_swap = 0, file_swap = 0, framed = 0, leaf = 0, late = 0, armed = 0;
   if (strncmp(which, "early-", 6) == 0) {
     which += 6;
     entry_swap = file_swap = 1;
+    swap_when = BEFORE_LOOK;
+  } else if (strncmp(which, "mid-", 4) == 0) {
+    which += 4;
+    entry_swap = file_swap = 1;
+    swap_when = BEFORE_OPEN;
+  } else if (strncmp(which, "between-", 8) == 0) {
+    which += 8;
+    entry_swap = 1;
+    swap_when = AFTER_OPEN;
+  } else if (strncmp(which, "late-framed-", 12) == 0) {
+    which += 12;
+    entry_swap = framed = late = 1;
+    swap_when = AFTER_OPEN;
   } else if (strncmp(which, "late-", 5) == 0) {
     which += 5;
-    entry_swap = file_swap = swap_late = 1;
+    entry_swap = file_swap = late = 1;
+    swap_when = AFTER_OPEN;
   } else if (strncmp(which, "steady-", 7) == 0) {
     which += 7;
   } else if (strncmp(which, "framed-", 7) == 0) {
@@ -245,14 +308,17 @@ int mdk_program_main(int argc, char **argv) {
   const char *none = strdup(at("out/none"));
   static char in_dir[4096];
 #define IN_DIR(leaf) (snprintf(in_dir, sizeof in_dir, "%s/%s", inside, leaf), in_dir)
-/* The runtime holds the directory `in/dir`, and that open changes the name. */
+/* The walk goes through the directory `in/dir`, and `in/dir` is the name
+ * that changes. */
 #define ENTRY_CASE() \
-  do { if (entry_swap) { swap_name = swap_on = sub; swap_target = out; } } while (0)
-/* The runtime holds what `path` leads to, and that open changes `in/dir`. */
-#define THROUGH_CASE(path) \
-  do { if (entry_swap) { swap_name = sub; swap_on = (path); swap_target = out; } } while (0)
+  do { if (entry_swap) { swap_name = sub; swap_leaf = "dir"; swap_target = out; armed = 1; } } while (0)
+/* The same for a call on an entry whose path ends in `/`, which walks twice:
+ * late is after the second walk's open. */
+#define SLASHED_ENTRY_CASE() \
+  do { ENTRY_CASE(); if (late) swap_skip = 1; } while (0)
+/* The call takes the file `in/name`, and that is the name that changes. */
 #define FILE_CASE(target) \
-  do { if (file_swap) { swap_name = swap_on = name; swap_target = (target); } } while (0)
+  do { if (file_swap) { swap_name = name; swap_leaf = "name"; swap_target = (target); armed = 1; } } while (0)
 
   if (framed && strcmp(which, "remove") == 0) {
     /* One exact name granted, and a bound of that grant entered first. */
@@ -260,6 +326,8 @@ int mdk_program_main(int argc, char **argv) {
     long long exact = mdk_cons(str(at("in/dir/both")), mdk_nil());
     if (!mdk_file_bound_push(&frame, MDK_BOUND_WRITE, exact)) return 83;
     ENTRY_CASE();
+    /* With no moment asked for, the name changes before the call. */
+    if (!late) swap_now();
     show("removeFile", mdk_remove_file(str(at("in/dir/both")), exact), 0);
     entry("inside", IN_DIR("both"));
     entry("outside", "out/both");
@@ -273,8 +341,21 @@ int mdk_program_main(int argc, char **argv) {
     show("removeDir", mdk_remove_dir(str(at("in/dir/empty")), grant), 0);
     entry("inside", IN_DIR("empty"));
     entry("outside", "out/empty");
+  } else if (strcmp(which, "remove-slash") == 0) {
+    /* The directory `in/dir/empty` becomes a file once the call has looked
+     * at it for what the `/` asks: its third look at the name, after the
+     * walk's and the one that reads what the path leads to. */
+    const char *empty = strdup(at("in/dir/empty"));
+    swap_name = empty;
+    swap_leaf = "empty";
+    swap_target = NULL;
+    swap_when = AFTER_LOOK;
+    swap_skip = 2;
+    armed = 1;
+    show("removeFile", mdk_remove_file(str(at("in/dir/empty/")), grant), 0);
+    entry("inside", "in/dir/empty");
   } else if (strcmp(which, "rmdir-slash") == 0) {
-    ENTRY_CASE();
+    SLASHED_ENTRY_CASE();
     show("removeDir", mdk_remove_dir(str(at("in/dir/empty/")), grant), 0);
     entry("inside", IN_DIR("empty"));
     entry("outside", "out/empty");
@@ -284,7 +365,7 @@ int mdk_program_main(int argc, char **argv) {
     entry("inside", IN_DIR("made"));
     entry("outside", "out/made");
   } else if (strcmp(which, "mkdir-slash") == 0) {
-    ENTRY_CASE();
+    SLASHED_ENTRY_CASE();
     show("makeDir", mdk_make_dir(str(at("in/dir/made/")), grant), 0);
     entry("inside", IN_DIR("made"));
     entry("outside", "out/made");
@@ -339,7 +420,7 @@ int mdk_program_main(int argc, char **argv) {
     entry("inside", "in/dir/kind");
   } else if (strcmp(which, "chmod-slash") == 0) {
     const char *slashed = strdup(at("in/dir/empty/"));
-    THROUGH_CASE(slashed);
+    ENTRY_CASE();
     show("setFileMode", mdk_set_file_mode(str(slashed), (0700 << 1) | 1, grant), 0);
     entry("inside", IN_DIR("empty"));
     entry("outside", "out/empty");
@@ -350,7 +431,7 @@ int mdk_program_main(int argc, char **argv) {
     else show("isSymlink", (long long)is, 0);
   } else if (strcmp(which, "is-link-slash") == 0) {
     const char *slashed = strdup(at("in/dir/empty/"));
-    THROUGH_CASE(slashed);
+    ENTRY_CASE();
     const long long *is = (const long long *)mdk_is_symlink(str(slashed), grant);
     if (is[0] == MDK_TAG_OK) printf("isSymlink: Ok %s\n", is[1] == 3 ? "True" : "False");
     else show("isSymlink", (long long)is, 0);
@@ -388,10 +469,14 @@ int mdk_program_main(int argc, char **argv) {
   } else if (strcmp(which, "exists") == 0) {
     /* Late, the name comes to lead nowhere: asked by the name again, the
      * file would be absent. */
-    FILE_CASE(swap_late ? none : kept);
+    FILE_CASE(late ? none : kept);
     printf("fileExists: %s\n", mdk_file_exists(str(name), grant) ? "True" : "False");
   } else {
     return 82;
+  }
+  if (armed && swap_name) {
+    fprintf(stderr, "the runtime never reached the moment %s was to change at\n", swap_name);
+    return 84;
   }
   return 0;
 }

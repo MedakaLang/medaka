@@ -356,13 +356,18 @@ differences from native are three. The worker's vfs has no symbolic links. The
 host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
 build on macOS has 1024. A place whose text reaches that length fails the
 call (above).
-The modes follow `runtime/medaka_rt.c`
-(`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
+Each operation is judged as one on an entry or by what its path leads to, and
+as a read or a write, as `runtime/medaka_rt.c` judges it. As `(entry, write)`:
+`readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,
 `appendFile`, `writeFileBytes`, `writeFileMode`, `fsync` and `setModifiedTime` are `(0, 1)`; `makeDir`,
-`removeFile`, `removeDir`, `setFileMode` and `createSymlink` are `(1, 1)`; `isSymlink` and
-`readLink` are `(1, 0)`;
-`rename` is `(1, 1)` on both paths. A `Net` bound is judged by `urlRefusal`
+`removeFile`, `removeDir`, `createSymlink` and `createPrivateEntryRaw` are `(1, 1)`, and so is
+`rename` on both paths. An entry operation on a path that ends in a name and
+then `/` is judged both ways, by what the path leads to and by the entry
+(EFFECTS-SEMANTICS §2.3), and the host then calls by the path as written, so
+the system answers for the spelling. `setFileMode` is `(1, 1)`, and `isSymlink`,
+`readLink` and `pathEntryExists` are `(1, 0)`, for a path that ends in a name;
+for any other spelling they are judged by what the path leads to. A `Net` bound is judged by `urlRefusal`
 alone: the grant and each active `Net` bound must admit the URL as text, and a
 pattern the URL `fetch` makes of it too, with no file system.
 

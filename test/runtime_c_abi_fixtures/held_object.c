@@ -8,7 +8,7 @@
  *
  * In a plain case the name is the file's own.  The open follows no link, so
  * the call is refused and nothing outside is read or written.  A stream is
- * opened by its whole name and judged by the file that was opened.
+ * opened the same way.
  *
  * In the `late-dir` case the name is the directory that holds the file.  It
  * leads out while the file is opened and is put back afterwards.  The runtime
@@ -21,6 +21,12 @@
  * In the `replaced` case another file is renamed over the name just after it
  * is opened, as a writer that replaces a file whole does.  Both files are
  * inside the grant, and the call reads the one it opened.
+ *
+ * In a `moved-...` case the file is renamed out of the granted directory just
+ * after the runtime opened it.  A read reads the file it opened, which was
+ * inside.  A call that then judges the file by where it is, `canonicalizePath`
+ * and a stream open, is refused, and the refusal names the path the program
+ * wrote and not where the file went.
  *
  * A case named `filtered-...` answers the runtime's openat2 with EPERM, as a
  * system call filter that does not know the call does; the case must come
@@ -59,6 +65,7 @@ extern long long mdk_list_dir(long long path, long long grant);
 extern long long mdk_copy_file(long long src, long long dst, long long src_grant,
                                long long dst_grant);
 extern long long mdk_file_open_read(long long path, long long grant);
+extern long long mdk_canonicalize_path(long long path, long long grant);
 extern long long mdk_write_file_bytes(long long path, long long arr, long long grant);
 extern long long mdk_write_file_mode(long long path, long long mode_tagged, long long content,
                                      long long grant);
@@ -97,6 +104,8 @@ static const char *swap_via;    /* a `-dir` case: the directory to redirect, for
 static int swap_early;          /* `early-dir`: redirect it as the runtime enters it */
 static int swap_done;           /* a `-dir` case: the directory was redirected */
 static const char *replace_name; /* `replaced`: the name to rename a new file over */
+static const char *move_name;    /* `moved-`: the file to rename out once it is opened */
+static const char *move_to;      /* where it goes */
 
 /* The last name of a path: what the runtime gives openat. */
 static const char *leaf(const char *path) {
@@ -113,6 +122,15 @@ static void replace_now(void) {
   if (!f || fputs("replaced\n", f) < 0 || fclose(f) != 0 || rename(next, name) != 0) {
     perror("replace");
     exit(92);
+  }
+}
+
+static void move_now(void) {
+  const char *name = move_name;
+  move_name = NULL;
+  if (rename(name, move_to) != 0) {
+    perror("move");
+    exit(93);
   }
 }
 
@@ -175,6 +193,7 @@ int __wrap_openat(int dirfd, const char *path, int flags, ...) {
   if (swap_name && !swap_via && strcmp(path, leaf(swap_name)) == 0) swap_now();
   int fd = __real_openat(dirfd, path, flags, mode);
   if (replace_name && strcmp(path, leaf(replace_name)) == 0) replace_now();
+  if (move_name && fd >= 0 && strcmp(path, leaf(move_name)) == 0) move_now();
   return fd;
 }
 
@@ -208,6 +227,27 @@ static void show(const char *label, long long result, int text_payload) {
   const char *text = (const char *)s + 24;
   const char *colon = memchr(text, ':', (size_t)s[1]);
   printf("%s: Err %.*s\n", label, (int)(colon ? colon - text : s[1]), text);
+}
+
+/* What a refusal names: the path the program wrote, and not `elsewhere`.  A
+ * stream's error is `kinded`: a pair of its kind, 9 for a refusal, and its
+ * text. */
+static void show_refusal(const char *label, long long result, int kinded, const char *written,
+                         const char *elsewhere) {
+  const long long *cell = (const long long *)result;
+  const long long *s = (const long long *)cell[1];
+  if (cell[0] == MDK_TAG_OK || !kinded) show(label, result, 0);
+  if (cell[0] == MDK_TAG_OK) return;
+  if (kinded) {
+    long long kind = s[1] >> 1;
+    s = (const long long *)s[2];
+    if (kind == 9) printf("%s: Err ENOTCAPABLE\n", label);
+    else printf("%s: Err of kind %lld\n", label, kind);
+  }
+  char text[8192];
+  snprintf(text, sizeof text, "%.*s", (int)s[1], (const char *)s + 24);
+  printf("names the path as written: %s\n", strstr(text, written) ? "yes" : "no");
+  printf("names where the file went: %s\n", strstr(text, elsewhere) ? "yes" : "no");
 }
 
 static void cat(const char *label, const char *path) {
@@ -248,6 +288,13 @@ int mdk_program_main(int argc, char **argv) {
   int steady = strncmp(which, "steady-", 7) == 0;   /* the name stays where it was */
   if (steady) which += 7;
   if (!steady) { swap_name = name; swap_target = kept; }
+  static char moved[4096];
+  snprintf(moved, sizeof moved, "%s/out/private-name", dir);
+  if (strncmp(which, "moved-", 6) == 0) {
+    swap_name = NULL;
+    move_name = name;
+    move_to = moved;
+  }
 
   if (strcmp(which, "read") == 0) {
     show("readFile", mdk_read_file(str(name), grant), 1);
@@ -258,6 +305,13 @@ int mdk_program_main(int argc, char **argv) {
   } else if (strcmp(which, "stream") == 0) {
     const long long *opened = (const long long *)mdk_file_open_read(str(name), grant);
     printf("openReader: %s\n", opened[0] == MDK_TAG_OK ? "Ok" : "Err");
+  } else if (strcmp(which, "moved-read") == 0) {
+    show("readFile", mdk_read_file(str(name), grant), 1);
+  } else if (strcmp(which, "moved-canonical") == 0) {
+    show_refusal("canonicalizePath", mdk_canonicalize_path(str(name), grant), 0, name,
+                 "private-name");
+  } else if (strcmp(which, "moved-stream") == 0) {
+    show_refusal("openReader", mdk_file_open_read(str(name), grant), 1, name, "private-name");
   } else if (strcmp(which, "replaced") == 0) {
     swap_name = NULL;
     replace_name = name;
@@ -320,5 +374,6 @@ int mdk_program_main(int argc, char **argv) {
   } else {
     return 82;
   }
+  if (move_name) return 94; /* the file was never moved: the case tested nothing */
   return 0;
 }
