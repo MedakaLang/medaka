@@ -1118,7 +1118,7 @@ hubTable g tables decls =
   flatMap
     (path => match path
       UseWild _ => optionOr [] (lookupAssoc (useModId path) tables)
-      _ => ifaceNamedMethodRows g [] tables path)
+      _ => ifaceNamedMethodRows g [] (omFromPairs tables omEmpty) path)
     (pubUsePaths decls)
 
 -- Each hub's alias method set, folded as the alias rewrite folds it.

@@ -4151,7 +4151,7 @@ ifaceNamedMethodIdents env path methods = match importedBindings path
 export
 ifaceNamedMethodRows : GraphCtx ->
   List (String, a) ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   UsePath ->
   List (String, a)
 ifaceNamedMethodRows gctx coreV depEnv path =
@@ -4165,14 +4165,14 @@ ifaceNamedMethodRows gctx coreV depEnv path =
       (optionOr [] (omLookup mid menv.meExports)))
 
 declaredRow : List (String, a) ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   (String, Ident) ->
   List (String, a)
 declaredRow coreV depEnv (local, Ident _ origin name) =
   let table =
     identOriginFold
       None
-      (m => if m == preludeModuleId then Some coreV else lookupAssoc m depEnv)
+      (m => if m == preludeModuleId then Some coreV else omLookup m depEnv)
       origin
   match table
     None => []
