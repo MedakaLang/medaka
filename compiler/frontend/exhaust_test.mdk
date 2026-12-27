@@ -814,6 +814,66 @@ test "an unreachable clause is reported at its own body" = expectEach [
   ),
 ]
 
+-- The messages the guard pass gives [src].
+guardWarnings : String -> List String
+guardWarnings src =
+  map
+    ((_, msg, _) => msg)
+    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) [] (parse src))
+
+-- `Shape` has two constructors with fields, `Box` one constructor.
+guardBind : String -> List String
+guardBind guard =
+  guardWarnings
+    """
+    data Shape = Circle { r : Int } | Dot
+    data Box = Box Int
+    data W = W { w : Int }
+    f x | \{guard} = 1
+    """
+
+test "a pattern bind that can fail leaves its clause partial" =
+  let partial = ["Warning: guards may not be exhaustive"]
+  expectEach [
+    (
+      "a record pattern of one constructor of two",
+      expectEqual partial (guardBind "Circle { r } <- x"),
+    ),
+    ("a constructor of two", expectEqual partial (guardBind "Dot <- x")),
+    (
+      "a literal under the only constructor",
+      expectEqual partial (guardBind "Box 1 <- x"),
+    ),
+    (
+      "a literal field of the only constructor",
+      expectEqual partial (guardBind "W { w = 1 } <- x"),
+    ),
+    ("one Boolean", expectEqual partial (guardBind "(True | True) <- x")),
+    ("a range", expectEqual partial (guardBind "0..=9 <- x")),
+    (
+      "a record pattern whose constructor is not known",
+      expectEqual partial (guardBind "Other { r } <- x"),
+    ),
+  ]
+
+test "a pattern bind that matches every value makes its clause total" = expectEach
+  [
+    (
+      "the only constructor of a type",
+      expectEqual [] (guardBind "Box y <- x"),
+    ),
+    (
+      "a record pattern of the only constructor",
+      expectEqual [] (guardBind "W { w } <- x"),
+    ),
+    ("unit", expectEqual [] (guardBind "() <- x")),
+    ("both Booleans", expectEqual [] (guardBind "(True | False) <- x")),
+    (
+      "every constructor, under a tuple",
+      expectEqual [] (guardBind "(Circle _ | Dot, y) <- x"),
+    ),
+  ]
+
 test "a guard above a `where` can fall through" = expectAll [
   expectEqual
     []
