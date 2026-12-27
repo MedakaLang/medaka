@@ -1,15 +1,24 @@
 import async.{
   Async(..),
+  Scheduler(..),
   Semaphore,
+  Step(..),
   Task,
   await,
+  awaitAny,
   concurrent,
   concurrentAtMost,
+  drive,
+  endWatching,
   liftIO,
+  newScheduler,
   newSemaphore,
   run,
   sleep,
   spawnTask,
+  steps,
+  waitAt,
+  waitRead,
   withPermit,
   yield,
 }
@@ -17,6 +26,8 @@ import async.deadline.{Deadline}
 import list.{findIndex, reverse, sort, take}
 import map as M
 import time.duration.{millis}
+import time.instant as Instant
+import time.instant.{Instant}
 import test.{
   expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -28,6 +39,18 @@ test "expiredNow reads the clock without yielding" =
 
 test "expiredNow does not expire the deadline that never passes" =
   expectFalse (Deadline.expiredNow Deadline.never)
+
+-- Waits on a descriptor `n` times with a deadline already past.
+glances : Instant -> Int -> Async <Clock | e> Unit
+glances _ 0 = deferPure ()
+glances past n =
+  deferThen (awaitAny [waitRead 0, waitAt past]) (_ => glances past (n - 1))
+
+test "waits on a descriptor that all end by a deadline do not pile up for the poller" =
+  let sched = newScheduler (steps (glances (Instant.now ()) 1000) (_ => Stop))
+  drive sched 1
+  endWatching sched
+  expectAtMost 70 (length !sched.changes)
 
 -- What a pooled task did and when: the order of these events across all the
 -- tasks of a run is what the limit tests read.
