@@ -1,5 +1,5 @@
 # META
-source_lines=1309
+source_lines=1307
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -1078,23 +1078,21 @@ placeholderMonoOf callee placeholders = match lookupAssoc callee placeholders
 -- panics in `popMarkedClause`).
 export
 rebuildGroupDecls : OrdMap (List (List Pat, Expr)) -> List Decl -> List Decl
-rebuildGroupDecls grouped prog = rebuildGroupDeclsGo grouped omEmpty [] prog
-
--- A loop: a frame a declaration of `core` is more stack than a browser's worker has.
-rebuildGroupDeclsGo : OrdMap (List (List Pat, Expr)) ->
-  OrdMap (List (List Pat, Expr)) ->
-  List Decl ->
-  List Decl ->
-  List Decl
-rebuildGroupDeclsGo _ _ done [] = reverse done
-rebuildGroupDeclsGo grouped pending done (d :: rest) =
-  let (d2, pending2) = rebuildGroupDecl grouped pending d
-  rebuildGroupDeclsGo grouped pending2 (d2 :: done) rest
+rebuildGroupDecls grouped prog = go omEmpty [] prog
+  where
+    -- A loop: a frame a declaration of `core` is more stack than a browser's worker has.
+    go _ done [] = reverse done
+    go pending done (d :: rest) =
+      let (d2, pending2) = rebuildGroupDecl grouped pending d
+      go pending2 (d2 :: done) rest
 
 rebuildGroupDecl : OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr)) ->
   Decl ->
   (Decl, OrdMap (List (List Pat, Expr)))
+-- Bound: top level, not a local `go`, so that `test/catch_all_census.ledger` lists its
+-- wildcard arm over `Decl`.
+-- lint-disable-next-line rule-threaded-invariant
 rebuildGroupDecl grouped pending (DFunDef pub n _ _ site bid) =
   let ((ps, e), pending2) = popMarkedClause grouped pending n
   (DFunDef pub n ps e site bid, pending2)
@@ -1528,10 +1526,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "placeholderMonoOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Mono"))))
 (DFunDef false "placeholderMonoOf" ((PVar "callee") (PVar "placeholders")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "callee")) (EVar "placeholders")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "markRecursiveOccurrences: ")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString " is not a member of the group")))))))
 (DTypeSig true "rebuildGroupDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "rebuildGroupDecls" ((PVar "grouped") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "rebuildGroupDeclsGo") (EVar "grouped")) (EVar "omEmpty")) (EListLit)) (EVar "prog")))
-(DTypeSig false "rebuildGroupDeclsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "rebuildGroupDeclsGo" (PWild PWild (PVar "done") (PList)) (EApp (EVar "reverse") (EVar "done")))
-(DFunDef false "rebuildGroupDeclsGo" ((PVar "grouped") (PVar "pending") (PVar "done") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildGroupDecl") (EVar "grouped")) (EVar "pending")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rebuildGroupDeclsGo") (EVar "grouped")) (EVar "pending2")) (EBinOp "::" (EVar "d2") (EVar "done"))) (EVar "rest")))))
+(DFunDef false "rebuildGroupDecls" ((PVar "grouped") (PVar "prog")) (ELetGroup ((lgb "go" (clause (PWild (PVar "done") (PList)) (EApp (EVar "reverse") (EVar "done"))) (clause ((PVar "pending") (PVar "done") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildGroupDecl") (EVar "grouped")) (EVar "pending")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "pending2")) (EBinOp "::" (EVar "d2") (EVar "done"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "omEmpty")) (EListLit)) (EVar "prog"))))
 (DTypeSig false "rebuildGroupDecl" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))))
 (DFunDef false "rebuildGroupDecl" ((PVar "grouped") (PVar "pending") (PCon "DFunDef" (PVar "pub") (PVar "n") PWild PWild (PVar "site") (PVar "bid"))) (EBlock (DoLet false false (PTuple (PTuple (PVar "ps") (PVar "e")) (PVar "pending2")) (EApp (EApp (EApp (EVar "popMarkedClause") (EVar "grouped")) (EVar "pending")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EVar "e")) (EVar "site")) (EVar "bid")) (EVar "pending2")))))
 (DFunDef false "rebuildGroupDecl" ((PVar "grouped") (PVar "pending") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EBlock (DoLet false false (PTuple (PVar "binds2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildLetBinds") (EVar "grouped")) (EVar "pending")) (EVar "binds"))) (DoExpr (ETuple (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EVar "binds2")) (EVar "pending2")))))
@@ -1777,10 +1772,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "placeholderMonoOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Mono"))))
 (DFunDef false "placeholderMonoOf" ((PVar "callee") (PVar "placeholders")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "callee")) (EVar "placeholders")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "markRecursiveOccurrences: ")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString " is not a member of the group")))))))
 (DTypeSig true "rebuildGroupDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "rebuildGroupDecls" ((PVar "grouped") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "rebuildGroupDeclsGo") (EVar "grouped")) (EVar "omEmpty")) (EListLit)) (EVar "prog")))
-(DTypeSig false "rebuildGroupDeclsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "rebuildGroupDeclsGo" (PWild PWild (PVar "done") (PList)) (EApp (EVar "reverse") (EVar "done")))
-(DFunDef false "rebuildGroupDeclsGo" ((PVar "grouped") (PVar "pending") (PVar "done") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildGroupDecl") (EVar "grouped")) (EVar "pending")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rebuildGroupDeclsGo") (EVar "grouped")) (EVar "pending2")) (EBinOp "::" (EVar "d2") (EVar "done"))) (EVar "rest")))))
+(DFunDef false "rebuildGroupDecls" ((PVar "grouped") (PVar "prog")) (ELetGroup ((lgb "go" (clause (PWild (PVar "done") (PList)) (EApp (EVar "reverse") (EVar "done"))) (clause ((PVar "pending") (PVar "done") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildGroupDecl") (EVar "grouped")) (EVar "pending")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "pending2")) (EBinOp "::" (EVar "d2") (EVar "done"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "omEmpty")) (EListLit)) (EVar "prog"))))
 (DTypeSig false "rebuildGroupDecl" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))))
 (DFunDef false "rebuildGroupDecl" ((PVar "grouped") (PVar "pending") (PCon "DFunDef" (PVar "pub") (PVar "n") PWild PWild (PVar "site") (PVar "bid"))) (EBlock (DoLet false false (PTuple (PTuple (PVar "ps") (PVar "e")) (PVar "pending2")) (EApp (EApp (EApp (EVar "popMarkedClause") (EVar "grouped")) (EVar "pending")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EVar "e")) (EVar "site")) (EVar "bid")) (EVar "pending2")))))
 (DFunDef false "rebuildGroupDecl" ((PVar "grouped") (PVar "pending") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EBlock (DoLet false false (PTuple (PVar "binds2") (PVar "pending2")) (EApp (EApp (EApp (EVar "rebuildLetBinds") (EVar "grouped")) (EVar "pending")) (EVar "binds"))) (DoExpr (ETuple (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EVar "binds2")) (EVar "pending2")))))
