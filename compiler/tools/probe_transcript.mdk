@@ -67,7 +67,7 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{contains, indexOf, replaceAll, trimAscii}
+import string.{contains, indexOf, replaceAll, stripPrefix, trimAscii}
 import int as Int
 import list.{last}
 
@@ -404,9 +404,10 @@ decodeValue (l :: []) = unquoteLit l
 decodeValue _ = None
 
 -- The inverse of `debugStringLit` (runtime/medaka_rt.c): a double-quoted body
--- in which `\\ \n \t \r \0 \"` are the only escapes.  Codepoint-indexed while
--- the escaper is byte-oriented, which agrees: every escape it writes is ASCII
--- and every other byte passes through untouched.
+-- in which `\\ \n \t \r \0 \"` and `\u{h}`, for every other control character,
+-- are the only escapes.  Codepoint-indexed while the escaper is byte-oriented,
+-- which agrees: every escape it writes is ASCII and every other byte passes
+-- through untouched.
 --
 -- The scan walks an `Array Char` taken once up front rather than indexing the
 -- `String` per character: a codepoint index into a UTF-8 string resolves by
@@ -433,10 +434,25 @@ unquoteScan cs i0 end acc0 = go i0 acc0
       | arrayGetUnsafe i cs == '\\' =
         if i + 1 >= end then
           None
+        else if arrayGetUnsafe (i + 1) cs
+          == 'u' then match unicodeEscape cs (i + 2) end
+          Some (c, next) => go next (c :: acc)
+          None => None
         else match unescapeChar (arrayGetUnsafe (i + 1) cs)
           Some c => go (i + 2) (c :: acc)
           None => None
       | otherwise = go (i + 1) (arrayGetUnsafe i cs :: acc)
+
+-- The character of a `{h}` at index [open], and the index after its brace.
+unicodeEscape : Array Char -> Int -> Int -> Option (Char, Int)
+unicodeEscape cs open end = do
+  close <- find
+    (i => arrayGetUnsafe i cs == '}')
+    [open..=min (end - 1) (open + 7)]
+  digits <- stripPrefix "{" (stringFromChars (slice cs open close))
+  code <- Int.parseRadix 16 digits
+  c <- charFromCode code
+  Some (c, close + 1)
 
 unescapeChar : Char -> Option Char
 unescapeChar 'n' = Some '\n'
