@@ -1,5 +1,5 @@
 # META
-source_lines=110
+source_lines=141
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doctest_code.mdk — a file's doctests as code at the place the file has
@@ -12,7 +12,7 @@ import frontend.lexer.{collectComments}
 import frontend.ast.{Loc(..)}
 import list.{drop, sortOn, takeWhile, zip}
 import string.{
-  chars, contains, fromChars, join, lines, repeat, split, trimAscii
+  chars, contains, fromChars, indexOf, join, lines, repeat, split, trimAscii
 }
 import tools.doctest.{Example, exampleInput, exampleLine, extractExamples}
 import tools.name_places.{NamePlace, placedIdentifiers}
@@ -78,8 +78,29 @@ export
 doctestTokens : List String -> List Tok
 doctestTokens sources =
   flatMap
-    (source => filter (t => t.tkText /= doctestHost) (identifierTokens source))
+    (source =>
+      let (above, text) = belowBlank source
+      identifierTokens text
+        |> filter (t => t.tkText /= doctestHost)
+        |> map (lowerTok above))
     sources
+
+-- A source of `doctestSources` without the empty lines above its head, and how many
+-- they are.  Reading them for each example costs the examples times the lines.
+export
+belowBlank : String -> (Int, String)
+belowBlank source =
+  let above = optionOr 0 (indexOf doctestHost source)
+  (above, stringSlice above (stringLength source) source)
+
+-- A token [above] lines further down.
+export
+lowerTok : Int -> Tok -> Tok
+lowerTok above t = Tok { t | tkLoc = lowerLoc above t.tkLoc }
+
+lowerLoc : Int -> Loc -> Loc
+lowerLoc above (Loc file line col endLine endCol) =
+  Loc file (line + above) col (endLine + above) endCol
 
 {- | The identifiers of [src] that are code, in source order: its tokens, and those of
    its doctests. -}
@@ -93,14 +114,24 @@ export
 placedCode : String -> List (Tok, NamePlace)
 placedCode src =
   placedIdentifiers src
-    ++ filter
-      ((t, _) => t.tkText /= doctestHost)
-      (flatMap placedIdentifiers (doctestSources src))
+    ++ flatMap
+      (source =>
+        let (above, text) = belowBlank source
+        placedIdentifiers text
+          |> filter ((t, _) => t.tkText /= doctestHost)
+          |> map ((t, place) => (lowerTok above t, place)))
+      (doctestSources src)
 
 {- | `recordHeads` of [src] and of its doctests. -}
 export
 codeRecordHeads : String -> List (Loc, Loc)
-codeRecordHeads src = flatMap recordHeads (src :: doctestSources src)
+codeRecordHeads src =
+  let headsIn source =
+    let (above, text) = belowBlank source
+    map
+      ((label, head) => (lowerLoc above label, lowerLoc above head))
+      (recordHeads text)
+  recordHeads src ++ flatMap headsIn (doctestSources src)
 
 {- | The identifier tokens [tokens] of a source with those of its doctests, [examples],
    among them. -}
@@ -117,7 +148,7 @@ withDoctests examples tokens =
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "sortOn" false) (mem "takeWhile" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "join" false) (mem "lines" false) (mem "repeat" false) (mem "split" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "indexOf" false) (mem "join" false) (mem "lines" false) (mem "repeat" false) (mem "split" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false) (mem "recordHeads" false))))
@@ -130,13 +161,19 @@ withDoctests examples tokens =
 (DTypeSig false "placedLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "placedLine" ((PVar "fileLine") (PVar "body")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "chars") (EVar "fileLine"))) (DoLet false false (PVar "before") (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ">"))))) (EVar "all"))) (DoExpr (EMatch (EApp (EApp (EVar "drop") (EApp (EVar "length") (EVar "before"))) (EVar "all")) (arm (PCons (PLit (LChar ">")) (PCons (PLit (LChar " ")) (PVar "after"))) () (EBlock (DoLet false false (PVar "lead") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "before")))) (DoLet false false (PVar "text") (EApp (EVar "fromChars") (EVar "after"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "lead") (ELit (LString ""))) (EBinOp "==" (EVar "lead") (ELit (LString "--")))) (EBinOp "==" (EApp (EVar "trimAscii") (EVar "text")) (EApp (EVar "trimAscii") (EVar "body")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (EBinOp "+" (EApp (EVar "length") (EVar "before")) (ELit (LInt 2)))) (ELit (LString " "))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (EVar "None"))))) (arm PWild () (EVar "None"))))))
 (DTypeSig true "doctestTokens" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Tok"))))
-(DFunDef false "doctestTokens" ((PVar "sources")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "source")) (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost")))) (EApp (EVar "identifierTokens") (EVar "source"))))) (EVar "sources")))
+(DFunDef false "doctestTokens" ((PVar "sources")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "identifierTokens") (EVar "text")) (EApp (EVar "filter") (ELam ((PVar "t")) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost"))))) (EApp (EVar "map") (EApp (EVar "lowerTok") (EVar "above")))))))) (EVar "sources")))
+(DTypeSig true "belowBlank" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String"))))
+(DFunDef false "belowBlank" ((PVar "source")) (EBlock (DoLet false false (PVar "above") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "indexOf") (EVar "doctestHost")) (EVar "source")))) (DoExpr (ETuple (EVar "above") (EApp (EApp (EApp (EVar "stringSlice") (EVar "above")) (EApp (EVar "stringLength") (EVar "source"))) (EVar "source"))))))
+(DTypeSig true "lowerTok" (TyFun (TyCon "Int") (TyFun (TyCon "Tok") (TyCon "Tok"))))
+(DFunDef false "lowerTok" ((PVar "above") (PVar "t")) (EVariantUpdate "Tok" (EVar "t") ((fa "tkLoc" (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EFieldAccess (EVar "t") "tkLoc"))))))
+(DTypeSig false "lowerLoc" (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "lowerLoc" ((PVar "above") (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EBinOp "+" (EVar "line") (EVar "above"))) (EVar "col")) (EBinOp "+" (EVar "endLine") (EVar "above"))) (EVar "endCol")))
 (DTypeSig true "codeTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "codeTokens" ((PVar "src")) (EApp (EApp (EVar "withDoctests") (EApp (EVar "doctestTokens") (EApp (EVar "doctestSources") (EVar "src")))) (EApp (EVar "identifierTokens") (EVar "src"))))
 (DTypeSig true "placedCode" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Tok") (TyCon "NamePlace")))))
-(DFunDef false "placedCode" ((PVar "src")) (EBinOp "++" (EApp (EVar "placedIdentifiers") (EVar "src")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "t") PWild)) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost")))) (EApp (EApp (EVar "flatMap") (EVar "placedIdentifiers")) (EApp (EVar "doctestSources") (EVar "src"))))))
+(DFunDef false "placedCode" ((PVar "src")) (EBinOp "++" (EApp (EVar "placedIdentifiers") (EVar "src")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "placedIdentifiers") (EVar "text")) (EApp (EVar "filter") (ELam ((PTuple (PVar "t") PWild)) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost"))))) (EApp (EVar "map") (ELam ((PTuple (PVar "t") (PVar "place"))) (ETuple (EApp (EApp (EVar "lowerTok") (EVar "above")) (EVar "t")) (EVar "place"))))))))) (EApp (EVar "doctestSources") (EVar "src")))))
 (DTypeSig true "codeRecordHeads" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))
-(DFunDef false "codeRecordHeads" ((PVar "src")) (EApp (EApp (EVar "flatMap") (EVar "recordHeads")) (EBinOp "::" (EVar "src") (EApp (EVar "doctestSources") (EVar "src")))))
+(DFunDef false "codeRecordHeads" ((PVar "src")) (EBlock (DoLet false true (PVar "headsIn") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "label") (PVar "head"))) (ETuple (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EVar "label")) (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EVar "head"))))) (EApp (EVar "recordHeads") (EVar "text"))))))) (DoExpr (EBinOp "++" (EApp (EVar "recordHeads") (EVar "src")) (EApp (EApp (EVar "flatMap") (EVar "headsIn")) (EApp (EVar "doctestSources") (EVar "src")))))))
 (DTypeSig true "withDoctests" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "withDoctests" ((PList) (PVar "tokens")) (EVar "tokens"))
 (DFunDef false "withDoctests" ((PVar "examples") (PVar "tokens")) (EApp (EApp (EVar "sortOn") (ELam ((PVar "t")) (EMatch (EFieldAccess (EVar "t") "tkLoc") (arm (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) () (ETuple (EVar "line") (EVar "col")))))) (EBinOp "++" (EVar "tokens") (EVar "examples"))))
@@ -145,7 +182,7 @@ withDoctests examples tokens =
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "sortOn" false) (mem "takeWhile" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "join" false) (mem "lines" false) (mem "repeat" false) (mem "split" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "indexOf" false) (mem "join" false) (mem "lines" false) (mem "repeat" false) (mem "split" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false) (mem "recordHeads" false))))
@@ -158,13 +195,19 @@ withDoctests examples tokens =
 (DTypeSig false "placedLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "placedLine" ((PVar "fileLine") (PVar "body")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "chars") (EVar "fileLine"))) (DoLet false false (PVar "before") (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ">"))))) (EDictApp "all"))) (DoExpr (EMatch (EApp (EApp (EVar "drop") (EApp (EMethodRef "length") (EVar "before"))) (EDictApp "all")) (arm (PCons (PLit (LChar ">")) (PCons (PLit (LChar " ")) (PVar "after"))) () (EBlock (DoLet false false (PVar "lead") (EApp (EVar "trimAscii") (EApp (EVar "fromChars") (EVar "before")))) (DoLet false false (PVar "text") (EApp (EVar "fromChars") (EVar "after"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "lead") (ELit (LString ""))) (EBinOp "==" (EVar "lead") (ELit (LString "--")))) (EBinOp "==" (EApp (EVar "trimAscii") (EVar "text")) (EApp (EVar "trimAscii") (EVar "body")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (EBinOp "+" (EApp (EMethodRef "length") (EVar "before")) (ELit (LInt 2)))) (ELit (LString " "))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (EVar "None"))))) (arm PWild () (EVar "None"))))))
 (DTypeSig true "doctestTokens" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Tok"))))
-(DFunDef false "doctestTokens" ((PVar "sources")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "source")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost")))) (EApp (EVar "identifierTokens") (EVar "source"))))) (EVar "sources")))
+(DFunDef false "doctestTokens" ((PVar "sources")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "identifierTokens") (EVar "text")) (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost"))))) (EApp (EMethodRef "map") (EApp (EVar "lowerTok") (EVar "above")))))))) (EVar "sources")))
+(DTypeSig true "belowBlank" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String"))))
+(DFunDef false "belowBlank" ((PVar "source")) (EBlock (DoLet false false (PVar "above") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "indexOf") (EVar "doctestHost")) (EVar "source")))) (DoExpr (ETuple (EVar "above") (EApp (EApp (EApp (EVar "stringSlice") (EVar "above")) (EApp (EVar "stringLength") (EVar "source"))) (EVar "source"))))))
+(DTypeSig true "lowerTok" (TyFun (TyCon "Int") (TyFun (TyCon "Tok") (TyCon "Tok"))))
+(DFunDef false "lowerTok" ((PVar "above") (PVar "t")) (EVariantUpdate "Tok" (EVar "t") ((fa "tkLoc" (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EFieldAccess (EVar "t") "tkLoc"))))))
+(DTypeSig false "lowerLoc" (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "lowerLoc" ((PVar "above") (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EBinOp "+" (EVar "line") (EVar "above"))) (EVar "col")) (EBinOp "+" (EVar "endLine") (EVar "above"))) (EVar "endCol")))
 (DTypeSig true "codeTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "codeTokens" ((PVar "src")) (EApp (EApp (EVar "withDoctests") (EApp (EVar "doctestTokens") (EApp (EVar "doctestSources") (EVar "src")))) (EApp (EVar "identifierTokens") (EVar "src"))))
 (DTypeSig true "placedCode" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Tok") (TyCon "NamePlace")))))
-(DFunDef false "placedCode" ((PVar "src")) (EBinOp "++" (EApp (EVar "placedIdentifiers") (EVar "src")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "t") PWild)) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost")))) (EApp (EApp (EDictApp "flatMap") (EVar "placedIdentifiers")) (EApp (EVar "doctestSources") (EVar "src"))))))
+(DFunDef false "placedCode" ((PVar "src")) (EBinOp "++" (EApp (EVar "placedIdentifiers") (EVar "src")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "placedIdentifiers") (EVar "text")) (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "t") PWild)) (EBinOp "/=" (EFieldAccess (EVar "t") "tkText") (EVar "doctestHost"))))) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "t") (PVar "place"))) (ETuple (EApp (EApp (EVar "lowerTok") (EVar "above")) (EVar "t")) (EVar "place"))))))))) (EApp (EVar "doctestSources") (EVar "src")))))
 (DTypeSig true "codeRecordHeads" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))
-(DFunDef false "codeRecordHeads" ((PVar "src")) (EApp (EApp (EDictApp "flatMap") (EVar "recordHeads")) (EBinOp "::" (EVar "src") (EApp (EVar "doctestSources") (EVar "src")))))
+(DFunDef false "codeRecordHeads" ((PVar "src")) (EBlock (DoLet false true (PVar "headsIn") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "label") (PVar "head"))) (ETuple (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EVar "label")) (EApp (EApp (EVar "lowerLoc") (EVar "above")) (EVar "head"))))) (EApp (EVar "recordHeads") (EVar "text"))))))) (DoExpr (EBinOp "++" (EApp (EVar "recordHeads") (EVar "src")) (EApp (EApp (EDictApp "flatMap") (EVar "headsIn")) (EApp (EVar "doctestSources") (EVar "src")))))))
 (DTypeSig true "withDoctests" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "withDoctests" ((PList) (PVar "tokens")) (EVar "tokens"))
 (DFunDef false "withDoctests" ((PVar "examples") (PVar "tokens")) (EApp (EApp (EVar "sortOn") (ELam ((PVar "t")) (EMatch (EFieldAccess (EVar "t") "tkLoc") (arm (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) () (ETuple (EVar "line") (EVar "col")))))) (EBinOp "++" (EVar "tokens") (EVar "examples"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1630
+source_lines=1631
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -547,7 +547,8 @@ mregAddK k v (MultiRegistry m) =
 mregAdd : Ident -> v -> MultiRegistry v -> MultiRegistry v
 mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 
--- ⚠️ APPEND, not `mregAddK`'s prepend, and the difference is load-bearing for
+-- The values of [earlier], each bucket followed by the one of [later].
+-- APPEND, not `mregAddK`'s prepend, and the difference is load-bearing for
 -- ONE of the two buckets that needs it. Attributing it to both overstates it, so
 -- name which is which.
 --
@@ -575,19 +576,19 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 -- `ieInsertRowAt` is the only writer into `IE`'s two interface-keyed buckets, so an
 -- insert path that does not go through it owes this paragraph another re-read.
 --
--- Both writers have always spelled `bucketOf k ++ [x]`; this is that spelling,
--- once, inside the abstraction, at the same O(bucket) cost per add. Keeping the
--- concrete side on it too is deliberate — the two accumulators are written by
--- one pass and reading them as a pair is easier than reasoning about why one
--- prepends — but it is a CONSISTENCY choice, not a correctness one.
---
--- `mregAddK` stays the default: a bucket whose order genuinely does not matter
--- should pay O(1), and a caller reaching for THIS one is asserting that its
--- bucket order is semantic. Say which in the call site's comment.
+-- A batch, not one value: appending a value copies its bucket, so a bucket every row
+-- lands in would cost the square of its rows. [later] holds the batch, each bucket in
+-- forward order.
 export
-mregAppendK : RegKey -> v -> MultiRegistry v -> MultiRegistry v
-mregAppendK k v (MultiRegistry m) =
-  MultiRegistry (bucketsUpdate k (held => optionOr [] held ++ [v]) m)
+mregAppendAll : MultiRegistry v -> MultiRegistry v -> MultiRegistry v
+mregAppendAll (MultiRegistry earlier) (MultiRegistry later)
+  | isEmpty earlier = MultiRegistry later
+  | otherwise =
+    MultiRegistry
+      (fold
+        (m (k, vs) => bucketsUpdate k (held => optionOr [] held ++ vs) m)
+        earlier
+        (bucketsUnordered later))
 
 export
 mregLookupK : RegKey -> MultiRegistry v -> List v
@@ -1757,8 +1758,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "::" (EVar "v") (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held"))))) (EVar "m"))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAdd" ((PVar "ident") (PVar "v") (PVar "mr")) (EApp (EApp (EApp (EVar "mregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "mr")))
-(DTypeSig true "mregAppendK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EListLit (EVar "v"))))) (EVar "m"))))
+(DTypeSig true "mregAppendAll" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
+(DFunDef false "mregAppendAll" ((PCon "MultiRegistry" (PVar "earlier")) (PCon "MultiRegistry" (PVar "later"))) (EIf (EApp (EVar "isEmpty") (EVar "earlier")) (EApp (EVar "MultiRegistry") (EVar "later")) (EIf (EVar "otherwise") (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "vs"))) (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EVar "vs")))) (EVar "m")))) (EVar "earlier")) (EApp (EVar "bucketsUnordered") (EVar "later")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "mregLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
 (DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m"))))
 (DTypeSig false "mregLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
@@ -2069,8 +2070,8 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "mregAddK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "::" (EVar "v") (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held"))))) (EVar "m"))))
 (DTypeSig false "mregAdd" (TyFun (TyCon "Ident") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
 (DFunDef false "mregAdd" ((PVar "ident") (PVar "v") (PVar "mr")) (EApp (EApp (EApp (EVar "mregAddK") (EApp (EVar "regKeyOf") (EVar "ident"))) (EVar "v")) (EVar "mr")))
-(DTypeSig true "mregAppendK" (TyFun (TyCon "RegKey") (TyFun (TyVar "v") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v"))))))
-(DFunDef false "mregAppendK" ((PVar "k") (PVar "v") (PCon "MultiRegistry" (PVar "m"))) (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EListLit (EVar "v"))))) (EVar "m"))))
+(DTypeSig true "mregAppendAll" (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "MultiRegistry") (TyVar "v")))))
+(DFunDef false "mregAppendAll" ((PCon "MultiRegistry" (PVar "earlier")) (PCon "MultiRegistry" (PVar "later"))) (EIf (EApp (EMethodRef "isEmpty") (EVar "earlier")) (EApp (EVar "MultiRegistry") (EVar "later")) (EIf (EVar "otherwise") (EApp (EVar "MultiRegistry") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "vs"))) (EApp (EApp (EApp (EVar "bucketsUpdate") (EVar "k")) (ELam ((PVar "held")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "held")) (EVar "vs")))) (EVar "m")))) (EVar "earlier")) (EApp (EVar "bucketsUnordered") (EVar "later")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "mregLookupK" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
 (DFunDef false "mregLookupK" ((PVar "k") (PCon "MultiRegistry" (PVar "m"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "bucketsGet") (EVar "k")) (EVar "m"))))
 (DTypeSig false "mregLookup" (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "MultiRegistry") (TyVar "v")) (TyApp (TyCon "List") (TyVar "v")))))
