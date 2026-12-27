@@ -3,6 +3,7 @@
 
 import argparse
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import termios
 import time
 
 
@@ -26,20 +28,27 @@ PREFIX = 'scripts/mcp_bench/prototypes/'
 # Each is rewritten to the guarded call of the same name in stdio_lease_fixture.c, and
 # a call this table does not hold stops the probe, so that a new one is read before it
 # is covered. A primitive that opens a file through one of these functions needs no row.
+# An `openat2` is made through syscall(2), and is counted and left as it is written: a row
+# that holds one says its flags ask for O_PATH, a descriptor that reads and writes nothing.
 OPEN_SITES = {
     'mdk_performed_on': ['open'],
     'mdk_confine_rule': ['open'],
     'mdk_confine_temp_empty': ['openat'],
     'mdk_confine_temp_make': ['open', 'openat'],
     'mdk_temp_file': ['open'],
+    'mdk_open_dir_at': ['openat'],
+    'mdk_open_plain_dir': ['openat2', 'open'],
+    'mdk_path_is_file': ['openat2'],
     'mdk_open_held': ['open', 'open'],
+    'mdk_place_open': ['open', 'openat'],
     'mdk_entry_hold': ['open'],
     'mdk_object_hold': ['open'],
+    'mdk_place_object': ['openat'],
     'mdk_create_private_entry': ['openat'],
-    'mdk_set_file_mode': ['openat'],
+    'mdk_chmod_at': ['openat'],
     'mdk_read_temp': ['fopen'],
+    'mdk_standard_descriptors_init': ['open'],
     'mdk_unit_try': ['open', 'open'],
-    'mdk_file_open_stream': ['open'],
 }
 
 
@@ -51,12 +60,15 @@ def guard_opens(source):
     """Rewrite each opening call outside a comment; answer the text and the calls by function."""
     sites, function, last, parts = {}, None, 0, []
     code = re.sub(r'/\*.*?\*/|//[^\n]*', lambda m: re.sub(r'[^\n]', ' ', m.group()), source, flags=re.S)
-    token = re.compile(r'^(?!MDK_)[A-Za-z_][^;(\n]*?\b(?P<definition>\w+)\(|\b(?P<call>open|openat|fopen|tmpfile)\(', re.M)
+    token = re.compile(r'^(?:__attribute__\(\(\w+\)\)\s+)?(?!MDK_)[A-Za-z_][^;(\n]*?\b(?P<definition>\w+)\('
+                       r'|\b(?P<call>open|openat|fopen|tmpfile)\(|\bsyscall\(SYS_(?P<raw>openat2)\b', re.M)
     for match in token.finditer(code):
         if match['definition']:
             function = match['definition']
             continue
-        sites.setdefault(function, []).append(match['call'])
+        sites.setdefault(function, []).append(match['call'] or match['raw'])
+        if match['raw']:
+            continue
         parts += [source[last:match.start()], 'content_']
         last = match.start()
     return ''.join(parts) + source[last:], sites
@@ -420,7 +432,7 @@ def main():
                 stdout_hex=built.stdout.hex(), stderr_hex=built.stderr.hex())
         save('compiled_binary_pin', 'OBSERVED', path=str(compiled), sha256=digest(compiled))
 
-        def compiled_case(name, mutation, first):
+        def compiled_case(name, mutation, first, rest=b''):
             if name in cases:
                 raise RuntimeError('duplicate case: ' + name)
             cases.append(name)
@@ -476,6 +488,17 @@ def main():
                 os.write(writer, first)
                 phases.append(dict(event='producer_first', hex=first.hex(), elapsed_ns=time.monotonic_ns() - started))
                 os.write(control_write, b'R')
+                if rest:
+                    # The rest of the first read is produced only once the reader has taken
+                    # what there was, so a result that holds it shows that the read waited.
+                    deadline = time.monotonic() + 15
+                    while int.from_bytes(fcntl.ioctl(inp, termios.FIONREAD, bytes(4)), sys.byteorder):
+                        if time.monotonic() > deadline:
+                            raise RuntimeError(name + ': first bytes not taken')
+                        time.sleep(0.001)
+                    phases.append(dict(event='first_taken', elapsed_ns=time.monotonic_ns() - started))
+                    os.write(writer, rest)
+                    phases.append(dict(event='producer_rest', hex=rest.hex(), elapsed_ns=time.monotonic_ns() - started))
                 await_event('read_returned', 1)
                 first_remaining = remaining()
                 await_event('read_ready', 2)
@@ -500,7 +523,7 @@ def main():
                 endpoint = os.read(reader, 65536)
                 row = save(name, 'OBSERVED', case=True, mutation=mutation, rc=process.returncode,
                     reports=events, stderr_hex=stderr.hex(), endpoint_hex=endpoint.hex(),
-                    first_sent_hex=first.hex(), first_remaining_hex=first_remaining.hex(),
+                    first_sent_hex=first.hex(), rest_sent_hex=rest.hex(), first_remaining_hex=first_remaining.hex(),
                     second_sent_hex='ff', second_remaining_hex=second_remaining.hex(),
                     phases=phases, fixture_reaped=True, worker_pids=[], worker_pids_absent=True,
                     raw_receipt=str(path))
@@ -526,11 +549,11 @@ def main():
                 and row['second_remaining_hex'] == 'ff'
                 and [r['value'] for r in row['reports'] if r['name'] == 'legacy_read_denied'] == [1, 2]
                 and all(not r['some'] and r['hex'] == '' for r in row['reports'] if r['name'] == 'read_result'))
-        row = compiled_case('compiled_partial_read_control', 'legacy-read', b'\x80')
+        row = compiled_case('compiled_partial_read_control', 'legacy-read', b'\x80', b'\xff')
         results = [r for r in row['reports'] if r['name'] == 'read_result']
-        require('compiled_partial_loss_observed', row['first_remaining_hex'] == ''
+        require('compiled_partial_read_waited', row['first_remaining_hex'] == ''
                 and row['second_remaining_hex'] == ''
-                and results == [dict(name='read_result', call=1, some=0, hex=''),
+                and results == [dict(name='read_result', call=1, some=1, hex='efbfbdefbfbd'),
                                 dict(name='read_result', call=2, some=1, hex='efbfbd')])
         row = compiled_case('compiled_lossy_read_control', 'legacy-read', b'\x80\xff')
         results = [r for r in row['reports'] if r['name'] == 'read_result']
@@ -539,7 +562,7 @@ def main():
                 and results == [dict(name='read_result', call=1, some=1, hex='efbfbdefbfbd'),
                                 dict(name='read_result', call=2, some=1, hex='efbfbd')])
         save('transport_prerequisite', 'BLOCKED',
-             reason='Excluding legacy stdin leaves this public-only compiled target without a lease byte-read door. Disabling that exclusion consumes a short nonblocking prefix then returns None; complete non-UTF-8 input is replaced, not preserved.',
+             reason='Excluding legacy stdin leaves this public-only compiled target without a lease byte-read door. Disabling that exclusion waits for the rest of a short nonblocking prefix and returns both parts; non-UTF-8 input is replaced, not preserved.',
              next_action='Recut with an explicitly authorized private scratch lease-transport ABI and a compiled target allowed to invoke it; retain legacy readExactly exclusion. No public API or production implementation is proposed.',
              limitation='A witnessed incompatibility of this public legacy reader, not an impossibility claim about a private experimental transport or Medaka.')
         save('unexecuted_requirements', 'UNQUALIFIED', identities=UNEXECUTED,
@@ -558,7 +581,7 @@ def main():
         save('qualification', 'BLOCKED', exit_code=77, qualified=False,
              production_boundary_qualified=False, compiled_entry_qualified=False,
              scope='Owner-provenance regression plus compiled public legacy-reader exclusion and disabling controls only.',
-             blocker='No authorized byte-preserving lease transport door for the public-only compiled target; readExactly loses partial and non-UTF-8 input.',
+             blocker='No authorized byte-preserving lease transport door for the public-only compiled target; readExactly replaces non-UTF-8 input.',
              next_action='Explicitly authorize a private scratch lease-transport ABI and its compiled target invocation before resuming the remaining coupled proof.',
              unexecuted_requirements=UNEXECUTED)
         return 77
