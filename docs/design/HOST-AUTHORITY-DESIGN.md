@@ -1321,17 +1321,29 @@ canonical form on every call. Stage 3 measured what that costs and left it.
 ### Stage 3: macOS, and what the measurements left
 
 **macOS.** The macOS job (`.github/actions/macos-smoke`: every night, and on
-a pull request that touches the runtime, the fixtures or either port) ran
-#3585's attack already, since `bc_vm_test.mdk` links
-`test/vm/file_place_test.c`. It now runs the verdicts too: the confinement
+a pull request that touches the runtime, the fixtures,
+`compiler/eval/file_place.mdk` or the wasm host) ran #3585's attack already,
+since `bc_vm_test.mdk` links `test/vm/file_place_test.c`: names moved under
+reads, under a call that asks what a file is and under removals. The tests
+that put a link at a name part way through each other call (`held_object.c`,
+`held_entry.c`) are built with the GNU linker's `--wrap` and read `/proc`,
+and run on Linux. The
+rest of the evaluator's port is in `compiler/eval/eval.mdk`, which a tenth
+of all merges touch, so a change there waits for the night. The job now
+runs the verdicts too: the confinement
 fixtures on the built binary, `medaka run`, the tree evaluator and the wasm
 host. Its first run (2026-12-27, at `54f56d633b`) gave Linux's output in 100
 of the runner's 109 cases on every engine. In the nine others no refusal
 became an admission: they print answers the system gives, or need a tree
 macOS cannot hold, and they show this.
 
-- *macOS reads no path of 1024 bytes.* `PATH_MAX` is 1024 there, so what
-  this section says of 4095 and 4096 bytes holds there of 1023 and 1024.
+- *macOS reads no path of 1024 bytes.* `PATH_MAX` is 1024 there. The run
+  measured a path of 4095 bytes, which every engine answers with
+  `ENAMETOOLONG` there; 1023 against 1024 is the system's limit and was not
+  measured. The two ports keep Linux's 4096 for the length they refuse
+  themselves, and for `canonicalizePath` of a longer path they give the
+  system's `ENAMETOOLONG` where the runtime, which walks the names first,
+  gives `ENOENT` or `ENOTDIR` for one that is absent or a file.
 - *APFS takes only UTF-8 names*, so the tree for the names the tree
   evaluator cannot compare (`lossy_names`, `lossy_link`) cannot be laid out,
   and those cases do not run there.
@@ -1340,10 +1352,10 @@ macOS cannot hold, and they show this.
   the spelling asks, so `removeDir "cfg/ld/"` on a link to a directory is
   `ENOTDIR` on both systems. The two ports hand the system the path, and
   macOS follows a link before a `/`: there the same call removes the
-  directory the link leads to, and `rename` from such a path succeeds. That
-  directory is judged, since such a path is judged twice, so the call stays
-  in its bound; but on macOS the ports and the runtime then differ in what
-  was done. Where the call fails on both, the codes can differ: a write to
+  directory the link leads to, and `rename` from or to such a path
+  succeeds. That directory is judged, since such a path is judged twice, so
+  the call stays in its bound; but on macOS the ports and the runtime then
+  differ in what was done. Where the call fails on both, the codes can differ: a write to
   `a.txt/` is `EISDIR` from the runtime and `ENOTDIR` from macOS.
 - *macOS gives other codes for three calls*: removing a directory as a file
   is `EPERM` (`EISDIR` on Linux), moving a name `.` or `..` is `EINVAL`
@@ -1352,10 +1364,12 @@ macOS cannot hold, and they show this.
 - *The wasm host made a link with an empty target*, which macOS allows and
   Linux does not. No other engine makes one, and the walk follows none. The
   host now refuses it before the system is asked (`system_answers`).
-- *`/dev/stdin` with a pipe on it is refused under a bound* on macOS, as a
-  file that did not stay one file while it was opened (seen under
-  `medaka run`, the first engine `diff_compiler_runtime_c_abi_test.mdk`
-  asks): §5's check compares what it opened with what the name leads to,
+- *A stream opened on `/dev/stdin` with a pipe on it is refused under a
+  bound* on macOS, as a file that did not stay one file while it was opened.
+  It was seen under `medaka run`, the first engine
+  `diff_compiler_runtime_c_abi_test.mdk` asks, and that test stops at its
+  first failure: a built binary runs the same C, and the tree evaluator was
+  not seen. §5's check compares what it opened with what the name leads to,
   and there they are not one file. It fails closed. A program reads
   standard input by the calls that name no path.
 
@@ -1369,14 +1383,31 @@ run under the confinement fixtures, the C ABI test and the VM's C tests.
 Every function of §10 is still called, for a path that keeps §5's check.
 Two were run by no test: the hold of an entry and the hold of a file asked
 about (`mdk_entry_hold`, `mdk_object_hold`), whose tests have driven the
-place since stage 2. `proc_calls` runs them now, through `/proc/self/cwd`,
-on the built binary, `medaka run` and the tree evaluator. Their branches for
-a name that moves while it is held are run by nothing.
+place since stage 2. Two tests have them now. `proc_calls` makes the calls
+through `/proc/self/cwd` on every engine, and its last line is refused by
+the entry's hold and by nothing before it: a bound spelt through a link,
+and a path that ends in `/` after that link, which leads into the bound
+where the entry is outside it. The hold of a file refuses only a name that
+moves, so `test/vm/file_place_test.c` writes each of its paths a second way,
+through `/proc/self/cwd`, on Linux: names move under a read, a call that
+asks what a file is and a removal, and with any one of the three holds
+taken out of the runtime the test fails within its first calls.
+
+**What the review found.** Under a bound spelt through `/proc`, a path that
+ends in `/` after a name was judged twice by the runtime and once by the
+two ports, which then handed the system a call the runtime refuses: 35 of
+714 cells of exact elements, stems and patterns spelt through links, none
+of which Linux carries out, and macOS has no `/proc`. The ports judge the
+entry too now (`canonicalEntry` in `compiler/eval/eval.mdk`, `judgeEntry` in
+the wasm host), and the built binary, `medaka run`, the tree evaluator and
+the wasm host print the same on the 714 cells through `/proc` and on the
+714 without.
 
 **The walk's cost.** 200,000 reads of one small file in a built binary take
 about 11 µs each under a pattern bound (27 system calls) and 6 µs under a
-literal one (14). A call with no bound around it, whose own grant is read
-on each call, takes about 14 µs (32). The kernel profile is not what costs:
+literal one (14). A call with no bound around it, at a path built from a
+prefix, whose own grant `cfg/*` is read on each call, takes about 14 µs
+(32); at a literal path it makes 24. The kernel profile is not what costs:
 the times are the same with it off. A program that reads ten thousand files
 spends a tenth of a second in the check, so the two things done twice stay
 as they are: a second way through the judge is not worth that.

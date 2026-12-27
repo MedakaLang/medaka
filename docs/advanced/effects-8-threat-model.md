@@ -514,9 +514,12 @@ These are open, and each is the thing to search the tracker for.
     file they could not have copied there. Under `run --policy` and in a
     built binary the kernel holds a start to the manifest either way.
 
-  The runtime's tests run this on Linux and on macOS. On macOS `/dev/stdin`
-  is refused under a bound when a pipe is on it, and a path of 1024 bytes
-  or more is read by no call. Where a
+  The runtime's tests run this on Linux. On macOS a test moves names under
+  reads, under a call that asks what a file is and under removals; the
+  other calls follow the same rule and are not run under a moving name
+  there. On macOS a path of 1024 bytes or more is read by no call, and
+  under `medaka run` a stream opened on `/dev/stdin` under a bound is
+  refused when a pipe is on it. Where a
   file system ignores
   case, a path is matched to a bound by its text, so it has to spell the
   bound's directory as the bound does or as the file system stores it, and

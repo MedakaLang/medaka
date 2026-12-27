@@ -6,6 +6,7 @@
 -- a call that asks what a file is on the file it opened.
 -- run.sh builds the tree: cfg/a.txt is a file, cfg/sub a directory, cfg/link a
 -- link to a directory outside cfg, and cfg/out a link to a file outside it.
+-- Beside cfg, `link` is a link to it.
 import fs.{errCode}
 
 said : Result String a -> String
@@ -37,6 +38,14 @@ mode rest = match fileMode "/proc/self/cwd/cfg/\{rest}"
 changed : String -> <FileWrite "/proc/self/cwd/cfg/*"> String
 changed rest = said (setFileMode "/proc/self/cwd/cfg/\{rest}" 493)
 
+-- This bound is spelt through `link`, so it names what is in cfg, and the
+-- entry `link` is not in it.  A path that ends in `/` after that name leads
+-- into the bound, and the call would be made on the entry: what refuses it is
+-- the second judging, of the entry where the directory is held.
+across : String -> <FileWrite "/proc/self/cwd/link/*"> String
+across rest =
+  "\{said (makeDir "/proc/self/cwd/link/\{rest}")}, \{said (removeDir "/proc/self/cwd/link/\{rest}")}"
+
 main =
   println "a directory, made and removed: \{made "new"}"
   println "a directory, through a link out: \{made "link/new"}"
@@ -50,3 +59,6 @@ main =
   println "a mode, read through a link out: \{mode "out"}"
   println "a mode, set: \{changed "sub"}"
   println "a mode, set through a link out: \{changed "link/a.txt"}"
+  println
+    "a bound through a link, a directory made and removed: \{across "new"}"
+  println "a bound through a link, the link and a slash: \{across ""}"

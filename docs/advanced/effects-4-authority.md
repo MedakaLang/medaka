@@ -365,12 +365,13 @@ the program is checked. Only the name is judged, never the address it leads to.
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
 
-- Reading, writing and listing hold the directory they checked, on Linux and
-  macOS, so a symlink swapped inside `cfg/` in between reaches nothing outside
-  it. The calls that act on a directory entry, such as removing or renaming
-  one, check the path and then use it. On Linux they judge what they hold. On
-  macOS, and for every call under the tree evaluator, a symlink swapped
-  between the two steps can reach a file outside `cfg/`.
+- A file call acts on one name in a directory it holds, on Linux and macOS,
+  so a symlink swapped inside `cfg/` while the call is made reaches nothing
+  outside it. That covers reading, writing and listing, the calls that act
+  on a directory entry, such as removing or renaming one, and the calls that
+  ask what a file is. Under the tree evaluator every call checks the path
+  and then uses it, and a symlink swapped between the two steps can reach a
+  file outside `cfg/`.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
   and by the bounds around it, `main`'s included. Making or moving a link

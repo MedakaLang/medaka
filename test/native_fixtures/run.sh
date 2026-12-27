@@ -227,8 +227,11 @@ CONFINE="$FIX/confinement"
 # Whether the file system takes a name that is not UTF-8.  APFS does not.
 lossy_ok=1
 lossy_probe="${TMPDIR:-/tmp}/medaka_lossy_probe_$$"
-mkdir -p "$lossy_probe"
-mkdir "$lossy_probe/$(printf '\376')" 2>/dev/null || lossy_ok=0
+if ! mkdir -p "$lossy_probe/plain" 2>/dev/null; then
+  bad confine_lossy_probe "no directory can be made under ${TMPDIR:-/tmp}"
+elif ! mkdir "$lossy_probe/$(printf '\376')" 2>/dev/null; then
+  lossy_ok=0
+fi
 rm -rf "$lossy_probe"
 confine_tree() {
   rm -rf "$1"
@@ -348,7 +351,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings slash_entry system_answers late_answers long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -874,8 +877,12 @@ canonical, 4097 bytes through a file: Err ENOTDIR
 canonical, 4097 bytes to a directory: Err ENAMETOOLONG" interp
   # A path through /proc keeps the check by canonical form, and a call on an
   # entry or one that asks what a file is holds what the path leads to while
-  # it is judged.  /proc/self/cwd is the tree, so the calls reach cfg.
+  # it is judged.  /proc/self/cwd is the tree, so the calls reach cfg.  In the
+  # last line the path as written leads into its bound and the entry the call
+  # is made on is outside it: the hold's own judging refuses it, and the two
+  # ports judge the entry as it does.
   proc="/proc/self/cwd/cfg"
+  across="/proc/self/cwd/link"
   confine_case proc_calls . "a directory, made and removed: Ok, Ok
 a directory, through a link out: Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"], Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"]
 a file, moved: Ok
@@ -887,7 +894,9 @@ a name through a link out, asked about: Err ENOTCAPABLE: $proc/link/a.txt $outsi
 a mode, read: Ok
 a mode, read through a link out: Err ENOTCAPABLE: $proc/out $outside [\"$proc/*\"]
 a mode, set: Ok
-a mode, set through a link out: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]" interp
+a mode, set through a link out: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a bound through a link, a directory made and removed: Ok, Ok
+a bound through a link, the link and a slash: Err ENOTCAPABLE: $across/ $outside [\"$across/*\"], Err ENOTCAPABLE: $across/ $outside [\"$across/*\"]" interp
 fi
 # A link at a name a stem admits is an entry the pattern admits and is never
 # followed, so other.txt, which the link leads to, is neither read nor written.

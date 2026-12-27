@@ -966,11 +966,12 @@ const fileRefusal = (path, grant, resolved) => (resolved
 
 // null when `forms`, the resolved elements of `grant`, admit `path` by its canonical
 // form, else the refusal text.  `path` and the grant are the guest's text, which is
-// UTF-8, so its byte strings are exactly the bytes native compares.
-function confineForms(vfs, path, grant, forms, entry) {
+// UTF-8, so its byte strings are exactly the bytes native compares.  A refusal
+// names `shown`: the call's own path, of which `path` can be a part.
+function confineForms(vfs, path, grant, forms, entry, shown = path) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
   if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
-  return fileRefusal(path, grant, canon !== null);
+  return fileRefusal(shown, grant, canon !== null);
 }
 
 // ── the walk ────────────────────────────────────────────────────────────────
@@ -1227,13 +1228,14 @@ const boundSaid = (vfs, bound, text, entry, asDir) => (bound.fixed.some((f) => f
 const noGrant = (path) => `${path} is outside the granted authority: no grant was given`;
 
 // The check by canonical form (mdk_confine_canonical): the call's grant, then each
-// of `bounds`, innermost first.
-function confineCanonical(vfs, path, grant, bounds, entry) {
+// of `bounds`, innermost first.  A refusal names `shown`.
+function confineCanonical(vfs, path, grant, bounds, entry, shown = path) {
   let refused = grant.length === 0 ? null
-    : confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry);
+    : confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry, shown);
   for (let i = 0; refused === null && i < bounds.length; i++) {
     const b = bounds[i];
-    refused = b.grant === null ? noGrant(path) : confineForms(vfs, path, b.grant, b.fixed, entry);
+    refused = b.grant === null ? noGrant(shown)
+      : confineForms(vfs, path, b.grant, b.fixed, entry, shown);
   }
   return refused;
 }
@@ -1317,14 +1319,17 @@ const endsInName = (path) => spelt(path).name === true;
 // `/` names, which is what Linux acts on.  A first judging that fails is the call's
 // failure: the walk giving up on a link does not show that the system would, and the
 // call is made by path.  Any other names a directory by itself and is judged by what
-// it leads to.
+// it leads to.  A path its canonical form judges is judged twice in the same way
+// (mdk_entry_hold): judgeHow has judged it as written, and the entry the path
+// without its `/` names is judged here.
 function judgeEntry(vfs, path, grant, bounds) {
   const s = spelt(path);
-  const first = judgeHow(vfs, path, grant, bounds, s.dots !== true);
-  if (typeof first !== 'string') return first;
-  if (first !== 'PLACED' || s.stem === undefined) return null;
-  const second = judgeHow(vfs, s.stem, grant, bounds, true, path);
-  return typeof second === 'string' ? null : second;
+  let how = judgeHow(vfs, path, grant, bounds, s.dots !== true);
+  if (how === 'PLACED' && s.stem !== undefined) how = judgeHow(vfs, s.stem, grant, bounds, true, path);
+  if (typeof how !== 'string') return how;
+  if (how !== 'CANONICAL' || s.stem === undefined) return null;
+  const refused = confineCanonical(vfs, s.stem, grant, bounds, true, path);
+  return refused === null ? null : { refused };
 }
 
 // The Err text of a call whose walk the system failed.
