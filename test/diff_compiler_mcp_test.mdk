@@ -3783,7 +3783,9 @@ changedSaysWithout steps said unsaid = withScratchDir
 test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
   (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
   [
-    "Changed: deps/kern/medaka.toml, deps/lib/medaka.toml, medaka.toml\n",
+    "Changed: deps/kern/medaka.toml\n",
+    "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: deps/lib/medaka.toml.",
+    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: medaka.toml.",
     "dependency `shared` names two directories",
     "exit 1",
   ]
@@ -3798,7 +3800,8 @@ test "medaka check --changed from inside an edited package judges a project abov
     ++ kernNamesShared
     ++ " && cd deps/kern")
   [
-    "Changed: ../../medaka.toml, medaka.toml\n",
+    "Changed: medaka.toml\n",
+    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
     "dependency `shared` names two directories",
     "exit 1",
   ]
@@ -3812,7 +3815,8 @@ test "medaka check --changed follows a dependency through a package git ignores"
     ++ " && "
     ++ kernNamesShared)
   [
-    "Changed: deps/kern/medaka.toml, medaka.toml\n",
+    "Changed: deps/kern/medaka.toml\n",
+    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: medaka.toml.",
     "dependency `shared` names two directories",
     "exit 1",
   ]
@@ -3824,7 +3828,12 @@ test "medaka check --changed does not count a manifest for a quoted path that le
     (r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$1" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$1" "$1" > "$1/m.mdk"; } && pkg lib && pkg site && printf 'site-root = ".."\n' >> site/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
       ++ committed
       ++ r#" && printf '# a remark\n' >> lib/medaka.toml"#)
-    ["Changed: lib/medaka.toml, medaka.toml\n", "In lib:", "exit 0"]
+    [
+      "Changed: lib/medaka.toml\n",
+      "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: medaka.toml.",
+      "In lib:",
+      "exit 0",
+    ]
     ["site"]
 
 -- The manifest above is edited and reached: it is listed once.
@@ -3834,6 +3843,173 @@ test "medaka check --changed lists a manifest above the working directory once" 
     ++ r#" && printf '# a\n' >> medaka.toml && printf '# b\n' >> deps/util/medaka.toml && cd deps"#)
   ["Changed: ../medaka.toml, util/medaka.toml\n", "exit 0"]
 
+-- A root that depends on `util`, which depends on `kern`.
+shadowRepo : String
+shadowRepo =
+  r#"pkg() { mkdir -p "deps/$1" && printf '[package]\nname = "%s"\n' "$1" > "deps/$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$1" "$1" > "deps/$1/m.mdk"; } && pkg util && pkg kern && printf '\n[dependencies]\nkern = "../kern"\n' >> deps/util/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk"#
+
+-- A directory with the name of a dependency makes the dependency's line an
+-- error of the package graph.  No `.mdk` file and no manifest differs, and
+-- git lists nothing of an empty directory.
+test "medaka check --changed judges a project where a new directory has the name of a dependency" =
+  expectEach
+    (map
+      (row =>
+        let (made, said) = row
+        (
+          made,
+          changedSays (shadowRepo ++ " && " ++ committed ++ " && " ++ made) [
+            said,
+            "Taken as a changed manifest, since",
+            "has the name of a dependency, and the commit HEAD does not hold it:",
+            "error R-PACKAGE-MANIFEST",
+            "exit 1",
+          ],
+        ))
+      [
+        (
+          "mkdir util && echo x > util/notes.txt",
+          "dependency `util` has the name of the directory",
+        ),
+        ("mkdir util", "dependency `util` has the name of the directory"),
+        (
+          "mkdir deps/util/kern",
+          "dependency `kern` has the name of the directory",
+        ),
+        ("mkdir kern", "dependency `kern` has the name of the directory"),
+        (
+          "mkdir deps/util/kern && cd deps/util",
+          "dependency `kern` has the name of the directory",
+        ),
+        (
+          "printf 'export u : Int\\nu = 1\\n' > util.mdk",
+          "dependency `util` has the name of the module",
+        ),
+        (
+          "printf 'kern.mdk\\n' > .git/info/exclude && printf 'export k : Int\\nk = 1\\n' > deps/util/kern.mdk",
+          "dependency `kern` has the name of the module",
+        ),
+      ])
+
+-- The directory in the dependency's package is named once, as the reason for
+-- that package and for the root that reaches it.
+test "medaka check --changed gives a project that reaches a new directory the directory as its reason" = changedSays
+  (shadowRepo ++ " && " ++ committed ++ " && mkdir deps/util/kern")
+  [
+    "Taken as a changed manifest, since deps/util/kern has the name of a dependency, and the commit HEAD does not hold it: deps/util/medaka.toml, medaka.toml.\n",
+    "the project, taken as changed,",
+    "exit 1",
+  ]
+
+-- The commit holds the directory, and the link, that has the dependency's
+-- name: the project fails every load, and nothing about it changed.
+test "medaka check --changed finds nothing to check where the commit holds the entry with a dependency's name" =
+  expectEach
+    (map
+      (made => (
+        made,
+        changedSays (shadowRepo ++ " && " ++ made ++ " && " ++ committed) [
+          "Nothing to check:",
+          "exit 0",
+        ],
+      ))
+      [
+        "mkdir util && echo x > util/notes.txt",
+        "mkdir real && echo x > real/notes.txt && ln -s real util",
+        "printf 'export u : Int\\nu = 1\\n' > util.mdk",
+      ])
+
+-- The dependency's own directory has its name, and so does a directory the
+-- commit holds in a project that declares no such dependency.
+test "medaka check --changed finds nothing to check where no directory with a dependency's name is new" = changedSays
+  (r#"mkdir -p lib other/lib && printf '[package]\nname = "lib"\n' > lib/medaka.toml && printf 'export l : Int\nl = 1\n' > lib/l.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && printf '[package]\nname = "other"\n' > other/medaka.toml && printf 'export o : Int\no = 1\n' > other/lib/o.mdk && "#
+    ++ committed
+    ++ " && mkdir other/scratch")
+  ["Nothing to check:", "exit 0"]
+
+-- `tools` is a git repository of its own that the outer one records as one,
+-- so git lists none of its files from the top.  Its project depends on the
+-- package whose manifest is edited.
+test "medaka check --changed asks the projects inside a repository of its own" = changedSays
+  (r#"pkg() { mkdir -p "deps/$1" && printf '[package]\nname = "%s"\n' "$2" > "deps/$1/medaka.toml" && printf 'export v : Int\nv = 1\n' > "deps/$1/m.mdk"; } && pkg s1 shared && pkg s2 shared && pkg kern kern && pkg util util && printf '\n[dependencies]\nshared = "../s2"\n' >> deps/util/medaka.toml && mkdir tools && printf '[package]\nname = "tools"\n\n[dependencies]\nutil = "../deps/util"\nkern = "../deps/kern"\n' > tools/medaka.toml && printf 'main = println "x"\n' > tools/main.mdk && (cd tools && git init -q . && "#
+    ++ committed
+    ++ r#") && printf '[package]\nname = "app"\n' > medaka.toml && git add -A 2>/dev/null && git -c user.email=a@b.c -c user.name=a commit -q -m a && printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#)
+  [
+    "Changed: deps/kern/medaka.toml\n",
+    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: tools/medaka.toml.",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- `mid` is a repository the outer one records, and `mid/inner` one that
+-- `mid` records: the outer repository lists nothing of either.
+test "medaka check --changed asks the projects inside a repository inside a repository of its own" = changedSays
+  (nestedRepo ++ " && mkdir mid/inner/util")
+  [
+    "Taken as a changed manifest, since mid/inner/util has the name of a dependency, and the commit HEAD does not hold it: mid/inner/medaka.toml.\n",
+    "dependency `util` has the name of the directory",
+    "exit 1",
+  ]
+
+nestedRepo : String
+nestedRepo =
+  r#"commit() { git add -A 2>/dev/null && git -c user.email=a@b.c -c user.name=a commit -q -m a; } && mkdir -p mid/inner/deps/util && (cd mid && git init -q . && cd inner && git init -q . && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && commit && cd .. && commit) && commit"#
+
+-- The commit holds a file where the directory is now: no `.mdk` file and no
+-- manifest differs.
+test "medaka check --changed judges a project where a file with a dependency's name became a directory" = changedSays
+  (shadowRepo
+    ++ " && echo x > util && "
+    ++ committed
+    ++ " && rm util && mkdir util")
+  [
+    "util is a directory now, and was not one.",
+    "Taken as a changed manifest, since util has the name of a dependency, and the commit HEAD does not hold it: medaka.toml.\n",
+    "exit 1",
+  ]
+
+-- The directory came in a commit after the one the change is counted from.
+test "medaka check --changed --since counts a directory with a dependency's name that a later commit holds" = changedSays
+  (shadowRepo
+    ++ " && "
+    ++ committed
+    ++ " && git tag t0 && mkdir util && echo x > util/notes.txt && "
+    ++ committed
+    ++ r#" && "$2" check --changed --since t0 2>&1; echo "since $?""#)
+  [
+    "the commit t0 does not hold it: medaka.toml.\n",
+    "since 1",
+    "Nothing to check:",
+    "exit 0",
+  ]
+
+-- `tools` has no tag `v1`: the commit asked there is the one that `v1`
+-- records for `tools`, which holds the directory.
+test "medaka check --changed --since asks a repository of its own for the commit recorded there" = changedSays
+  ("mkdir tools && (cd tools && git init -q . && "
+    ++ shadowRepo
+    ++ " && mkdir util && echo x > util/notes.txt && "
+    ++ committed
+    ++ r#") && printf '[package]\nname = "top"\n' > medaka.toml && git add -A 2>/dev/null && git -c user.email=a@b.c -c user.name=a commit -q -m a && git tag v1 && "$2" check --changed --since v1 2>&1; echo "since $?""#)
+  ["differs from v1", "since 0", "exit 0"]
+
+test "medaka check --changed checks a file edited in a repository inside a repository of its own" = changedSays
+  (nestedRepo
+    ++ r#" && printf 'main = println (1 + "a")\n' > mid/inner/main.mdk"#)
+  ["mid/inner/main.mdk:1:", "error T-NO-IMPL", "exit 1"]
+
+-- The manifest is edited in its own repository, which the names git gives
+-- from the top leave out: it is a changed manifest, not one taken as changed.
+test "medaka check --changed names a manifest edited in a repository of its own as changed" =
+  changedSaysWithout
+    (nestedRepo ++ r#" && printf '# a remark\n' >> mid/inner/medaka.toml"#)
+    [
+      "mid/inner/medaka.toml, mid (a repository of its own)",
+      "whose `medaka.toml` changed",
+      "exit 0",
+    ]
+    [", mid/inner/medaka.toml."]
+
 -- The package is renamed in its own manifest, and the check runs inside it:
 -- the project above declares it under the old name.
 test "medaka check --changed from inside a package judges the project above that depends on it" = changedSays
@@ -3841,7 +4017,8 @@ test "medaka check --changed from inside a package judges the project above that
     ++ committed
     ++ r#" && printf '[package]\nname = "tools"\n' > deps/util/medaka.toml && cd deps/util"#)
   [
-    "Changed: ../../medaka.toml, medaka.toml",
+    "Changed: medaka.toml\n",
+    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
     "dependency `util` is the package `tools`",
     "exit 1",
   ]
