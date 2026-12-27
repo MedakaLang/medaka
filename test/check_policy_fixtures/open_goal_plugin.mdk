@@ -62,6 +62,6 @@ ended a = deep (Box a)
 
 -- the caller names the one type of each goal
 summed : (Num a, Mappable f) => f a -> f a
-summed = map (+ fromInt 1)
+summed xs = map (+ fromInt 1) xs
 
 main = println 1
