@@ -917,7 +917,9 @@ adds is a write barrier. The contract is in one place, the comment on
   tail-construction holes, the closures of a recursive group. That rests on
   libgc, which in a threaded build records dirty every cell a stack or a
   register points into when a collection runs (`GC_mark_and_push_stack`), for
-  exactly this pattern in its own clients.
+  exactly this pattern in its own clients. The record serves the next
+  collection, so none may be dropped between two: the vendored patch keeps the
+  ones made by the full collection that turns the mode on, which libgc clears.
 
 With the mode off a barrier is a test of the stored word, a load and a branch.
 The mode's own code, its check included, is compiled into the runtime only

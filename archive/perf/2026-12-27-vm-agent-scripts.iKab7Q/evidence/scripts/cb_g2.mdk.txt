@@ -1,0 +1,6 @@
+main =
+  let lines = map (i => "field\{i}, value é \{i * 7919 % 1000}") [1..=20000]
+  each (k =>
+    let text = stringJoin "\n" lines
+    let n = stringCountOccurrences "value é \{k}" text
+    if n > 0 then println "\{k}: \{n}" else ()) [1..=60]

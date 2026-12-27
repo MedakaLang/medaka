@@ -132,6 +132,7 @@ support.diag_codes
 support.display_text
 support.foreign_names
 support.manifest
+support.memo
 support.name_index
 support.opcount
 support.ordmap

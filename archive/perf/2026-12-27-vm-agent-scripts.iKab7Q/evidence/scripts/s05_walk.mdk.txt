@@ -1,0 +1,12 @@
+-- walk a directory and sum sizes by extension
+import fs.{fileSize, walkFiles}
+import map as Map
+import path.{dirname, extname}
+
+main =
+  let files = resultOrPanic "walk" (walkFiles "data/tree")
+  let sizes = map (f => (f, resultOr 0 (fileSize f))) files
+  let byExt = fold (m (f, n) => Map.insertWith (+) (extname f) n m) Map.empty sizes
+  let byDir = fold (m (f, n) => Map.insertWith (+) (dirname f) n m) Map.empty sizes
+  println "\{length files} files, \{Map.size byDir} directories"
+  each ((e, n) => println "\{e} \{n}") (Map.entries byExt)

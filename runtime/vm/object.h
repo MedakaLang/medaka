@@ -29,9 +29,12 @@ typedef struct {
   uint32_t captures;
   const unsigned char *code;
   uint32_t code_size;
-  /* Of a leaf (`leaf.h`), the words it needs and a bound on its steps. Zero
-     for any other function. */
+  /* Of a function a leaf run may finish (`leaf.h`), the words that needs and a
+     bound on its steps. Zero for any other function. */
   uint16_t leaf_words, leaf_steps;
+  /* How often a leaf run of this did not finish, less how often one did. Threads
+     that lose an update to it lose some speed. */
+  uint16_t leaf_misses;
   /* Zero inside an instruction. At its start, subtract one to get the
      operand count in the low two bits and the stack inputs above them. */
   unsigned char *layout;
@@ -79,6 +82,12 @@ typedef struct {
   uint32_t name_size, ordinal, arity;
   mdk_vm_word header;
 } mdk_vm_constructor;
+
+/* A constructor's header, and the words of its cell: 0 in an empty place. */
+typedef struct {
+  mdk_vm_word header;
+  uint64_t words;
+} mdk_vm_arity;
 
 typedef struct mdk_vm_native_result mdk_vm_native_result;
 typedef void (*mdk_vm_native_fn)(mdk_vm_word, const mdk_vm_word *, mdk_vm_native_result *);
@@ -139,8 +148,10 @@ struct mdk_vm_program {
   unsigned char *image;
   const unsigned char *module;
   uint32_t module_size;
-  mdk_vm_constructor **constructors;
-  size_t constructor_count;
+  /* The program's constructors with a cell, by header: a closed hash table of a
+     power of two of places, at most half full. */
+  mdk_vm_arity *arities;
+  size_t arity_mask;
   mdk_vm_constant *constants;
   uint32_t constant_count;
   mdk_vm_reference *references;

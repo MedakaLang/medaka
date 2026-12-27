@@ -196,10 +196,18 @@ a tool error. The server continues handling subsequent requests.
   its comparison (`git update-index --assume-unchanged` or `--skip-worktree`),
   or whose change a `filter` attribute removes, is not a changed file here.
 
-  A manifest under the working directory with a dependency at such a
+  A manifest under the working directory, or above it inside the same git
+  repository, with a dependency at such a
   directory, link or repository, or under one, is a changed manifest: its
   dependency reads another package now. So is a manifest with a dependency whose own
-  manifest was edited, which can be another package under another name. The dependencies are the ones the
+  manifest was edited, which can be another package under another name, and a
+  manifest whose dependencies lead to such a directory or package through
+  other packages, however many: a package's name and its own dependencies
+  are judged in every build that reaches it, whether or not a file imports
+  it. The packages between are read where they are, so one git ignores, or
+  one outside the working directory, is passed through. The manifests asked
+  are those under the working directory and above it; a project elsewhere in
+  the repository that depends on the package is not looked for. The dependencies are the ones the
   loader reads from the manifest; any other quoted text of the manifest is
   taken as a path as well.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
@@ -223,7 +231,10 @@ a tool error. The server continues handling subsequent requests.
   Such a file reads its imports from the directory of the program that reached it. So
   the files among these that start a program, by declaring `main` or by being a test
   file, are checked first, each alone (`Checked alone, with no project manifest above
-  them:`). A check that starts in a file's own directory reads every import as a
+  them:`). A file that has a project above it which did not read it, because the
+  walk leaves it out or stopped at its limit first, is checked the same way and named
+  apart (`Checked alone, as the project above it did not read it, …`). A check that
+  starts in a file's own directory reads every import as a
   check of that file alone does, so a file such a check read needs no check of its own
   (`Checked by a check that started in their own directory:`). Any other file is
   checked alone as well. A file that a program in another directory reads can have two

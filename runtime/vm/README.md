@@ -170,12 +170,13 @@ in the free end of its caller's blocks, which cannot move while the caller is
 suspended, and move to blocks of their own only when they outgrow them. The free
 words of every stack are zero, so the collector sees no stale pointer in them.
 
-The loader marks as a leaf every function that calls nothing, writes nothing and
-only jumps forward (`leaf.h`). Such a callback runs on the C stack of the library
-function, without an execution. Where it would trap or meet a limit it gives up
-before any effect, and the callback starts over as an ordinary execution, which
-reports the fault where it always did. Steps and peaks are charged alike on both
-paths.
+The loader marks every function with some path to a return that calls nothing but
+total externs, writes nothing and only jumps forward (`leaf.h`). Such a callback is
+first run on the C stack of the library function, without an execution. Where it
+meets a call, a loop or a trap it stops before that instruction, and an ordinary
+execution goes on from there with its locals and operands, so no work is done
+twice and a fault is reported where it always was. A function whose runs keep
+stopping is no longer tried. Steps and peaks are charged alike on both paths.
 
 Every other callback whose native caller has work left holds C stack: an `execute`
 frame, its entry and the library function's own, under 1 KiB together. On the
@@ -191,7 +192,8 @@ row links to the closure itself. A raw-only row links to a program-bound bridge.
 When both are present the raw entry applies to that closure identity, including
 when bytecode receives it as a first-class value. Aliases of the same closure
 can share an entry. Before execution, the loader checks for conflicting entries
-on a closure, missing symbols, duplicate identities and arity mismatches. The loader copies the export index for sorting and retains
+on a closure, missing symbols, duplicate identities and arity mismatches. The loader copies the export index for sorting,
+unless it is the package's own, which is sorted when it is emitted, and retains
 program-bound closures rather than the caller's table. For each native function
 reference it retains the entry selected by this image. An exact call appends the
 closure to the arguments already on the stack and enters the native frame. An
@@ -398,7 +400,7 @@ Format 3 carries local type definitions with IDs from the compiler's validated
 identity plan. The loader does not assign IDs. Definitions must belong to the
 object's module, use the user-ID range, and agree across aliases. Constructor
 names, ordinals and arities must also agree; headers colliding with special native
-Ref or tuple layouts are refused. A sorted constructor registry bounds field
+Ref or tuple layouts are refused. A constructor registry hashed by header bounds field
 projection by logical arity, rather than GC allocation rounding.
 
 These checks establish consistency inside one object. They do not authenticate

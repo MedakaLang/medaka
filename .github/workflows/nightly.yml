@@ -959,9 +959,17 @@ jobs:
       actions: read
     env:
       MEDAKA_ROOT: ${{ github.workspace }}
-      MEDAKA_GC_GENERATIONAL: "1"
       MEDAKA_GC_GEN_VERIFY: "1"
     steps:
+      # 1 turns the mode on at the start of a run; above 1 it comes on in the middle of
+      # one, once the heap holds that many MiB, as a default-on compiler's would.
+      - name: Mode from the start on even days, from 2 MiB on odd days
+        run: |
+          case "$(date -u +%j)" in
+            *[13579]) echo "MEDAKA_GC_GENERATIONAL=2" >> "$GITHUB_ENV" ;;
+            *) echo "MEDAKA_GC_GENERATIONAL=1" >> "$GITHUB_ENV" ;;
+          esac
+
       # Full history: `typecheck_compiler_source` runs test/arch_ratchet.sh, which grades a
       # commit range and refuses one that a shallow clone may have cut short.
       - uses: actions/checkout@v4

@@ -224,7 +224,7 @@ vmCellsFor native (name :: rest) = do
 
 vmCells : Result String (M.Map String Cell)
 vmCells = do
-  calls <- mapErr display nativeCalls
+  calls <- mapErr display (nativeCalls ())
   vmCellsFor
     (S.fromList (map (call => (call : NativeCall).key) calls))
     (map rowName catalogRows)

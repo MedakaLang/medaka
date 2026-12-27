@@ -30,18 +30,23 @@ typedef struct {
 mdk_vm_program *mdk_vm_load_with_exports(const void *, size_t,
                                         const mdk_vm_native_export *, size_t, mdk_vm_fault *);
 
+/* `entries` ascends by module, then name. */
 typedef struct {
-  mdk_vm_native_export *entries;
+  const mdk_vm_native_export *entries;
   size_t count;
   const struct mdk_vm_adapters *adapters;
 } mdk_vm_export_index;
 
+/* An index of a host's table: every row is checked, and the rows are copied. The
+   collector owns what an index holds. */
 const char *mdk_vm_exports_init(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
-/* A collector-owned index needs no destructor. */
-const char *mdk_vm_exports_managed(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
+/* An index of a package's table, which outlives it. The compiler wrote the rows,
+   in order; the loader checks each row a program uses, and no other. */
+const char *mdk_vm_exports_package(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
 /* A native image registers its lifted code once, keyed by its static export
    table. Every closure of a lifted function shares this ABI and carries its
-   own environment. The image outlives all programs that use its code. */
+   own environment. The rows, and the image, outlive all programs that use its
+   code. */
 typedef struct {
   mdk_vm_word code, vector, arity;
   mdk_vm_native_fn entry;
@@ -57,7 +62,6 @@ static inline mdk_vm_native_fn mdk_vm_resolve_native_entry(
   }
   return entry;
 }
-void mdk_vm_exports_destroy(mdk_vm_export_index *);
 /* The instance row whose key is `key`, whatever module owns it. */
 const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *,
   const unsigned char *key, size_t key_size);

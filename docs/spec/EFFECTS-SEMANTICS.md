@@ -464,6 +464,27 @@ bounds in force, as it holds a file operation, by the real file that would run:
   without is looked up as `posix_spawnp` does, in the directories of `PATH` in
   order, and judged by the canonical form of the first executable regular file
   found.
+- A program written as a path is read by its text first, as a file path is
+  (above): made absolute over the working directory, with empty and `.`
+  components dropped, where a `..` removes a component of the working
+  directory's own. Any other `..` stays in the text, and a path that keeps
+  one is refused before its canonical form is taken. The system would pass
+  through whatever is at the components before that `..`, so the canonical
+  form would tell whether they are there. `./bin/../bin/tool` is refused
+  under `"./bin/*"`, and so is `./bin/tools/../tool`: a program path is not
+  walked beneath a directory the runtime holds, as a file path is, so no
+  `..` is known to stay inside one. An authority leaves such a path to its
+  canonical form when it holds `*`, or when the path leads into one of its
+  elements by that element's own spelling, so that the path passes only the
+  names the element passes: an exact element that is the path's own text,
+  or a pattern whose directory as written the text begins with, where no
+  `..` follows the directory (`"./sub/../bin/" ++ name` under
+  `"./sub/../bin/*"`). Where the working directory has no path the runtime
+  can read (it was removed, or its path is longer than the system gives), no
+  `..` of a relative program path is settled by the text, and no text is
+  compared: every authority refuses a relative path that holds a `..`, but
+  one that holds `*` or an exact element written exactly as the path is,
+  which leave it to its canonical form.
 - An element that is a path is read as a file element is. An exact name is the
   file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
   directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
@@ -498,7 +519,10 @@ confined. It inherits the environment, the working directory and the standard in
 `runCommand` gives it: an `Exec` authority already covers whatever the program
 does. The check and the execution are two steps, so another process that
 replaces the file, or a directory on the way to it, between them can change what
-runs.
+runs. The directory a child of the `process` module starts in is not such a
+gap: `process.workDirAt` resolves its links under `FileRead`, and the launch
+opens the resolved path with no link followed, so a link put there since is
+a failed launch and a real directory moved there is the one entered.
 
 **A `Net` element names a host as text.** The externs that take a host
 (`netResolve`, `netTcpConnect`, `netConnectStart`, `netTcpListen`) receive the

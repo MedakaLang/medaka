@@ -95,6 +95,11 @@ fixture dir name modes =
             else
               []))
 
+-- The directory is swapped for a link while the child is held between the
+-- parent's open of it and its own entry.
+test "a held child enters the directory its parent opened, not what its path leads to later" =
+  withScratchDir (dir => fixture dir "workdir_held" [None])
+
 test "real process owner and launch tickets retain resources through failures" = withScratchDir
   (dir => expectAll [
     fixture dir "owner_smoke" [

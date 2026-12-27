@@ -32,6 +32,7 @@ ir.extern_types
 ir.extern_uses
 ir.let_group
 support.diag_codes
+support.memo
 support.name_index
 support.opcount
 support.ordmap

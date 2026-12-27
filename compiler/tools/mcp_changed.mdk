@@ -178,7 +178,7 @@ changedSince dir since =
     -- directory reads another package now, or none.  A manifest that was
     -- edited can be another package as well, under another name.
     let edited = map dirAt (filter isManifest paths)
-    naming <- manifestsNaming dir held (unique (sort (packages ++ edited)))
+    naming <- manifestsReaching dir held (unique (sort (packages ++ edited)))
     -- A file of the project above the directory can import through such a
     -- path as well as one under it.
     let project = if isEmpty names then None else projectAbove dir
@@ -190,10 +190,11 @@ changedSince dir since =
       Some (up, below) =>
         path => option path under (stripPrefix "\{up}/\{below}/" path)
       None => identity
+    let counted = unique (sort (filter isManifest paths ++ naming))
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
       chManifests =
-        unique (sort (filter isManifest paths ++ naming)) ++ governing,
+        counted ++ filter (above => not (any (== above) counted)) governing,
       chAdded = fresh,
       chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
       chGone = gone,
@@ -526,15 +527,38 @@ export
 homeOf : String -> <IO> String
 homeOf path = canonicalOrSelf (dirAt path)
 
--- The manifests under [dir] that write, in quotes, a path which read from the
--- manifest's directory is one of [places] or is under one, or is one of
--- [packages], as a dependency's directory is written.
-manifestsNaming : String ->
+-- The manifests above [dir] inside its git repository, nearest first, as
+-- paths from [dir].
+manifestsAbove : String -> <IO> List String
+manifestsAbove dir = match gitSays dir "--show-cdup"
+  Some up =>
+    let go above n =
+      if n <= 0 then
+        []
+      else
+        let manifest = "\{above}/medaka.toml"
+        (if fileExists manifest then [manifest] else [])
+          ++ go (dirAbove above) (n - 1)
+    go (dirAbove dir) (count (== "..") (split "/" up))
+  None => []
+
+-- The manifests whose build reads a path that is one of [places] or under
+-- one, or is one of [packages].  Two searches give them:
+--
+--   * a manifest under [dir] that writes such a path in quotes, read from the
+--     manifest's directory, as a dependency's directory is written;
+--   * a manifest under [dir], or above it inside its git repository, whose
+--     dependencies lead to such a path through any number of packages.  The
+--     dependencies are read from each package's manifest where it is, as a
+--     load reads them, so a package git does not list is still passed
+--     through.  A package's name and its own dependencies are judged in
+--     every build that reaches it, whether or not a file imports it.
+manifestsReaching : String ->
   List String ->
   List String ->
   <IO> Result String (List String)
-manifestsNaming _ [] [] = Ok []
-manifestsNaming dir places packages =
+manifestsReaching _ [] [] = Ok []
+manifestsReaching dir places packages =
   let here = canonicalOrSelf "."
   let under base path = if startsWith "/" path then path else "\{base}/\{path}"
   let from base path = normalize (under base path)
@@ -560,11 +584,52 @@ manifestsNaming dir places packages =
       Err _ => []
     any (dep => names (snd dep)) (readDeps (dirAt manifest))
       || any (text => names (under home text)) quoted
+  -- The packages the manifests asked lead to, each read once: its
+  -- dependencies, the packages that depend on it, and whether a spelling it
+  -- is written under is such a path.
+  let resolved = hmNew ()
+  let depsOf = hmNew ()
+  let readers = hmNew ()
+  let found = Ref []
+  let visit package = match hmGet package resolved
+    Some real => real
+    None =>
+      let real = canonicalOrSelf package
+      hmSet package real resolved
+      if names package then found := real :: !found
+      if isNone (hmGet real depsOf) then
+        hmSet real [] depsOf
+        let deps = map (dep => visit (snd dep)) (readDeps package)
+        hmSet real deps depsOf
+        each
+          (dep => hmSet dep (real :: optionOr [] (hmGet dep readers)) readers)
+          deps
+      real
+  -- Every package from which such a path is reached, by one walk back from
+  -- the ones found.
+  let leading = hmNew ()
+  let spread real =
+    if isNone (hmGet real leading) then
+      hmSet real () leading
+      each spread (optionOr [] (hmGet real readers))
   map
-    (manifests =>
-      filter
-        writes
-        (map (name => if dir == "." then name else "\{dir}/\{name}") manifests))
+    (listed =>
+      let below =
+        map (name => if dir == "." then name else "\{dir}/\{name}") listed
+      let written = filter writes below
+      let asked = below ++ manifestsAbove dir
+      let homes = map (manifest => (manifest, visit (dirAt manifest))) asked
+      each spread !found
+      let leads home =
+        any
+          (dep => isSome (hmGet dep leading))
+          (optionOr [] (hmGet home depsOf))
+      written
+        ++ map
+          fst
+          (filter
+            (asked => not (any (== fst asked) written) && leads (snd asked))
+            homes))
     (gitNames dir [
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
       "medaka.toml", "*/medaka.toml"
@@ -752,13 +817,16 @@ firstLine text = match split "\n" (trim text)
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
 -- programs of their own, which no check here read, and [cdReaders] those with no
 -- manifest above them that read one of them.  The caller checks both
--- (`tools.mcp.checkedPrograms`), the readers while it has time.
+-- (`tools.mcp.checkedPrograms`), the readers while it has time.  [cdUnread] are
+-- those of [cdAlone] that have a project above them whose walk did not read
+-- them.
 public export data Changed = Changed {
   cdFiles : List Json,
   cdLines : List String,
   cdProjects : List Json,
   cdErrors : Int,
   cdAlone : List String,
+  cdUnread : List String,
   cdReaders : List String,
 }
 
@@ -1003,6 +1071,7 @@ checkWithDependents session toolchain limit within dir change =
     cdProjects = map (r => r.prJson) reports,
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
+    cdUnread = flatMap (r => r.prOutside) reports,
     cdReaders = readers,
   }
 

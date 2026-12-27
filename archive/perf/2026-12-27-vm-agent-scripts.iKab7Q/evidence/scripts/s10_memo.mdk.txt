@@ -1,0 +1,29 @@
+-- memoised recursion: longest Collatz chain, and an edit distance over a memo
+import hash_map as H
+import string as Str
+
+chain : H.HashMap Int Int -> Int -> Int
+chain memo n
+  | n == 1 = 1
+  | otherwise = match H.get n memo
+    Some k => k
+    None =>
+      let k = 1 + chain memo (if n % 2 == 0 then n / 2 else 3 * n + 1)
+      H.insertInPlace n k memo
+      k
+
+ways : H.HashMap (Int, Int) Int -> Int -> Int -> Int
+ways memo a b
+  | a == 0 || b == 0 = 1
+  | otherwise = match H.get (a, b) memo
+    Some k => k
+    None =>
+      let k = (ways memo (a - 1) b + ways memo a (b - 1)) % 1000007
+      H.insertInPlace (a, b) k memo
+      k
+
+main =
+  let memo = H.new ()
+  let best = fold ((bn, bk) n => let k = chain memo n in if k > bk then (n, k) else (bn, bk)) (1, 1) [1..=30000]
+  println (debug best)
+  println (ways (H.new ()) 250 250)

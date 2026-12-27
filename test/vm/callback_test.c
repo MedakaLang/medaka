@@ -33,12 +33,13 @@ static void patch(object *o, size_t at, uint32_t v) {
 }
 static void close_function(object *o, size_t start) { patch(o, start - 4, (uint32_t)(o->n - start)); }
 
-enum { ENTRY, BRANCHING, DIVIDING, COUNTDOWN, FUNCTIONS };
+enum { ENTRY, BRANCHING, DIVIDING, COUNTDOWN, STOPPING, FUNCTIONS };
 
 /* entry loop callback x = loop callback x
    branching x         = if x < 7 then x * 3 else (x, x).0 - 3
    dividing x          = 3 / (x - 5)
-   countdown x         = if x < 1 then x else countdown (x - 1) */
+   countdown x         = if x < 1 then x else countdown (x - 1)
+   stopping x          = 7 + (let y = counted x in if y < 1 then y else countdown (y - 1)) */
 static object make_object(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
@@ -46,7 +47,11 @@ static object make_object(void) {
   const uint32_t constants[] = {7, 3, 5, 1};
   word(&o, 4);
   for (int i = 0; i < 4; ++i) { byte(&o, 0); byte(&o, 0); word(&o, constants[i]); word(&o, 0); }
-  word(&o, 1); byte(&o, 0); word(&o, COUNTDOWN);
+  word(&o, 2); byte(&o, 0); word(&o, COUNTDOWN);
+  /* `counted` takes the place of this total extern once the program is loaded. */
+  static const char total[] = "stringReverse";
+  byte(&o, 2); word(&o, sizeof(total) - 1);
+  for (size_t i = 0; i + 1 < sizeof(total); ++i) byte(&o, (unsigned char)total[i]);
   word(&o, FUNCTIONS);
   size_t f = open_function(&o, 'e', 3, 3);
   for (uint32_t i = 0; i < 3; ++i) op1(&o, MDK_BC_LOAD_SLOT, i);
@@ -78,6 +83,20 @@ static object make_object(void) {
   op1(&o, MDK_BC_LOAD_SLOT, 0); op1(&o, MDK_BC_CONST, 3);
   op2(&o, MDK_BC_SUB_CHECKED, MDK_BC_KIND_INT, 0);
   op2(&o, MDK_BC_CALL_EXACT, 0, 1); op(&o, MDK_BC_RETURN);
+  close_function(&o, f);
+
+  f = open_function(&o, 's', 1, 2);
+  op1(&o, MDK_BC_CONST, 0); op1(&o, MDK_BC_LOAD_SLOT, 0);
+  op2(&o, MDK_BC_EXTERN_CALL, 1, 1); word(&o, 0); op1(&o, MDK_BC_STORE_SLOT, 1);
+  op1(&o, MDK_BC_LOAD_SLOT, 1); op1(&o, MDK_BC_CONST, 3); op1(&o, MDK_BC_LT, MDK_BC_KIND_INT);
+  branch = o.n; op1(&o, MDK_BC_BRANCH_FALSE, 0);
+  op1(&o, MDK_BC_LOAD_SLOT, 1);
+  op2(&o, MDK_BC_ADD_CHECKED, MDK_BC_KIND_INT, 0); op(&o, MDK_BC_RETURN);
+  patch(&o, branch + 1, (uint32_t)(o.n - f));
+  op1(&o, MDK_BC_LOAD_SLOT, 1); op1(&o, MDK_BC_CONST, 3);
+  op2(&o, MDK_BC_SUB_CHECKED, MDK_BC_KIND_INT, 0);
+  op2(&o, MDK_BC_CALL_EXACT, 0, 1);
+  op2(&o, MDK_BC_ADD_CHECKED, MDK_BC_KIND_INT, 0); op(&o, MDK_BC_RETURN);
   close_function(&o, f);
   word(&o, 1); byte(&o, 0); byte(&o, 0);
   return o;
@@ -166,12 +185,58 @@ static int leaf_equals_execution(mdk_vm_program *program, uint32_t callback, lon
       if (kind == 1) limits.frames = n;
       if (kind == 2) limits.steps = n;
       outcome leaf = run(program, callback, x, limits);
+      program->functions[callback].leaf_misses = 0;
       program->functions[callback].leaf_words = 0;
       outcome ordinary = run(program, callback, x, limits);
       program->functions[callback].leaf_words = words;
       ok = same(leaf, ordinary);
       if (!ok) fprintf(stderr, "callback %u at %lld, limit %zu of kind %zu\n", callback, x, n, kind);
     }
+  return ok;
+}
+
+static unsigned counted_calls;
+static int counted(const mdk_vm_word *arguments, mdk_vm_word *result, const struct mdk_source_location *site) {
+  (void)site;
+  ++counted_calls;
+  *result = arguments[0];
+  return 1;
+}
+
+/* What a callback did before its leaf run stopped is not done again: the
+   extern runs once an element, whether the element stops (1 and up, at the call)
+   or finishes (0 and below). */
+static int stop_test(mdk_vm_program *program) {
+  static const mdk_vm_extern counting = {"counted", 1, counted, 0, 1};
+  program->references[1].external = &counting;
+  const mdk_vm_limits enough = {1000, 200, 0};
+  int ok = program->functions[STOPPING].leaf_words != 0;
+  for (long long x = -1; ok && x <= 3; ++x) {
+    counted_calls = 0;
+    program->functions[STOPPING].leaf_misses = 0;
+    long long sum = 0;
+    for (long long y = x; y > x - 3; --y) sum += 7 + (y < 1 ? y : 0);
+    ok = run(program, STOPPING, x, enough).value == tagged(sum) && counted_calls == 3 &&
+      leaf_equals_execution(program, STOPPING, x);
+  }
+  return ok;
+}
+
+/* A function whose runs stop is left to executions; one that finishes them
+   is tried however often it is called. The answers never depend on it. */
+static int misses_test(mdk_vm_program *program) {
+  const mdk_vm_limits enough = {1000, 200, 0};
+  mdk_vm_function *countdown = program->functions + COUNTDOWN, *branching = program->functions + BRANCHING;
+  countdown->leaf_misses = branching->leaf_misses = 0;
+  int ok = 1;
+  for (int i = 0; ok && i < 100; ++i)
+    ok = run(program, COUNTDOWN, 50, enough).value == tagged(0) &&
+      run(program, BRANCHING, 8, enough).value == tagged(27);
+  unsigned stopped = countdown->leaf_misses;
+  ok = ok && stopped && !branching->leaf_misses;
+  /* No element finishes as a leaf now, though each of these could. */
+  ok = ok && run(program, COUNTDOWN, 0, enough).value == tagged(-3) && countdown->leaf_misses == stopped;
+  countdown->leaf_misses = 0;
   return ok;
 }
 
@@ -224,7 +289,7 @@ int vm_callback_tests(void) {
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   if (!program) { fprintf(stderr, "callback object: %s\n", fault.reason); return 1; }
   if (!mdk_vm_initialize(program, (mdk_vm_limits){100, 20, 100}, &fault)) FAIL();
-  if (program->functions[ENTRY].leaf_words || program->functions[COUNTDOWN].leaf_words) FAIL();
+  if (program->functions[ENTRY].leaf_words || !program->functions[COUNTDOWN].leaf_words) FAIL();
   const mdk_vm_limits enough = {1000, 200, 0};
   /* 8 - 3, 7 - 3, 6 * 3 */
   if (run(program, BRANCHING, 8, enough).value != tagged(27)) FAIL();
@@ -236,7 +301,10 @@ int vm_callback_tests(void) {
              "runtime error [E-STACK-OVERFLOW]: VM stack limit reached (recursion too deep)")) FAIL();
   if (mdk_vm_budget_checkpoint()) FAIL();
   if (!leaf_equals_execution(program, BRANCHING, 8) || !leaf_equals_execution(program, DIVIDING, 8) ||
-      !leaf_equals_execution(program, DIVIDING, 6)) FAIL();
+      !leaf_equals_execution(program, DIVIDING, 6) || !leaf_equals_execution(program, COUNTDOWN, 0) ||
+      !leaf_equals_execution(program, COUNTDOWN, 3)) FAIL();
+  if (!stop_test(program)) FAIL();
+  if (!misses_test(program)) FAIL();
   if (!interrupt_test(program)) FAIL();
   if (!borrow_test()) FAIL();
   mdk_vm_program_destroy(program);

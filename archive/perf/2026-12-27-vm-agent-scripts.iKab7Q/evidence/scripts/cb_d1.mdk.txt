@@ -1,0 +1,10 @@
+main =
+  let s = stringConcat (map (i => "é\{i} ") [1..=2000])
+  println (sum (map (x =>
+    let u = stringReverse s
+    if x % 6 == 0 then
+      println "x"
+      1
+    else match u
+      "y" => 2
+      _ => 3) [1..=5000]))

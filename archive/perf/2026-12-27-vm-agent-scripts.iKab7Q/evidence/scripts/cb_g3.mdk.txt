@@ -1,0 +1,5 @@
+main =
+  let nums = map (i => "\{i * 7919 % 1000}.\{i}") [1..=50000]
+  let text = stringJoin "," nums
+  each (k =>
+    if stringCountOccurrences ",\{k}." text > 2 then println "\{k}" else ()) [1..=60]

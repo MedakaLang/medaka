@@ -1,5 +1,5 @@
 # META
-source_lines=1337
+source_lines=1366
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -19,8 +19,8 @@ import test.{
 }
 import array as A
 import map.{Map}
-import list.{lookup, reverse}
-import string.{repeat, stripPrefix}
+import list.{lookup, replicate, reverse}
+import string.{fromChars, repeat, stripPrefix}
 
 -- # Debug and Display of lists
 
@@ -221,6 +221,35 @@ prop "string compare of a shared first character agrees with the operators" (a :
     Lt => a < b
     Gt => a > b
     Eq => a == b
+
+-- The runtime compares several bytes at a time, so the first difference stands
+-- at every distance from the ends here, beside characters of one to four bytes.
+test "string compare is the order of the code points at every length" =
+  let texts =
+    flatMap
+        (shared =>
+          flatMap
+            (rest =>
+              map
+                (c => replicate shared 'k' ++ [c] ++ rest)
+                ['a', 'b', '\u{7F}', 'é', '中', '😀'])
+            [[], ['z'], replicate 9 'q'])
+        [0..=18]
+      ++ map (n => replicate n 'k') [0..=18]
+  let keyed = map (cs => (fromChars cs, map charCode cs)) texts
+  let wrong =
+    flatMap
+      ((a, codesA) =>
+        filterMap
+          ((b, codesB) =>
+            if compare a b == compare codesA codesB
+              && a < b == (codesA < codesB) then
+              None
+            else
+              Some (a, b))
+          keyed)
+      keyed
+  expectEqual [] wrong
 
 test "pair compare decides on the first field" =
   expectEqual [Lt, Gt] [compare (1, 9) (2, 0), compare (3, 0) (2, 9)]
@@ -1344,8 +1373,8 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "Expectation" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "repeat" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "replicate" false) (mem "reverse" false))))
+(DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "repeat" false) (mem "stripPrefix" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EVar "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EVar "debug") (EListLit (ELit (LInt 1))))))
 (DTest false "debug of a list separates elements with a comma and a space" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1, 2, 3]"))) (EApp (EVar "debug") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))))
@@ -1398,6 +1427,7 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DTest false "string compare orders by byte, a prefix before what extends it" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Eq") (EVar "Eq") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EVar "compare") (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString ""))) (ELit (LString "a"))) (EApp (EApp (EVar "compare") (ELit (LString "a"))) (ELit (LString ""))) (EApp (EApp (EVar "compare") (ELit (LString "ab"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "ab"))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "abd"))) (EApp (EApp (EVar "compare") (ELit (LString "b"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString "Z"))) (ELit (LString "a"))) (EApp (EApp (EVar "compare") (ELit (LString "é"))) (ELit (LString "z"))) (EApp (EApp (EVar "compare") (ELit (LString "z"))) (ELit (LString "é"))) (EApp (EApp (EVar "compare") (ELit (LString "😀"))) (ELit (LString "é"))))))
 (DProp false "string compare agrees with the comparison operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Gt") () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Eq") () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))))))
 (DProp false "string compare of a shared first character agrees with the operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EVar "compare") (EBinOp "++" (ELit (LString "k")) (EVar "a"))) (EBinOp "++" (ELit (LString "k")) (EVar "b"))) (arm (PCon "Lt") () (EBinOp "<" (EVar "a") (EVar "b"))) (arm (PCon "Gt") () (EBinOp ">" (EVar "a") (EVar "b"))) (arm (PCon "Eq") () (EBinOp "==" (EVar "a") (EVar "b")))))
+(DTest false "string compare is the order of the code points at every length" (EBlock (DoLet false false (PVar "texts") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "shared")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "rest")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "shared")) (ELit (LChar "k"))) (EListLit (EVar "c"))) (EVar "rest")))) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "")) (ELit (LChar "é")) (ELit (LChar "中")) (ELit (LChar "😀")))))) (EListLit (EListLit) (EListLit (ELit (LChar "z"))) (EApp (EApp (EVar "replicate") (ELit (LInt 9))) (ELit (LChar "q"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 18)) true)) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LChar "k"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 18)) true)))) (DoLet false false (PVar "keyed") (EApp (EApp (EVar "map") (ELam ((PVar "cs")) (ETuple (EApp (EVar "fromChars") (EVar "cs")) (EApp (EApp (EVar "map") (EVar "charCode")) (EVar "cs"))))) (EVar "texts"))) (DoLet false false (PVar "wrong") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "a") (PVar "codesA"))) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "b") (PVar "codesB"))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "compare") (EVar "codesA")) (EVar "codesB"))) (EBinOp "==" (EBinOp "<" (EVar "a") (EVar "b")) (EBinOp "<" (EVar "codesA") (EVar "codesB")))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "a") (EVar "b")))))) (EVar "keyed")))) (EVar "keyed"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")))))
 (DTest false "pair compare decides on the first field" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (ETuple (ELit (LInt 2)) (ELit (LInt 9)))))))
 (DTest false "pair compare falls through to the second field on a tie" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))))))
 (DTest false "triple compare decides on each field in turn" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
@@ -1628,8 +1658,8 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "Expectation" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "repeat" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "replicate" false) (mem "reverse" false))))
+(DUse false (UseGroup ("string") ((mem "fromChars" false) (mem "repeat" false) (mem "stripPrefix" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EMethodRef "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EMethodRef "debug") (EListLit (ELit (LInt 1))))))
 (DTest false "debug of a list separates elements with a comma and a space" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1, 2, 3]"))) (EApp (EMethodRef "debug") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))))
@@ -1682,6 +1712,7 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DTest false "string compare orders by byte, a prefix before what extends it" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Eq") (EVar "Eq") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EMethodRef "compare") (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString ""))) (ELit (LString "a"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "a"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "compare") (ELit (LString "ab"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "ab"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "abd"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "b"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "Z"))) (ELit (LString "a"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "é"))) (ELit (LString "z"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "z"))) (ELit (LString "é"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "😀"))) (ELit (LString "é"))))))
 (DProp false "string compare agrees with the comparison operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Gt") () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Eq") () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))))))
 (DProp false "string compare of a shared first character agrees with the operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EMethodRef "compare") (EBinOp "++" (ELit (LString "k")) (EVar "a"))) (EBinOp "++" (ELit (LString "k")) (EVar "b"))) (arm (PCon "Lt") () (EBinOp "<" (EVar "a") (EVar "b"))) (arm (PCon "Gt") () (EBinOp ">" (EVar "a") (EVar "b"))) (arm (PCon "Eq") () (EBinOp "==" (EVar "a") (EVar "b")))))
+(DTest false "string compare is the order of the code points at every length" (EBlock (DoLet false false (PVar "texts") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "shared")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rest")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "shared")) (ELit (LChar "k"))) (EListLit (EVar "c"))) (EVar "rest")))) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "")) (ELit (LChar "é")) (ELit (LChar "中")) (ELit (LChar "😀")))))) (EListLit (EListLit) (EListLit (ELit (LChar "z"))) (EApp (EApp (EVar "replicate") (ELit (LInt 9))) (ELit (LChar "q"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 18)) true)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LChar "k"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 18)) true)))) (DoLet false false (PVar "keyed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "cs")) (ETuple (EApp (EVar "fromChars") (EVar "cs")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EVar "cs"))))) (EVar "texts"))) (DoLet false false (PVar "wrong") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "a") (PVar "codesA"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "b") (PVar "codesB"))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EMethodRef "compare") (EVar "codesA")) (EVar "codesB"))) (EBinOp "==" (EBinOp "<" (EVar "a") (EVar "b")) (EBinOp "<" (EVar "codesA") (EVar "codesB")))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "a") (EVar "b")))))) (EVar "keyed")))) (EVar "keyed"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")))))
 (DTest false "pair compare decides on the first field" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (ETuple (ELit (LInt 2)) (ELit (LInt 9)))))))
 (DTest false "pair compare falls through to the second field on a tie" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))))))
 (DTest false "triple compare decides on each field in turn" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))

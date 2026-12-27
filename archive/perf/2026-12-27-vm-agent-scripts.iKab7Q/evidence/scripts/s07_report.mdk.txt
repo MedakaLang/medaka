@@ -1,0 +1,13 @@
+-- build a 1 MB report
+import string.{join, padLeft, padRight, repeat, toUpper}
+import string as Str
+
+row i = padRight 12 ' ' "item-\{i}" ++ padLeft 10 ' ' (display (i * 37 % 9973)) ++ " | " ++ toUpper "status \{i % 7}" ++ " " ++ repeat (i % 20) "#"
+
+section n =
+  let rows = map row [(n * 100)..=(n * 100 + 99)]
+  join "\n" ("== section \{n}" :: rows)
+
+main =
+  let report = join "\n\n" (map section [0..=690])
+  println "\{Str.length report} characters"

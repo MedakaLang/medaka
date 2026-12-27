@@ -76,9 +76,11 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    entered, so a path given to it freely would say, under `Exec` alone,
    whether that path exists and is a directory.
 
-   A `WorkDir` holds the path's text. The launch enters whatever is at that
-   path when it runs, which is another directory if the first was renamed
-   or replaced by a link in between. -}
+   A `WorkDir` holds the directory's path with every link resolved, as it
+   was when the value was made. A launch enters the directory at that path
+   and follows no link on it: where a name on the path has become a link
+   since, the launch fails at `Chdir` and starts nothing. A directory moved
+   into that same path in between is the one entered. -}
 export data WorkDir = WorkDir String deriving (Eq, Debug)
 
 {- | The root directory, which every child can start in.
@@ -101,7 +103,11 @@ ownDir _ = match currentDir ()
 
    `Err` when `dir` is not an absolute path, does not exist or is not a
    directory. The row names `dir`, so a policy bounds the directories a
-   program may start children in as it bounds the files it reads. -}
+   program may start children in as it bounds the files it reads. Links on
+   `dir` are resolved here, under that row, and `workDirPath` gives the
+   resolved path. A resolved path that is not valid UTF-8 cannot be kept as
+   text, and is an `Err` of kind `io_error.InvalidData`; so is one that holds
+   U+FFFD, unless `dir` is that path itself. -}
 export
 workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
 workDirAt dir =
@@ -112,7 +118,17 @@ workDirAt dir =
         IoError.InvalidInput
         "a working directory is an absolute path")
   else match statFile dir
-    Ok (_, True, _, _) => Ok (WorkDir dir)
+    Ok (_, True, _, _) => match canonicalizePath dir
+      Ok resolved =>
+        if resolved /= dir && isSome (stringIndexOf "\u{fffd}" resolved) then
+          Err
+            (IoError.newAt
+              dir
+              IoError.InvalidData
+              "the path it resolves to is not valid UTF-8")
+        else
+          Ok (WorkDir resolved)
+      Err host => Err (IoError.fromHostTextAt dir host)
     Ok _ => Err (IoError.newAt dir IoError.NotADirectory "not a directory")
     Err host => Err (IoError.fromHostTextAt dir host)
 

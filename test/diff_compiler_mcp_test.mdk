@@ -28,7 +28,7 @@ import test_process.{
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectNotEqual, expectTextContainsAll, expectTextStartsWithAndContains,
-  expectFalse, expectTrue, fail, pass
+  expectFalse, expectSatisfies, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -3736,6 +3736,114 @@ test "medaka check --changed says so when the project has more files than it rea
   [
     "Changed: util.mdk",
     "INCOMPLETE: the project at . has more files and directories than one call reads",
+    "Checked alone, as the project above it did not read it, its walk having left it out or stopped first: util.mdk",
+  ]
+
+-- A root that depends on `util` and `lib`; `lib` depends on `kern`; `util`
+-- depends on the package `shared` at `deps/s2`, and `deps/s1` is a package of
+-- that name too.  No file imports `lib` or `kern`.
+packageChain : String
+packageChain =
+  r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$2" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$2" "$2" > "$1/$2m.mdk"; } && pkg deps/s1 shared && pkg deps/s2 shared && pkg deps/lib lib && pkg deps/kern kern && pkg deps/util util && printf '\n[dependencies]\nkern = "../kern"\n' >> deps/lib/medaka.toml && printf '\n[dependencies]\nshared = "../s2"\n' >> deps/util/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "deps/lib"\n' > medaka.toml && printf 'import util.utilm.{v_util}\nmain = println (intToString v_util)\n' > main.mdk"#
+
+-- `kern` now names a second directory `shared`.
+kernNamesShared : String
+kernNamesShared =
+  r#"printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#
+
+-- As `changedSays`, and the answer holds none of [unsaid].
+changedSaysWithout : String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+changedSaysWithout steps said unsaid = withScratchDir
+  (dir => match boundedVerbSeconds 120 "sh" [
+    "-c",
+    changedAfter steps,
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) =>
+      expectAll
+        ([
+            expectEqual 0 code,
+            expectEqual "" err,
+            expectTextContainsAll said out,
+          ]
+          ++ map
+            (text =>
+              expectSatisfies
+                "does not say \{text}"
+                (answer => not (contains text answer))
+                out)
+            unsaid))
+
+test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
+  (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
+  [
+    "Changed: deps/kern/medaka.toml, deps/lib/medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- The package between is beside the working directory, so no manifest
+-- searched names the edited one.
+test "medaka check --changed from inside an edited package judges a project above that reaches it through a package beside" = changedSays
+  (packageChain
+    ++ " && "
+    ++ committed
+    ++ " && "
+    ++ kernNamesShared
+    ++ " && cd deps/kern")
+  [
+    "Changed: ../../medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- The package between is one git ignores, which the search of manifests does
+-- not list.
+test "medaka check --changed follows a dependency through a package git ignores" = changedSays
+  (packageChain
+    ++ r#" && printf 'vendor/\n' > .gitignore && mkdir vendor && mv deps/lib vendor/lib && printf '[package]\nname = "lib"\n\n[dependencies]\nkern = "../../deps/kern"\n' > vendor/lib/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "vendor/lib"\n' > medaka.toml && "#
+    ++ committed
+    ++ " && "
+    ++ kernNamesShared)
+  [
+    "Changed: deps/kern/medaka.toml, medaka.toml\n",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- `site` writes the root's directory in a key that is no dependency.  The
+-- root is counted for its dependency on `lib`; `site` reads neither.
+test "medaka check --changed does not count a manifest for a quoted path that leads to a project the change only reaches" =
+  changedSaysWithout
+    (r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$1" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$1" "$1" > "$1/m.mdk"; } && pkg lib && pkg site && printf 'site-root = ".."\n' >> site/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+      ++ committed
+      ++ r#" && printf '# a remark\n' >> lib/medaka.toml"#)
+    ["Changed: lib/medaka.toml, medaka.toml\n", "In lib:", "exit 0"]
+    ["site"]
+
+-- The manifest above is edited and reached: it is listed once.
+test "medaka check --changed lists a manifest above the working directory once" = changedSays
+  (r#"mkdir -p deps/util && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '# a\n' >> medaka.toml && printf '# b\n' >> deps/util/medaka.toml && cd deps"#)
+  ["Changed: ../medaka.toml, util/medaka.toml\n", "exit 0"]
+
+-- The package is renamed in its own manifest, and the check runs inside it:
+-- the project above declares it under the old name.
+test "medaka check --changed from inside a package judges the project above that depends on it" = changedSays
+  (r#"mkdir -p deps/util && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '[package]\nname = "tools"\n' > deps/util/medaka.toml && cd deps/util"#)
+  [
+    "Changed: ../../medaka.toml, medaka.toml",
+    "dependency `util` is the package `tools`",
+    "exit 1",
   ]
 
 test "medaka check --changed in a project whose own manifest is gone checks its files alone" = changedSays
