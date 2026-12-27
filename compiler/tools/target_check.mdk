@@ -1,7 +1,7 @@
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
-  InvocationProtocol(..), FrozenAtom(..), lookupManifest
+  InvocationProtocol(..), FrozenAtom(..), FrozenAuthority(..), lookupManifest
 }
 import types.capability_policy.{
   Permit(..), manifestAllowed, manifestAllowedBy, permitAmong, qualifiedLabel
@@ -309,7 +309,7 @@ policyRefusal terms analysis = do
               policy
               analysis
               manifest.atoms
-              (filter (a => not (admits a)) held.atoms)
+              (filterMap (refusedPart admits) held.atoms)
               lines)
     _ =>
       Some
@@ -318,6 +318,21 @@ policyRefusal terms analysis = do
           runPolicyCode
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
+
+-- What of [atom] the policy does not admit, if anything.  A join is admitted
+-- when each of its members is, so of a refused join only the members that
+-- are refused are named.
+refusedPart : (FrozenAtom -> Bool) -> FrozenAtom -> Option FrozenAtom
+refusedPart admits atom =
+  if admits atom then
+    None
+  else match atom.authority
+    FrozenJoin members =>
+      match filter (m => not (admits { atom | authority = m })) members
+        [] => Some atom
+        [one] => Some ({ atom | authority = one })
+        refused => Some ({ atom | authority = FrozenJoin refused })
+    _ => Some atom
 
 -- The lines a policy for a test file writes under `[agent.capabilities]`: one
 -- for each effect its tests perform beyond what the verb grants, as `medaka

@@ -1,0 +1,8 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/reads_in_and_out.mdk:3:0: `main` performs <FileRead "/etc/hostname">, which the policy `<fixtures>/policy/data_tree.toml` does not grant; the policy grants FileRead "data/*"
+  |
+3 | main =
+  | ^
+  help: grant it under `[agent.capabilities]` with `FileRead = "/etc/hostname"`; `FileRead` takes a list, so keep the values it has

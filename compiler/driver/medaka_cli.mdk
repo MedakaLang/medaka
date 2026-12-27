@@ -2818,11 +2818,11 @@ checkPolicyOf target (given, text) asked entry =
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg
         "rejected. \{diags}; `--fn <name>` names the function to check, `transform` by default"
-    -- A target `check` refuses has no row to judge: the refusal names what
-    -- failed and carries `check`'s own diagnostics.
+    -- A target that does not check has no row to judge: the refusal carries
+    -- the diagnostics.  They are `check`'s but for an internal primitive the
+    -- program's own `medaka.toml` allows, which `check` accepts.
     Err diags =>
-      ePutStrLn
-        "rejected. compiler analysis failed before policy evaluation; `medaka \{joinWith " " (["check"] ++ profileFlags entry ++ [target])}` reports:"
+      ePutStrLn "rejected. compiler analysis failed before policy evaluation:"
       dieMsg diags
     Ok analysis =>
       -- A policy file is read as a run reads it, so what a run would say of

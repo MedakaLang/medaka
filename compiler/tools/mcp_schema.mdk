@@ -1,5 +1,6 @@
 -- compiler/tools/mcp_schema.mdk — the JSON Schema of an MCP tool's arguments.
-import json.{Json(..), jArray, jObject}
+import json.{Json(..), asObject, asString, get, jArray, jObject, render}
+import list.{findMap}
 
 {- | An argument: its name, JSON type and description. -}
 export
@@ -20,3 +21,47 @@ objectSchema properties required =
         []
       else
         [("required", jArray (map JString required))]))
+
+{- | What is wrong with the arguments [args] under [schema]: the first argument the
+   schema names whose value is of another JSON type than the one it declares. A
+   `null` is not judged, and neither is an argument the schema does not name: a
+   tool reads a `null` as an argument not given, or refuses it. -}
+export
+argumentFault : Json -> Json -> Option String
+argumentFault schema args =
+  findMap
+    ((name, declared) => do
+      value <- get name args
+      kind <- andThen (get "type" declared) asString
+      if value == JNull || hasKind declared kind value then
+        None
+      else
+        Some
+          "`\{name}` takes \{kindText declared kind}, and was given \{render value}")
+    (option [] toList (andThen (get "properties" schema) asObject))
+
+-- Whether [value] is of the JSON type [kind], which [declared] gives; an array's
+-- elements are of the type its `items` give. A type this does not know admits
+-- any value.
+hasKind : Json -> String -> Json -> Bool
+hasKind _ "string" (JString _) = True
+hasKind _ "boolean" (JBool _) = True
+hasKind _ "integer" (JInt _) = True
+hasKind _ "object" (JObject _) = True
+hasKind declared "array" (JArray items) = match itemKind declared
+  Some kind => all (hasKind JNull kind) (toList items)
+  None => True
+hasKind _ kind _ =
+  not (elem kind ["string", "boolean", "integer", "object", "array"])
+
+itemKind : Json -> Option String
+itemKind declared =
+  andThen (andThen (get "items" declared) (get "type")) asString
+
+kindText : Json -> String -> String
+kindText declared "array" = match itemKind declared
+  Some kind => "an array of \{kind}s"
+  None => "an array"
+kindText _ "integer" = "an integer"
+kindText _ "object" = "an object"
+kindText _ kind = "a \{kind}"
