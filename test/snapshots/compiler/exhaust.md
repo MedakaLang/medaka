@@ -1,5 +1,5 @@
 # META
-source_lines=1742
+source_lines=1744
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -580,6 +580,9 @@ litEq (LFloat a) (LFloat b) = a == b
 litEq (LString a) (LString b) = a == b
 litEq (LChar a) (LChar b) = a == b
 litEq (LByte a) (LByte b) = a == b
+-- A `U8` column holds both spellings of a byte.
+litEq (LByte a) (LInt b) = a == b
+litEq (LInt a) (LByte b) = a == b
 litEq (LBool a) (LBool b) = a == b
 litEq LUnit LUnit = True
 litEq (LU64 ah al) (LU64 bh bl) = ah == bh && al == bl
@@ -833,8 +836,7 @@ anyEscapes _ _ = False
 export
 headKey : Pat -> Option String
 headKey (PCon c _ _) = Some "con \{c}"
-headKey (PLit (LInt n)) = Some "int \{intToString n}"
-headKey (PLit (LByte n)) = Some "byte \{intToString n}"
+headKey (PLit (LInt n | LByte n)) = Some "int \{intToString n}"
 headKey (PLit (LChar c)) = Some "char \{c}"
 headKey (PLit (LString s)) = Some "string \{s}"
 headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
@@ -1893,6 +1895,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "litEq" ((PCon "LString" (PVar "a")) (PCon "LString" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LChar" (PVar "a")) (PCon "LChar" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LByte" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
+(DFunDef false "litEq" ((PCon "LByte" (PVar "a")) (PCon "LInt" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
+(DFunDef false "litEq" ((PCon "LInt" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LBool" (PVar "a")) (PCon "LBool" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LUnit") (PCon "LUnit")) (EVar "True"))
 (DFunDef false "litEq" ((PCon "LU64" (PVar "ah") (PVar "al")) (PCon "LU64" (PVar "bh") (PVar "bl"))) (EBinOp "&&" (EBinOp "==" (EVar "ah") (EVar "bh")) (EBinOp "==" (EVar "al") (EVar "bl"))))
@@ -1982,8 +1986,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "anyEscapes" (PWild PWild) (EVar "False"))
 (DTypeSig true "headKey" (TyFun (TyCon "Pat") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "headKey" ((PCon "PCon" (PVar "c") PWild PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "con ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "")))))
-(DFunDef false "headKey" ((PCon "PLit" (PCon "LInt" (PVar "n")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "int ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
-(DFunDef false "headKey" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "byte ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
+(DFunDef false "headKey" ((PCon "PLit" (POr (PCon "LInt" (PVar "n")) (PCon "LByte" (PVar "n"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "int ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (PCon "LChar" (PVar "c")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "char ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (PCon "LString" (PVar "s")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "string ")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (POr (PCon "LFloat" PWild) (PCon "LBool" PWild) (PCon "LUnit") (PCon "LU64" PWild PWild) (PCon "LI64" PWild PWild)))) (EVar "None"))
@@ -2453,6 +2456,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "litEq" ((PCon "LString" (PVar "a")) (PCon "LString" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LChar" (PVar "a")) (PCon "LChar" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LByte" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
+(DFunDef false "litEq" ((PCon "LByte" (PVar "a")) (PCon "LInt" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
+(DFunDef false "litEq" ((PCon "LInt" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LBool" (PVar "a")) (PCon "LBool" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "litEq" ((PCon "LUnit") (PCon "LUnit")) (EVar "True"))
 (DFunDef false "litEq" ((PCon "LU64" (PVar "ah") (PVar "al")) (PCon "LU64" (PVar "bh") (PVar "bl"))) (EBinOp "&&" (EBinOp "==" (EVar "ah") (EVar "bh")) (EBinOp "==" (EVar "al") (EVar "bl"))))
@@ -2542,8 +2547,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "anyEscapes" (PWild PWild) (EVar "False"))
 (DTypeSig true "headKey" (TyFun (TyCon "Pat") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "headKey" ((PCon "PCon" (PVar "c") PWild PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "con ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "")))))
-(DFunDef false "headKey" ((PCon "PLit" (PCon "LInt" (PVar "n")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "int ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
-(DFunDef false "headKey" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "byte ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
+(DFunDef false "headKey" ((PCon "PLit" (POr (PCon "LInt" (PVar "n")) (PCon "LByte" (PVar "n"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "int ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (PCon "LChar" (PVar "c")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "char ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (PCon "LString" (PVar "s")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "string ")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "")))))
 (DFunDef false "headKey" ((PCon "PLit" (POr (PCon "LFloat" PWild) (PCon "LBool" PWild) (PCon "LUnit") (PCon "LU64" PWild PWild) (PCon "LI64" PWild PWild)))) (EVar "None"))

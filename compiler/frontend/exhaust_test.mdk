@@ -636,6 +636,19 @@ test "a nested alternative is judged against the alternatives before its own" =
       deadIn True [full (POr [con "Red", con "Green", con "Blue"]), inner],
     )
 
+test "a byte literal and its number are one value" =
+  let number = PLit (LInt 97)
+  let byte = PLit (LByte 97)
+  let dead first second =
+    patUnreachable
+      colourOracle
+      None
+      (orRows [first])
+      (desugarPat colourOracle second)
+  expectEqual
+    [True, True, False]
+    [dead number byte, dead byte number, dead number (PLit (LByte 98))]
+
 test "a range inside an alternative is seen by patHasRange" =
   expectEqual
     (True, False)

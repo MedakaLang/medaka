@@ -576,6 +576,9 @@ litEq (LFloat a) (LFloat b) = a == b
 litEq (LString a) (LString b) = a == b
 litEq (LChar a) (LChar b) = a == b
 litEq (LByte a) (LByte b) = a == b
+-- A `U8` column holds both spellings of a byte.
+litEq (LByte a) (LInt b) = a == b
+litEq (LInt a) (LByte b) = a == b
 litEq (LBool a) (LBool b) = a == b
 litEq LUnit LUnit = True
 litEq (LU64 ah al) (LU64 bh bl) = ah == bh && al == bl
@@ -829,8 +832,7 @@ anyEscapes _ _ = False
 export
 headKey : Pat -> Option String
 headKey (PCon c _ _) = Some "con \{c}"
-headKey (PLit (LInt n)) = Some "int \{intToString n}"
-headKey (PLit (LByte n)) = Some "byte \{intToString n}"
+headKey (PLit (LInt n | LByte n)) = Some "int \{intToString n}"
 headKey (PLit (LChar c)) = Some "char \{c}"
 headKey (PLit (LString s)) = Some "string \{s}"
 headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
