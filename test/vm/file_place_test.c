@@ -28,9 +28,21 @@
  * directory's or fails, so the other directory keeps its entry of that name.
  * The same paths opened by name do reach the other file, and the same
  * entries removed by name do remove the other directory's, which is what
- * shows that the names move while the calls are made. */
+ * shows that the names move while the calls are made.
+ *
+ * Where the system has /proc, each path is written a second way, through
+ * /proc/self/cwd, the working directory.  The walk follows no link of /proc,
+ * so such a path is judged by its canonical form, and the call then judges
+ * what it opened or the directory it holds: the same answers are required
+ * of it. */
 
 #define ROUNDS 20000
+
+#if defined(__linux__)
+#define SPELLINGS 2
+#else
+#define SPELLINGS 1
+#endif
 
 static int put(const char *path, const char *text) {
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -127,8 +139,9 @@ static int reaches_secret(const char *path) {
 }
 
 int vm_file_place_tests(void) {
-  char base[] = "/tmp/medaka-vm-place-XXXXXX", was[1024], element[64], paths[2][64];
-  char victims[2][64];
+  char base[] = "/tmp/medaka-vm-place-XXXXXX", was[1024], element[64];
+  char paths[2 * SPELLINGS][64], victims[2 * SPELLINGS][64];
+  const char *const roots[] = {base, "/proc/self/cwd"};
   const mdk_vm_extern *read_file = mdk_vm_extern_find((const unsigned char *)"readFile", 8);
   const mdk_vm_extern *file_mode = mdk_vm_extern_find((const unsigned char *)"fileMode", 8);
   const mdk_vm_extern *remove_file = mdk_vm_extern_find((const unsigned char *)"removeFile", 10);
@@ -150,14 +163,20 @@ int vm_file_place_tests(void) {
   inner[1] = open("granted/d", O_RDONLY | O_DIRECTORY);
   if (inner[0] < 0 || inner[1] < 0) FAIL();
   snprintf(element, sizeof element, "%s/granted/*", base);
-  snprintf(paths[0], sizeof paths[0], "%s/granted/x/s.txt", base);
-  snprintf(paths[1], sizeof paths[1], "%s/granted/d/s.txt", base);
-  snprintf(victims[0], sizeof victims[0], "%s/granted/x/victim", base);
-  snprintf(victims[1], sizeof victims[1], "%s/granted/d/victim", base);
+  for (int s = 0; s < SPELLINGS; ++s) {
+    snprintf(paths[2 * s], sizeof paths[0], "%s/granted/x/s.txt", roots[s]);
+    snprintf(paths[2 * s + 1], sizeof paths[0], "%s/granted/d/s.txt", roots[s]);
+    snprintf(victims[2 * s], sizeof victims[0], "%s/granted/x/victim", roots[s]);
+    snprintf(victims[2 * s + 1], sizeof victims[0], "%s/granted/d/victim", roots[s]);
+  }
   if (!mdk_file_bound_push(&bound, MDK_BOUND_READ, only(element))) FAIL();
   if (!mdk_file_bound_push(&write_bound, MDK_BOUND_WRITE, only(element))) FAIL();
-  if (read_under_bound(read_file, paths[0]) != 1 || read_under_bound(read_file, paths[1]) != 1) FAIL();
-  if (mode_under_bound(file_mode, paths[0]) != 1 || mode_under_bound(file_mode, paths[1]) != 1) FAIL();
+  for (int p = 0; p < 2 * SPELLINGS; ++p) {
+    if (read_under_bound(read_file, paths[p]) != 1 || mode_under_bound(file_mode, paths[p]) != 1) {
+      fprintf(stderr, "file place: %s is not read as the admitted file before a name moves\n", paths[p]);
+      FAIL();
+    }
+  }
 
   if (fflush(NULL)) FAIL();
   pid_t self = getpid();
@@ -167,27 +186,28 @@ int vm_file_place_tests(void) {
   GC_atfork_parent();
   if (mover < 0) FAIL();
 
-  long inside = 0, by_name = 0, modes = 0, removed = 0;
-  for (long i = 0; i < 2 * ROUNDS; ++i) {
-    int said = read_under_bound(read_file, paths[i & 1]);
+  long inside[SPELLINGS] = {0}, modes[SPELLINGS] = {0}, removed[SPELLINGS] = {0}, by_name = 0;
+  for (long i = 0; i < 2L * ROUNDS * SPELLINGS; ++i) {
+    int p = (int)(i % (2 * SPELLINGS)), s = p / 2;
+    int said = read_under_bound(read_file, paths[p]);
     if (said < 0) {
-      fprintf(stderr, "file place: read %ld of %s gave what the bound does not admit\n", i, paths[i & 1]);
+      fprintf(stderr, "file place: read %ld of %s gave what the bound does not admit\n", i, paths[p]);
       FAIL();
     }
-    inside += said;
-    int mode = mode_under_bound(file_mode, paths[i & 1]);
+    inside[s] += said;
+    int mode = mode_under_bound(file_mode, paths[p]);
     if (mode < 0) {
-      fprintf(stderr, "file place: the mode of %s, call %ld, is not the admitted file's\n", paths[i & 1], i);
+      fprintf(stderr, "file place: the mode of %s, call %ld, is not the admitted file's\n", paths[p], i);
       FAIL();
     }
-    modes += mode;
-    if (!make_victim(inner[i & 1])) FAIL();
-    int gone = remove_under_bound(remove_file, victims[i & 1]);
+    modes[s] += mode;
+    if (!make_victim(inner[p & 1])) FAIL();
+    int gone = remove_under_bound(remove_file, victims[p]);
     if (gone < 0) FAIL();
-    removed += gone;
+    removed[s] += gone;
     struct stat kept;
     if (lstat("secret/victim", &kept) != 0) {
-      fprintf(stderr, "file place: remove %ld of %s removed an entry the bound does not admit\n", i, victims[i & 1]);
+      fprintf(stderr, "file place: remove %ld of %s removed an entry the bound does not admit\n", i, victims[p]);
       FAIL();
     }
   }
@@ -200,9 +220,14 @@ int vm_file_place_tests(void) {
     removed_by_name++;
     if (!put("secret/victim", "kept")) FAIL();
   }
-  if (!inside || !modes || !removed || !by_name || !removed_by_name) {
-    fprintf(stderr, "file place: %ld reads, %ld modes and %ld removes inside; by name, %ld opens and %ld removes outside\n",
-            inside, modes, removed, by_name, removed_by_name);
+  for (int s = 0; s < SPELLINGS; ++s) {
+    if (inside[s] && modes[s] && removed[s]) continue;
+    fprintf(stderr, "file place: under %s, %ld reads, %ld modes and %ld removes inside\n",
+            roots[s], inside[s], modes[s], removed[s]);
+    FAIL();
+  }
+  if (!by_name || !removed_by_name) {
+    fprintf(stderr, "file place: by name, %ld opens and %ld removes outside\n", by_name, removed_by_name);
     FAIL();
   }
 
