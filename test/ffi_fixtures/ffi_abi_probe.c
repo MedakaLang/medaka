@@ -27,6 +27,7 @@ long long ffiAddInts(long long a, long long b) { return a + b; }
 
 /* Bool: C's own `bool`, both directions. */
 bool ffiNegate(bool b) { return !b; }
+bool ffiAbove(double x, double y) { return x > y; }
 
 /* Char: a codepoint, plain. */
 long long ffiCharNext(long long cp) { return cp + 1; }

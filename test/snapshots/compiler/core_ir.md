@@ -1,5 +1,5 @@
 # META
-source_lines=1289
+source_lines=1294
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -446,6 +446,11 @@ intNumTestName = "$isIntNum"
 export
 intNumKey : String
 intNumKey = "core::Num|Int|"
+
+-- The key of the prelude's `Num Float` instance.
+export
+floatNumKey : String
+floatNumKey = "core::Num|Float|"
 
 -- A location that stands for entry [index] of the site table [table]: where a
 -- body one unit hands another says its trap sites are.  The table is the
@@ -1373,6 +1378,8 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
 (DTypeSig true "intNumKey" (TyCon "String"))
 (DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
+(DTypeSig true "floatNumKey" (TyCon "String"))
+(DFunDef false "floatNumKey" () (ELit (LString "core::Num|Float|")))
 (DTypeSig true "siteRef" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Loc"))))
 (DFunDef false "siteRef" ((PVar "table") (PVar "index")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (ELit (LString "@")) (EVar "table"))) (EVar "index")) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "siteRefOf" (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))
@@ -1646,6 +1653,8 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
 (DTypeSig true "intNumKey" (TyCon "String"))
 (DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
+(DTypeSig true "floatNumKey" (TyCon "String"))
+(DFunDef false "floatNumKey" () (ELit (LString "core::Num|Float|")))
 (DTypeSig true "siteRef" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Loc"))))
 (DFunDef false "siteRef" ((PVar "table") (PVar "index")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (ELit (LString "@")) (EVar "table"))) (EMethodRef "index")) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "siteRefOf" (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))

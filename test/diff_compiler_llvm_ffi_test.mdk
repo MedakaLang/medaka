@@ -25,7 +25,7 @@ fixDir () = underRoot "test/ffi_fixtures"
 -- The stdout of ffi_abi_probe, hand-computed from its C source (see the
 -- fixture's header). Not captured from a run.
 expectProbe : String
-expectProbe = "42\nFalse\nb\n6.0\n6\nround-trip!\n10\n7\n5.5"
+expectProbe = "42\nFalse\nb\n6.0\n6\nround-trip!\n10\n7\n5.5\n11.390625"
 
 -- Medaka with MEDAKA_ROOT and MEDAKA_EMITTER set, plus `envs` in its environment.
 medakaEnv : List String ->
