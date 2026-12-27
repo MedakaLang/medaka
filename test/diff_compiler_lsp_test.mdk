@@ -5241,7 +5241,7 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
     ),
   ]
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg uri src,
     codeActionMsg 2 uri diagnostic,
     codeActionMsg 3 "file:///wrong.mdk" diagnostic,
@@ -5333,7 +5333,7 @@ changeSummary change =
 test "a resolve diagnostic's fix is a quick fix on its range" =
   let uri = "file:///unbound.mdk"
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg uri "-- 😀\nmain = println (lenght [1, 2])\n",
     codeActionsOn 2 uri (coordRange 1 18 18) [],
     codeActionsOn 3 uri (coordRange 1 22 22) ["quickfix"],
@@ -5389,7 +5389,7 @@ test "a resolve diagnostic's fix is a quick fix on its range" =
 test "a misspelled constructor in a pattern has a quick fix on its name alone" =
   let uri = "file:///pattern.mdk"
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg
       uri
       """data Shape = Circle Int | Square Int
@@ -5499,7 +5499,7 @@ test "a lint fix is a quick fix, and one action makes every safe one" = withScra
       let src = "import list.{sort}\nmain = println (not (1 == 2))\n"
       let every = Some "source.fixAll.medaka"
       let (errors, out) = drive [
-        initBare,
+        initCaps,
         didOpenMsg uri src,
         codeActionsOn 2 uri (coordRange 1 20 20) ["quickfix"],
         codeActionsOn 3 uri (coordRange 1 0 0) ["source"],
@@ -5581,6 +5581,7 @@ main = bad
           ("data", snapshotData),
         ]
         let (errors, out) = drive [
+          initCaps,
           didOpenMsg uri src,
           didOpenMsg main entry,
           codeActionMsg 2 uri diagnostic,
@@ -5665,6 +5666,7 @@ test "unversioned diagnostics bind the document generation" =
         ),
       ])
   let (errors, out) = drive [
+    initCaps,
     open,
     codeActionMsg 2 uri diagnostic,
     change,
@@ -8225,6 +8227,7 @@ test "a rename edits the texts the editor has open, and on disk the files it doe
       Ok _ =>
         let at = (line, column)
         let (errors, out) = drive [
+          initCaps,
           didOpenMsg uri text,
           rpc 2 "textDocument/prepareRename" (posParams uri line column),
           renameTo 3 uri at "size",
@@ -8269,8 +8272,12 @@ test "a constructor that `debug` prints is renamed in the editor" = withScratchD
     match layOut dir [manifest, ("main.mdk", text)]
       Err e => fail e
       Ok _ =>
-        let (errors, out) =
-          drive [didOpenMsg uri text, renameTo 2 uri (line, column) "Lit", bye]
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg uri text,
+          renameTo 2 uri (line, column) "Lit",
+          bye,
+        ]
         match decodeFrames out
           Err e => fail e
           Ok objs => expectEach [
@@ -8344,6 +8351,7 @@ importFixes dir marked =
   let (text, line, column) = cursorIn marked
   let uri = "file://\{dir}/main.mdk"
   let (errors, out) = drive [
+    initCaps,
     didOpenMsg uri text,
     codeActionsOn 2 uri (coordRange line column column) ["quickfix"],
     bye,
