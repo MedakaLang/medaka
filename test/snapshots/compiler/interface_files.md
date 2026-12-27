@@ -1,5 +1,5 @@
 # META
-source_lines=1844
+source_lines=1850
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -47,7 +47,9 @@ import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{ParseError, parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
-import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
+import types.serve_policy.{
+  fileServable, headedModules, symbolSharers, ServedLibraries(..)
+}
 import frontend.decl_heads.{declHeads, hasHeadBody, moduleHeads}
 import frontend.observed_decls.{observedDecls, observedRead, observedText}
 import driver.main_autoprint.{isDriverPin}
@@ -1028,8 +1030,12 @@ export
 headedAmong : DriveInputs -> (String -> Bool) -> List LoadedDecls -> OrdMap Unit
 headedAmong inputs eligible loaded =
   let capture = captureModulesOf inputs None
+  let sharers = symbolSharers (map ((mid, _, decls) => (mid, decls)) loaded)
   headedModules
-    (mid => eligible mid && fileServable inputs.diSibling capture mid)
+    (mid =>
+      eligible mid
+        && fileServable inputs.diSibling capture mid
+        && not (omHasKey mid sharers))
     (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
 
 -- `servedHeads` of the whole program, from [loaded] as `stdlibPartParser`
@@ -1871,7 +1877,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "ServedLibraries" true))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "symbolSharers" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false) (mem "hasHeadBody" false) (mem "moduleHeads" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "observedDecls" false) (mem "observedRead" false) (mem "observedText" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "isDriverPin" false))))
@@ -2051,7 +2057,7 @@ staleModule _ = None
 (DTypeSig false "headedOf" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "headedOf" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "headedAmong") (EVar "inputs")) (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")))) (EVar "loaded")))))
 (DTypeSig true "headedAmong" (TyFun (TyCon "DriveInputs") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "headedAmong" ((PVar "inputs") (PVar "eligible") (PVar "loaded")) (EBlock (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
+(DFunDef false "headedAmong" ((PVar "inputs") (PVar "eligible") (PVar "loaded")) (EBlock (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoLet false false (PVar "sharers") (EApp (EVar "symbolSharers") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EVar "decls")))) (EVar "loaded")))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "sharers")))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
 (DTypeSig true "servedFromHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))))
 (DFunDef false "servedFromHeads" ((PVar "inputs") (PVar "served") (PVar "partial") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "omFromNames") (EVar "partial")) (EVar "omEmpty"))) (DoLet false false (PVar "checkedAsHeads") (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))))) (EApp (EVar "initList") (EVar "loaded"))) (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EApp (EVar "last") (EVar "loaded"))))) (DoExpr (EIf (EBinOp "||" (EVar "checkedAsHeads") (EApp (EVar "isSome") (EUnOp "!" (EVar "selectedProfile")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam ((PVar "path")) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EVar "loaded")))))))
 (DTypeSig true "readAsLoaded" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))))
@@ -2175,7 +2181,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "ServedLibraries" true))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "symbolSharers" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false) (mem "hasHeadBody" false) (mem "moduleHeads" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "observedDecls" false) (mem "observedRead" false) (mem "observedText" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "isDriverPin" false))))
@@ -2355,7 +2361,7 @@ staleModule _ = None
 (DTypeSig false "headedOf" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "headedOf" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "headedAmong") (EVar "inputs")) (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")))) (EVar "loaded")))))
 (DTypeSig true "headedAmong" (TyFun (TyCon "DriveInputs") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "headedAmong" ((PVar "inputs") (PVar "eligible") (PVar "loaded")) (EBlock (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
+(DFunDef false "headedAmong" ((PVar "inputs") (PVar "eligible") (PVar "loaded")) (EBlock (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoLet false false (PVar "sharers") (EApp (EVar "symbolSharers") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EVar "decls")))) (EVar "loaded")))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "sharers")))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
 (DTypeSig true "servedFromHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))))
 (DFunDef false "servedFromHeads" ((PVar "inputs") (PVar "served") (PVar "partial") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "omFromNames") (EVar "partial")) (EVar "omEmpty"))) (DoLet false false (PVar "checkedAsHeads") (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))))) (EApp (EVar "initList") (EVar "loaded"))) (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EApp (EVar "last") (EVar "loaded"))))) (DoExpr (EIf (EBinOp "||" (EVar "checkedAsHeads") (EApp (EVar "isSome") (EUnOp "!" (EVar "selectedProfile")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam ((PVar "path")) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EVar "loaded")))))))
 (DTypeSig true "readAsLoaded" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))))
