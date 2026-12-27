@@ -1,0 +1,280 @@
+-- Tests of `driver.errors_beside`: which errors of the declarations that parse are
+-- reported in a file where another does not, and which are not.
+
+import driver.diagnostic_value.{Diag(..), diagIdText}
+import driver.errors_beside.{errorsBeside}
+import driver.judge_text.{judgeText}
+import frontend.ast.{Loc(..)}
+import frontend.parser.{parseResult}
+import list.{drop, replicate}
+import string.{contains, join}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue, fail}
+import test_process.{underRoot}
+
+-- The errors of [src] as `LINE CODE`, the syntax errors included.
+errorsOf : String -> <IO> List String
+errorsOf src = match parseResult src
+  Ok _ => ["parses"]
+  Err e => do
+    (Diag _ code _ at _ _ _) <- errorsBeside
+      (judgeText (underRoot "stdlib") "a.mdk")
+      "a.mdk"
+      src
+      e
+    (Loc _ line _ _ _) <- toList at
+    ["\{line} \{diagIdText code}"]
+
+says : List String -> List String -> <IO> Expectation
+says lines expected = expectEqual expected (errorsOf (join "\n" lines ++ "\n"))
+
+test "a name no declaration can bind is an error beside a syntax error" = expectEach
+  [
+    (
+      "a broken function",
+      says
+        ["f x = x $ 1", "", "g x = nosuch x"]
+        ["1 L-HS-DOLLAR", "3 R-UNBOUND"],
+    ),
+    (
+      "a broken function without its `=`",
+      says ["f x x + 1", "", "g x = nosuch x"] ["1 P-PARSE", "3 R-UNBOUND"],
+    ),
+    (
+      "an import that lists what it takes",
+      says
+        ["import list (sortBy)", "", "g x = nosuch x"]
+        ["1 P-PARSE", "3 R-UNBOUND"],
+    ),
+    (
+      "a type whose constructors can be read",
+      says
+        ["data T = A Int | B $", "", "g x = nosuch x"]
+        ["1 L-HS-DOLLAR", "3 R-UNBOUND"],
+    ),
+  ]
+
+test "a name the broken text may bind is not an error" = expectEach [
+  (
+    "the function itself, and its signature",
+    says ["f : Int -> Int", "f x = x $ 1", "", "g x = f x"] ["2 L-HS-DOLLAR"],
+  ),
+  (
+    "a constructor, a field and the type",
+    says
+      [
+        "data T = A { size : Int } | B $",
+        "",
+        "g : T -> Int",
+        "g (A { size = n }) = n",
+        "g B = 0",
+      ]
+      ["1 L-HS-DOLLAR"],
+  ),
+  (
+    "an effect, which comes with any import of its module",
+    says
+      ["imprt fetcher", "", "g : Int -> <Fetch> Int", "g n = n"]
+      ["1 P-PARSE"],
+  ),
+  (
+    "a constructor written as one word with its payload",
+    says ["newtype W = TInt", "", "g (T n) = n"] ["1 P-PARSE"],
+  ),
+  (
+    "a type whose name is in two parts",
+    says ["data Tin B = Box Int", "", "g : TB -> Int", "g _ = 0"] ["1 P-PARSE"],
+  ),
+  (
+    "a method",
+    says
+      [
+        "interface Shape a where",
+        "  area : a -> $ Int",
+        "",
+        "impl Shape Int where",
+        "  area n = n",
+        "",
+        "g n = area (n + 1)",
+      ]
+      ["2 L-HS-DOLLAR"],
+  ),
+  (
+    "what an import lists",
+    says ["import list (sortBy)", "", "g f xs = sortBy f xs"] ["1 P-PARSE"],
+  ),
+  (
+    "a field of a type that a broken import brings in",
+    says
+      ["import qualified json as J", "", "g r = { r | nosuch = 1 }"]
+      ["1 P-PARSE"],
+  ),
+  (
+    "a constructor that a slip cut in two",
+    says
+      ["data T = Re\\d | Green", "", "g Red = 0", "g Green = 1"]
+      ["1 L-HS-LAMBDA"],
+  ),
+  (
+    "a name that a slip cut in two",
+    says ["dou)ble x = x", "", "g x = double x"] ["1 P-PARSE"],
+  ),
+]
+
+test "a broken part that may bind names it does not spell leaves the syntax errors alone" = expectEach
+  [
+    (
+      "a wildcard import",
+      says ["import list (*)", "", "g x = nosuch x"] ["1 P-PARSE"],
+    ),
+    (
+      "the constructors of an imported type",
+      says ["import json {Json(..)}", "", "g x = nosuch x"] ["1 P-PARSE"],
+    ),
+    (
+      "an import whose module cannot be read",
+      says ["import hash]_map.{get}", "", "g = HashMap.empty"] ["1 P-PARSE"],
+    ),
+    (
+      "an import without its list",
+      says ["import list.", "", "g x = nosuch x"] ["1 P-PARSE"],
+    ),
+    (
+      "an import cut short",
+      says ["import list.{sort", "", "g x = nosuch x"] ["3 P-PARSE"],
+    ),
+    (
+      "a type cut short",
+      says ["data T =", "", "g x = nosuch x"] ["1 P-PARSE"],
+    ),
+  ]
+
+test "a type error is shown where every name it rests on is known" = expectEach
+  [
+    (
+      "beside a broken function",
+      says
+        ["f x = x $ 1", "", "g : Int -> String", "g n = n + 1"]
+        ["1 L-HS-DOLLAR", "4 T-TYPE-MISMATCH"],
+    ),
+    (
+      "against the signature of the broken function",
+      says
+        ["f : Int -> Int", "f x = x $ 1", "", "g = f \"a\""]
+        ["2 L-HS-DOLLAR", "4 T-TYPE-MISMATCH"],
+    ),
+    (
+      "with a name error elsewhere",
+      says
+        [
+          "f x = x $ 1",
+          "",
+          "g : Int -> String",
+          "g n = n + 1",
+          "",
+          "h x = nosuch x",
+        ]
+        ["1 L-HS-DOLLAR", "6 R-UNBOUND", "4 T-TYPE-MISMATCH"],
+    ),
+  ]
+
+test "a type error that the repair may take away is not shown" = expectEach [
+  (
+    "a broken impl may give a literal its type",
+    says
+      [
+        "data N = N Int",
+        "",
+        "impl Num N where",
+        "  add (N a) (N b) = N $ a + b",
+        "",
+        "n : N",
+        "n = 1",
+      ]
+      ["4 L-HS-DOLLAR"],
+  ),
+  (
+    "a misspelt `data` still declares its fields",
+    says ["dta V = { dx : Int }", "", "g v = v.dx"] ["1 P-PARSE"],
+  ),
+  (
+    "a broken body may decide the type of a function it is recursive with",
+    says
+      [
+        "f : Num a => Int -> a",
+        "f n = if n | == 0 then fromInt n else g (n - 1)",
+        "",
+        "g n = f n",
+        "",
+        "h = println (g 3 : Float)",
+      ]
+      ["2 P-PARSE"],
+  ),
+  (
+    "a broken import may bring in an impl",
+    says
+      ["import list (sortBy)", "", "data T = A", "", "g = A == A"]
+      ["1 P-PARSE"],
+  ),
+]
+
+-- A program without an error, of each kind of declaration.
+sound : String
+sound =
+  """
+import list.{sortBy as by}
+
+data Shape = Dot | Box { side : Int }
+
+interface Sized a where
+  size : a -> Int
+
+impl Sized Shape where
+  size Dot = 0
+  size (Box { side = n }) = n
+
+double : Int -> Int
+double n = n + n
+
+total xs = fold (acc x => acc + double (size x)) 0 xs
+
+main = println (total (by (_ _ => Eq) [Box { side = 1 }]))
+"""
+
+-- [src] without its character [i].
+without : Int -> String -> String
+without i src =
+  stringSlice 0 i src ++ stringSlice (i + 1) (stringLength src) src
+
+test "no slip of one character has an error that its repair would take away" =
+  let slips =
+    [0..=stringLength sound - 1]
+      |> map (i => without i sound)
+      |> filter (src => isErr (parseResult src))
+  let isOther said = not (contains " P-" said || contains " L-" said)
+  let extra src = src |> errorsOf |> filter isOther |> map (said => (said, src))
+  expectAll [
+    expectTrue (length slips > 50),
+    expectEqual [] (flatMap extra slips),
+    expectEqual ["parses"] (errorsOf sound),
+    expectEqual
+      []
+      (judgeText (underRoot "stdlib") "a.mdk" sound
+        |> map ((Diag _ _ m _ _ _ _) => m)),
+  ]
+
+test "many bad declarations are counted past those that are listed" =
+  let src = join "\n\n" (replicate 40 "f = f $ x") ++ "\n"
+  match parseResult src
+    Ok _ => fail "it parses"
+    Err e =>
+      let said = errorsBeside (_ => []) "a.mdk" src e
+      let messages = map ((Diag _ _ message _ _ _ _) => message) said
+      expectAll [
+        expectEqual 34 (length said),
+        expectEqual
+          [
+            "1 more syntax error is not listed",
+            "the file was not read from here on; there may be more syntax errors",
+          ]
+          (drop 32 messages),
+      ]

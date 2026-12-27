@@ -21,6 +21,12 @@ error: file.mdk:1:16: no impl of Num for String
 there were any. Warnings, such as a non-exhaustive match, are printed but do not
 change the exit code.
 
+A declaration that does not parse does not hide the rest: each one that does not
+parse gets its error, and beside them `check` reports the unknown names and the
+type errors of the declarations that do parse. It leaves out an error that
+repairing the syntax might take away, such as a use of the function that did not
+parse, so a few errors may still appear only afterwards.
+
 Given a directory, `check` checks every `.mdk` file under it; with no argument it
 checks the project around the current directory (the nearest `medaka.toml` above
 it). Each clean file gets its `ok` line, each failing file its errors, and the run

@@ -979,7 +979,7 @@ seedCheckedNotice inputs owned loaded =
 -- `seedCheckedLibraries` for a check that reads a store of checked modules
 -- (`seedStoredFactFiles`) after it: each seeded module is given an identity that
 -- is the same in every process (`libraryIdentities`), where a seed alone gives
--- the serial of this process.  [maker] is what that store names the compiler by.
+-- the serial of this process.  A stale line goes to [notice].  [maker] is what that store names the compiler by.
 -- Returns the identities of the seeded modules beside what was served.
 export
 seedNamedLibraries : (String -> <IO> Unit) ->
@@ -988,10 +988,10 @@ seedNamedLibraries : (String -> <IO> Unit) ->
   List String ->
   List LoadedDecls ->
   <IO> (ServedLibraries, OrdMap String)
-seedNamedLibraries stop maker inputs owned loaded =
+seedNamedLibraries notice maker inputs owned loaded =
   let named = libraryIdentities maker inputs owned loaded
   let done = seedModuleFiles (FactFiles None (Some named)) inputs owned loaded
-  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
+  each notice (toList (moduleStaleLine (reverse done.sdVerdicts)))
   (
     ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
     done.sdSeeded,
