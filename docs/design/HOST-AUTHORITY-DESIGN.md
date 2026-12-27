@@ -933,6 +933,24 @@ whether a file exists, is judged by where the link points:
   when the link has been pointed elsewhere since. So a read under an exact
   grant at a link reaches the link's target wherever it is, as it does when
   the target is there as the bound is entered.
+- The place may be one the walk cannot reach, its directory not there (a
+  link to `missing/x`, or a target whose directory was removed after the
+  bound was entered). The walk's failure is the element's answer only while
+  the path still names the place, so the path is read again
+  (`mdk_names_now`): by its canonical form, or by where it points when it is
+  a link with no target. A path that has come to name another place, or a
+  file, is refused. An exact element answers "no file" for no path but one
+  that names its place now.
+- The check by canonical form (§5) admits the same place to a read under a
+  bound, so a reader opened at the link once its target is there, and
+  `canonicalizePath` of it, are held as the read is.
+- A target that names a directory by its spelling (`gone/`, `gone/.`) is the
+  name before it. Once a file is made at that name the link does not lead to
+  it, since the system reads the target as a directory (`ENOTDIR`): the read
+  is refused as outside.
+- The kernel's rule for such a read element is the rule of an absent file
+  named exactly, at the place the link points at: none, unless a `FileWrite`
+  element admits that place, and then the directory that holds it.
 - Every write through such a link is refused, before and after its target is
   there: the rule admits no write.
 - An exact element that led to nothing for another reason names no place and
@@ -949,8 +967,8 @@ whether a file exists, is judged by where the link points:
 authority, and never name a place outside the bound. A path that climbs out,
 or a link whose target is an absolute path, "is outside the granted
 authority", whether or not anything is there: telling would mean looking. A
-link inside the bound whose target is absent "cannot be resolved", as today,
-and one whose target climbs out "is outside" before the target is looked at.
+link inside the bound whose target is absent "cannot be resolved" to a write,
+as today, and one whose target climbs out "is outside" before the target is looked at.
 A name that is absent inside the bound is the system's `ENOENT`, and so is a
 `..` after an absent name that stays inside, which today cannot be resolved.
 The walk can fail for the system's own reasons (a name on the way that is

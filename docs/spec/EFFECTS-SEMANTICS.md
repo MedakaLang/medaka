@@ -323,8 +323,9 @@ first by its text and then by a walk of the file system:
   nothing. An element that was a link with no target then led to no file. To
   a read it admits the place the link pointed at: the read finds no file while
   nothing is there and the link still points there, reads the file once one
-  is made there, and is refused once the link points elsewhere. To a write it
-  admits nothing. An element that led to nothing for another reason (a link
+  is made there, and is refused once the link points elsewhere or a file
+  stands where the link was. A reader opened there and `canonicalizePath`
+  are admitted as the read is. To a write it admits nothing. An element that led to nothing for another reason (a link
   to itself, a link through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
   that begins with `s`, and `*` alone admits every path. A pattern whose stem
   `s` is empty also admits `d` itself. To an extern that acts on an entry,

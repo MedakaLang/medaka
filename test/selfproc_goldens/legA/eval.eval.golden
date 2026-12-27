@@ -551,6 +551,7 @@ rangeArrayMk : List Int -> Value e
 rangeListMk : List Int -> Value e
 reTag : String -> String -> List Int -> Int -> Value e -> Value e
 readCell : Ref (Value e) -> String -> <e> Value e
+readForms : List ElementForm -> List Held -> List ElementForm
 readOutput : Unit -> <e> String
 receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
 recordCreateVals : String -> List String -> List (String, Value e) -> List (Value e)

@@ -132,6 +132,7 @@ import eval.file_place.{
   Spelt(..),
   endsInName,
   heldElement,
+  pointedOf,
   judge,
   spelt,
   pathComponents,
@@ -3032,13 +3033,22 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   if any ((w, held, _, _) => w == write && held == grant) saved then
     apply thunk VUnit
   else
-    let forms = asEvaluator (_ => map (resolveElement True) grant)
     let held =
       asEvaluator (_ => map (heldElement canonPath (workingDir ())) grant)
+    let taken = asEvaluator (_ => map (resolveElement True) grant)
+    let forms = if write then taken else readForms taken held
     fileBounds := (write, grant, forms, held) :: saved
     let result = apply thunk VUnit
     fileBounds := saved
     result))
+
+-- `mdk_file_bound_admits`: a read under a bound is admitted at the place an
+-- element that was a link with no target pointed at when it was fixed.
+readForms : List ElementForm -> List Held -> List ElementForm
+readForms ((ExactForm followed named _) :: forms) (element :: held) =
+  ExactForm followed named (pointedOf element) :: readForms forms held
+readForms (form :: forms) (_ :: held) = form :: readForms forms held
+readForms forms _ = forms
 
 confined : Bool ->
   Confine ->
@@ -3286,11 +3296,12 @@ inexactText canon = isSome (stringIndexOf "\u{FFFD}" canon)
 -- pattern holds the text an admitted path begins with and, when its stem is
 -- empty, its directory, which it also admits.  An exact element holds its
 -- canonical form and that form taken as an entry's, which `resolveElement`
--- takes only when asked.  A part that does not resolve is absent.
+-- takes only when asked, and last the place `readForms` gives it.  A part
+-- that does not resolve is absent.
 data ElementForm =
   | AdmitsAll
   | PatternForm (Option String) (Option String)
-  | ExactForm (Option String) (Option String)
+  | ExactForm (Option String) (Option String) (Option String)
 
 resolveElement : Bool -> String -> <FileRead | e> ElementForm
 resolveElement entry el =
@@ -3314,7 +3325,10 @@ resolveElement entry el =
           None => PatternForm None None
       [] => AdmitsAll
   else
-    ExactForm (canonPath False el) (if entry then canonPath True el else None)
+    ExactForm
+      (canonPath False el)
+      (if entry then canonPath True el else None)
+      None
 
 -- With `entry`, `canon` was taken as an entry's, and an exact element also
 -- admits the entry it names.
@@ -3322,8 +3336,10 @@ formAdmits : Bool -> String -> ElementForm -> Bool
 formAdmits _ _ AdmitsAll = True
 formAdmits _ canon (PatternForm prefix dir) =
   dir == Some canon || begins prefix canon
-formAdmits entry canon (ExactForm followed named) =
-  followed == Some canon || entry && named == Some canon
+formAdmits entry canon (ExactForm followed named pointed) =
+  followed == Some canon
+    || entry && named == Some canon
+    || not entry && pointed == Some canon
 
 begins : Option String -> String -> Bool
 begins (Some prefix) text = startsWith prefix text

@@ -943,14 +943,14 @@ function resolveElement(vfs, elem, entry, cwd) {
 
 // Where a path whose last name is a link with no target points (mdk_pointed_place):
 // the canonical form of the place the link names.  The links at the last name are
-// read one at a time, each target taken from its link's directory.  A path that
-// names a directory by its spelling (`link/`, `link/.`) asks of the same link.  null
-// when the path leads to a file or when its last name is no link.
+// read one at a time, each target taken from its link's directory.  A path, or a
+// target, that names a directory by its spelling (`link/`, `link/.`) asks of the name
+// before.  null when the path leads to a file or when its last name is no link.
 function pointedPlace(vfs, p) {
   if (p === '' || p.length >= PATH_MAX) return null;
   let at = p;
-  while (at.length > 1 && (at.endsWith('/') || at.endsWith('/.'))) at = at.slice(0, -1);
   for (let links = 0; links <= WALK_LINKS; links++) {
+    while (at.length > 1 && (at.endsWith('/') || at.endsWith('/.'))) at = at.slice(0, -1);
     const { kind, code } = lookUp(vfs, at);
     if (code) return links > 0 && code === 'ENOENT' ? canonPath(vfs, at, false) : null;
     if (kind !== 'link') return null;
@@ -966,14 +966,17 @@ function pointedPlace(vfs, p) {
 
 // Whether a resolved element admits the canonical path `canon`.  With `entry`,
 // `canon` was taken as an entry's, and an exact element also admits the entry it names.
-function formAdmits(form, canon, entry) {
+function formAdmits(form, canon, entry, reads = false) {
   if (form.kind === 0) return true;
   if (form.kind === 1) {
     return (form.named !== null && canon === form.named)
       || (form.followed !== null && canon.startsWith(form.followed));
   }
+  // A read under a bound is admitted at the place an element that was a link with
+  // no target pointed at when it was fixed (mdk_file_bound_admits).
   return (form.followed !== null && form.followed === canon)
-    || (entry && form.named !== null && form.named === canon);
+    || (entry && form.named !== null && form.named === canon)
+    || (reads && !entry && form.pointed !== null && form.pointed === canon);
 }
 
 // The forms of every element of `grant`, taken now.
@@ -992,9 +995,9 @@ const fileRefusal = (path, grant, resolved) => (resolved
 // form, else the refusal text.  `path` and the grant are the guest's text, which is
 // UTF-8, so its byte strings are exactly the bytes native compares.  A refusal
 // names `shown`: the call's own path, of which `path` can be a part.
-function confineForms(vfs, path, grant, forms, entry, shown = path) {
+function confineForms(vfs, path, grant, forms, entry, shown = path, reads = false) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
-  if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
+  if (canon !== null && forms.some((f) => formAdmits(f, canon, entry, reads))) return null;
   return fileRefusal(shown, grant, canon !== null);
 }
 
@@ -1123,9 +1126,12 @@ function exactPlace(vfs, e, text, entry, reads) {
   if (canon === null && !entry && reads) canon = e.pointed;
   if (canon === null) return UNRESOLVED;
   if (textSpecial(canon)) return CANONICAL;
-  const placed = placeNamed(vfs, canon);
-  if (placed.walk !== 'OK') return placed;
   const byOwnText = text === canon;
+  const placed = placeNamed(vfs, canon);
+  // The place cannot be walked to.  That is the element's answer only while the path
+  // still names the place.
+  if (placed.walk === 'FAILED' && !byOwnText && !namesNow(vfs, text, canon, entry)) return OUTSIDE;
+  if (placed.walk !== 'OK') return placed;
   if (entry && byOwnText) return placed;
   const there = placed.name === '' ? { kind: 'dir' } : lookUp(vfs, placeText(placed));
   const present = there.kind !== undefined;
@@ -1147,7 +1153,14 @@ function exactPlace(vfs, e, text, entry, reads) {
   if (sameEntry()) return placed;
   // The text is a link.  It is one with no target only while it still points at the
   // place: a link pointed elsewhere since is not this element's to answer for.
-  return pointedPlace(vfs, text) === canon ? DANGLING : OUTSIDE;
+  return namesNow(vfs, text, canon, false) ? DANGLING : OUTSIDE;
+}
+
+// Whether `text` names the place `canon` as it is read now (mdk_names_now): by its
+// canonical form, an entry's when `entry`, or, where it is a link with no target, by
+// where the link points.
+function namesNow(vfs, text, canon, entry) {
+  return (canonPath(vfs, text, entry) ?? (entry ? null : pointedPlace(vfs, text))) === canon;
 }
 
 // Where `text` is under the pattern `e`, whose directory is `root` in the text
@@ -1266,13 +1279,13 @@ const noGrant = (path) => `${path} is outside the granted authority: no grant wa
 
 // The check by canonical form (mdk_confine_canonical): the call's grant, then each
 // of `bounds`, innermost first.  A refusal names `shown`.
-function confineCanonical(vfs, path, grant, bounds, entry, shown = path) {
+function confineCanonical(vfs, path, grant, bounds, entry, shown = path, reads = false) {
   let refused = grant.length === 0 ? null
     : confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry, shown);
   for (let i = 0; refused === null && i < bounds.length; i++) {
     const b = bounds[i];
     refused = b.grant === null ? noGrant(shown)
-      : confineForms(vfs, path, b.grant, b.fixed, entry, shown);
+      : confineForms(vfs, path, b.grant, b.fixed, entry, shown, reads);
   }
   return refused;
 }
@@ -1298,7 +1311,7 @@ function judgeHow(vfs, path, grant, bounds, entry, shown = path, reads = false) 
     return { refused: first === null ? noGrant(shown) : fileRefusal(shown, first, false) };
   }
   const canonically = () => {
-    const refused = confineCanonical(vfs, shown, grant, bounds, entry);
+    const refused = confineCanonical(vfs, shown, grant, bounds, entry, shown, reads);
     return refused === null ? 'CANONICAL' : { refused };
   };
   if (textSpecial(text)) return canonically();

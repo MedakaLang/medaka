@@ -2,7 +2,10 @@
 -- pointed at when the bound was entered, and for nothing else.  A link pointed
 -- elsewhere since (at a file, or at another place where nothing is), a file
 -- put where the link was, and a link made at the place it pointed at are not
--- that element's to answer for: each read is refused.
+-- that element's to answer for: each read is refused.  That holds where the
+-- place cannot be walked to, its directory not there: the path is read again
+-- and must still name the place.  A read is made at the place once a file is
+-- there, by `canonicalizePath` too.
 import fs.{errCode}
 import string.{join}
 
@@ -38,9 +41,68 @@ targetALink () =
   let made = said (createSymlink "outside/real.txt" "dl/gone4")
   [before, made, said (readFile "dl/m4")]
 
+-- The link points into a directory that is not there.
+intoNoDir : Unit -> <FileRead "dl/a1", FileWrite "dl/*", FileLink> List String
+intoNoDir () =
+  let before = said (readFile "dl/a1")
+  let gone = said (removeFile "dl/a1")
+  let made = said (createSymlink "outside/real.txt" "dl/a1")
+  [before, gone, made, said (readFile "dl/a1")]
+
+intoNoDirFile : Unit -> <FileRead "dl/a2", FileWrite "dl/*"> List String
+intoNoDirFile () =
+  let before = said (readFile "dl/a2")
+  let gone = said (removeFile "dl/a2")
+  let made = said (writeFile "dl/a2" "a file")
+  [before, gone, made, said (readFile "dl/a2")]
+
+-- The link led to a file when the bound was entered, and the file's
+-- directory is removed.
+dirGone : Unit -> <FileRead "dl/s1", FileWrite "dl/*"> List String
+dirGone () =
+  let before = said (readFile "dl/s1")
+  let emptied = said (removeFile "dl/sub1/t")
+  let gone = said (removeDir "dl/sub1")
+  [before, emptied, gone, said (readFile "dl/s1")]
+
+dirGoneRepointed : Unit ->
+  <FileRead "dl/s2", FileWrite "dl/*", FileLink> List String
+dirGoneRepointed () =
+  let before = said (readFile "dl/s2")
+  let emptied = said (removeFile "dl/sub2/t")
+  let gone = said (removeDir "dl/sub2")
+  let unlinked = said (removeFile "dl/s2")
+  let made = said (createSymlink "outside/real.txt" "dl/s2")
+  [before, emptied, gone, unlinked, made, said (readFile "dl/s2")]
+
+madeSince : Unit -> <FileRead "dl/c1", FileWrite "dl/made1"> List String
+madeSince () =
+  let before = said (readFile "dl/c1")
+  let made = said (writeFile "dl/made1" "text")
+  [before, made, said (readFile "dl/c1"), said (canonicalizePath "dl/c1")]
+
+-- `dl/a6` points at `inner/`, and `inner` at nothing.
+spelled : Unit -> <FileRead "dl/a6"> String
+spelled () = said (readFile "dl/a6")
+
+-- `dl/a5` points at `gone5/`, which the system reads as a directory: a file
+-- made there is not what the link leads to.
+spelledFile : Unit -> <FileRead "dl/a5", FileWrite "dl/gone5"> List String
+spelledFile () =
+  let before = said (readFile "dl/a5")
+  let made = said (writeFile "dl/gone5" "a file")
+  [before, made, said (readFile "dl/a5")]
+
 main : <FileRead, FileWrite, FileLink, Stdout> Unit
 main =
   println "pointed at a file: \{join ", " (toFile ())}"
   println "pointed at nothing elsewhere: \{join ", " (toNothing ())}"
   println "a file where the link was: \{join ", " (fileThere ())}"
   println "a link where it pointed: \{join ", " (targetALink ())}"
+  println "into no directory, then at a file: \{join ", " (intoNoDir ())}"
+  println "into no directory, then a file: \{join ", " (intoNoDirFile ())}"
+  println "its target's directory removed: \{join ", " (dirGone ())}"
+  println "and then pointed at a file: \{join ", " (dirGoneRepointed ())}"
+  println "its target made since: \{join ", " (madeSince ())}"
+  println "a target spelled as a directory: \{spelled ()}"
+  println "and a file made there: \{join ", " (spelledFile ())}"

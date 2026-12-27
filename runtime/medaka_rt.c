@@ -5705,7 +5705,11 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       lstat(form.named, &st) == 0 && S_ISLNK(st.st_mode) &&
       !mdk_confine_entry(form.named, rights & (MDK_LL_REMOVE_FILE | MDK_LL_MAKE_SYM)))
     return 0;
-  if (!form.has_followed) return 1;
+  /* A read element that is a link with no target is read at the place the
+   * link points at, which is ruled as an absent file named exactly is. */
+  const char *at = form.has_followed ? form.followed
+                   : label == 'r' && form.has_pointed ? form.pointed : 0;
+  if (!at) return 1;
   if (form.kind == 1) {
     char stem[PATH_MAX];
     const char *last = strrchr(form.followed, '/');
@@ -5729,23 +5733,23 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
     }
     return mdk_confine_directory(dir, rights, write);
   }
-  int there = stat(form.followed, &st) == 0;
+  int there = stat(at, &st) == 0;
   int directory = there && S_ISDIR(st.st_mode);
   if (write) {
     /* A directory named exactly is the one name: its holder would take the
      * right to write for everything beside it. */
     if (directory) return 1;
-    return mdk_confine_entry(form.followed, rights);
+    return mdk_confine_entry(at, rights);
   }
-  if (!directory && !mdk_confine_alone(form.followed) && mdk_confine_writes(form.followed, 0)) {
+  if (!directory && !mdk_confine_alone(at) && mdk_confine_writes(at, 0)) {
     char dir[PATH_MAX];
-    memcpy(dir, form.followed, strlen(form.followed) + 1);
+    memcpy(dir, at, strlen(at) + 1);
     mdk_confine_holder(dir);
     if (mdk_confine_standing(dir)) return mdk_confine_rule(dir, rights);
   }
   if (!there) return 1;
   if (directory) rights &= MDK_LL_READ_DIR;
-  return mdk_confine_rule(form.followed, rights);
+  return mdk_confine_rule(at, rights);
 }
 
 /* The rule for one Exec element: a path is a file element; a name is the
@@ -6386,8 +6390,13 @@ int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long gran
 /* Whether a bound, as fixed, admits the canonical path `canon`. */
 static int mdk_file_bound_admits(const struct mdk_file_bound *b, const char *canon,
                                  int entry) {
-  for (const struct mdk_fixed_element *f = b->fixed; f->kind >= 0; f++)
+  for (const struct mdk_fixed_element *f = b->fixed; f->kind >= 0; f++) {
     if (mdk_form_admits(f->kind, f->followed, f->named, canon, entry)) return 1;
+    /* A read is admitted at the place an element that was a link with no
+     * target pointed at when it was fixed. */
+    if (!entry && b->kind == MDK_BOUND_READ && f->pointed && strcmp(canon, f->pointed) == 0)
+      return 1;
+  }
   return 0;
 }
 
@@ -6708,21 +6717,22 @@ static void mdk_place_drop(struct mdk_place *place) {
 /* Where a path whose last name is a link with no target points: the
  * canonical form of the place the link names, into `out` (PATH_MAX bytes).
  * The links at the last name are read one at a time, each target taken from
- * its link's directory as the system takes it.  A path that names a
- * directory by its spelling (`link/`, `link/.`) asks of the same link.  0
- * when the path leads to a file or when its last name is no link. */
+ * its link's directory as the system takes it.  A path, or a target, that
+ * names a directory by its spelling (`link/`, `link/.`) asks of the name
+ * before.  0 when the path leads to a file or when its last name is no
+ * link. */
 static int mdk_pointed_place(const char *p, char *out) {
   char at[PATH_MAX], target[PATH_MAX];
   size_t n = strlen(p);
   if (n == 0 || n >= PATH_MAX) return 0;
   memcpy(at, p, n + 1);
-  for (;;) {
-    if (n > 1 && at[n - 1] == '/') at[--n] = '\0';
-    else if (n > 1 && at[n - 1] == '.' && at[n - 2] == '/') at[--n] = '\0';
-    else break;
-  }
   for (int links = 0; links <= MDK_WALK_LINKS; links++) {
     struct stat st;
+    for (n = strlen(at);;) {
+      if (n > 1 && at[n - 1] == '/') at[--n] = '\0';
+      else if (n > 1 && at[n - 1] == '.' && at[n - 2] == '/') at[--n] = '\0';
+      else break;
+    }
     if (lstat(at, &st) != 0) return links > 0 && errno == ENOENT && mdk_canon_path(at, 0, out);
     if (!S_ISLNK(st.st_mode)) return 0;
     ssize_t tl = readlink(at, target, sizeof target - 1);
@@ -6744,6 +6754,7 @@ static int mdk_pointed_place(const char *p, char *out) {
  * pointed at, and a write has no place.  So has no call under an element
  * that led to nothing for another reason (a link to itself, a link through a
  * file): MDK_WALK_UNRESOLVED, a refusal to a read too. */
+static int mdk_names_now(const char *text, const char *canon, int entry);
 static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const char *text,
                                      int entry, int writing, struct mdk_place *place) {
   int by_written = e->written && strcmp(text, e->written) == 0;
@@ -6754,9 +6765,19 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
   if (!canon && !entry && !writing) canon = e->pointed;
   if (!canon) return MDK_WALK_UNRESOLVED;
   if (mdk_text_special(canon)) return MDK_WALK_CANONICAL;
-  enum mdk_walk placed = mdk_place_named(canon, place);
-  if (placed != MDK_WALK_OK) return placed;
   int by_own_text = strcmp(text, canon) == 0;
+  enum mdk_walk placed = mdk_place_named(canon, place);
+  if (placed != MDK_WALK_OK) {
+    /* The place cannot be walked to.  That is the element's answer only
+     * while the path still names the place: one that has come to name
+     * another place, or a file, is not this element's to answer for. */
+    if (placed == MDK_WALK_FAILED && !by_own_text) {
+      int error = errno;
+      if (!mdk_names_now(text, canon, entry)) return MDK_WALK_OUTSIDE;
+      errno = error;
+    }
+    return placed;
+  }
   if (entry && by_own_text) return MDK_WALK_OK;
   struct stat there;
   int present = place->name[0] == '\0'
@@ -6786,12 +6807,19 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
     /* The text is a link.  It is one with no target only while it still
      * points at the place: a link pointed elsewhere since is not this
      * element's to answer for. */
-    char now[PATH_MAX];
-    if (!(mdk_pointed_place(text, now) && strcmp(now, canon) == 0)) return MDK_WALK_OUTSIDE;
-    return MDK_WALK_DANGLING;
+    return mdk_names_now(text, canon, 0) ? MDK_WALK_DANGLING : MDK_WALK_OUTSIDE;
   }
   mdk_place_drop(place);
   return MDK_WALK_OUTSIDE;
+}
+
+/* Whether the path `text` names the place `canon` as it is read now: by its
+ * canonical form, an entry's when `entry`, or, where it is a link with no
+ * target, by where the link points. */
+static int mdk_names_now(const char *text, const char *canon, int entry) {
+  char now[PATH_MAX];
+  if (!mdk_canon_path(text, entry, now) && (entry || !mdk_pointed_place(text, now))) return 0;
+  return strcmp(now, canon) == 0;
 }
 
 /* Where `text` is under the pattern `e`, whose directory is `root` in the

@@ -158,7 +158,10 @@ gives in full:
 - A permission that names one link exactly (`FileRead "cfg/latest"`) names
   what the link leads to, wherever that is. When the link leads to no file as
   the bound is entered, a read is at the place the link points at: it finds
-  no file until one is made there, and reads that file afterwards.
+  no file until one is made there, and reads that file afterwards. When the
+  link is pointed elsewhere after that, the read is refused. On Linux the
+  kernel has its own rule for a file made after the run starts
+  ([chapter IX](effects-9-kernel-backstop.md)).
 - A name on the way that is absent, is no directory, or may not be searched
   is the system's error, and the call is not made. So is a path that leads
   more than 127 directories below the bound's.

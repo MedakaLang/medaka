@@ -333,6 +333,17 @@ dangling_tree() {
   ln -s later.txt "$1/exact"
   ln -s wnowhere "$1/wexact"
   for n in 1 2 3 4; do ln -s "gone$n" "$1/m$n"; done
+  ln -s missing/x "$1/a1"
+  ln -s missing/y "$1/a2"
+  for n in 1 2; do
+    mkdir "$1/sub$n"
+    echo t > "$1/sub$n/t"
+    ln -s "sub$n/t" "$1/s$n"
+    ln -s "made$n" "$1/c$n"
+  done
+  ln -s inner/ "$1/a6"
+  ln -s gone "$1/inner"
+  ln -s gone5/ "$1/a5"
 }
 # The tree `spellings` acts in, under <dir>: <column><spelling>/<kind>/ holds
 # the entry `x` of that kind (nothing, a directory, a directory that holds
@@ -1091,7 +1102,17 @@ under no bound: exists: no, read: Err ENOENT, write: Err ENOTCAPABLE: dl/in/out 
 confine_case dangling_moved . "pointed at a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m1 $outside [\"dl/m1\"]
 pointed at nothing elsewhere: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m2 $outside [\"dl/m2\"]
 a file where the link was: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/m3 $outside [\"dl/m3\"]
-a link where it pointed: Err ENOENT, Ok, Err ENOTCAPABLE: dl/m4 $outside [\"dl/m4\"]" interp
+a link where it pointed: Err ENOENT, Ok, Err ENOTCAPABLE: dl/m4 $outside [\"dl/m4\"]
+into no directory, then at a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/a1 $outside [\"dl/a1\"]
+into no directory, then a file: Err ENOENT, Ok, Ok, Err ENOTCAPABLE: dl/a2 $outside [\"dl/a2\"]
+its target's directory removed: Ok, Ok, Ok, Err ENOENT
+and then pointed at a file: Ok, Ok, Ok, Ok, Ok, Err ENOTCAPABLE: dl/s2 $outside [\"dl/s2\"]
+its target made since: Err ENOENT, Ok, Ok, Ok
+a target spelled as a directory: Err ENOENT
+and a file made there: Err ENOENT, Ok, Err ENOTCAPABLE: dl/a5 $outside [\"dl/a5\"]" interp
+# A reader opened at such a link once its target is there is held by the place
+# the link pointed at when the bound was entered.  The wasm host has no streams.
+confine_case dangling_stream . "a reader at the link, its target made since: Ok, Ok, Ok, Ok" interp
 confine_case descriptor_text . "refused
 Ok
 refused
