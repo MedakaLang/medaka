@@ -53,6 +53,7 @@ import tools.probe_backend.{
   runProbeWith,
 }
 import tools.probe_transcript.{
+  ProbeRun,
   Region,
   Section(..),
   Splice,
@@ -425,23 +426,22 @@ armSection nonce (DocArm batch) =
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
--- One arm's results from the run [ran]; a test arm may run the probe again,
--- through [rerun] with program arguments, from the test after one that ended
--- the run.
+-- One arm's results from the run [ran] and those that resume it through [rerun],
+-- each from the item after one that ended a run.
 armDecode : ProbeBackend ->
   String ->
   Arm ->
   (Int, String, String) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
+  ProbeRun ->
   <IO> ArmOut
-armDecode backend nonce (DocArm batch) (code, out, errOut) _ =
+armDecode backend nonce (DocArm batch) ran rerun =
   let DoctestBatch { examples, bindings } = batch
-  let rendered = doctestRendered backend nonce examples bindings code out errOut
+  let rendered = doctestRendered backend nonce examples bindings ran rerun
   DocOut (buildDetailsFrom rendered batch)
 armDecode backend nonce (TestArm first tests) ran rerun =
   TestOut (testResultsResumed backend nonce first tests ran rerun)
-armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
-  PropOut (propResultsFromRun backend nonce plan code out errOut)
+armDecode backend nonce (PropArm plan _) ran rerun =
+  PropOut (propResultsFromRun backend nonce plan ran rerun)
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
 armAlone : ProbeBackend -> String -> String -> Arm -> <IO> ArmOut
@@ -493,7 +493,7 @@ propResult _ = None
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "ProbeRun" false) (mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestRegions" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
@@ -564,10 +564,10 @@ propResult _ = None
 (DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "batch"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EApp (EApp (EVar "propSection") (EVar "nonce")) (EVar "modules")) (EVar "plan")))
-(DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
+(DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyCon "ProbeRun") (TyEffect ("IO") None (TyCon "ArmOut"))))))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PVar "ran") (PVar "rerun")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "ran")) (EVar "rerun"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests")) (PVar "ran") (PVar "rerun")) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testResultsResumed") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun"))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "code")) (EVar "out")) (EVar "errOut"))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PVar "ran") (PVar "rerun")) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "ran")) (EVar "rerun"))))
 (DTypeSig false "armAlone" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyEffect ("IO") None (TyCon "ArmOut")))))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))
@@ -600,7 +600,7 @@ propResult _ = None
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "ProbeRun" false) (mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestRegions" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
@@ -671,10 +671,10 @@ propResult _ = None
 (DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "batch"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EApp (EApp (EVar "propSection") (EVar "nonce")) (EVar "modules")) (EVar "plan")))
-(DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
+(DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyCon "ProbeRun") (TyEffect ("IO") None (TyCon "ArmOut"))))))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PVar "ran") (PVar "rerun")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "ran")) (EVar "rerun"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests")) (PVar "ran") (PVar "rerun")) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testResultsResumed") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun"))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "code")) (EVar "out")) (EVar "errOut"))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PVar "ran") (PVar "rerun")) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "ran")) (EVar "rerun"))))
 (DTypeSig false "armAlone" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyEffect ("IO") None (TyCon "ArmOut")))))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))

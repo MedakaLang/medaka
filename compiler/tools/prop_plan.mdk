@@ -1725,6 +1725,18 @@ shrinkActions (GResult _ _) = [ShrinkChildren]
 shrinkActions (GNominal _ _) = [ReplaceEarlierNullary, ShrinkChildren]
 shrinkActions _ = []
 
+-- What stands for the counterexample of a property that takes no input.
+export
+noInputsDetail : String
+noInputsDetail = "no inputs"
+
+-- How many reductions one counterexample's shrinking takes at most, on every
+-- engine: a `shrink` that offers a value no smaller than its argument stops here,
+-- with the last failing value, instead of running forever.
+export
+shrinkFuel : Int
+shrinkFuel = 10000
+
 -- Integer candidates need source-level rendering natively, so their order is
 -- a separate shared policy.  The adapters map the same three steps to their
 -- own representation; toward-zero is deliberately last, after zero and half.

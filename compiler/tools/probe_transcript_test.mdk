@@ -8,10 +8,19 @@ import tools.probe_transcript.{
   Region(..),
   Splice(..),
   declRegions,
+  decodeValue,
   probeTokens,
   regionLine,
   renameUserMain,
 }
+
+test "a value decodes every escape the runtime writes" = expectAll [
+  expectEqual
+    (Some "\u{1b}[1m a\n\t\r\0\"\\ \u{85}")
+    (decodeValue [r#""\u{1b}[1m a\n\t\r\0\"\\ \u{85}""#]),
+  expectEqual None (decodeValue [r#""\u{1b""#]),
+  expectEqual None (decodeValue [r#""\u{zz}""#]),
+]
 
 srcA : String
 srcA = "main = 1\n"

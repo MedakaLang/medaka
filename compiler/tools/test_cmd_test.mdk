@@ -1189,6 +1189,35 @@ test "an example that aborts the interpreter is an error of its own, alone in it
           ))
           ["alone.mdk", "graph.mdk"]))
 
+test "a doctest that panics in the compiled program is an error of its own" =
+  withFixtures
+    [("alone.mdk", containedDoctestSrc)]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "native",
+      "\{dir}/alone.mdk",
+    ]) ((exit, out, _) => expectAll [
+      expectEqual 1 exit,
+      expectTextContainsAll
+        [
+          ": boom 5\n",
+          "runtime error [E-PANIC]: 5",
+          "  ok   \{dir}/alone.mdk:5: fine 2\n",
+          "4/5 passed (0 failed, 1 errors)",
+        ]
+        out,
+    ]))
+
+test "a line that looks like an example and is not run is named" =
+  withFixtures
+    [("near.mdk", "--  > 1 + 1\n-- 3\nx = 1\n")]
+    (dir => withSpawn (seededTest (Some 7) [
+      "\{dir}/near.mdk",
+    ]) ((exit, out, _) => expectAll [
+      expectEqual 0 exit,
+      expectTextContainsAll ["  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n"] out,
+    ]))
+
 test "a panic in a doctest prints the run's seed in every mode" =
   abortSeedRows panicDoctestSrc "E-PANIC"
 
