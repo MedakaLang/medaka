@@ -162,7 +162,8 @@ took only the scalar slice of #353, by Val's ruling: the LLVM backend keeps a
 from the declared signature (`declSigIndex`) into a per-function raw worker
 (`rawWorkerOf` in `backend/llvm_emit.mdk`). That is an LLVM-only table built
 from what the typechecker checked, not the Core carrier F5 describes; it
-retires no heuristic, and `Float` keeps `__fw`. F5 landed 2026-10-12: the
+retires no heuristic. `Float` has the same worker, chosen from what the body
+computes with (`collectFloatWorkers`). F5 landed 2026-10-12: the
 worker positions now come from the Core stamp (`rawKindOfStamp`) and the
 declared-signature table is gone. The raw-worker set on the fixed-width
 fixtures is unchanged. A binder with a declared signature is stamped

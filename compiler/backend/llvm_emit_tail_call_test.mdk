@@ -629,7 +629,7 @@ test "native tailcc wide final C call restores the caller stack" =
   expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (wideAppend 1 2 3 4 5 6 7 8 9 10)
 
 -- A self tail call whose loop carries `Float` parameters and returns an `Int`
--- goes through the float worker, which takes the floats as doubles (#5070):
+-- goes through the function's raw worker, which takes the floats as doubles (#5070):
 -- the call is still a jump, and no iteration boxes a float.
 countFloatSteps : Float -> Float -> Int -> Int -> Int
 countFloatSteps x step n acc =

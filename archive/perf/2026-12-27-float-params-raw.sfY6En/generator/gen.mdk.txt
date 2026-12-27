@@ -1,0 +1,462 @@
+-- Writes a file of generated programs that pass Floats around in every way the
+-- native backend represents them: raw and boxed parameters and results, through
+-- clauses, matches, lets, closures, lists, records and constructors.
+--
+--   medaka run gen.mdk SEED COUNT [panics] > programs.mdk
+--
+-- COUNT programs share the file, each its own group of functions, called from
+-- `main` with special values.  With `panics`, a program may also stop.
+
+import list.{head, range}
+import string.{join, startsWith}
+
+
+data Ty = F | I | L | R | S | O | P | G
+
+data Fn = Fn { name : String, params : List Ty, ret : Ty }
+
+data Ctx = Ctx { vars : List (String, Ty), fns : List Fn, panics : Bool }
+
+seed : Ref Int
+seed = Ref 1
+
+names : Ref Int
+names = Ref 0
+
+roll : Int -> Int
+roll n =
+  seed := (!seed * 1103515245 + 12345) % 2147483648
+  !seed / 65536 % n
+
+fresh : String -> String
+fresh p =
+  names := !names + 1
+  "\{p}\{debug !names}"
+
+pick : List a -> a
+pick xs = nth (roll (length xs)) xs
+
+nth : Int -> List a -> a
+nth 0 (x :: _) = x
+nth k (_ :: xs) = nth (k - 1) xs
+nth _ [] = panic "empty"
+
+same : Ty -> Ty -> Bool
+same a b = tyText a == tyText b
+
+tyText : Ty -> String
+tyText F = "Float"
+tyText I = "Int"
+tyText L = "List Float"
+tyText R = "R"
+tyText S = "S"
+tyText O = "Option Float"
+tyText P = "(Float, Float)"
+tyText G = "(Float -> Float)"
+
+floats : List String
+floats = [
+  "0.0",
+  "(-0.0)",
+  "1.0",
+  "1.5",
+  "(-2.25)",
+  "3.0",
+  "0.1",
+  "1.0e300",
+  "1.0e-310",
+  "inf",
+  "(-inf)",
+  "nan",
+  "1.0e16",
+  "4.0",
+]
+
+ofTy : Ctx -> Ty -> List String
+ofTy ctx ty = map fst (filter ((_, t) => same t ty) ctx.vars)
+
+expr : Ctx -> Int -> Ty -> String
+expr ctx d ty =
+  let vars = ofTy ctx ty
+  if vars /= [] && roll 10 < (if d <= 0 then 9 else 3) then
+    pick vars
+  else if d > 0 && roll 5 == 0 then
+    optionOr (build ctx d ty) (call ctx d ty)
+  else
+    build ctx d ty
+
+call : Ctx -> Int -> Ty -> Option String
+call ctx d ty = match filter (f => same f.ret ty) ctx.fns
+  [] => None
+  fs =>
+    let f = pick fs
+    Some "(\{f.name} (n - 1) \{join " " (map (expr ctx (d - 2)) f.params)})"
+
+build : Ctx -> Int -> Ty -> String
+build ctx d ty =
+  let e = expr ctx (d - 1)
+  match ty
+    F =>
+      if d <= 0 then
+        pick floats
+      else match roll 22
+        0 => pick floats
+        1 => "(\{e F} + \{e F})"
+        2 => "(\{e F} - \{e F})"
+        3 => "(\{e F} * \{e F})"
+        4 => "(\{e F} / \{e F})"
+        5 => "(- \{e F})"
+        6 => "(if \{cond ctx d} then \{e F} else \{e F})"
+        7 => "(\{e R}).\{pick ["a", "b"]}"
+        8 => "(intToFloat \{e I})"
+        9 => "(\{pick ["sqrt", "abs", "floor", "sin", "exp"]} \{e F})"
+        10 => "(larger \{e F} \{e F})"
+        11 =>
+          let y = fresh "y"
+          "((\{y} => \{expr (bound ctx [(y, F)]) (d - 1) F}) \{e F})"
+        12 =>
+          let (s, x) = (fresh "s", fresh "x")
+          let body = expr (bound ctx [(s, F), (x, F)]) (d - 1) F
+          "(fold (\{s} \{x} => \{body}) \{e F} \{e L})"
+        13 => "(tick \{e F})"
+        14 => "(\{pick ["fst", "snd"]} \{e P})"
+        15 => "(same \{e F})"
+        16 => "(\{e G} \{e F})"
+        17 => "(\{pick ["sum", "product", "arrSum", "arrProduct"]} \{e L})"
+        18 => "(\{pick ["addAll", "mixAll"]} 3 \{e F} \{e F})"
+        19 => "(optionOr \{e F} \{e O})"
+        20 => "(area \{e S})"
+        _ =>
+          if ctx.panics then match roll 3
+            0 => "(partial \{e F})"
+            1 => "(slots.[\{e I}])"
+            _ => "(intToFloat (3 / \{e I}))"
+          else
+            "(\{e F} + \{e F} * \{e F})"
+    I =>
+      if d <= 0 then
+        pick ["0", "1", "2", "7"]
+      else match roll 6
+        0 => "(small (length \{e L}))"
+        1 => "(small (floatToInt \{e F}))"
+        2 => "(small (\{e I} + \{e I}))"
+        3 => "(\{e R}).k"
+        4 => "(if \{cond ctx d} then \{e I} else \{e I})"
+        _ => pick ["1", "3"]
+    L =>
+      if d <= 0 then
+        pick ["none", "[1.0, (-0.0), 2.5]"]
+      else match roll 7
+        0 => "[\{e F}, \{e F}]"
+        1 => "[\{e F}, \{e F}, \{e F}]"
+        2 => "(few (\{e F} :: \{e L}))"
+        3 => "(few (\{e L} ++ \{e L}))"
+        4 =>
+          let y = fresh "y"
+          "(map (\{y} => \{expr (bound ctx [(y, F)]) (d - 1) F}) \{e L})"
+        5 => "(let \{"t"} = \{e F} in [t, t])"
+        _ => "none"
+    R => match roll 3
+      0 if d > 0 => "({ \{e R} | \{pick ["a", "b"]} = \{e F} })"
+      _ => "(R { a = \{e F}, b = \{e F}, k = \{e I} })"
+    S => match roll 4
+      0 => "Dot"
+      1 => "(Ci \{e F})"
+      2 => "(Re \{e F} \{e F})"
+      _ => "(Lab \{e I} \{e F})"
+    O => match roll 3
+      0 => "None"
+      _ => "(Some \{e F})"
+    P => "(\{e F}, \{e F})"
+    G =>
+      let y = fresh "y"
+      match roll 4
+        0 => "(larger \{e F})"
+        1 => "sqrt"
+        _ => match partial ctx d
+          Some f => f
+          None => "(\{y} => \{expr (bound ctx [(y, F)]) (d - 1) F})"
+
+-- a function of the group whose last parameter is a Float, short of it
+partial : Ctx -> Int -> Option String
+partial ctx d = match filter partialFn ctx.fns
+  [] => None
+  fs =>
+    let f = pick fs
+    let short = dropLast f.params
+    Some "(\{f.name} (n - 1) \{join " " (map (expr ctx (d - 2)) short)})"
+
+partialFn : Fn -> Bool
+partialFn f = same f.ret F && same (nth (length f.params - 1) f.params) F
+
+dropLast : List a -> List a
+dropLast [] = []
+dropLast [_] = []
+dropLast (x :: xs) = x :: dropLast xs
+
+cond : Ctx -> Int -> String
+cond ctx d =
+  let e = expr ctx (d - 1)
+  match roll 6
+    0 => "(\{e F} < \{e F})"
+    1 => "(\{e F} >= \{e F})"
+    2 => "(\{e F} == \{e F})"
+    3 => "(\{e I} > \{e I})"
+    4 => "(\{e F} /= \{e F} && \{e F} > \{e F})"
+    _ => "(\{e I} == \{e I})"
+
+bound : Ctx -> List (String, Ty) -> Ctx
+bound ctx vs = { ctx | vars = vs ++ vs ++ ctx.vars }
+
+indent : List String -> List String
+indent xs = map ("  " ++ _) xs
+
+-- the lines of a body whose value has type [ty]
+body : Ctx -> Int -> Ty -> List String
+body ctx d ty =
+  if d <= 0 then
+    [expr ctx 1 ty]
+  else match roll 10
+    0 => [expr ctx 2 ty]
+    1 => ["if \{cond ctx 2} then"] ++ indent (body ctx (d - 1) ty) ++ [
+      "else",
+    ] ++ indent (body ctx (d - 1) ty)
+    2 | 3 => matching ctx d ty
+    4 | 5 =>
+      let t = pick [F, F, F, F, R, L, P]
+      let x = fresh "v"
+      ("let \{x} = \{expr ctx 2 t}") :: body (bound ctx [(x, t)]) (d - 1) ty
+    6 =>
+      let x = fresh "w"
+      ["let \{x} ="] ++ indent (body ctx (d - 1) F)
+        ++ body (bound ctx [(x, F)]) (d - 1) ty
+    7 => [optionOr (expr ctx 2 ty) (call ctx 3 ty)]
+    8 =>
+      let x = fresh "l"
+      let g = fresh "g"
+      let y = fresh "y"
+      let inner = expr (bound ctx [(y, F)]) 2 F
+      ("let \{g} \{y} = \{inner}")
+        :: ("let \{x} = \{g} \{expr ctx 1 F}")
+        :: body (bound ctx [(x, F), (g, G)]) (d - 1) ty
+    _ => match call ctx 3 ty
+      Some c => [c]
+      None => matching ctx d ty
+
+matching : Ctx -> Int -> Ty -> List String
+matching ctx d ty =
+  let arm pat vs = "\{pat} =>" :: indent (body (bound ctx vs) (d - 1) ty)
+  let (x, y, r) = (fresh "x", fresh "y", fresh "r")
+  let arms = match roll 6
+    0 => ("match \{expr ctx 1 L}", [
+      arm "[]" [],
+      arm "[\{x}]" [(x, F)],
+      arm "\{x} :: \{r}" [(x, F), (r, L)],
+    ])
+    1 => ("match \{expr ctx 1 S}", [
+      arm "Dot" [],
+      arm "Ci \{x}" [(x, F)],
+      arm "Re \{x} \{y} if \{x} < \{y}" [(x, F), (y, F)],
+      arm "Re _ \{y}" [(y, F)],
+      arm "Lab \{r} \{y}" [(r, I), (y, F)],
+    ])
+    2 => ("match \{expr ctx 1 O}", [arm "None" [], arm "Some \{x}" [(x, F)]])
+    3 => ("match \{expr ctx 1 P}", [arm "(\{x}, \{y})" [(x, F), (y, F)]])
+    4 => ("match \{expr ctx 1 I}", [arm "0" [], arm "1" [], arm x [(x, I)]])
+    _ => ("match \{cond ctx 1}", [arm "True" [], arm "False" []])
+  fst arms :: flatMap indent (snd arms)
+
+-- ── functions ───────────────────────────────────────────────────────────────
+define : Ctx -> Fn -> List String
+define ctx f =
+  let ps = map (t => (fresh "p", t)) f.params
+  let sig =
+    if roll 2 == 0 then
+      ["\{f.name} : Int -> \{join " -> " (map tyText f.params)} -> \{tyText f.ret}"]
+    else
+      []
+  let head = "\{f.name} n \{join " " (map fst ps)} ="
+  let whole = { ctx | vars = ("n", I) :: (ps ++ ps) }
+  let base = { ctx | fns = [], vars = ps }
+  sig ++ (match roll 3
+    0 =>
+      [head, "  if n <= 0 then"]
+        ++ indent (indent (body base 0 f.ret))
+        ++ ["  else"]
+        ++ indent (indent (body whole 3 f.ret))
+    1 =>
+      "\{f.name} 0 \{join " " (map fst ps)} = \{expr base 1 f.ret}"
+        :: clauses ctx f ++ [head] ++ indent (body whole 3 f.ret)
+    _ =>
+      [head, "  match n", "    0 => \{expr base 1 f.ret}", "    _ =>"]
+        ++ indent (indent (indent (body whole 3 f.ret))))
+
+-- up to two clauses that take a parameter apart, before the general one
+clauses : Ctx -> Fn -> List String
+clauses ctx f = flatMap (_ => clause ctx f) (range 0 (roll 3))
+
+clause : Ctx -> Fn -> List String
+clause ctx f =
+  let ps = map patFor f.params
+  let vars = ("n", I) :: flatMap snd ps
+  let inner = { ctx | vars = vars ++ vars }
+  let refutable = any (t => same t L || same t S || same t O) f.params
+    && any (((p, _)) => startsWith "(" p || p == "[]") ps
+  let guard = if not refutable || roll 2 == 0 then " | \{cond inner 1}" else ""
+  "\{f.name} n \{join " " (map fst ps)}\{guard} =" :: indent (body inner 2 f.ret)
+
+patFor : Ty -> (String, List (String, Ty))
+patFor t =
+  let x = fresh "q"
+  let y = fresh "q"
+  match (t, roll 3)
+    (_, 0) => (x, [(x, t)])
+    (F, 1) => ("_", [])
+    (L, 1) => ("(\{x} :: \{y})", [(x, F), (y, L)])
+    (L, _) => ("[]", [])
+    (S, 1) => ("(Ci \{x})", [(x, F)])
+    (S, _) => ("(\{x}@(Re \{y} _))", [(x, S), (y, F)])
+    (O, _) => ("(Some \{x})", [(x, F)])
+    (P, _) => ("(\{x}, \{y})", [(x, F), (y, F)])
+    (R, _) => ("(R { a = \{x}, b = \{y} })", [(x, F), (y, F)])
+    _ => (x, [(x, t)])
+
+program : Bool -> Int -> (List String, String)
+program panics i =
+  let types = [F, F, F, F, F, I, L, R, S, O, P, G]
+  let fns = map
+    (j => Fn {
+      name = "f\{debug i}x\{debug j}",
+      params = map (_ => pick types) (range 0 (1 + roll 4)),
+      ret = pick [F, F, F, F, I, L, P, R, O],
+    })
+    (range 0 (2 + roll 3))
+  let ctx = Ctx { vars = [], fns, panics }
+  let start = { ctx | fns = [], vars = [] }
+  let one f =
+    let argv = join " " (map (t => expr { start | vars = [("2", I)] } 1 t) f.params)
+    "  report \"\{f.name}\" (show\{showName f.ret} (\{f.name} 4 \{argv}))"
+  let calls = flatMap (f => [one f, one f]) fns
+  (
+    flatMap (f => define ctx f ++ [""]) fns
+      ++ ["go\{debug i} : Unit -> <Stdout> Unit", "go\{debug i} () ="]
+      ++ calls,
+    "  go\{debug i} ()",
+  )
+
+showName : Ty -> String
+showName F = "F"
+showName I = "I"
+showName L = "L"
+showName R = "R"
+showName P = "P"
+showName _ = "O"
+
+prelude : String
+prelude = r#"
+
+data R = R { a : Float, b : Float, k : Int }
+
+data S = Dot | Ci Float | Re Float Float | Lab Int Float
+
+inf : Float
+inf = 1.0 / 0.0
+
+nan : Float
+nan = 0.0 / 0.0
+
+none : List Float
+none = []
+
+ticks : Ref (List Float)
+ticks = Ref []
+
+steps : Ref Int
+steps = Ref 0
+
+tick : Float -> Float
+tick x =
+  steps := !steps + 1
+  if !steps < 20 then ticks := x :: !ticks
+  x * 1.0
+
+larger : Float -> Float -> Float
+larger x y = if x > y then x else y
+
+same : a -> a
+same x = x
+
+addAll : Num a => Int -> a -> a -> a
+addAll 0 _ acc = acc
+addAll n x acc = addAll (n - 1) x (acc + x)
+
+mixAll : Num a => Int -> a -> a -> a
+mixAll 0 _ acc = -acc
+mixAll n x acc = mixAll (n - 1) (abs x - acc) (rem (acc * x) (x / (acc + x)))
+
+arrSum : List Float -> Float
+arrSum xs = sum (arrayFromList xs)
+
+arrProduct : List Float -> Float
+arrProduct xs = product (arrayFromList xs)
+
+area : S -> Float
+area Dot = 0.0
+area (Ci r) = r * r
+area (Re w h) = w * h
+area (Lab _ x) = x
+
+slots : Array Float
+slots = [|1.5, 2.5, -0.0, 4.0, 5.0|]
+
+partial : Float -> Float
+partial x | x > 1.0 = x
+partial x | x < 0.5 = panic "partial at \{showF x}"
+partial x = x
+
+small : Int -> Int
+small n = n % 50
+
+few : List a -> List a
+few xs = match xs
+  a :: b :: c :: _ => [a, b, c]
+  _ => xs
+
+showF : Float -> String
+showF x = if x /= x then "nan" else debug x
+
+showI : Int -> String
+showI n = debug n
+
+showL : List Float -> String
+showL xs = "[\{fold (s x => s ++ showF x ++ ";") "" xs}]"
+
+showR : R -> String
+showR r = "\{showF r.a}/\{showF r.b}/\{debug r.k}"
+
+showP : (Float, Float) -> String
+showP (x, y) = "\{showF x},\{showF y}"
+
+showO : Option Float -> String
+showO None = "none"
+showO (Some x) = showF x
+
+report : String -> String -> <Stdout> Unit
+report name text =
+  println "\{name} \{text} \{showL !ticks} \{debug !steps}"
+  ticks := []
+  steps := 0
+"#
+
+main : <Env, Stdout> Unit
+main = match map stringToInt (filter (/= "panics") (args ()))
+  [Some s, Some count] =>
+    seed := s * 7919 + 17
+    let panics = any (== "panics") (args ())
+    let ps = map (program panics) (range 0 count)
+    println prelude
+    each (((ls, _)) => println (join "\n" ls ++ "\n")) ps
+    println "main : <Stdout> Unit"
+    println "main ="
+    println (join "\n" (map snd ps))
+  _ => panic "usage: gen SEED COUNT [panics]"

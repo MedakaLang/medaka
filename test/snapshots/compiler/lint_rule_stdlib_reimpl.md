@@ -323,7 +323,7 @@ isModuleRef q = match stripELoc q
 -- ORDER they were declared — or the clause is a bare zero-param alias
 -- (`f = m.g`).  A multi-clause def is pattern-matching, not forwarding, so it
 -- never qualifies; an argument reorder (`f a b = g b a`) is deliberately NOT
--- exempt — the `listContains`/`elemInt` flipped-twin class (#2312) is exactly
+-- exempt — the `listContains` flipped-twin class (#2312) is exactly
 -- what a naive "does the body call the stdlib name" check would wrongly wave
 -- through.
 isDelegationOf : Source -> String -> String -> String -> Bool

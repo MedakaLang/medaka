@@ -1,0 +1,9 @@
+let a i j = 1.0 /. float_of_int ((i+j)*(i+j+1)/2+i+1)
+let rec row i j l acc = match l with [] -> acc | x::xs -> row i (j+1) xs (acc +. a i j *. x)
+let rec col i j l acc = match l with [] -> acc | x::xs -> col i (j+1) xs (acc +. a j i *. x)
+let mulav n v = List.init n (fun i -> row i 0 v 0.0)
+let mulatv n v = List.init n (fun i -> col i 0 v 0.0)
+let rec dot u v acc = match u,v with x::xs,y::ys -> dot xs ys (acc +. x*.y) | _ -> acc
+let rec loop k n u v = if k=0 then sqrt (dot u v 0.0 /. dot v v 0.0) else
+ let v2 = mulatv n (mulav n u) in let u2 = mulatv n (mulav n v2) in loop (k-1) n u2 v2
+let () = let o = List.init 700 (fun _ -> 1.0) in Printf.printf "%.17g\n" (loop 10 700 o o)

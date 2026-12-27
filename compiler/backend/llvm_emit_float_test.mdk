@@ -1,0 +1,236 @@
+-- A function that computes with its `Float` parameters or result has a worker that
+-- takes and returns them unboxed, whatever the shape of its body (#5070).
+-- These tests hold what the native build must keep under that: how much a loop
+-- allocates, a stack that does not grow, the order of effects, and the values.
+--
+--   medaka test --native compiler/backend/llvm_emit_float_test.mdk
+
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectLessThan,
+  expectNotEqual
+}
+
+-- The bytes [f] allocates, beside its result.
+allocated : (Unit -> <IO> a) -> <IO> (Float, a)
+allocated f =
+  let before = allocBytes ()
+  let x = f ()
+  (allocBytes () - before, x)
+
+-- Room for what a measurement itself allocates.  Each loop below runs a million
+-- times, so one box an iteration is 16,000,000 bytes.
+slack : Float
+slack = 65536.0
+
+million : Int
+million = 1000000
+
+-- ── loops that allocate nothing ─────────────────────────────────────────────
+
+data Step = Up Float | Down Float | Stay
+
+matchLoop : Step -> Int -> Float -> Float
+-- the body has to be a `match`, not clauses
+-- lint-disable-next-line rule-match-on-param
+matchLoop step n x = match n
+  0 => x
+  _ => match step
+    Up by => matchLoop step (n - 1) (x + by)
+    Down by => matchLoop step (n - 1) (x - by)
+    Stay => matchLoop step (n - 1) x
+
+clauseLoop : Int -> Float -> Float -> Float
+clauseLoop 0 _ acc = acc
+clauseLoop n x acc = clauseLoop (n - 1) (x * 0.5 + 1.0) (acc + x)
+
+letLoop : Int -> Float -> Float -> Float
+letLoop n x v =
+  if n == 0 then
+    x + v
+  else
+    let force = 0.0 - x
+    let v2 = v + force * 0.5
+    let x2 = if v2 > 100.0 then x else x + v2 * 0.5
+    letLoop (n - 1) x2 v2
+
+bounceA : Int -> Float -> Float
+bounceA 0 x = x
+bounceA n x = bounceB (n - 1) (x + 1.0)
+
+bounceB : Int -> Float -> Float
+-- the other of the two is a `match`, not clauses
+-- lint-disable-next-line rule-match-on-param
+bounceB n x = match n
+  0 => x
+  _ => bounceA (n - 1) (x - 1.0)
+
+data Body = Body { at : Float, speed : Float, mass : Float }
+
+recordLoop : Body -> Int -> Float -> Float
+recordLoop _ 0 acc = acc
+recordLoop (b@(Body { at, speed })) n acc =
+  recordLoop b (n - 1) (acc * 0.5 + at * speed / b.mass)
+
+sumWhere : List Float -> Int -> Float
+sumWhere xs times = go times xs 0.0
+  where
+    go 0 _ acc = acc
+    go k [] acc = go (k - 1) xs acc
+    go k (y :: ys) acc = go k ys (acc + y)
+
+body : Body
+body = Body { at = 3.0, speed = 4.0, mass = 2.0 }
+
+noBoxes : String -> Float -> (Unit -> <IO> Float) -> <IO> (String, Expectation)
+noBoxes name expected run =
+  let (bytes, got) = allocated run
+  (name, expectAll [expectEqual expected got, expectLessThan slack bytes])
+
+-- 2.0 + 0.25 * 10^6; the fixed point of x / 2 + 1 is 2; 12 / 2 = 6, whose series
+-- 6 + 3 + 1.5 + ... is 12.
+test "a loop through a match, clauses, lets or records boxes no Float" = expectEach
+  [
+    noBoxes "up" 250002.0 (_ => matchLoop (Up 0.25) million 2.0),
+    noBoxes "stay" 2.0 (_ => matchLoop Stay million 2.0),
+    noBoxes "clauses" 2000000.0 (_ => clauseLoop million 2.0 0.0),
+    noBoxes "mutual" 5.0 (_ => bounceA million 5.0),
+    noBoxes "record" 12.0 (_ => recordLoop body million 0.0),
+    noBoxes "list" 1500000.0 (_ => sumWhere [1.0, 2.0] 500000),
+    noBoxes "lets" 0.0 (_ => letLoop million 0.0 0.0),
+  ]
+
+-- ── constant stack ──────────────────────────────────────────────────────────
+deep : Int
+deep = 10000000
+
+-- Hands the loop to a function that is only known when it runs, so its result
+-- comes back as a word.
+viaClosure : (Int -> Float -> Float) -> Int -> Float -> Float
+viaClosure _ 0 x = x
+viaClosure f n x = if isEven n then viaClosure f (n - 1) (x + 1.0) else f n x
+
+throughClosure : Int -> Float -> Float
+-- the body has to be a `match`, not clauses
+-- lint-disable-next-line rule-match-on-param
+throughClosure n x = match n
+  0 => x
+  _ => viaClosure throughClosure (n - 1) (x + 1.0)
+
+test "Float loops of ten million calls run in constant stack" = expectAll [
+  expectEqual 10000000.0 (matchLoop (Up 1.0) deep 0.0),
+  expectEqual 0.0 (bounceA deep 0.0),
+  expectEqual 10000000.0 (throughClosure deep 0.0),
+]
+
+-- ── one box at most ─────────────────────────────────────────────────────────
+
+-- The heap gives out multiples of 16 bytes: 16 for a box, 32 for a list cell.
+
+-- The bytes [f] allocates each time, over a hundred thousand times.
+each100k : (Int -> <IO> Unit) -> <IO> Float
+each100k f = fst (allocated (_ => each f [1..=100000])) / 100000.0
+
+threeTimes : Float -> Float -> List Float
+threeTimes x y =
+  let z = x * y
+  [z, z, z]
+
+-- A run allocates three list cells and one box, beside its cell of the range.
+test "a computed Float stored three times is boxed once" =
+  let last = Ref []
+  let bytes = each100k (_ => last := threeTimes 3.0 2.0)
+  expectAll [expectEqual [6.0, 6.0, 6.0] !last, expectLessThan 145.0 bytes]
+
+keepLarger : Float -> List Float -> Float
+keepLarger best [] = best
+-- `max` would be a call, which takes both as words
+-- lint-disable-next-line rule-if-max-min
+keepLarger best (x :: xs) = keepLarger (if x > best then x else best) xs
+
+clamp : Float -> Float -> Float -> Float
+-- `min` would be a call, which takes both as words
+-- lint-disable-next-line rule-if-max-min
+clamp lo hi x = if x < lo then lo else if x > hi then hi else x
+
+consAll : Int -> Float -> List Float -> List Float
+consAll 0 _ acc = acc
+consAll n x acc = if x > 0.5 then consAll (n - 1) x (x :: acc) else acc
+
+-- Each result is a Float that came in with its box: a run allocates two list
+-- cells and its cell of the range, and the long list its cells.
+test "a Float handed on or stored keeps the box it came with" =
+  let xs = [1.5, 7.5, 2.5]
+  let last = Ref []
+  let picked = each100k (_ => last := [keepLarger 0.0 xs, clamp 0.0 5.0 9.0])
+  let (stored, cells) = allocated (_ => consAll million (keepLarger 0.0 xs) [])
+  expectAll [
+    expectEqual [7.5, 5.0] !last,
+    expectLessThan 97.0 picked,
+    expectEqual million (length cells),
+    expectLessThan (32000000.0 + slack) stored,
+  ]
+
+-- ── effects and values ──────────────────────────────────────────────────────
+noting : Ref (List String) -> String -> Float -> Float
+noting log name x =
+  log := name :: !log
+  x * 2.0
+
+weigh : Float -> Float -> Float -> Float
+weigh a b c = match a > b
+  True => a * c
+  False => b - c
+
+test "arguments of a worker run once each, left to right" =
+  let log = Ref []
+  let r = weigh (noting log "a" 1.0) (noting log "b" 3.0) (noting log "c" 0.5)
+  expectAll [expectEqual 5.0 r, expectEqual ["c", "b", "a"] !log]
+
+firstOr : Float -> List Float -> Float
+firstOr d [] = d * 1.0
+firstOr _ (x :: _)
+  | x > 0.0 = x
+firstOr d (_ :: xs) = firstOr (d + 1.0) xs
+
+negated : Float -> Float
+negated x = match x < 0.0
+  True => x
+  False => -x
+
+infinity : Float
+infinity = 1.0 / 0.0
+
+nan : Float
+nan = 0.0 / 0.0
+
+test "zero keeps its sign, and infinities and NaN come through" = expectAll [
+  expectEqual (0.0 - infinity) (1.0 / negated 0.0),
+  expectEqual (0.0 - infinity) (negated infinity),
+  expectNotEqual (negated nan) (negated nan),
+  expectEqual infinity (keepLarger 0.0 [1.0, infinity, 2.0]),
+  expectEqual 0.0 (keepLarger 0.0 [nan]),
+]
+
+test "a guard that fails goes on to the next clause" = expectAll [
+  expectEqual 4.0 (firstOr 2.0 [0.0 - 1.0, 0.0]),
+  expectEqual 3.5 (firstOr 2.0 [0.0 - 1.0, 3.5]),
+]
+
+-- ── callers that know nothing of the worker ─────────────────────────────────
+addTimes : Num a => Int -> a -> a -> a
+addTimes 0 _ acc = acc
+addTimes n x acc = addTimes (n - 1) x (acc + x)
+
+test "a worker's function is still a value, partial, or a method's argument" = expectAll
+  [
+    expectEqual [1.0, 5.0, 5.0] (map (clamp 1.0 5.0) [0.0, 5.0, 8.0]),
+    expectEqual 7.5 (fold keepWith 0.0 [1.5, 7.5, 2.5]),
+    expectEqual
+      [250002.0, 2.0]
+      (map (s => matchLoop s million 2.0) [Up 0.25, Stay]),
+    expectEqual 5.0 (addTimes 10 0.5 0.0),
+    expectEqual 50 (addTimes 10 5 0),
+  ]
+
+keepWith : Float -> Float -> Float
+keepWith best x = keepLarger best [x]

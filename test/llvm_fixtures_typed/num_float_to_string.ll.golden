@@ -297,16 +297,8 @@ entry:
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   notail call void @mdk_gc_barriers_emitted()
   %t1 = fsub double 0.0, 2.5
-  %t2 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t2
-  %t3 = getelementptr i8, ptr %t2, i64 8
-  store double %t1, ptr %t3
-  %t4 = ptrtoint ptr %t2 to i64
-  %t5 = inttoptr i64 %t4 to ptr
-  %t6 = getelementptr i8, ptr %t5, i64 8
-  %t7 = load double, ptr %t6
-  %t8 = notail call i64 @mdk_float_to_string(double %t7)
-  notail call void @mdk_print_str(i64 %t8)
+  %t2 = notail call i64 @mdk_float_to_string(double %t1)
+  notail call void @mdk_print_str(i64 %t2)
   ret i32 0
 }
 ; mdk-module program

@@ -1,0 +1,10 @@
+type t = L | N of t*int*float*t
+let rec insert (k:int) v = function L -> N(L,k,v,L) | N(l,k2,v2,r) -> if k<k2 then N(insert k v l,k2,v2,r) else if k>k2 then N(l,k2,v2,insert k v r) else N(l,k,v,r)
+type h = HL | HN of h*float*h
+let rec insertf (x:float) = function HL -> HN(HL,x,HL) | HN(l,y,r) as h -> if x<y then HN(insertf x l,y,r) else if x>y then HN(l,y,insertf x r) else h
+let rec build k n l t = match l with [] -> t | x::xs -> build ((k*7919+13) mod 65537) (n+1) xs (insert k x t)
+let rec sumt = function L -> 0.0 | N(l,_,v,r) -> sumt l+.v+.sumt r
+let rec sumh = function HL -> 0.0 | HN(l,v,r) -> sumh l+.v+.sumh r
+let rec maxof (m:float) = function [] -> m | x::xs -> maxof (if x>m then x else m) xs
+let rec rep k xs acc = match k with 0 -> acc | _ -> rep (k-1) xs (acc+.sumt (build 1 0 xs L)+.sumh (List.fold_left (fun h x -> insertf x h) HL xs)+.maxof 0.0 xs)
+let () = Printf.printf "%.17g\n" (rep 5 (List.init 30000 (fun i -> float_of_int ((i*7919) mod 100003))) 0.0)

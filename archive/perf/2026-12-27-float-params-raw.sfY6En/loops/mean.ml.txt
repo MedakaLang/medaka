@@ -1,0 +1,5 @@
+let welford xs = let rec go mean m2 n = function [] -> (mean,m2,n) | x::rest -> let n2=n+1 in let d=x-.mean in
+ let mean2 = mean+.d/.float_of_int n2 in go mean2 (m2+.d*.(x-.mean2)) n2 rest in go 0.0 0.0 0 xs
+let rec build n x acc = if n=0 then acc else build (n-1) (x*.0.999+.0.37) (x::acc)
+let rec times k xs acc = match k with 0 -> acc | _ -> let (m,v,n)=welford xs in times (k-1) xs (acc+.m+.v/.float_of_int n)
+let () = Printf.printf "%.17g\n" (times 200 (build 100000 1.0 []) 0.0)

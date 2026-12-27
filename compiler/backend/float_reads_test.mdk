@@ -1,0 +1,74 @@
+-- Sibling test for `compiler/backend/float_reads.mdk` ([P-TEST-SIBLING]).  Each
+-- answer is counted by hand: whether some read of `x` is unboxed, and the most
+-- reads of it as a word on one path.
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CExpr(..), CStmt(..), mkApp}
+import test.{Expectation, expectAtLeast, expectEach, expectEqual}
+import backend.float_reads.{FloatReads(..), floatReads}
+
+var : String -> CExpr
+var x = CVar x AGlobal
+
+param : String -> Pat
+param x = PVar x noDeclLoc noBinderId
+
+times : CExpr -> CExpr -> CExpr
+times a b = CBinPrim "*" a b "Float" noDeclLoc
+
+call : String -> List CExpr -> CExpr
+call f args = mkApp (var f) args
+
+-- `raw` reads its first argument as a double.
+argReads : String -> Int -> List Bool
+argReads "raw" _ = [True]
+argReads _ _ = []
+
+reads : CExpr -> (Bool, Int)
+reads body =
+  let found = floatReads argReads 1000 "x" body
+  (found.asDouble, found.asWord)
+
+x : CExpr
+x = var "x"
+
+yes : CExpr
+yes = CLit (LBool True)
+
+test "a read is a double's under Float arithmetic, else a word's" = expectReads
+  [
+    ("squared", times x x, (True, 0)),
+    ("returned", x, (False, 1)),
+    ("stored twice", CTuple [x, x], (False, 2)),
+    ("negated", CUnOp "-" x "Float" noDeclLoc, (True, 0)),
+    ("an Int operation", CBinPrim "+" x x "Int" noDeclLoc, (False, 2)),
+    ("an argument of a worker", call "raw" [x, x], (True, 1)),
+    ("an argument of another function", call "other" [x], (False, 1)),
+    ("unused", var "y", (False, 0)),
+  ]
+
+test "arms of a branch count once, what runs in sequence adds up" = expectReads
+  [
+    ("either arm", CIf yes x x, (False, 1)),
+    ("an arm that computes", CIf yes (times x x) x, (True, 1)),
+    ("under arithmetic", times (CIf yes x x) x, (True, 0)),
+    ("then stored", CBlock [CSExpr (call "f" [x]), CSExpr x], (False, 2)),
+  ]
+
+test "a new name for it is read as it is, and a binder hides it" = expectReads [
+  ("alias", CLet False (param "y") x (times (var "y") (var "y")), (True, 0)),
+  ("hidden by a let", CLet False (param "x") yes (times x x), (False, 0)),
+  ("hidden by a lambda", CLam [param "x"] (times x x), (False, 0)),
+]
+
+test "a closure holds the box, however its body reads it" = expectReads [
+  ("computes", CLam [param "y"] (times x (var "y")), (False, 1)),
+  ("stores twice", CLam [param "y"] (CTuple [x, x]), (False, 1)),
+]
+
+test "a body past the budget reads it often" =
+  expectAtLeast 2 (floatReads argReads 1 "x" (CTuple [yes, yes, yes])).asWord
+
+expectReads : List (String, CExpr, (Bool, Int)) -> Expectation
+expectReads rows =
+  expectEach
+    (map ((name, body, want) => (name, expectEqual want (reads body))) rows)

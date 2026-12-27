@@ -348,7 +348,7 @@ inlang-backend-bytecode-frames-test:
 ## Solved Int arithmetic returned through polymorphic calls must take the checked
 ## inline emitter path; the sibling is native-only and has no other runner.
 inlang-backend-llvm-native-tests:
-	./medaka test --native compiler/backend/llvm_emit_char_cmp_test.mdk compiler/backend/llvm_emit_arith_test.mdk compiler/backend/hash_digest_test.mdk
+	./medaka test --native compiler/backend/llvm_emit_char_cmp_test.mdk compiler/backend/llvm_emit_arith_test.mdk compiler/backend/llvm_emit_float_test.mdk compiler/backend/hash_digest_test.mdk
 
 ## The per-extern engine matrix and its drift guard (an effectful extern the
 ## oracle binds that `run` does not); no entry imports the module or its sibling.
@@ -431,7 +431,7 @@ inlang-backend-wasm-symbols-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.
