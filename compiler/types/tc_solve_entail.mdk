@@ -79,6 +79,7 @@ import types.tc_mono.{
   matchTyMonos,
   mergeSubstPreferConcrete,
   monoHasAuthority,
+  mintMarks,
   monoHasQualifier,
   monoSizes,
   monoUnboundIds,
@@ -94,6 +95,7 @@ import types.tc_mono.{
   tyStrictlyMoreSpecificV,
   tySubsumesV,
   tyvarId,
+  walkMonosSame,
 }
 import types.tc_diag_text.{
   ambiguousOverlapMsg,
@@ -174,6 +176,7 @@ import support.util.{
   contains,
   filterList,
   isEmptyL,
+  isNonEmptyL,
   listLen,
   lookupAssoc,
   orElseOpt,
@@ -220,8 +223,9 @@ export
 requiresNonShrinkingFuel : Int
 requiresNonShrinkingFuel = 32
 
-newWalkMemo : Unit -> WalkMemo
-newWalkMemo _ = WalkMemo {
+newWalkMemo : GraphCtx -> WalkMemo
+newWalkMemo gctx = WalkMemo {
+  wmMarks = mintMarks gctx,
   wmRoutes = Ref omEmpty,
   wmJudged = Ref omEmpty,
   wmSolved = Ref omEmpty,
@@ -231,17 +235,17 @@ newWalkMemo _ = WalkMemo {
 
 -- A walk whose seed is the goal [iface] [args].
 export
-reqWalkSeed : IfaceRef -> List Mono -> ReqWalk
-reqWalkSeed iface args =
+reqWalkSeed : GraphCtx -> IfaceRef -> List Mono -> ReqWalk
+reqWalkSeed gctx iface args =
   ReqWalk
     [(iface, args, monoSizes args)]
     requiresNonShrinkingFuel
-    (newWalkMemo ())
+    (newWalkMemo gctx)
 
 -- A walk with no goal on it yet: the first goal entered is its seed.
 export
-reqWalkStart : Unit -> ReqWalk
-reqWalkStart _ = ReqWalk [] requiresNonShrinkingFuel (newWalkMemo ())
+reqWalkStart : GraphCtx -> ReqWalk
+reqWalkStart gctx = ReqWalk [] requiresNonShrinkingFuel (newWalkMemo gctx)
 
 export
 reqWalkEnter : ReqWalk -> IfaceRef -> List Mono -> ReqStep
@@ -265,8 +269,8 @@ reqWalkEnter (ReqWalk path fuel memo) iface args =
 -- The memo bucket of the goal [walk] has just entered, the head of its path: that
 -- goal's interface spelling and size and the fuel left.  Goals that are one goal by
 -- `sameWalkGoal` share a bucket; a bucket may also hold goals that are not, so every
--- hit is confirmed against the goal itself: `walkGoalSame` for the solved and followed
--- tables, `sameIfaceDecl` and `monoVecSameGiven` for the rest.
+-- hit is confirmed against the goal itself: `walkGoalSame` for the solved table,
+-- `walkGoalRenamed` for the judged and followed ones, `sameIfaceDecl` and `monoVecSameGiven` for the rest.
 export
 enteredGoalKey : ReqWalk -> String
 enteredGoalKey (ReqWalk ((iface, _, size) :: _) fuel _) =
@@ -1261,23 +1265,26 @@ reportHeadQualifiers sx iface tys subst goals =
 export
 settleGoalQualifiers : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Unit
 settleGoalQualifiers sx scope iface goals =
-  settleQualifiersWithin sx scope selectionDepth iface goals
+  settleQualifiersWithin sx scope (noGoalsMet ()) selectionDepth iface goals
 
 settleQualifiersWithin : SiteCtx ->
   ScopeId ->
+  GoalsMet ->
   Int ->
   IfaceRef ->
   List Mono ->
   Unit
-settleQualifiersWithin sx scope depth iface goals
-  | depth <= 0 || not (anyList monoHasAuthority goals) = ()
+settleQualifiersWithin sx scope met depth iface goals
+  | depth <= 0
+    || not (anyList monoHasAuthority goals)
+    || not (firstMeeting met depth iface goals) = ()
   | otherwise =
     let rows = goalRows sx.sxModule iface goals
     match contextVectorsAt sx.sxModule iface goals scope
-      [] => each (settleRowQualifiers sx scope depth goals) rows
+      [] => each (settleRowQualifiers sx scope met depth goals) rows
       _ if not (statedAsItStands sx.sxModule iface goals scope)
         && anyList (rowTypesMatch goals) rows =>
-        each (settleRowQualifiers sx scope depth goals) rows
+        each (settleRowQualifiers sx scope met depth goals) rows
       [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
       _ => ()
 
@@ -1287,8 +1294,14 @@ settleQualifiersWithin sx scope depth iface goals
 -- it, not the one a finished goal would match; each such head is owed its
 -- debts, which can only raise an allowance further.  The row's `requires` and
 -- supers are followed where the goal already matches its head.
-settleRowQualifiers : SiteCtx -> ScopeId -> Int -> List Mono -> ImplRow -> Unit
-settleRowQualifiers sx scope depth goals row =
+settleRowQualifiers : SiteCtx ->
+  ScopeId ->
+  GoalsMet ->
+  Int ->
+  List Mono ->
+  ImplRow ->
+  Unit
+settleRowQualifiers sx scope met depth goals row =
   let mctx = sx.sxModule
   let heads = freshRowHeads mctx row
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
@@ -1296,7 +1309,8 @@ settleRowQualifiers sx scope depth goals row =
     Some unifier =>
       wantQualifierDebts sx (qualifierDebtsThrough unifier heads goals)
       each
-        ((iface, vec) => settleQualifiersWithin sx scope (depth - 1) iface vec)
+        ((iface, vec) =>
+          settleQualifiersWithin sx scope met (depth - 1) iface vec)
         (rowFollowUps sx row goals)
     None => ()
 
@@ -1309,9 +1323,11 @@ export
 undecidedGoals : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
   where
+    met = noGoalsMet ()
     go depth iface goals
       | goalVectorClosed goals
-        || answersAsItStands sx.sxModule iface goals scope = []
+        || answersAsItStands sx.sxModule iface goals scope
+        || not (firstMeeting met depth iface goals) = []
       | depth <= 0 = goals
       | otherwise =
         let rows = goalRows sx.sxModule iface goals
@@ -1331,6 +1347,48 @@ undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
 export
 selectionDepth : Int
 selectionDepth = 16
+
+-- The goals a walk bounded by `selectionDepth` has followed.  A goal that several
+-- instances of a tree require is then followed once, not once for each path to it.
+public export data GoalsMet = GoalsMet (Ref (OrdMap (List GoalMet)))
+
+-- A goal followed, how much of the depth was left there, and the rows and authorities that
+-- were variables in it: following it with less left, and with none of those solved since,
+-- reaches nothing new.
+public export data GoalMet = GoalMet {
+  gmIface : IfaceRef,
+  gmArgs : List Mono,
+  gmDepth : Int,
+  gmOpen : List Int,
+}
+
+export
+noGoalsMet : Unit -> GoalsMet
+noGoalsMet _ = GoalsMet (Ref omEmpty)
+
+-- Whether the goal [iface args] is new to the walk with [depth] left, noting that it is
+-- followed now.
+export
+firstMeeting : GoalsMet -> Int -> IfaceRef -> List Mono -> Bool
+firstMeeting (GoalsMet table) depth iface args =
+  let key = "\{iface.irName}#\{intToString (monoSizes args)}"
+  let open = openIndexIds args
+  let entries = optionOr [] (omLookup key table.value)
+  let covers entry =
+    entry.gmDepth >= depth
+      && entry.gmOpen == open
+      && sameIfaceDecl entry.gmIface iface
+      && walkMonosSame entry.gmArgs args
+  let isNew = not (anyListM covers entries)
+  if isNew then
+    let entry = GoalMet {
+      gmIface = iface,
+      gmArgs = args,
+      gmDepth = depth,
+      gmOpen = open,
+    }
+    table := omInsert key (entry :: entries) table.value
+  isNew
 
 -- The selected row's `requires` at the substitution its head match gives, and its
 -- interface's supers at the same vector.
@@ -1399,7 +1457,7 @@ implDictRoutesForRow sx encl useScope goals row =
         useScope
         subst
         reqs
-        (reqWalkSeed (ieRowIface row) goals)
+        (reqWalkSeed sx.sxModule.mcGraph (ieRowIface row) goals)
     None => []
 
 -- Missing predicate-vector metadata keeps the scalar result-head match used by
@@ -1421,7 +1479,7 @@ legacyReturnReqRoutesForRow sx encl useScope resultMono row =
             useScope
             subst
             reqs
-            (reqWalkSeed (ieRowIface row) [resultMono])
+            (reqWalkSeed sx.sxModule.mcGraph (ieRowIface row) [resultMono])
         None => []
     None => []
 
@@ -1985,7 +2043,13 @@ selectedCallSupers sx name (Some (ImplRow _ _ iface _ _ supplied _)) encl useSco
   if contains name supplied then
     []
   else
-    superRoutesAt sx iface encl useScope goals (reqWalkStart ())
+    superRoutesAt
+      sx
+      iface
+      encl
+      useScope
+      goals
+      (reqWalkStart sx.sxModule.mcGraph)
 selectedCallSupers _sx _ None _ _ _ = []
 
 entailFallback : SiteCtx -> String -> ScopeId -> Mono -> EntailKind -> Route
@@ -2078,7 +2142,7 @@ undeterminedRowRoute sx scope ifaceRef (m :: rest) row =
       scope
       m
       (m :: rest)
-      (reqWalkStart ())
+      (reqWalkStart sx.sxModule.mcGraph)
       row)
     (map
       ((superIface, _) =>
@@ -2211,7 +2275,13 @@ argImplDictRoutesForEncl sx encl useScope name _tag mono goals =
     Some (headTy, implTys, reqs) =>
       match headSubstWithParams headTy implTys mono goals
         Some subst =>
-          argImplReqRoutes sx encl useScope subst reqs (reqWalkStart ())
+          argImplReqRoutes
+            sx
+            encl
+            useScope
+            subst
+            reqs
+            (reqWalkStart sx.sxModule.mcGraph)
         None => []
     None => []
 
@@ -2410,9 +2480,13 @@ freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
 -- Whether [types] name a row or an authority that is still a variable.
 export
 hasOpenIndex : List Mono -> Bool
-hasOpenIndex types =
-  not (IdMap.isEmpty (fold (acc t => effectCells t acc) IdMap.empty types))
-    || not (IdMap.isEmpty (fold (acc t => authCellsIn t acc) IdMap.empty types))
+hasOpenIndex types = isNonEmptyL (openIndexIds types)
+
+-- The rows and authorities of [types] that are still variables.
+openIndexIds : List Mono -> List Int
+openIndexIds types =
+  IdMap.keys (fold (acc t => effectCells t acc) IdMap.empty types)
+    ++ IdMap.keys (fold (acc t => authCellsIn t acc) IdMap.empty types)
 
 -- Whether nothing in the goal [args] is still a variable: no type, row or authority.
 export
@@ -2640,21 +2714,37 @@ heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
       Some ([], [])
     ReadsHead => map (subst => (subst, reqs)) (matchTyMonos tys args)
 
--- Whether the instance selection finds for [args] writes another effect row than they
--- do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).  Asked where the rows
--- of [args] are written ones, as an impl declaration's are.
+-- Whether the instance selection finds for [args] writes another effect row or authority
+-- than they do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).  Asked where
+-- the rows and authorities of [args] are written ones, as an impl declaration's are.
 export
-selectedHeadRowsDiffer : SiteCtx -> IfaceRef -> List Mono -> Bool
-selectedHeadRowsDiffer sx iface args =
+selectedHeadDiffers : SiteCtx -> IfaceRef -> List Mono -> Bool
+selectedHeadDiffers sx iface args =
   match (ieSelectRowByIface
     sx
     sx.sxModule.mcCells.bodyImplEnvRef.value
     iface
     args)
-    Some (ImplRow _ _ _ itys _ _ _) => match headScopeAt sx.sxModule itys args
+    Some row => match headScopeAt sx.sxModule (ieRowTys row) args
       HeadRowsDiffer => True
-      HeadHolds _ | HeadShapeDiffers => False
+      HeadHolds subst => not (headQualifiersHold sx.sxModule row subst args)
+      HeadShapeDiffers => False
     None => False
+
+-- Whether the head of [row] is the goal [args], rows and authorities included.
+export
+rowHoldsAt : ModuleCtx -> List Mono -> ImplRow -> Bool
+rowHoldsAt mctx args row = match headScopeAt mctx (ieRowTys row) args
+  HeadHolds subst => headQualifiersHold mctx row subst args
+  HeadRowsDiffer | HeadShapeDiffers => False
+
+headQualifiersHold : ModuleCtx ->
+  ImplRow ->
+  List (String, Mono) ->
+  List Mono ->
+  Bool
+headQualifiersHold mctx row subst args =
+  allList qualifierDebtHolds (headQualifierDebts mctx (ieRowTys row) subst args)
 
 firstReqMatch : HeadUse ->
   SiteCtx ->

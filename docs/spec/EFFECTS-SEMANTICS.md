@@ -1874,9 +1874,15 @@ module, instance, default, property and test bodies included, and each use is th
 judged against that one row. So a store of a `<Stdout>` callback is accepted, and a
 function declared pure that runs what `r` holds is refused, whichever is written
 first (`test/effect_builtin_param_fixtures/module_ref_callback_reject.mdk`). An
-exported variable that a module's uses constrain is solved there, and an importer is
-judged against the solution; one that no use constrains is solved by the first module
-checked that does (`test/effect_param_fixtures/module_ref_modules/`). The file bounds
+exported row variable that a module's uses constrain is solved there, and an importer is
+judged against the solution. One that no use constrains is closed at the module's end too, or
+the first importer checked would solve it for the others. Where it stands only at covariant
+positions of the exported types it takes its least solution, the pure row, and the published
+scheme quantifies it: a value at the pure row is one at every row, so `get () = kept.value` is
+`Unit -> Option (Unit -> <e> Int)` at an `e` of each use. Elsewhere, as in `r : Ref (Option (Unit -> <_> Unit))`, no choice is least for every use,
+and the export is refused with `T-EXPORT-OPEN-TYPE` until a signature names the row
+(`HM-CORE-SEMANTICS.md` §1, clause 6; `test/effect_param_fixtures/module_ref_modules/`,
+`test/effect_param_fixtures/module_ref_open/`). The file bounds
 of §2.3 that name such a row are read after it is solved.
 
 **Interface methods use the same universal-declaration rule (§5.1).** Substitute

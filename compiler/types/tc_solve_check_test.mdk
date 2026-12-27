@@ -211,23 +211,17 @@ test "no obligation constrains no numeric variable" =
 
 -- ── quiescence defaulting ─────────────────────────────────────────────────
 
-test "a live numeric root nothing grounded defaults to Int and the work list is drained" =
+test "a live numeric root nothing grounded defaults to Int" =
   let m = fresh ()
   let a = freshVar m ()
-  m.mcGraph.graphRun.liveNumRoots := [a]
-  defaultLiveNumRoots m
-  expectAll [
-    expectEqual "Int" (ppMono a),
-    expectEqual 0 (length m.mcGraph.graphRun.liveNumRoots.value),
-    expectEqual 0 (length m.mcGraph.graphRun.liveRoots.value),
-  ]
+  defaultLiveNumRoots m [a] []
+  expectEqual "Int" (ppMono a)
 
 test "a live numeric root a module grounded keeps its type" =
   let m = fresh ()
   let a = freshVar m ()
   unify m a (tconBuiltin "Float")
-  m.mcGraph.graphRun.liveNumRoots := [a]
-  defaultLiveNumRoots m
+  defaultLiveNumRoots m [a] []
   expectEqual "Float" (ppMono a)
 
 -- The numeric roots of the property: how each was left when quiescence began.
@@ -255,21 +249,18 @@ rootFor m k =
   v
 
 -- Law: defaulting the live numeric roots twice leaves the same types as defaulting once, an
--- open root becomes Int, a grounded root is untouched, and the work list is empty after.
+-- open root becomes Int, and a grounded root is untouched.
 -- Precondition: none; a case with no open root checks that grounded roots stay put.
 prop "defaulting the live numeric roots twice is defaulting them once" (c : RootCase) =
   let (RootCase kinds) = c
   let m = fresh ()
   let roots = map (rootFor m) kinds
-  m.mcGraph.graphRun.liveNumRoots := roots
-  defaultLiveNumRoots m
+  defaultLiveNumRoots m roots []
   let once = map ppMono roots
-  defaultLiveNumRoots m
+  defaultLiveNumRoots m roots []
   let twice = map ppMono roots
   let expected = map (k => if k == 2 then "Float" else "Int") kinds
-  once == twice
-    && once == expected
-    && isEmpty m.mcGraph.graphRun.liveNumRoots.value
+  once == twice && once == expected
 
 -- ── the slot table and the inferred ids ───────────────────────────────────
 

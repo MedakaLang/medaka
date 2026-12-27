@@ -1,5 +1,5 @@
 # META
-source_lines=870
+source_lines=868
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -67,8 +67,7 @@ import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{
-  checkCallObligationsU, defaultLiveNumRoots, judgeWrittenGoal,
-  undeterminedVectorVerdict
+  checkCallObligationsU, judgeWrittenGoal, undeterminedVectorVerdict
 }
 import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
@@ -195,11 +194,10 @@ setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
     _ => ()
   setNumlitFloatsGo rest
 
--- The verdict on the goals boundaries held for live roots, at the drain, after the
--- live `Num` roots are defaulted: every module has closed, so nothing is left to
--- ground them, and each is judged as its boundary would have judged it had it owned
--- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context
--- (`judgeHeldGoal`).
+-- The verdict on the goals boundaries held for live roots, at the drain: every module has
+-- closed, so nothing is left to ground them, and each is judged as its boundary would have
+-- judged it had it owned the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own
+-- module's context (`judgeHeldGoal`).
 -- A binding gets one verdict: the first of its goals that draws one.
 judgeLiveGoals : ModuleCtx -> List StampCtx -> List DrainFinding
 judgeLiveGoals saved ctxs =
@@ -498,7 +496,7 @@ export
 drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)
 drainStampQueueArming saved =
   let ctxs = reverseL saved.mcGraph.graphRun.stampCtxs.value
-  defaultLiveNumRoots saved
+  saved.mcGraph.graphRun.liveRoots := []
   let held = judgeLiveGoals saved ctxs
   let (inits, verdicts) = runStampCtxs saved ctxs
   let liveLocs = omFromNames (flatMap (c => c.scLiveLocs) ctxs) omEmpty
@@ -894,7 +892,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
@@ -981,7 +979,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig true "drainStampQueue" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "drainStampQueue" ((PVar "saved")) (EBlock (DoLet false false (PTuple (PVar "found") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "saved"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "found"))))
 (DTypeSig true "drainStampQueueArming" (TyFun (TyCon "ModuleCtx") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyCon "Unit") (TyCon "Unit")))))
-(DFunDef false "drainStampQueueArming" ((PVar "saved")) (EBlock (DoLet false false (PVar "ctxs") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs") "value"))) (DoExpr (EApp (EVar "defaultLiveNumRoots") (EVar "saved"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "judgeLiveGoals") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EVar "runStampCtxs") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PVar "liveLocs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scLiveLocs"))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoLet false false (PVar "holes") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "d"))) (ERecordCreate "DrainFinding" ((fa "dfModule" (EVar "mid")) (fa "dfDiag" (EVar "d")) (fa "dfVerdict" (EVar "False")) (fa "dfLive" (EApp (EApp (EVar "isLiveSpan") (EVar "liveLocs")) (EApp (EVar "tcLoc") (EVar "d")))))))) (EApp (EApp (EVar "judgeEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EVar "ctxs")))) (DoExpr (EApp (EApp (EVar "materializeBinderTypes") (EFieldAccess (EVar "saved") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs")) (EListLit))) (DoExpr (ETuple (EBinOp "++" (EVar "inits") (EApp (EApp (EVar "withoutLiveBeside") (EVar "inits")) (EBinOp "++" (EBinOp "++" (EVar "held") (EVar "verdicts")) (EVar "holes")))) (ELam (PWild) (EApp (EApp (EApp (EVar "armInitVerdicts") (EVar "saved")) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")))))))
+(DFunDef false "drainStampQueueArming" ((PVar "saved")) (EBlock (DoLet false false (PVar "ctxs") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "liveRoots")) (EListLit))) (DoLet false false (PVar "held") (EApp (EApp (EVar "judgeLiveGoals") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EVar "runStampCtxs") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PVar "liveLocs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scLiveLocs"))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoLet false false (PVar "holes") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "d"))) (ERecordCreate "DrainFinding" ((fa "dfModule" (EVar "mid")) (fa "dfDiag" (EVar "d")) (fa "dfVerdict" (EVar "False")) (fa "dfLive" (EApp (EApp (EVar "isLiveSpan") (EVar "liveLocs")) (EApp (EVar "tcLoc") (EVar "d")))))))) (EApp (EApp (EVar "judgeEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EVar "ctxs")))) (DoExpr (EApp (EApp (EVar "materializeBinderTypes") (EFieldAccess (EVar "saved") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs")) (EListLit))) (DoExpr (ETuple (EBinOp "++" (EVar "inits") (EApp (EApp (EVar "withoutLiveBeside") (EVar "inits")) (EBinOp "++" (EBinOp "++" (EVar "held") (EVar "verdicts")) (EVar "holes")))) (ELam (PWild) (EApp (EApp (EApp (EVar "armInitVerdicts") (EVar "saved")) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")))))))
 (DTypeSig false "armInitVerdicts" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyCon "Unit")))))
 (DFunDef false "armInitVerdicts" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "armInitVerdicts" ((PVar "mctx") (PVar "ctxs") (PVar "inits")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EApp (EApp (EApp (EVar "placeInitVerdicts") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value"))))))
@@ -1071,7 +1069,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
@@ -1158,7 +1156,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig true "drainStampQueue" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "drainStampQueue" ((PVar "saved")) (EBlock (DoLet false false (PTuple (PVar "found") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "saved"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "found"))))
 (DTypeSig true "drainStampQueueArming" (TyFun (TyCon "ModuleCtx") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyCon "Unit") (TyCon "Unit")))))
-(DFunDef false "drainStampQueueArming" ((PVar "saved")) (EBlock (DoLet false false (PVar "ctxs") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs") "value"))) (DoExpr (EApp (EVar "defaultLiveNumRoots") (EVar "saved"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "judgeLiveGoals") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EVar "runStampCtxs") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PVar "liveLocs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scLiveLocs"))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoLet false false (PVar "holes") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "d"))) (ERecordCreate "DrainFinding" ((fa "dfModule" (EVar "mid")) (fa "dfDiag" (EVar "d")) (fa "dfVerdict" (EVar "False")) (fa "dfLive" (EApp (EApp (EVar "isLiveSpan") (EVar "liveLocs")) (EApp (EVar "tcLoc") (EVar "d")))))))) (EApp (EApp (EVar "judgeEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EVar "ctxs")))) (DoExpr (EApp (EApp (EVar "materializeBinderTypes") (EFieldAccess (EVar "saved") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs")) (EListLit))) (DoExpr (ETuple (EBinOp "++" (EVar "inits") (EApp (EApp (EVar "withoutLiveBeside") (EVar "inits")) (EBinOp "++" (EBinOp "++" (EVar "held") (EVar "verdicts")) (EVar "holes")))) (ELam (PWild) (EApp (EApp (EApp (EVar "armInitVerdicts") (EVar "saved")) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")))))))
+(DFunDef false "drainStampQueueArming" ((PVar "saved")) (EBlock (DoLet false false (PVar "ctxs") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "liveRoots")) (EListLit))) (DoLet false false (PVar "held") (EApp (EApp (EVar "judgeLiveGoals") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EVar "runStampCtxs") (EVar "saved")) (EVar "ctxs"))) (DoLet false false (PVar "liveLocs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scLiveLocs"))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoLet false false (PVar "holes") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "d"))) (ERecordCreate "DrainFinding" ((fa "dfModule" (EVar "mid")) (fa "dfDiag" (EVar "d")) (fa "dfVerdict" (EVar "False")) (fa "dfLive" (EApp (EApp (EVar "isLiveSpan") (EVar "liveLocs")) (EApp (EVar "tcLoc") (EVar "d")))))))) (EApp (EApp (EVar "judgeEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EVar "ctxs")))) (DoExpr (EApp (EApp (EVar "materializeBinderTypes") (EFieldAccess (EVar "saved") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun") "stampCtxs")) (EListLit))) (DoExpr (ETuple (EBinOp "++" (EVar "inits") (EApp (EApp (EVar "withoutLiveBeside") (EVar "inits")) (EBinOp "++" (EBinOp "++" (EVar "held") (EVar "verdicts")) (EVar "holes")))) (ELam (PWild) (EApp (EApp (EApp (EVar "armInitVerdicts") (EVar "saved")) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")))))))
 (DTypeSig false "armInitVerdicts" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyCon "Unit")))))
 (DFunDef false "armInitVerdicts" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "armInitVerdicts" ((PVar "mctx") (PVar "ctxs") (PVar "inits")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EApp (EApp (EApp (EVar "placeInitVerdicts") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scModule"))) (EVar "ctxs"))) (EVar "inits")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value"))))))

@@ -33,6 +33,7 @@ import types.evidence_complete.{Inner(..), innerNone}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
 import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
+import types.tc_state.{probeGraphCtx}
 import types.tc_types.{
   HeadScope(..),
   ImplRow(..),
@@ -89,20 +90,23 @@ rowOf ordinal iface src =
 -- ── the route walk ────────────────────────────────────────────────────────
 
 test "a walk seeded with a goal reports that goal's interface with the full fuel" =
-  let key = enteredGoalKey (reqWalkSeed (ifaceOf "A") [intM])
+  let key = enteredGoalKey (reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM])
   expectAll [
     expectEqual (Some "A") (head (splitOnChar '#' key)),
-    expectEqual (fuelOf (enteredGoalKey (reqWalkStart ()))) (fuelOf key),
+    expectEqual
+      (fuelOf (enteredGoalKey (reqWalkStart (probeGraphCtx ()))))
+      (fuelOf key),
   ]
 
 test "the first goal entered on a walk with none is its seed, and costs no fuel" =
-  let start = reqWalkStart ()
+  let start = reqWalkStart (probeGraphCtx ())
   expectEqual
-    (Some (enteredGoalKey (reqWalkSeed (ifaceOf "A") [intM])))
+    (Some
+      (enteredGoalKey (reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM])))
     (stepKey (reqWalkEnter start (ifaceOf "A") [intM]))
 
 test "a goal already on the path is a cycle that names the goal it closes on" =
-  let seed = reqWalkSeed (ifaceOf "A") [intM]
+  let seed = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM]
   match reqWalkEnter seed (ifaceOf "A") [intM]
     ReqCycle parent parentArgs goal goalArgs =>
       expectEqual
@@ -111,17 +115,17 @@ test "a goal already on the path is a cycle that names the goal it closes on" =
     _ => fail "expected a cycle, got another step"
 
 test "the same arguments under another interface are a different goal, not a cycle" =
-  let seed = reqWalkSeed (ifaceOf "A") [intM]
+  let seed = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM]
   expectTrue (isSome (onward (reqWalkEnter seed (ifaceOf "B") [intM])))
 
 test "a goal smaller than the one before it is entered without spending fuel" =
-  let seed = reqWalkSeed (ifaceOf "A") [boxOf intM]
+  let seed = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [boxOf intM]
   expectEqual
     (fuelOf (enteredGoalKey seed))
     (stepKey (reqWalkEnter seed (ifaceOf "A") [intM]) |> flatMap fuelOf)
 
 test "a goal that does not shrink spends one unit of fuel" =
-  let seed = reqWalkSeed (ifaceOf "A") [intM]
+  let seed = reqWalkSeed (probeGraphCtx ()) (ifaceOf "A") [intM]
   expectEqual
     (map (n => n - 1) (fuelNumber (enteredGoalKey seed)))
     (stepKey (reqWalkEnter seed (ifaceOf "B") [intM]) |> flatMap fuelNumber)
@@ -135,7 +139,10 @@ flatGoals n
     flatGoals (n - 1) ++ [(ifaceOf "G\{intToString (n - 1)}", [intM])]
 
 test "a chain of goals that never shrink is cut off by a step that names the goal" =
-  isDeep (firstStop (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 200))
+  isDeep
+    (firstStop
+      (reqWalkSeed (probeGraphCtx ()) (ifaceOf "Seed") [intM])
+      (flatGoals 200))
 
 firstStop : ReqWalk -> List (IfaceRef, List Mono) -> (Int, Option ReqStep)
 firstStop walk goals = firstStopGo 0 walk goals
@@ -154,7 +161,7 @@ isDeep (_, Some (ReqDeep _ _)) = pass
 isDeep _ = fail "the walk did not stop on a deep step"
 
 test "no branch of a walk is entered once a goal has spent its fuel" =
-  let seed = reqWalkSeed (ifaceOf "Seed") [intM]
+  let seed = reqWalkSeed (probeGraphCtx ()) (ifaceOf "Seed") [intM]
   let deep = firstStop seed (flatGoals 200)
   match reqWalkEnter seed (ifaceOf "Other") [intM]
     ReqStopped => isDeep deep
@@ -162,16 +169,21 @@ test "no branch of a walk is entered once a goal has spent its fuel" =
 
 test "the steps taken before the cut-off are the fuel the walk starts with" =
   let (steps, _) =
-    firstStop (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 200)
+    firstStop
+      (reqWalkSeed (probeGraphCtx ()) (ifaceOf "Seed") [intM])
+      (flatGoals 200)
   expectEqual
-    (fuelNumber (enteredGoalKey (reqWalkSeed (ifaceOf "Seed") [intM])))
+    (fuelNumber
+      (enteredGoalKey (reqWalkSeed (probeGraphCtx ()) (ifaceOf "Seed") [intM])))
     (Some steps)
 
 fuelNumber : String -> Option Int
 fuelNumber key = fuelOf key |> flatMap stringToInt
 
 test "a goal that closes on the path is a cycle even when fuel is gone" =
-  match enterAll (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 20)
+  match (enterAll
+    (reqWalkSeed (probeGraphCtx ()) (ifaceOf "Seed") [intM])
+    (flatGoals 20))
     Some walk => match reqWalkEnter walk (ifaceOf "G3") [intM]
       ReqCycle _ _ _ _ => pass
       _ => fail "expected a cycle, got another step"
@@ -390,7 +402,7 @@ test "noncomparison builtin routes retain their existing lowering" =
 -- prerequisite left unrouted.
 test "a recorded walk gives a second destination the routes and the note of the first" =
   let row = rowOf 0 "Sz" "x : Box a"
-  let walk = reqWalkSeed (ifaceOf "Sz") [boxOf intM]
+  let walk = reqWalkSeed (probeGraphCtx ()) (ifaceOf "Sz") [boxOf intM]
   let builds = Ref 0
   let walked =
     _ =>

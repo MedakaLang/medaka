@@ -1,0 +1,17 @@
+-- EFFECTS §6.9: a goal of `ev` on the type of its partner `od` alone, whose row the instance that
+-- answers the goal gives.  Hand-derived: `quietly ()` is 7.
+interface Conv k a b where
+  conv : List k -> a -> b
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+impl Conv k a a where
+  conv _ x = x
+
+quietly : Unit -> <> Int
+quietly () = 7
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+ev n ks h = if n == 0 then app (via ks h) else od (n - 1)
+od n = ev n [1] quietly
+main = println (od 0)

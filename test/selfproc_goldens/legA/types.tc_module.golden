@@ -25,12 +25,18 @@ checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map Strin
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
+closeCovariantRows : ModuleCtx -> Map String Unit -> Map String (List VecObl) -> List (String, Scheme) -> (List (String, Scheme), Map Int Unit)
+closeExports : ModuleCtx -> Map String Unit -> Map String (List (List Pat, Expr)) -> List (String, Scheme) -> List (String, Scheme)
+closeRefused : ModuleCtx -> Ref Tyvar -> List Int
 closedBodyRigidIds : ModuleCtx -> Int -> List UObligation -> Map String Unit
 contextIn : Map String (List VecObl) -> String -> List VecObl
+contextsHere : ModuleCtx -> Map String (List VecObl)
 ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declOwnedBy : String -> String -> TyConOrigin -> Bool
+defaultModuleNums : ModuleCtx -> Bool
 definerRowsOf : List (String, (String, String)) -> List (String, String)
+determineLiveGoals : ModuleCtx -> Unit
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 emptyCyclePath : CyclePath
 extendPropParams : TcEnv -> List PropParam -> TcEnv
@@ -45,6 +51,8 @@ graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit
 growMethodRows : ModuleCtx -> List Decl -> List MethodSchemeRow -> List Decl -> MethodRowUniverse
+heldAuthIds : Scheme -> List VecObl -> Map Int Unit
+heldRowIds : Scheme -> List VecObl -> Map Int Unit
 holdsCellOf : String -> Map Int Unit -> (String, Scheme) -> Bool
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> CyclePath -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> CyclePath -> TyConOrigin -> String -> List String
@@ -63,11 +71,14 @@ inferPropBodies : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 initViolationDiag : Map String Scheme -> Option Loc -> InitViolation -> TcDiag
+isFunctionBinding : Map String (List (List Pat, Expr)) -> String -> Bool
 isLiveMember : ModuleCtx -> Mono -> Bool
 isLiveVar : ModuleCtx -> Int -> Bool
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List UObligation -> List (WrittenContext, UObligation) -> List LiveGoal
+liveIdSet : ModuleCtx -> Map Int Unit
 liveMemberIds : ModuleCtx -> Map String Unit
+liveNumsOf : ModuleCtx -> Map Int Unit -> LiveNums
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
 mapLocalSchemes : ModuleCtx -> List LocalBinder -> List (String, PubScheme, Option Loc)
@@ -78,9 +89,11 @@ memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
 memberRefFaults : (String -> Ident -> GlobalStanding) -> Option (List (List Pat, Expr)) -> List RefFault
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
+mentionsOpen : ModuleCtx -> Map Int Unit -> UObligation -> Bool
 moduleRefNameSet : List Decl -> Map String Unit
 noteLiveMembers : ModuleCtx -> List Mono -> Unit
 onPath : CeRow -> CyclePath -> CyclePath
+openBindingOf : Map Int Unit -> Map Int Unit -> Map String (List VecObl) -> (String, Scheme) -> OpenBinding
 ordinalIsSentinel : Int -> Bool
 ordinalSentinelGuard : ModuleCtx -> Int -> Unit
 originRowsOf : List (String, (String, String)) -> List (String, String)
@@ -103,20 +116,25 @@ publishCore : Map String (List VecObl) -> ModuleBindings -> List (String, PubSch
 publishOwn : ModuleCtx -> ModuleBindings -> List (String, PubScheme)
 publishedCore : Option (List (String, PubScheme)) -> Map String (List VecObl) -> ModuleBindings -> List (String, PubScheme)
 quantifyWrittenContext : ModuleCtx -> List ConstraintReg -> (String, Scheme) -> (String, Scheme)
+quantifyingCopies : ModuleCtx -> Map Int (Ref Effvar) -> Scheme -> Scheme
+quantifyingRefused : RefusedParts -> OpenBinding -> Scheme
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
 recordModuleStart : GraphCtx -> String -> Unit
 recordTopBinderTypes : GraphCtx -> Map String Scheme -> List Decl -> Unit
 recordTopDeclBinderTypes : GraphCtx -> Map String Scheme -> Map String Unit -> Decl -> Unit
 recordTopFunBinderType : GraphCtx -> Map String Scheme -> Map String Unit -> String -> BinderId -> Int -> Unit
 reexportSchemeOblEntries : List Decl -> QualTable (List VecObl) -> List (String, List VecObl)
+refuseOpen : ModuleCtx -> Map String Unit -> Map String (List (List Pat, Expr)) -> List OpenBinding -> (List Int, Map Int Unit)
 registerCachedRecord : ModuleCtx -> TyConOrigin -> String -> String -> RecordInfo -> Unit
 registerCachedRows : TcEnv -> ServedData -> TcEnv
 registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
 reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
+reportOpenExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> OpenBinding -> OpenBinding -> Unit
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
 reportUnsolvedExport : ModuleCtx -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
-rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
+rootCellsOf : Map String Unit -> Map String (List VecObl) -> List (String, Scheme) -> List (String, Map Int Unit)
 rootUnsettledMsg : String
+rowPositions : ModuleCtx -> (Int -> Bool) -> Position -> Mono -> Map Int OpenRow -> Map Int OpenRow
 runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
 scopeNamesOf : ModuleCtx -> String -> Unit -> ScopeNames
@@ -143,4 +161,5 @@ useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath 
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
 valueInitStep : InitRules -> String -> Int -> InitInputs -> Option Loc -> (EvId -> Option (List Route)) -> StoredFacts -> (List TcDiag, List (String, List String) -> List (String, List String))
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
+withBlanks : ModuleCtx -> List VecObl -> OpenBinding -> String
 withoutCaller : TcEnv -> TcEnv

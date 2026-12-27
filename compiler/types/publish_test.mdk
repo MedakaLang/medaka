@@ -1,6 +1,5 @@
-import support.diag_codes.{DiagCode(..)}
+import support.diag_codes.{DiagCode(..), codeText}
 import types.tc_types.{StepKeys(..)}
-import support.diag_codes.{codeText}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop}
 -- Unit tests for the published shapes' zonk, freeze, validator and graph report
@@ -876,8 +875,10 @@ test "#2054: a shadowing buffer binding carries its own context, not the prelude
 
 -- ── same-process P -> Q -> P (the V2 acceptance) ───────────────────────────
 
-weakChainSteps : String -> Int
-weakChainSteps held =
+-- What a first drive reports, what a second reports, and how many modules the second
+-- serves.
+weakChain : String -> (List (String, String), List (String, String), Int)
+weakChain held =
   let src = joinNl [
     "public export data Box a = Box a | Empty",
     "idf x = x",
@@ -902,13 +903,30 @@ weakChainSteps held =
           ("weak_a", desugar (parseLocated src)),
           ("weak_main", desugar (parseLocated mainSrc)),
         ])
-  let _ = drive ()
-  length (snd (drive ())).doServed
+  let errorsOf (report, _) =
+    flatMap
+      ((mid, (_, errors, _)) => map (d => (mid, codeText (tcCode d))) errors)
+      report.trDiagnostics
+  let first = drive ()
+  let second = drive ()
+  (errorsOf first, errorsOf second, length (snd second).doServed)
 
-test "a weak-variable prefix records no interface; the ground twin records one" = expectEach
-  [
-    ("weak: none", expectEqual 0 (weakChainSteps "export held = idf Empty")),
-    ("ground: one", expectEqual 1 (weakChainSteps "export held = Box 1")),
+-- Only a private value keeps a variable open past its module.  An exported one is
+-- refused, and the refusal is a closed fact the interface carries.
+test "a weak private variable in a prefix records no interface; the ground twin and a refused export record one" =
+  let refused = [("weak_a", "T-EXPORT-OPEN-TYPE")]
+  expectEach [
+    (
+      "weak: none",
+      expectEqual
+        ([], [], 0)
+        (weakChain "hidden = idf Empty\nexport held = Box 1"),
+    ),
+    ("ground: one", expectEqual ([], [], 1) (weakChain "export held = Box 1")),
+    (
+      "refused: one, with its error",
+      expectEqual (refused, refused, 1) (weakChain "export held = idf Empty"),
+    ),
   ]
 
 -- Contract section 7: an instance that becomes graph-visible in a prefix module

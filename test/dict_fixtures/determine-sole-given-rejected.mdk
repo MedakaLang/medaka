@@ -1,0 +1,10 @@
+-- The refused twin of `determine-sole-given.mdk`: the authority is the predicate's.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+interface Conv a b where
+  conv : a -> b
+impl Conv (Dir p Int) (Dir p Int) where
+  conv x = x
+f : Conv a (Dir "b/*" Int) => a -> String @FileRead "c/*"
+f x = match conv x
+  Dir s _ => s
+main = println 1

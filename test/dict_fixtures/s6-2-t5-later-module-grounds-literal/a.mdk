@@ -1,2 +1,2 @@
--- `Num ?a` stays open here: `e` does not generalize and nothing fixes its element.
+-- `e` does not generalize: its element defaults to `Int` and its container stays open.
 export e = map (x => x + 1)

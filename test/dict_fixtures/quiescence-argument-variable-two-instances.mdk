@@ -1,11 +1,12 @@
 -- The refused twin of `quiescence-determines-argument-variable.mdk`: with a second
--- instance at a `Num` type, nothing in the module chooses between them.
+-- instance at a `Num` type, and none at the default `Int`, nothing in the module chooses
+-- between them.
 interface Conv a b where
   conv : a -> b
 impl Conv Float String where
   conv _ = "x"
-impl Conv Int String where
-  conv _ = "i"
+impl Conv U64 String where
+  conv _ = "u"
 double n = n + n
 e = double >> conv
 main = println "ok"

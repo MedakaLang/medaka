@@ -93,6 +93,18 @@ test "a session's own names never meet the binding an expression is evaluated un
     expectEqual (Ok (0, expected, "")) (promptOnTreeEvaluator source),
   ]
 
+-- Every value of an input is exported to the next one, yet the refusal of an open cell is
+-- the session's, which names no module.
+test "the prompt asks for the type of an open cell and keeps a closed one" =
+  let source = "cell = Ref []\nones = Ref [1]\nones := [2]\nones.value\n:q\n"
+  expectEqual
+    (Ok (
+      0,
+      "\{banner}> > val ones : Ref (List Int)\n> > [2] : List Int\n> ",
+      "<repl>: add a type annotation for 'cell' before saving it\n",
+    ))
+    (prompt source)
+
 test "invalid interface and let inputs report prompt positions and the next expression runs" =
   let source =
     """

@@ -1604,7 +1604,7 @@ checkSelectedReqs : SiteCtx ->
   List (IfaceRef, List Mono) ->
   Unit
 checkSelectedReqs sx univ iface args loc scope reqs =
-  let start = reqWalkStart ()
+  let start = reqWalkStart sx.sxModule.mcGraph
   match reqWalkReported sx.sxModule loc (reqWalkEnter start iface args)
     Some entered =>
       checkReqObligations sx univ entered loc scope reqs
@@ -1720,7 +1720,14 @@ checkUngivenCall mctx deferNonGround univ iface args loc scope =
 
     if not deferNonGround then
       checkUndeterminedObligations mctx iface args loc scope
-    holdReducedGoal (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
+    holdReducedGoal
+      (siteFor mctx)
+      univ
+      (reqWalkStart mctx.mcGraph)
+      iface
+      args
+      loc
+      scope
   else match oblCallVerdict univ iface args
     -- #1867 (S1): A truncated goal is under-determined, not decidable here.
     -- `recordCallObligations` records one obligation per SHATTERED per-tyvar dict slot,
@@ -1771,7 +1778,14 @@ checkUngivenCall mctx deferNonGround univ iface args loc scope =
     -- (`main = (Red, 5)` → `No impl of Display for Color`) instead of the head-only
     -- match silently accepting (→ null element dict → SIGSEGV at runtime).
     Some True =>
-      checkNestedReqs (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
+      checkNestedReqs
+        (siteFor mctx)
+        univ
+        (reqWalkStart mctx.mcGraph)
+        iface
+        args
+        loc
+        scope
     Some False => checkOneCallObligationNoImpl mctx iface args loc scope
 
 -- the no-impl tail of `checkUngivenCall` — reached when the goal is neither a
@@ -2170,7 +2184,7 @@ holdAnsweredGoal window sx univ iface args loc scope =
     AndSupers
     sx
     univ
-    (reqWalkStart ())
+    (reqWalkStart sx.sxModule.mcGraph)
     iface
     args
     loc
@@ -2220,32 +2234,27 @@ undeterminedVectorVerdict mctx rigidIds liveIds window o =
     mctx.mcCells.heldLiveGoalsRef :=
       (rigidIds, window, o) :: mctx.mcCells.heldLiveGoalsRef.value
 
--- Quiescence defaulting (DICT-SEMANTICS §6.3 D1, §6.2 T4): a live `Num` root no
--- module of the graph grounded defaults to `Int`, unless D3 clause 3 withholds it.
--- Every group of every module has closed, so no channel is left to determine it.
+-- Quiescence defaulting (DICT-SEMANTICS §6.3 D1, §6.2 T4): each of [roots], the
+-- variables with a `Num` goal that the module's closed groups left open, defaults to
+-- `Int` unless D3 clause 3 withholds it.  [goals] are the module's goals on them.
 export
-defaultLiveNumRoots : ModuleCtx -> Unit
-defaultLiveNumRoots mctx =
-  let g = mctx.mcGraph.graphRun
-  let roots = g.liveNumRoots.value
+defaultLiveNumRoots : ModuleCtx -> List Mono -> List UObligation -> Unit
+defaultLiveNumRoots mctx roots goals =
   if isNonEmptyL roots then
     let guard = armNumGuard mctx.mcGraph NumGuard {
-      ngGoals = g.liveNumGoals.value,
+      ngGoals = goals,
       ngRigidIds = omEmpty,
       ngOuterBelow = None,
     }
-    let goals = numGoalsByVar g.liveNumGoals.value
+    let byVar = numGoalsByVar goals
     each
       (m => match normalize m
         TVar cell =>
           let id = tyvarId cell
-          let loc = andThen (IdMap.get id goals) snd
+          let loc = andThen (IdMap.get id byVar) snd
           groundOrWithhold (dynAtIfSome loc (dynFor mctx)) guard id m
         _ => ())
       roots
-  g.liveRoots := []
-  g.liveNumRoots := []
-  g.liveNumGoals := []
 
 -- A goal that mentions both a rigid variable and one only this boundary could have
 -- fixed.  Whatever the enclosing scope instantiates the rigid variable to, the
@@ -2615,7 +2624,7 @@ judgeGoalUnder mctx ctx given o =
           mentionsDeclared ctx (snd leaf) && not (goalIsOpen ctx (snd leaf)))
         (goalResiduals
           { siteFor mctx | sxSite = o.loc }
-          (reqWalkStart ())
+          (reqWalkStart mctx.mcGraph)
           ctx.wcRigid
           given
           ctx.wcReported
@@ -2740,7 +2749,7 @@ checkNestedReqs sx univ walk iface args loc scope =
     -- A goal this walk already checked is not checked again (`WalkMemo`): every
     -- diagnostic below it is pushed at the walk's one [loc], so a repeat can only
     -- repeat a push.
-    Some next if walkGoalJudged next iface args => ()
+    Some next if walkGoalJudged sx.sxModule.mcGraph next iface args => ()
     Some next =>
       checkEnteredReqs sx univ next iface args loc scope
       checkSuperGoalReqs sx univ walk iface args loc scope
@@ -2785,7 +2794,7 @@ checkSuperGoalReqs sx univ walk iface args loc scope =
 -- other super goal is a selection, whatever its arguments are (constructed, arrows or
 -- variables alone), and is entered when an instance matches it.  One no instance
 -- matches is the impl declaration's error (`checkImplSuperContexts`): the
--- declaration's existence match (`superHeadCovers`) holds the head variables rigid and
+-- declaration's existence match (`superRowExists`) holds the head variables rigid and
 -- binds a repeated impl variable consistently, as `implMatchesU` does here.
 superGoalsEntered : ModuleCtx ->
   ImplUniverse ->
@@ -3050,7 +3059,7 @@ holdReachedRow : Below ->
 holdReachedRow AndSupers sx univ walk iface args loc scope row =
   match reqWalkReported sx.sxModule loc (reqWalkEnter walk iface args)
     None => ()
-    Some next if walkGoalJudged next iface args => ()
+    Some next if walkGoalJudged sx.sxModule.mcGraph next iface args => ()
     Some next =>
       holdRowContext sx univ next iface args loc scope row
       checkSuperGoalReqs sx univ walk iface args loc scope
@@ -3679,7 +3688,12 @@ residualBoundPreds sx generalizing boundIds iface ds loc
     -- A signed binder's variables are rigid in its body, so no use chooses them.
     let chosen = if generalizing then boundIds else []
     let preds =
-      residualPredsOf { sx | sxSite = loc } chosen (reqWalkStart ()) iface ds
+      residualPredsOf
+        { sx | sxSite = loc }
+        chosen
+        (reqWalkStart sx.sxModule.mcGraph)
+        iface
+        ds
     flatMap (keepBoundResidualPred sx.sxModule boundIds) preds
 
 keepBoundResidualPred : ModuleCtx ->

@@ -329,7 +329,6 @@ emptyTcConfig = TcConfig {
   tcStdlibOwned = omEmpty,
   tcFlatEntryIsStdlib = False,
   tcIncrements = omEmpty,
-  tcCompiled = omEmpty,
   tcKey = "\n\n",
   tcSibling = [],
 }
@@ -343,7 +342,6 @@ tcConfigOf ioJoin inputs = TcConfig {
   tcIoJoinProfile = inputs.diProfileName,
   tcStdlibOwned = inputs.diStdlibOwned,
   tcIncrements = inputs.diIncrements,
-  tcCompiled = inputs.diCompiled,
   tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
   tcKey =
     "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
@@ -850,8 +848,6 @@ freshGraphRun _ = GraphRun {
   binderRows = Ref emptyBinderTypes,
   binderLog = Ref [],
   liveRoots = Ref [],
-  liveNumRoots = Ref [],
-  liveNumGoals = Ref [],
   liveGoals = Ref [],
 }
 

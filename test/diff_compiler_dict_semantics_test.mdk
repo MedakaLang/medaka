@@ -5130,13 +5130,13 @@ table = [
   Row {
     entry = "s6-2-t5-later-module-does-not-determine/main.mdk",
     label =
-      "§6.2 T5 the module boundary freezes: `a` leaves `Display (Option ?a)` open at `display !cell` and only the importing module grounds `cell`, so the goal is ambiguous in `a`",
+      "§6.2 T5 the module boundary freezes: `a` exports `cell` with its element open and only the importing module grounds it, so `cell` is refused, and that covers the goal at `display !cell`",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+    codes = [Present "T-EXPORT-OPEN-TYPE", Absent "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
     entry = "s6-2-t5-same-module-determines.mdk",
@@ -6812,13 +6812,13 @@ table = [
   Row {
     entry = "s6-2-t4-live-root-open-goal-export-rejected/main.mdk",
     label =
-      "the row above as an unused library export beside a used one: the library binding is the located `T-AMBIGUOUS-INSTANCE` at quiescence",
+      "the row above as an unused library export beside a used one: the library binding is the located `T-EXPORT-OPEN-TYPE`",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+    codes = [Present "T-EXPORT-OPEN-TYPE", Absent "T-UNROUTED-DISPATCH"],
   },
   Row {
     entry = "live-root-importer-error-reports-importer-only/main.mdk",
@@ -6906,6 +6906,123 @@ table = [
     mode = AllExact,
     pinned = "z\n",
     codes = [],
+  },
+  Row {
+    entry = "super-instance-repeated-row-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: one variable the superinterface's instance repeats is not two rows (#6022)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "super-instance-repeated-row.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the same impl at one row. Hand-derived: 4",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "4\n",
+    codes = [],
+  },
+  Row {
+    entry = "super-context-other-authority-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the context of the superinterface's instance is a goal at its authority (#6022)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "determine-sole-given.mdk",
+    label =
+      "§3 Determination: the one predicate that unifies with a goal no instance head does gives it types and authority (#6024). Hand-derived: b/x",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "b/x\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-sole-given-rejected.mdk",
+    label = "§3 Determination: that authority is outside the bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY"],
+  },
+  Row {
+    entry = "determine-sole-given-two-rejected.mdk",
+    label = "§3 Determination: two such predicates determine nothing",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "requires-tree-shared-goals.mdk",
+    label =
+      "§3 W2: a goal many paths of a `requires` walk reach is followed once (#6032). Hand-derived: 24",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "24\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-given-callback-row.mdk",
+    label =
+      "EFFECTS §6.9: a declared constraint answers an operator whose callback row is open (#6088)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "from index\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-given-callback-row-rejected.mdk",
+    label = "EFFECTS §6.9: that row is the constraint's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-in-group-partner-row.mdk",
+    label =
+      "EFFECTS §6.9: a goal over a row only a partner's type mentions is answered in the group (#6033). Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-in-group-partner-row-rejected.mdk",
+    label = "EFFECTS §6.9: that row is the printing argument's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
   },
   Row {
     entry = "super-instance-other-row-rejected.mdk",
@@ -7105,9 +7222,20 @@ table = [
     codes = [],
   },
   Row {
+    entry = "quiescence-argument-variable-defaults.mdk",
+    label =
+      "§6.3 D1 and §6.2 T4: a numeric variable two instances leave open when the module closes is `Int` before any goal on it is ambiguous",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "ok\n",
+    codes = [],
+  },
+  Row {
     entry = "quiescence-argument-variable-two-instances.mdk",
     label =
-      "#4192, the refused twin: two instances satisfy the same goals, so it is ambiguous, once",
+      "#4192, the refused twin: two instances satisfy the same goals and `Int` satisfies neither, so it is ambiguous, once",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
@@ -7118,24 +7246,24 @@ table = [
   Row {
     entry = "s6-2-t5-later-module-grounds-no-impl/main.mdk",
     label =
-      "#4192, §6.2 T5 and §8 I5: only the importing module fixes the type, and `a` cannot see its instance, so the goal is ambiguous in `a`",
+      "#4192, §6.2 T5 and §8 I5: only the importing module fixes the type, and `a` cannot see its instance, so the export is refused in `a`",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+    codes = [Present "T-EXPORT-OPEN-TYPE", Absent "T-UNROUTED-DISPATCH"],
   },
   Row {
     entry = "s6-2-t5-later-module-grounds-literal/main.mdk",
     label =
-      "§6.2 T5: a literal`s `Num ?a` that only the importing module closes, at a type with no `Num` instance. It was accepted, and the native program read a string as a number",
+      "§6.2 T5: a literal`s `Num ?a` that the importing module would close at a type with no `Num` instance. It defaults to `Int` where its module ends, so the use is a mismatch, and the export`s open container is refused",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+    codes = [Present "T-EXPORT-OPEN-TYPE", Present "T-TYPE-MISMATCH"],
   },
   Row {
     entry = "unsigned-blanket-goal-scheme.mdk",
@@ -8322,7 +8450,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 745
+tableRows = 757
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -8588,10 +8716,16 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 41
+schemeRows = 42
 
 schemeTable : List SchemeRow
 schemeTable = [
+  SchemeRow {
+    entry = "quiescence-argument-variable-defaults.mdk",
+    label =
+      "§6.3 D1 and §6.2 T4: the numeric variable of a binding that does not generalize defaults when its module closes",
+    want = "e : Int -> String",
+  },
   SchemeRow {
     entry = "impl-head-repeated-var-body-default-control.mdk",
     label =

@@ -1,0 +1,11 @@
+-- §3 Determination: no instance head unifies with `Conv a (Dir ?q ?n)`, so the one predicate in
+-- scope that does gives the goal its types and its authority.  Hand-derived: the path given.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+interface Conv a b where
+  conv : a -> b
+impl Conv (Dir p Int) (Dir p Int) where
+  conv x = x
+f : Conv a (Dir "b/*" Int) => a -> String @FileRead "b/*"
+f x = match conv x
+  Dir s _ => s
+main = println (f (Dir "b/x" 3))

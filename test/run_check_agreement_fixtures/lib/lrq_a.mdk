@@ -1,5 +1,5 @@
--- A live `Num` root this module leaves open: `e20` is a partial application, so
--- it stays monomorphic for an importer to ground.
+-- `e20` is an application, so it stays monomorphic: `Int -> Int`, by numeric defaulting
+-- when this module closes.
 double n = n + n
 inc n = n + 1
 export e20 = double >> inc

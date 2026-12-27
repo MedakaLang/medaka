@@ -63,8 +63,7 @@ import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{
-  checkCallObligationsU, defaultLiveNumRoots, judgeWrittenGoal,
-  undeterminedVectorVerdict
+  checkCallObligationsU, judgeWrittenGoal, undeterminedVectorVerdict
 }
 import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
@@ -191,11 +190,10 @@ setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
     _ => ()
   setNumlitFloatsGo rest
 
--- The verdict on the goals boundaries held for live roots, at the drain, after the
--- live `Num` roots are defaulted: every module has closed, so nothing is left to
--- ground them, and each is judged as its boundary would have judged it had it owned
--- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context
--- (`judgeHeldGoal`).
+-- The verdict on the goals boundaries held for live roots, at the drain: every module has
+-- closed, so nothing is left to ground them, and each is judged as its boundary would have
+-- judged it had it owned the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own
+-- module's context (`judgeHeldGoal`).
 -- A binding gets one verdict: the first of its goals that draws one.
 judgeLiveGoals : ModuleCtx -> List StampCtx -> List DrainFinding
 judgeLiveGoals saved ctxs =
@@ -494,7 +492,7 @@ export
 drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)
 drainStampQueueArming saved =
   let ctxs = reverseL saved.mcGraph.graphRun.stampCtxs.value
-  defaultLiveNumRoots saved
+  saved.mcGraph.graphRun.liveRoots := []
   let held = judgeLiveGoals saved ctxs
   let (inits, verdicts) = runStampCtxs saved ctxs
   let liveLocs = omFromNames (flatMap (c => c.scLiveLocs) ctxs) omEmpty
