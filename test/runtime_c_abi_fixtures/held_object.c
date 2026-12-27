@@ -8,7 +8,7 @@
  *
  * In a plain case the name is the file's own.  The open follows no link, so
  * the call is refused and nothing outside is read or written.  A stream is
- * opened by its whole name and judged by the file that was opened.
+ * opened the same way.
  *
  * In the `late-dir` case the name is the directory that holds the file.  It
  * leads out while the file is opened and is put back afterwards.  The runtime

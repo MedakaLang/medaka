@@ -129,8 +129,11 @@ import eval.file_place.{
   Said(..),
   Authority(..),
   Judged(..),
+  Spelt(..),
+  endsInName,
   heldElement,
   judge,
+  spelt,
   pathComponents,
   appendComponent,
   pathMax,
@@ -2974,8 +2977,11 @@ refusedCopy (VString src) answer = match hashFile src
 refusedCopy _ _ = panic "copyFileRaw: expected String String"
 
 -- How a file extern resolves its path and reports a refusal: through the last
--- component or at the entry itself, as an `Err` or as a panic.
-data Confine = Follow | Entry | Presence Bool
+-- component or at the entry itself, as an `Err` or as a panic.  `Entry` is a
+-- call that makes, removes or moves an entry (`confineEntry`); `Inspect` one
+-- that looks at an entry, or at what the path leads to when it does not end in
+-- a name.
+data Confine = Follow | Entry | Inspect | Presence Bool
 
 -- The file `MEDAKA_PERFORMED_LOG` names during `medaka run`, else "".  The
 -- runtime logs every effectful extern call of this process, the evaluator's own
@@ -3046,7 +3052,8 @@ confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
 
 -- A path holding a NUL names one file to the grant check and another to the
 -- file system call, which stops at the NUL, so every path entry refuses it
--- before judging the grant, as `MDK_CONFINE` does; `fileExists` answers False.
+-- before judging the grant, as `mdk_name_has_nul` has the runtime do;
+-- `fileExists` answers False.
 holdsNul : Value e -> Bool
 holdsNul (VString s) = isSome (stringIndexOf "\0" s)
 holdsNul _ = False
@@ -3077,13 +3084,14 @@ confinedBy : Bool ->
   (Unit -> <IO> Value <IO>) ->
   <IO> Value <IO>
 confinedBy write mode elems path k =
-  let entry = match mode
-    Entry => True
-    Presence True =>
-      let name = unString path
-      name /= "." && not (endsWith "/" name || endsWith "/." name)
-    _ => False
-  match confineFileBounds write entry (map unString elems) (unString path)
+  let name = unString path
+  let grant = map unString elems
+  let verdict = match mode
+    Entry => confineEntry write grant name
+    Inspect => confineFileBounds write (endsInName name) grant name
+    Presence True => confineFileBounds write (endsInName name) grant name
+    _ => confineFileBounds write False grant name
+  match verdict
     Goes => k ()
     RefusedWith msg => match mode
       Presence _ => runtimePanic EPanic msg
@@ -3108,11 +3116,44 @@ confineFileBounds write entry grant path = asEvaluator
     -- With no grant and no bound of the call's kind, nothing judges the call.
     if isEmptyL asked then
       Goes
-    else match judge path entry asked
-      Admitted => Goes
-      ByCanonical => refusal (confineCanonical write entry grant path)
-      Refused elems why => RefusedWith (refusalText path elems why)
-      HostFailed token said => FailsWith token said)
+    else
+      confinedAs write entry grant path (judge path entry asked))
+
+-- What `judge` said of `path`, or of a part of it, as the call's answer.
+confinedAs : Bool ->
+  Bool ->
+  List String ->
+  String ->
+  Judged ->
+  <FileRead | e> Confined
+confinedAs _ _ _ _ Admitted = Goes
+confinedAs _ _ _ _ Plain = Goes
+confinedAs write entry grant path ByCanonical =
+  refusal (confineCanonical write entry grant path)
+confinedAs _ _ _ path (Refused elems why) =
+  RefusedWith (refusalText path elems why)
+confinedAs _ _ _ _ (HostFailed token said) = FailsWith token said
+
+-- `mdk_entry_take`: a call on an entry.  A path that ends in a name is judged
+-- as an entry.  One that ends in `/` after a name is judged twice: as written,
+-- by what it leads to, which is where a host that follows a link before a `/`
+-- acts; and, when that names a place, as the entry the path without its `/`
+-- names, which is what Linux acts on.  Any other names a directory by itself
+-- and is judged by what it leads to.
+confineEntry : Bool ->
+  List String ->
+  String ->
+  <FileRead, FileWrite | e> Confined
+confineEntry write grant path = match spelt path
+  SpeltName => confineFileBounds write True grant path
+  SpeltDots => confineFileBounds write False grant path
+  SpeltSlash stem => asEvaluator (_ =>
+    let asked = authorities write grant
+    if isEmptyL asked then
+      Goes
+    else match judge path True asked
+      Admitted => confinedAs write True grant path (judge stem True asked)
+      first => confinedAs write True grant path first)
 
 -- The call's own grant, its elements read now, and then the bounds of the
 -- kind from the innermost out: the order `mdk_judge` asks them in.
@@ -5908,9 +5949,11 @@ pCreatePrivateEntry (VString path) (VBool directory) =
     Err reason => VCon "Err" [VString reason]
 pCreatePrivateEntry _ _ = panic "createPrivateEntryRaw: expected String Bool"
 
-grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedEntry2 f = VPrim
-  (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
+grantedEntry2 : Confine ->
+  (Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
+  Value <IO>
+grantedEntry2 mode f = VPrim
+  (path => VPrim (kind => VPrim (grant => confined True mode grant path (_ =>
     f path kind))))
 
 -- `createSymlink` names its one authority second, after the target text.
@@ -6158,10 +6201,10 @@ ioHostExterns _ = [
   ("fileExists", granted1 False (Presence False) pFileExists),
   ("pathEntryExists", granted1 False (Presence True) pPathEntryExists),
   ("fileMode", granted1 False Follow pFileMode),
-  ("isSymlink", granted1 False Entry pIsSymlink),
-  ("setFileMode", grantedEntry2 pSetFileMode),
+  ("isSymlink", granted1 False Inspect pIsSymlink),
+  ("setFileMode", grantedEntry2 Inspect pSetFileMode),
   ("makeTempDir", prim1 pMakeTempDir),
-  ("readLink", granted1 False Entry pReadLink),
+  ("readLink", granted1 False Inspect pReadLink),
   ("createSymlink", grantedLink pCreateSymlink),
   ("setModifiedTime", granted2 pSetModifiedTime),
   ("canonicalizePath", granted1 False Follow pCanonicalizePath),
@@ -6173,7 +6216,7 @@ ioHostExterns _ = [
   ("appendFile", granted2 pAppendFile),
   ("appendFileExceptStdout", granted2 pAppendFileExceptStdout),
   ("makeDir", granted1 True Entry pMakeDir),
-  ("createPrivateEntryRaw", grantedEntry2 pCreatePrivateEntry),
+  ("createPrivateEntryRaw", grantedEntry2 Entry pCreatePrivateEntry),
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),

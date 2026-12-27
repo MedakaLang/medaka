@@ -672,8 +672,20 @@ heldEntryCases = [
     "removeFile: Ok\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
+    "mid-remove",
+    "removeFile: Err EAGAIN\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
     "framed-remove",
     "removeFile: Err ENOTCAPABLE\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
+    "late-framed-remove",
+    "removeFile: Ok\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
+    "late-remove-slash",
+    "removeFile: Err EISDIR\ninside: a file, mode 644, 0 bytes\n",
   ),
   (
     "early-rmdir",
@@ -685,6 +697,10 @@ heldEntryCases = [
   ),
   (
     "early-rmdir-slash",
+    "removeDir: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
+  ),
+  (
+    "between-rmdir-slash",
     "removeDir: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
   ),
   (
@@ -704,9 +720,14 @@ heldEntryCases = [
     "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
   ),
   (
+    "between-mkdir-slash",
+    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  (
     "late-mkdir-slash",
     "makeDir: Ok\ninside: a directory, mode 755\noutside: absent\n",
   ),
+  ("mid-mkdir", "makeDir: Err EAGAIN\ninside: absent\noutside: absent\n"),
   (
     "early-private",
     "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
@@ -736,12 +757,20 @@ heldEntryCases = [
     "rename: Err ENOTCAPABLE\nmoved: absent\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
+    "mid-rename-from",
+    "rename: Err EAGAIN\nmoved: absent\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
     "late-rename-from",
     "rename: Ok\nmoved: a file, mode 644, 5 bytes\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "early-rename-to",
     "rename: Err ENOTCAPABLE\nsource: a file, mode 644, 2 bytes\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
+    "mid-rename-to",
+    "rename: Err EAGAIN\nsource: a file, mode 644, 2 bytes\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "late-rename-to",
@@ -777,6 +806,10 @@ heldEntryCases = [
     "setFileMode: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
   ),
   (
+    "mid-chmod-slash",
+    "setFileMode: Err EAGAIN\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
+  ),
+  (
     "late-chmod-slash",
     "setFileMode: Ok\ninside: a directory, mode 700\noutside: a directory, mode 750\n",
   ),
@@ -786,17 +819,24 @@ heldEntryCases = [
   ("early-is-link-slash", "isSymlink: Err ENOTCAPABLE\n"),
   ("late-is-link-slash", "isSymlink: Ok False\n"),
   ("early-read-link", "readLink: Err ENOTCAPABLE\n"),
+  ("mid-read-link", "readLink: Err EAGAIN\n"),
   ("late-read-link", "readLink: Ok inside-text\n"),
   ("late-entry-exists", "pathEntryExists: True\n"),
   ("steady-entry-exists", "pathEntryExists: True\n"),
   ("early-stat", "statFile: Err ENOTCAPABLE\n"),
+  ("mid-stat", "statFile: Err ENOTCAPABLE\n"),
   ("late-stat", "statFile: Ok 2 bytes\n"),
   ("steady-stat", "statFile: Ok 2 bytes\n"),
   ("early-mode", "fileMode: Err ENOTCAPABLE\n"),
+  ("mid-mode", "fileMode: Err ENOTCAPABLE\n"),
   ("late-mode", "fileMode: Ok 644\n"),
   ("steady-mode", "fileMode: Ok 644\n"),
   (
     "early-times",
+    "setModifiedTime: Err ENOTCAPABLE\ninside: a file, mode 644, 2 bytes\noutside: a file, mode 640, 4 bytes\n",
+  ),
+  (
+    "mid-times",
     "setModifiedTime: Err ENOTCAPABLE\ninside: a file, mode 644, 2 bytes\noutside: a file, mode 640, 4 bytes\n",
   ),
   (
@@ -808,6 +848,7 @@ heldEntryCases = [
     "setModifiedTime: Ok\ninside: a file, mode 644, 2 bytes, time set\noutside: a file, mode 640, 4 bytes\n",
   ),
   ("early-canonical", "canonicalizePath: Err ENOTCAPABLE\n"),
+  ("mid-canonical", "canonicalizePath: Err ENOTCAPABLE\n"),
   ("late-canonical", "canonicalizePath: Ok /in/name.was\n"),
   ("steady-canonical", "canonicalizePath: Ok /in/name\n"),
   ("late-exists", "fileExists: True\n"),
@@ -815,9 +856,14 @@ heldEntryCases = [
 ]
 
 -- The cases whose call answers with a `Bool`, and so stops the program when
--- what it holds is outside the grant.
-heldEntryStops : List String
-heldEntryStops = ["early-exists", "early-entry-exists"]
+-- the name leads out of the grant, with the words the refusal has: `mid-exists`
+-- finds a link where the walk saw a file.
+heldEntryStops : List (String, String)
+heldEntryStops = [
+  ("early-exists", "is outside the granted authority"),
+  ("early-entry-exists", "is outside the granted authority"),
+  ("mid-exists", "did not stay one file"),
+]
 
 -- The probe at `<dir>/probe` run for [name] in a fresh directory `<dir>/<name>`.
 heldEntryCase : String -> String -> <Exec> Result String (Int, String, String)
@@ -829,14 +875,17 @@ heldEntryCase dir name = boundedVerb "sh" [
   name,
 ]
 
--- A run that stopped on the refusal and printed nothing before it.
-expectStopsRefused : Result String (Int, String, String) -> Expectation
-expectStopsRefused ran = match ran
+-- A run that stopped on a refusal with the words [refusal] and printed nothing
+-- before it.
+expectStopsRefused : String ->
+  Result String (Int, String, String) ->
+  Expectation
+expectStopsRefused refusal ran = match ran
   Err e => fail e
   Ok (0, out, _) => fail "the call was made: \{out}"
   Ok (_, out, err) => expectAll [
     expectEqual "" out,
-    expectTextContainsAll ["E-PANIC", "is outside the granted authority"] err,
+    expectTextContainsAll ["E-PANIC", refusal] err,
   ]
 
 heldEntry : String -> <Exec, IO> Expectation
@@ -850,7 +899,7 @@ heldEntry dir =
     "\{root}/runtime/medaka_rt.c",
     "\{root}/runtime/medaka_process.c",
     "\{root}/runtime/medaka_stdio.c",
-    "-Wl,--wrap=open,--wrap=openat,--wrap=fstatat",
+    "-Wl,--wrap=openat,--wrap=fstatat,--wrap=syscall",
     "-o",
     "\{dir}/probe",
   ]
@@ -865,7 +914,10 @@ heldEntry dir =
             ))
             heldEntryCases
           ++ map
-            (name => (name, expectStopsRefused (heldEntryCase dir name)))
+            ((name, refusal) => (
+              name,
+              expectStopsRefused refusal (heldEntryCase dir name),
+            ))
             heldEntryStops)
     Ok (_, out, err) => fail "held-entry probe did not link: \{out}\{err}"
 

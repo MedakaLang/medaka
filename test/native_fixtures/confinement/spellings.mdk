@@ -1,0 +1,116 @@
+-- A call on an entry, and a call that asks what a file is, answer for the way
+-- the path spells its last name as the system answers that path: a name, a
+-- name and `/`, `.` or `..` after it, and the mixed forms, for each kind of
+-- thing the name can be. Under a bound the runtime makes the call on one name
+-- in a directory it holds, so the system reads no spelling and the runtime
+-- answers for it; the tree evaluator and the wasm host hand the system the
+-- path. One table holds all three to the same answers.
+-- A link with no target is refused wherever a spelling has it followed, and
+-- `rename` refuses to move a link: those cells are ENOTCAPABLE.
+-- run.sh builds the tree: `sp/<column><spelling>/<kind>/` holds the entry `x`
+-- of that kind, a file `src`, and the directories `srcdir` and `other`.
+import fs.{createNew, errCode}
+import io_error.{toHostText}
+import list.{range, zip}
+import string.{join, padRight, trimRight}
+
+kinds : List String
+kinds = ["absent", "dir", "full", "file", "ldir", "lfile", "dangling"]
+
+spellings : List String
+spellings = ["", "/", "/.", "/..", "//", "/./", "/../"]
+
+code : Result String a -> String
+code (Ok _) = "ok"
+code (Err e) = if errCode e == "" then "?" else errCode e
+
+yes : Bool -> String
+yes found = if found then "yes" else "no"
+
+mk : String -> String -> <FileWrite "sp/*"> String
+mk dir sp = code (makeDir "sp/\{dir}x\{sp}")
+
+rmd : String -> String -> <FileWrite "sp/*"> String
+rmd dir sp = code (removeDir "sp/\{dir}x\{sp}")
+
+unl : String -> String -> <FileWrite "sp/*"> String
+unl dir sp = code (removeFile "sp/\{dir}x\{sp}")
+
+from : String -> String -> <FileWrite "sp/*"> String
+from dir sp = code (rename "sp/\{dir}x\{sp}" "sp/\{dir}other/moved")
+
+toFile : String -> String -> <FileWrite "sp/*"> String
+toFile dir sp = code (rename "sp/\{dir}src" "sp/\{dir}x\{sp}")
+
+toDir : String -> String -> <FileWrite "sp/*"> String
+toDir dir sp = code (rename "sp/\{dir}srcdir" "sp/\{dir}x\{sp}")
+
+sym : String -> String -> <FileWrite "sp/*", FileLink> String
+sym dir sp = code (createSymlink "target" "sp/\{dir}x\{sp}")
+
+new : String -> String -> <FileWrite "sp/*"> String
+new dir sp = match createNew "sp/\{dir}x\{sp}"
+  Ok True => "ok"
+  Ok False => "EEXIST"
+  Err e => code (Err (toHostText e))
+
+mode : String -> <FileRead "sp/*"> String
+mode p = code (fileMode "sp/\{p}")
+
+-- A link with no target, followed, is a refusal, which a presence call
+-- reports by a panic: those cells are not asked.
+present : String -> String -> <FileRead "sp/*"> String
+present kind p =
+  if kind == "dangling" then
+    "-"
+  else
+    "\{yes (fileExists "sp/\{p}")},\{yes (pathEntryExists "sp/\{p}")}"
+
+link : String -> <FileRead "sp/*"> String
+link p = match isSymlink "sp/\{p}"
+  Ok True => "link"
+  Ok False => "no"
+  Err e => code (Err e)
+
+target : String -> <FileRead "sp/*"> String
+target p = code (readLink "sp/\{p}")
+
+chmod : String -> <FileWrite "sp/*"> String
+chmod p = code (setFileMode "sp/\{p}" 493)
+
+touch : String -> <FileWrite "sp/*"> String
+touch p = code (setModifiedTime "sp/\{p}" 1.0)
+
+cell : String -> Int -> String -> String
+cell column i kind = "\{column}\{i}/\{kind}/"
+
+entryRow : String -> (Int, String) -> <IO> Unit
+entryRow kind (i, sp) =
+  let cells = [
+    mk (cell "mk" i kind) sp,
+    rmd (cell "rmd" i kind) sp,
+    unl (cell "unl" i kind) sp,
+    from (cell "from" i kind) sp,
+    toFile (cell "tof" i kind) sp,
+    toDir (cell "tod" i kind) sp,
+    sym (cell "sym" i kind) sp,
+    new (cell "new" i kind) sp,
+  ]
+  println
+    (trimRight (join "" (map (padRight 12 ' ') ([kind, "x\{sp}"] ++ cells))))
+
+askRow : String -> (Int, String) -> <IO> Unit
+askRow kind (i, sp) =
+  let p = "\{cell "ask" i kind}x\{sp}"
+  let cells = [mode p, present kind p, link p, target p, chmod p, touch p]
+  println
+    (trimRight (join "" (map (padRight 12 ' ') ([kind, "x\{sp}"] ++ cells))))
+
+main =
+  let spelt = zip (range 0 7) spellings
+  println
+    "an entry: makeDir removeDir removeFile rename-from rename-to(file) rename-to(dir) createSymlink createNew"
+  each (kind => each (entryRow kind) spelt) kinds
+  println
+    "what a file is: fileMode fileExists,pathEntryExists isSymlink readLink setFileMode setModifiedTime"
+  each (kind => each (askRow kind) spelt) kinds

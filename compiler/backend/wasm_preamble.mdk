@@ -2567,7 +2567,7 @@ randomFloatRuntimeLines callW _tailW = [
 --   mdk_grant_push(byte), each element ended by mdk_grant_push(-1).  `[]` pushes
 --   no element: the whole domain.  The host confines the path against that grant
 --   and every enclosing declared bound of the same mode, as medaka_rt.c
---   mdk_confine_bounds does, and a refusal is an Err of the extern's result.
+--   mdk_judge does, and a refusal is an Err of the extern's result.
 --   fetchText : push grant, push url, mdk_fetch_text() -> i32 (1=Ok body / 0=Err message), both on the
 --     result channel; wrap as readFile does.
 --   getEnv    : push name, mdk_get_env() -> i32 (1=Some / 0=None); rebuild $str and

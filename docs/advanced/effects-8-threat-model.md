@@ -482,32 +482,24 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 These are open, and each is the thing to search the tracker for.
 
-- **Some file calls are checked by their path, then made by their path.** The
-  calls that read or write a file's contents in one step, or list a
-  directory, are not among them. On Linux and macOS they hold each directory
-  they walk into and open the file by its name in the last one, with no link
-  followed, so a name swapped at any moment takes such a call nowhere outside
-  the bound, and a write makes no file outside it. The others are checked by
-  the same walk and then made by their path: the calls that act on an entry
-  (removing, renaming, making a directory, a link or a private temporary
-  file, changing a mode, reading a link), the calls that ask what a file is
-  (its size, mode and time, whether it exists, its canonical path) or set its
-  time, and the opening of a stream. On Linux each of those also judges what
-  it holds. A call on an entry opens the directory the entry is in, judges
-  the entry there, and makes its call in that directory; the others do the
-  same with the file. The system says where an open file or directory is, so
-  a name that came to lead elsewhere after it was checked is refused with
-  nothing read, written, made or removed. What is left on Linux, for those
-  calls:
-  - A stream opened to write whose name is swapped can still leave a new,
-    empty file there.
-  - A directory or file that someone else moves once it is held takes the
-    call with it: the call lands on what was judged, wherever that now is.
-  - When the system gives no path for what is open (no `/proc`, or a path too
-    long for it to report), the name is read again and compared with what is
-    held, which a name swapped twice can pass.
+- **A name that changes while a file call is made.** A file call holds each
+  directory it walks into and then acts on one name in the last of them,
+  with no link followed. It opens the file there, makes, removes or moves
+  the entry there, or takes the file there to ask what it is (its size, mode
+  and time, whether it exists, its canonical path) or to set its mode or its
+  time. So a name swapped at any moment takes the call nowhere outside the
+  bound, and nothing is read, written, made, removed or changed outside it.
+  This holds in a built binary and under `medaka run`. What is left:
   - `rename` looks at whether its source is a link and then moves it, so a
     link put there in between is moved without `FileLink`, inside the bound.
+  - A directory or file that someone else moves once it is held takes the
+    call with it: the call lands on what was judged, wherever that now is.
+  - A path under `/proc`, or one of the names `/dev` has for the program's
+    own open files, is checked by where it leads and then opened by its
+    path. On Linux the call judges what it opened and is refused if that is
+    outside the bound. When the system gives no path for what is open, the
+    name is read again and compared with what is held, which a name swapped
+    twice can pass.
   - A grant with no bound around the call names what its elements lead to
     when the call is made. A bound keeps naming what they led to when it was
     entered, which is what holds when a directory on the grant's own path is
@@ -519,17 +511,17 @@ These are open, and each is the thing to search the tracker for.
     file they could not have copied there. Under `run --policy` and in a
     built binary the kernel holds a start to the manifest either way.
 
-  On macOS the entry calls hold nothing, and a link swapped in between the
-  check and the call can take one outside the bound; the calls that ask what
-  a file is, and the opening of a stream, compare what they opened with the
-  name read again. Where a file system ignores
+  The runtime's tests run this on Linux. macOS is built from the same rule,
+  by the calls its system has, and is not yet run by a test there. Where a
+  file system ignores
   case, a path is matched to a bound by its text, so it has to spell the
   bound's directory as the bound does or as the file system stores it, and
   an open file is judged under the stored spelling.
 
   The tree evaluator, `medaka run --engine eval`, checks a name and then
-  makes the call by that name on every system, so a bound inside the program
-  has the macOS gap there. Under `run --policy` on Linux the kernel holds it
+  makes the call by that name on every system, so a link swapped in between
+  the two can take a call outside a bound there. Under `run --policy` on
+  Linux the kernel holds it
   to the manifest as it holds the other engine.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A program is checked, then started.** Something else that replaces the file

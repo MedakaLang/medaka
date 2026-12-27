@@ -303,6 +303,30 @@ long_tree() {
     symlink $chain, "s" or die "s: $!";
   ' "$1" "$(getconf PATH_MAX /)"
 }
+# The tree `spellings` acts in, under <dir>: <column><spelling>/<kind>/ holds
+# the entry `x` of that kind (nothing, a directory, a directory that holds
+# something, a file, a link to each, a link to nothing) and what a call on it
+# needs beside it.  Each column has a copy for each spelling, so that no call
+# sees what another changed.
+spelt_tree() {
+  mkdir -p "$1/kinds"
+  for kind in absent dir full file ldir lfile dangling; do
+    mkdir -p "$1/kinds/$kind/srcdir" "$1/kinds/$kind/other"
+    : > "$1/kinds/$kind/src"
+  done
+  mkdir "$1/kinds/dir/x" "$1/kinds/full/x" "$1/kinds/full/x/in" "$1/kinds/ldir/d"
+  : > "$1/kinds/file/x"
+  : > "$1/kinds/lfile/f"
+  ln -s d "$1/kinds/ldir/x"
+  ln -s f "$1/kinds/lfile/x"
+  ln -s nowhere "$1/kinds/dangling/x"
+  for column in mk rmd unl from tof tod sym new ask; do
+    for spelling in 0 1 2 3 4 5 6; do
+      cp -R -P "$1/kinds" "$1/$column$spelling"
+    done
+  done
+  rm -rf "$1/kinds"
+}
 confine_untouched() {
   for f in newsecret.txt new.txt pwned.txt x.txt outdir/stolen.txt outdir/sub/stolen.txt cfg/stolen.txt; do
     [ -e "$1/$f" ] && { echo "$f was created"; return; }
@@ -316,7 +340,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings slash_entry long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -353,6 +377,7 @@ confine_case() {
   for engine in $engines; do
     confine_tree "$tree"
     [ "$1" = long_place ] && long_tree "$tree/long"
+    [ "$1" = spellings ] && spelt_tree "$tree/sp"
     want="$3"
     case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
     if [ "$engine" = run ]; then
@@ -715,6 +740,17 @@ make dir link/: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
 target's mode unchanged: True
 is link link: Ok True
 mode sub/: Ok" interp
+# A call on an entry whose path ends in `/` is judged by what the path leads
+# to and by the entry it is made on.  A link is not the directory it leads
+# to, so an authority spelt through a link admits no call on the link's own
+# name with a `/` after it.
+confine_case slash_entry . "plant: Ok
+a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"link/*\"], Err ENOTCAPABLE: link/ $outside [\"link/*\"]
+a pattern through a link, a name beneath: Ok, Ok
+a link to a directory inside: Err EEXIST, Err ENOTDIR
+a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"], Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"]
+an exact element that is the name: Err EEXIST, Err ENOTDIR" interp
 # `rename` moves no link, and `renameLink`, which performs `FileLink`, moves
 # nothing else.  The wasm host has no `renameLink`, so only the first runs there.
 confine_case rename_link . "rename a link: Err ENOTCAPABLE: cfg/link is a symbolic link, which rename does not move; renameLink moves one
@@ -740,6 +776,16 @@ inner link: Ok
 inner read: Err ENOTCAPABLE: data/in/a.txt $outside [\"data/in/*\"]
 above link: Ok
 above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" interp
+# Each call on an entry, and each that asks what a file is, for each way a
+# path spells its last name and each kind of thing the name is: the answers
+# are the system's for that path (spellings.expected), but for a link with no
+# target where the spelling has it followed, and for `rename` of a link, which
+# are refusals.  The table holds Linux's answers, and another system gives
+# other codes for some cells (removing a directory as a file, a name `.`), so
+# the case runs on Linux.
+if [ "$(uname -s)" = Linux ]; then
+  confine_case spellings . "$(cat "$CONFINE/spellings.expected")" interp
+fi
 # A link at a name a stem admits is an entry the pattern admits and is never
 # followed, so other.txt, which the link leads to, is neither read nor written.
 confine_case stem_place . "build: [Ok, Ok, Ok, Ok, Ok, Ok]
