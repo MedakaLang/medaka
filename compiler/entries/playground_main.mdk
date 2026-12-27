@@ -118,8 +118,9 @@ import driver.diagnostics.{
   analyzeProjectResolved,
   ProjectAnalysis(..),
   ProjectLoad(..),
+  ProjectQuery(..),
+  QueryTrust(..),
   freshLoad,
-  openQuery,
   fileFront,
   FrontOutput(..),
   exportsAmong,
@@ -344,6 +345,7 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     entry
                     runtimeP
                     coreP
+                    (ownedOf triples)
                     triples
                     exportsFor
                 _ =>
@@ -394,8 +396,9 @@ seedShippedInterface coreP rsrc csrc =
         loadPreludeInterface (shippedInputsFor (trimAscii fp) dir rsrc csrc)
       ()
 
--- Single module: one unguarded `fileFront` run over the located parse (correct
--- single-file type errors).  Clean ⇒ emit.
+-- Single module: one `fileFront` run over the located parse (correct
+-- single-file type errors).  Clean ⇒ emit.  Only a module the stdlib owns may name
+-- an internal extern, and the page has no flag or manifest to say otherwise.
 -- `loaded` is `run`'s already-loaded module list; the emit's resolve takes the
 -- modules from it, so no user module is read or parsed a second time.
 analyzeSingle : Bool ->
@@ -405,18 +408,19 @@ analyzeSingle : Bool ->
   String ->
   String ->
   String ->
+  List String ->
   List (String, String, List Decl) ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
-analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP loaded exportsFor =
+analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor =
   let paths = map ((mid, path, _) => (mid, path)) loaded
   let front =
     fileFront
       exportsFor
       ""
       False
-      True
-      TrustNoProject
+      (any ((mid, _, _) => elem mid owned) loaded)
+      TrustNoFile
       rsrc
       csrc
       (parseLocated tsrc)
@@ -442,9 +446,7 @@ resolveLoaded rsrc csrc mods =
   resolveGraph walk modules
 
 -- Multi-module: analyzeProject (loader path).  Clean ⇒ emit.
--- #1362: `analyzeSingle` above runs the front end UNGUARDED (the
--- playground has no `--allow-internal` flag or trusted-root concept); kept
--- unguarded here too (`allowInternal = True`, `trustedMods = []`) for parity.
+-- Guarded as `analyzeSingle` is: the modules in [owned] alone are trusted.
 analyzeMulti : Bool ->
   String ->
   String ->
@@ -463,7 +465,11 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded expor
     plParseCache = playgroundParseCache,
     plOwnership = _ => (False, owned),
   }
-  let analysis = analyzeProjectResolved exportsFor (openQuery load)
+  let query = ProjectQuery {
+    pqLoad = load,
+    pqTrust = TrustNamed owned TrustNoFile,
+  }
+  let analysis = analyzeProjectResolved exportsFor query
   let results = analysis.paDiags
   let outputs = match analysis.paKeyed
     Some ((_, o), _) => o

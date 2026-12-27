@@ -116,7 +116,7 @@ letBindLoc : LetBind -> (String, Option Loc)
 letGroupComponents : List LetBind -> List (List LetBind)
 literalGoalIsValue : ModuleCtx -> Obligation -> Bool
 literalsHaveClosedTypes : ModuleCtx -> Bool
-localIsValue : TcEnv -> GoalMarks -> String -> Mono -> List EffRow -> List Expr -> Bool
+localIsValue : TcEnv -> GoalMarks -> String -> BinderId -> Mono -> List EffRow -> List Expr -> Bool
 lookupSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (Ty, List (String, Mono))
 matchedInstance : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
 memberAbstracts : ModuleCtx -> GoalMarks -> ScopedMember -> Bool

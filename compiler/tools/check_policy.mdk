@@ -804,7 +804,7 @@ policyVerdict policy analysis fnName =
             if listIsEmpty fnEffects then
               "pure"
             else
-              "<" ++ joinWith ", " (map frozenAtomText fnEffects) ++ ">"
+              frozenRowText fnEffects fnEffects
           let header = "accepted. \{fnName} requires only \{effStr}\n"
           -- The sample is a String; only an entry taking and returning one is
           -- run.
@@ -832,7 +832,7 @@ policyVerdict policy analysis fnName =
               fnName
               (map (refusedLike domains granted) refused)
           let header =
-            "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
+            "rejected. \{fnName} requires \{frozenRowText fnEffects fnEffects}. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
           let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
           -- A library is named when its own element is what the policy
           -- does not admit, whatever else of `FFI` is refused.
@@ -1219,11 +1219,26 @@ frozenVariablesWhy vars = match map (v => "`" ++ frozenVarName v ++ "`") vars
 
 export
 frozenAtomText : FrozenAtom -> String
-frozenAtomText atom = match atom.authority
-  FrozenJoin [] => atom.label ++ " {}"
+frozenAtomText atom = labelledAtomText atom.label atom
+
+labelledAtomText : String -> FrozenAtom -> String
+labelledAtomText label atom = match atom.authority
+  FrozenJoin [] => label ++ " {}"
   FrozenJoin members =>
-    joinWith ", " (map (a => atom.label ++ frozenAuthorityText a) members)
-  authority => atom.label ++ frozenAuthorityText authority
+    joinWith ", " (map (a => label ++ frozenAuthorityText a) members)
+  authority => label ++ frozenAuthorityText authority
+
+-- The atoms [shown] of the row [row] as a row.  A label that shares its spelling with
+-- another of [row] is written as the key a manifest gives it, whether or not the other
+-- one is shown.
+export
+frozenRowText : List FrozenAtom -> List FrozenAtom -> String
+frozenRowText row shown =
+  let labels = fold indexFrozenLabel Map.empty row
+  let text a =
+    let isShared = snd (optionOr ("", False) (FV.get a.label labels))
+    labelledAtomText (if isShared then qualifiedLabel a else a.label) a
+  "<\{joinWith ", " (map text shown)}>"
 
 frozenAuthorityText : FrozenAuthority -> String
 frozenAuthorityText (FrozenConst p) = drender p

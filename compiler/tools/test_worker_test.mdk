@@ -2,10 +2,18 @@
 -- decided, and which run again.
 
 import tools.doctest.{ExResult(..)}
-import tools.test_worker.{attributeEvalAbort}
+import tools.test_worker.{attributeEvalAbort, workerAbortDetail}
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
 import test.{expectEqual}
+
+test "a run that reaches an extern the interpreter lacks says so" =
+  expectEqual
+    "the interpreter does not provide the extern `readFile`, which the run reached; `medaka test --engines native` compiles it"
+    (workerAbortDetail
+      "interpreter property worker batch aborted"
+      1
+      "eval.mdk:6:4: runtime error [E-PANIC]: unbound identifier: readFile\n")
 
 -- # Attributing an interpreter worker's abort over a mixed request list
 

@@ -10,7 +10,7 @@ implModules : ModuleCtx -> IfaceRef -> Mono -> List String
 implOrOtherIfaceHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
 importClosure : ModuleCtx -> Map String Unit
 indexTypeError : ModuleCtx -> TcDiag -> Unit
-leavingEarlierErrors : ModuleCtx -> (Unit -> a) -> a
+leavingSaidErrors : ModuleCtx -> (Unit -> a) -> a
 malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 moduleCarries : ModuleCtx -> String -> CeRow -> Bool
 noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
@@ -50,8 +50,8 @@ stdlibOwnsModule : GraphCtx -> String -> Bool
 tracedError : ModuleCtx -> TcDiag -> (String, String)
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool
-typeScopeHere : ModuleCtx -> String -> TyConOrigin -> Bool
-typeScopeIn : GraphCtx -> String -> String -> TyConOrigin -> Bool
+typeScopeHere : ModuleCtx -> TypeScope
+typeScopeIn : GraphCtx -> String -> TypeScope
 typesHere : ModuleCtx -> List Mono -> List Mono
 unimportedImplHint : ModuleCtx -> String -> String -> Option String
 wholeExprOf : ModuleCtx -> Loc -> Loc

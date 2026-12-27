@@ -143,6 +143,9 @@ present tree — re-derive with `make cli-conformance-census` to see the current
 >   ```
 >   Note that `--` is passed through as an ordinary argument, not consumed as a separator.
 >   That is the current contract and C2 does not change it.
+>   `--policy`, `--no-confine` or `--engine` there (`medaka run prog.mdk --policy p.toml`)
+>   reaches the program and has no effect on the run; one line on stderr says so and where
+>   to write the flag. A `--` before it silences the line, as does `--json`.
 > * `medaka run -` takes the program text from standard input and names it `<stdin>` in every
 >   diagnostic; the words after `-` are the program's argv. The program's own stdin is already
 >   consumed, so its `readAll`/`readLine` see end-of-file; a script that is also a filter must

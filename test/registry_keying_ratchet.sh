@@ -1205,6 +1205,7 @@ aliasMethodOriginsRef W -- hash index keyed by the alias-qualified spelling of t
 aliasTableRef W -- assoc list keyed by TabKey, identity-bearing; seeded from the alias universe projected at the reader`s ordinal
 ambiguitySitesRef W -- OrdMap keyed by source span of this module`s own diagnostics
 explainedSpans W -- List of source spans of this module`s own goals
+performingLocals W -- List of (BinderId, name) pairs; a BinderId is unique in its module, the name is only printed
 ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
 bindersWarned W -- OrdMap keyed by source span of this module`s own bindings, file included
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record

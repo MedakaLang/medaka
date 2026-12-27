@@ -975,22 +975,34 @@ malformedHeadReaches mctx iface args =
         ieRowIfaceMatches owner iface && isSome (matchTyMonos opened args))
       (malformedHeads mctx)
 
--- The heads of the impls in scope their own checks reject, opened (`openedHead`), each
--- with its interface.  A goal is reported once the module's declarations are registered,
--- so the answer to the first holds for every later one.
+-- The heads and the `requires` of the impls in scope their own checks reject, opened
+-- (`openedHead`), each with its interface.  A `requires` poses its goal wherever the
+-- impl is used, over a type nothing can have an impl for.  A goal is reported once the
+-- module's declarations are registered, so the answer to the first holds for every
+-- later one.
 malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
 malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
   Some heads => heads
   None =>
+    let impls = mctx.mcCells.bodyImplEnvRef.value
+    let openedOf (iface, tys) =
+      map (opened => (iface, opened)) (openedHead mctx iface tys)
     let heads =
       filterMap
-        (row =>
-          map
-            (opened => (ieRowIface row, opened))
-            (openedHead mctx (ieRowIface row) (ieRowTys row)))
-        (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+        openedOf
+        (map (row => (ieRowIface row, ieRowTys row)) (ieRowsAll impls)
+          ++ flatMap requiredHeads (ieRowsRequiring impls))
     mctx.mcCells.malformedHeadsRef := Some heads
     heads
+
+requiredHeads : ImplRow -> List (IfaceRef, List Ty)
+requiredHeads row =
+  map
+    (r => (
+      IfaceRef { irName = r.requireHead, irOrigin = r.requireOrigin },
+      r.requireArgs,
+    ))
+    (ieRowRequires row)
 
 -- Whether the goal [args] of [iface] is one a wrong number of interface arguments
 -- explains: the goal has another number than [iface] has parameters, as a refused
@@ -1078,7 +1090,8 @@ kindMisfits want (Some params) nArgs =
 -- [tys] at positions of kinds [wants], each refused occurrence, its arguments
 -- included, replaced by a variable of its own, and whether there was one.  The
 -- variable is named by its place, [at] and the argument positions below it: a digit
--- starts no name a program writes.
+-- starts no name a program writes, and a dot would make it an alias's parameter
+-- (`unplacedParam` in types/tc_diag_text).
 openHeadTys : HeadJudge ->
   List (Option Kind) ->
   String ->
@@ -1091,13 +1104,28 @@ openHeadTys judge wants at tys =
         openHeadTy
           judge
           (optionOr None (get i wants))
-          "\{at}.\{intToString i}"
+          "\{at}/\{intToString i}"
           t)
       tys
   (map fst opened, anyList snd opened)
 
 openHeadTy : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
-openHeadTy judge want at ty = match tyAppSpine ty
+openHeadTy judge want at ty
+  | option False takesTerm want && isPlainType ty = (TyVar at, True)
+  | otherwise = openTypeHead judge want at ty
+
+-- Whether a position of kind [k] takes a row or an authority, for which no plain type
+-- stands (`rowArgOf`, `authArgOf` in types/tc_decls_types).
+takesTerm : Kind -> Bool
+takesTerm (KRow | KAuth _ _) = True
+takesTerm (KType | KArrow _ _) = False
+
+isPlainType : Ty -> Bool
+isPlainType (TyCon {} | TyApp _ _ | TyFun _ _ | TyTuple _) = True
+isPlainType _ = False
+
+openTypeHead : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openTypeHead judge want at ty = match tyAppSpine ty
   (hd@(TyCon { tyConName = n, tyConOrigin = o }), args) =>
     let params = judge.hjKinds o n
     if judge.hjAlias o n || kindMisfits want params (listLen args) then

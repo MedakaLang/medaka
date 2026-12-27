@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=148
 stages=DESUGAR,MARK
 # SOURCE
 -- One parse, one desugar and one comment scan of a `medaka test` target per process.
@@ -27,7 +27,7 @@ import driver.loader.{
   targetSearchRoots, canonicalPathId, findProjectRootOrSelf, readDeps
 }
 import driver.package_graph.{entryDirOfRoots}
-import tools.doctest.{Example, extractExamples}
+import tools.doctest.{Example, NotRun, extractExamples, notRunExamples}
 
 -- The file under test: its path, its text, its desugared declarations, the
 -- roots its imports resolve against and the id a load gives it (`singleRootId`),
@@ -127,18 +127,29 @@ singleRootId roots target =
   let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 
-examplesRef : Ref (Option (String, List Example))
+examplesRef : Ref (Option (String, (List Example, List NotRun)))
 examplesRef = Ref None
 
--- `extractExamples (collectComments src)`, computed once.
+-- The examples of [src]'s comments and the lines that only look like one, computed
+-- once.
+commentExamples : String -> (List Example, List NotRun)
+commentExamples src = match !examplesRef
+  Some (key, held) if key == src => held
+  _ =>
+    let comments = collectComments src
+    let held = (extractExamples comments, notRunExamples comments)
+    examplesRef := Some (src, held)
+    held
+
+-- The examples `medaka test` runs of [src].
 export
 targetExamples : String -> List Example
-targetExamples src = match !examplesRef
-  Some (key, exs) if key == src => exs
-  _ =>
-    let exs = extractExamples (collectComments src)
-    examplesRef := Some (src, exs)
-    exs
+targetExamples src = fst (commentExamples src)
+
+-- The comment lines of [src] that look like an example and are not run.
+export
+targetNotRun : String -> List NotRun
+targetNotRun src = snd (commentExamples src)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false))))
@@ -147,7 +158,7 @@ targetExamples src = match !examplesRef
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "extractExamples" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "NotRun" false) (mem "extractExamples" false) (mem "notRunExamples" false))))
 (DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleId" (TyCon "String"))))) ())
 (DTypeSig false "targetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "targetRef" () (EApp (EVar "Ref") (EVar "None")))
@@ -170,10 +181,14 @@ targetExamples src = match !examplesRef
 (DFunDef false "targetUnder" ((PVar "roots") (PVar "path") (PVar "source")) (EBlock (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "targetDesugared") (EVar "moduleId")) (EVar "source"))) (DoExpr (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EVar "decls")) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))
 (DTypeSig true "singleRootId" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "singleRootId" ((PVar "roots") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EApp (EApp (EApp (EVar "canonicalPathId") (EVar "deps")) (EVar "roots")) (EVar "target")))))
-(DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))))
+(DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "NotRun")))))))
 (DFunDef false "examplesRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig false "commentExamples" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "NotRun")))))
+(DFunDef false "commentExamples" ((PVar "src")) (EMatch (EUnOp "!" (EVar "examplesRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "held"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "held")) (arm PWild () (EBlock (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "held") (ETuple (EApp (EVar "extractExamples") (EVar "comments")) (EApp (EVar "notRunExamples") (EVar "comments")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "examplesRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "held"))))) (DoExpr (EVar "held"))))))
 (DTypeSig true "targetExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))
-(DFunDef false "targetExamples" ((PVar "src")) (EMatch (EUnOp "!" (EVar "examplesRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "exs"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "exs")) (arm PWild () (EBlock (DoLet false false (PVar "exs") (EApp (EVar "extractExamples") (EApp (EVar "collectComments") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "examplesRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "exs"))))) (DoExpr (EVar "exs"))))))
+(DFunDef false "targetExamples" ((PVar "src")) (EApp (EVar "fst") (EApp (EVar "commentExamples") (EVar "src"))))
+(DTypeSig true "targetNotRun" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NotRun"))))
+(DFunDef false "targetNotRun" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "commentExamples") (EVar "src"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false))))
@@ -182,7 +197,7 @@ targetExamples src = match !examplesRef
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "extractExamples" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "NotRun" false) (mem "extractExamples" false) (mem "notRunExamples" false))))
 (DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleId" (TyCon "String"))))) ())
 (DTypeSig false "targetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "targetRef" () (EApp (EVar "Ref") (EVar "None")))
@@ -205,7 +220,11 @@ targetExamples src = match !examplesRef
 (DFunDef false "targetUnder" ((PVar "roots") (PVar "path") (PVar "source")) (EBlock (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "targetDesugared") (EVar "moduleId")) (EVar "source"))) (DoExpr (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EVar "decls")) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))
 (DTypeSig true "singleRootId" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "singleRootId" ((PVar "roots") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoExpr (EApp (EApp (EApp (EVar "canonicalPathId") (EVar "deps")) (EVar "roots")) (EVar "target")))))
-(DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))))
+(DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "NotRun")))))))
 (DFunDef false "examplesRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig false "commentExamples" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyCon "NotRun")))))
+(DFunDef false "commentExamples" ((PVar "src")) (EMatch (EUnOp "!" (EVar "examplesRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "held"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "held")) (arm PWild () (EBlock (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "held") (ETuple (EApp (EVar "extractExamples") (EVar "comments")) (EApp (EVar "notRunExamples") (EVar "comments")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "examplesRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "held"))))) (DoExpr (EVar "held"))))))
 (DTypeSig true "targetExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))
-(DFunDef false "targetExamples" ((PVar "src")) (EMatch (EUnOp "!" (EVar "examplesRef")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "exs"))) ((GBool (EBinOp "==" (EVar "key") (EVar "src")))) (EVar "exs")) (arm PWild () (EBlock (DoLet false false (PVar "exs") (EApp (EVar "extractExamples") (EApp (EVar "collectComments") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "examplesRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "exs"))))) (DoExpr (EVar "exs"))))))
+(DFunDef false "targetExamples" ((PVar "src")) (EApp (EVar "fst") (EApp (EVar "commentExamples") (EVar "src"))))
+(DTypeSig true "targetNotRun" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NotRun"))))
+(DFunDef false "targetNotRun" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "commentExamples") (EVar "src"))))

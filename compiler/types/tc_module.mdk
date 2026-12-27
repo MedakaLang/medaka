@@ -206,7 +206,7 @@ import types.iface_spelling.{usePathsOf}
 import list.{findMap, last, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
-  leavingEarlierErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
+  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
   typeScopeIn
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
@@ -610,7 +610,7 @@ ifaceDfsCycleOneSuper ce cur done path so superName =
 -- against the kinds its own module's heads declare, and a private head's are in no
 -- later module's table, so the rows of [prior] are built with the kinds of the heads
 -- [prior] holds beside its interfaces.  What that build finds wrong in an earlier
--- module's signature, that module said (`leavingEarlierErrors`).
+-- module's signature, that module said (`leavingSaidErrors`).
 growMethodRows : ModuleCtx ->
   List Decl ->
   List MethodSchemeRow ->
@@ -623,7 +623,7 @@ growMethodRows mctx prior own prog =
     if isEmptyL unread then
       read
     else
-      withDeclaredKinds mctx prior (_ => leavingEarlierErrors mctx (_ =>
+      withDeclaredKinds mctx prior (_ => leavingSaidErrors mctx (_ =>
         addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read))
   let grown = addMethodRows mctx prog own withPrior
   mctx.mcGraph.crossRun.universeMethodRowsRef := grown
@@ -3292,6 +3292,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
     marked,
     reportsByCause
       (importedInt mctx seedVars)
+      mctx.mcCells.performingLocals.value
       marked
       (reverseL mctx.mcCells.typeErrors.items.value),
     reverseL mctx.mcCells.matchWarnings.value,

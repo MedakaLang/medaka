@@ -43,8 +43,10 @@ import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{ParseError, parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
-import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
-import frontend.decl_heads.{declHeads, moduleHeads}
+import types.serve_policy.{
+  fileServable, headedModules, symbolSharers, ServedLibraries(..)
+}
+import frontend.decl_heads.{declHeads, hasHeadBody, moduleHeads}
 import frontend.observed_decls.{observedDecls, observedRead, observedText}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
@@ -1024,8 +1026,12 @@ export
 headedAmong : DriveInputs -> (String -> Bool) -> List LoadedDecls -> OrdMap Unit
 headedAmong inputs eligible loaded =
   let capture = captureModulesOf inputs None
+  let sharers = symbolSharers (map ((mid, _, decls) => (mid, decls)) loaded)
   headedModules
-    (mid => eligible mid && fileServable inputs.diSibling capture mid)
+    (mid =>
+      eligible mid
+        && fileServable inputs.diSibling capture mid
+        && not (omHasKey mid sharers))
     (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
 
 -- `servedHeads` of the whole program, from [loaded] as `stdlibPartParser`
@@ -1137,7 +1143,9 @@ data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 -- what importers observe of it: such a module is seeded under the identities
 -- its files record (`observedPath`), whether or not its imports are seeded.
 -- A module [headed] names is seeded with its tree's bodies replaced
--- (`withoutBodies`).
+-- (`withoutBodies`).  A module whose declarations are heads already
+-- (`factsAlone`) is seeded from its facts file, and no tree file of it is
+-- read: the drive hands those heads on for it.
 -- [FactFiles memo named]: a module's facts file is the one beside its source;
 -- with [named] the module is given the identity [named] holds for it
 -- (`libraryIdentities`).
@@ -1321,31 +1329,69 @@ public export data FactSeed = FactSeed {
 -- decided by identity: the file beside them (`observedPath`) holds the identity
 -- the module was recorded under and those of the imports it was checked against,
 -- and the drive serves it when each import has that identity now
--- (`StepKeys.RecordingForFiles`, whose digests are returned second).  A module
+-- (`StepKeys.RecordingForFiles`).  A module
 -- [headed] names is seeded without the bodies of its tree (`withoutBodies`).
+-- [saved] gives the digest of what importers read of each module handed on as
+-- its heads, which those heads do not give (`factsAlone`).
 export
 seedStoredTreeFiles : Bool ->
   OrdMap Unit ->
+  OrdMap String ->
   (FileKey -> String) ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
-  <IO> (OrdMap String, OrdMap String, List (LoadedModule, FileKey))
-seedStoredTreeFiles cutoff headed base inputs loaded desugared =
+  <IO> TreeSeed
+seedStoredTreeFiles cutoff headed saved base inputs loaded desugared =
   let mods = filterMap loadedModuleOf (initList loaded)
   let declarations = omFromPairs desugared omEmpty
   let (content, keys) =
     if cutoff then
-      observedFileKeys omEmpty observedDecls inputs declarations mods
+      observedFileKeys saved observedDecls inputs declarations mods
     else
       (omEmpty, moduleFileKeys inputs mods)
   let keyed = zip mods keys
   match heldPreludeEvCounter ()
-    None => (omEmpty, omEmpty, keyed)
+    None => TreeSeed {
+      tsSeeded = omEmpty,
+      tsAgreeing = omEmpty,
+      tsCarried = omEmpty,
+      tsContent = omEmpty,
+      tsKeyed = keyed,
+    }
     Some floor =>
       let source =
         TreeFiles floor declarations (_ key => base key) content headed
-      ((seedModules source keyed).sdSeeded, content, keyed)
+      let done = seedModules source keyed
+      TreeSeed {
+        tsSeeded = done.sdSeeded,
+        tsAgreeing = done.sdAgreeing,
+        tsCarried = done.sdCarried,
+        tsContent = content,
+        tsKeyed = keyed,
+      }
+
+-- What `seedStoredTreeFiles` found: the identity each seeded module was given,
+-- the seeded modules each of whose imports was seeded under the identity the
+-- module's files record (the drive serves such a module when it serves each
+-- of them), the raw-tree rows each seeded module's file carries, the digest
+-- each module is named by under the cutoff, and each module with its key.
+public export data TreeSeed = TreeSeed {
+  tsSeeded : OrdMap String,
+  tsAgreeing : OrdMap String,
+  tsCarried : OrdMap (List TcDiag),
+  tsContent : OrdMap String,
+  tsKeyed : List (LoadedModule, FileKey),
+}
+
+-- Whether a seed from [source] reads the facts file of the module [mid] and no
+-- tree file: a seed of tree files for a module whose declarations are heads
+-- (`frontend.decl_heads`).  The module has no body in this process, and a
+-- stored tree is placed by the binders of the whole one.
+factsAlone : SeedFiles -> String -> Bool
+factsAlone (TreeFiles _ declarations _ _ _) mid =
+  any hasHeadBody (optionOr [] (omLookup mid declarations))
+factsAlone (FactFiles _ _ | StoreFacts _ _) _ = False
 
 -- `moduleFileKeys` with each import named by the declarations its importers
 -- read, and each module's digest of those declarations, [observed] giving
@@ -1487,8 +1533,9 @@ seedOne source join ids st (m, key) =
     FactFiles _ _ => m.lmPath
     TreeFiles _ _ base _ _ => base m key
     StoreFacts base _ => base key
+  let alone = factsAlone source m.lmId
   let path = match source
-    TreeFiles _ _ _ _ _ => beside ++ "e"
+    TreeFiles _ _ _ _ _ if not alone => beside ++ "e"
     _ => moduleInterfacePath beside
   let content = match source
     FactFiles _ _ => omEmpty
@@ -1500,7 +1547,7 @@ seedOne source join ids st (m, key) =
         omHasKey i st.sdSeeded || not (omHasKey i ids) || omHasKey i content)
       m.lmImports) then
     let header = match source
-      TreeFiles _ _ _ _ _ => treeFileCodec ""
+      TreeFiles _ _ _ _ _ if not alone => treeFileCodec ""
       _ => factsFileCodec
     withVerdict st m (headerVerdict header key path)
   else match readFile path
@@ -1721,6 +1768,8 @@ readSeedSection source path key join receiver text =
             omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
+    TreeFiles _ _ _ _ _ if factsAlone source receiver.mkModule =>
+      decode (factsFileCodecReading factsSectionReader)
     TreeFiles _ _ _ _ _ => do
       facts <- mapErr
         (_ => StaleKey "interface (.mdki) missing")
@@ -1733,6 +1782,8 @@ seedValue : SeedFiles ->
   Option ModuleInterface
 seedValue (FactFiles _ _) _ mi = Some mi
 seedValue (StoreFacts _ _) _ mi = Some mi
+seedValue (source@(TreeFiles _ _ _ _ _)) m mi
+  | factsAlone source m.lmId = Some mi
 seedValue (TreeFiles floor declarations _ _ headed) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations

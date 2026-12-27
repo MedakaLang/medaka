@@ -1,4 +1,6 @@
-import string.{startsWith}
+import list.{head, takeWhile, unique}
+import string.{split, startsWith}
+import support.util.{joinWith}
 
 public export data RunEngine = EvalEngine | VmEngine
 
@@ -29,6 +31,31 @@ runArgvFilter (name :: _ :: rest)
 runArgvFilter (name :: rest)
   | isSwitch name || isGluedValued name = runArgvFilter rest
 runArgvFilter argv = argv
+
+-- The flags that change what a run may do or what runs it.  The others of `run`, such as
+-- `--json`, are names a program often gives flags of its own.
+notedFlags : List String
+notedFlags = ["--policy", "--no-confine", "--engine"]
+
+-- What to say where [args], the arguments of the program at [target], hold one of
+-- `notedFlags`, which only counts before the file.  A `--` says that what follows is
+-- the program's.
+export
+misplacedFlagNote : String -> List String -> Option String
+misplacedFlagNote target args =
+  match (args
+    |> takeWhile (/= "--")
+    |> filterMap (head << split "=")
+    |> filter (a => elem a notedFlags)
+    |> unique)
+    [] => None
+    flags =>
+      let named = joinWith ", " (map (f => "`\{f}`") flags)
+      let (verb, it) = match flags
+        [_] => ("goes", "it")
+        _ => ("go", "them")
+      Some
+        "\{named} after `\{target}` \{verb} to the program, not to `medaka run`; write \{it} before `\{target}`, or `--` before the program's arguments if that is meant"
 
 prefixValue : String -> List String -> Option String
 prefixValue wanted argv =

@@ -1,5 +1,5 @@
 # META
-source_lines=846
+source_lines=789
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
@@ -47,13 +47,9 @@ stages=DESUGAR,MARK
 -- like "this passed".
 --
 -- ── resuming ────────────────────────────────────────────────────────────────
--- A panic cannot be caught, so the probe's `main` enters a chain of per-test
--- runners at the test its program arguments name (`runnerDecls`,
--- `entryLines`).  When a run ends inside test j and tests remain, the driver
--- runs the same compiled probe again from test j + 1 (`resumeAfter`): one test
--- that aborts the process does not take the rest of the file with it.  An
--- argument rather than an environment variable, because `args` performs no
--- effect a policy would have to grant.
+-- The probe's `main` enters a chain of per-test runners at the test its program
+-- arguments name (`runnerDecls`, `entryLines`), so a run that ended inside a
+-- test is resumed at the next one (`resumeAfter`, `tools/probe_transcript.mdk`).
 
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
@@ -79,7 +75,7 @@ import tools.probe_group.{
 }
 import driver.loader.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
-import list.{drop, get, reverse, take}
+import list.{get, reverse}
 import string.{trimAscii}
 import tools.doctest.{ExResult(..), withPrinted}
 import tools.probe_backend.{
@@ -93,6 +89,7 @@ import tools.probe_backend.{
 }
 import tools.probe_transcript.{
   Chunk(..),
+  ProbeRun,
   Region(..),
   Section(..),
   Splice,
@@ -100,6 +97,7 @@ import tools.probe_transcript.{
   declsStart,
   decodeValue,
   endTag,
+  entryArms,
   freshProbeNonce,
   abortLine,
   linesIn,
@@ -107,6 +105,7 @@ import tools.probe_transcript.{
   mintNonce,
   noncedPrefix,
   probeNameNonce,
+  resumeAfter,
   runtimeAlias,
   runtimeDependencyName,
   runtimeDependencyPrefix,
@@ -366,7 +365,7 @@ runBuilt backend splice target paths selector tests nonce =
     Err e =>
       Err
         "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
-    Ok first => resumeAfter backend nonce 0 tests first run
+    Ok first => resumeAfter (testsEnded backend nonce) 0 tests first run
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
 -- per test, with the index of the test the run ended in when one had started
@@ -376,11 +375,9 @@ testsEnded : ProbeBackend ->
   String ->
   Int ->
   List (String, Int, Expr) ->
-  Int ->
-  String ->
-  String ->
+  (Int, String, String) ->
   Result String (List ExResult, Option Int)
-testsEnded backend nonce first tests code out errOut =
+testsEnded backend nonce first tests (code, out, errOut) =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl out)
   let errLines = splitNl errOut
@@ -399,51 +396,9 @@ testsEnded backend nonce first tests code out errOut =
   else
     Err (forgedTranscript backend)
 
--- The results of the run [ran] over the tests from [first] on, with every
--- test after one the run ended in taken from a further run, through [rerun],
--- that starts at the next test.  A further run that cannot be read leaves the
--- tests it would have run as this run reported them: not run.
-resumeAfter : ProbeBackend ->
-  String ->
-  Int ->
-  List (String, Int, Expr) ->
-  (Int, String, String) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
-  <IO> Result String (List ExResult)
-resumeAfter backend nonce first tests (code, out, errOut) rerun = do
-  (results, ended) <- testsEnded backend nonce first tests code out errOut
-  match ended
-    Some j if j - first + 1 < listLen tests =>
-      let done = j - first + 1
-      let rest =
-        resumedFrom
-          backend
-          nonce
-          (j + 1)
-          (drop done tests)
-          rerun
-          (drop done results)
-      Ok (take done results ++ rest)
-    _ => Ok results
-
--- The results of the tests [tests] from a further run through [rerun] that
--- starts at test [from]; [notRun] when that run cannot be read.
-resumedFrom : ProbeBackend ->
-  String ->
-  Int ->
-  List (String, Int, Expr) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
-  List ExResult ->
-  <IO> List ExResult
-resumedFrom backend nonce from tests rerun notRun =
-  match rerun (resumeArguments from)
-    Err _ => notRun
-    Ok again =>
-      resultOr notRun (resumeAfter backend nonce from tests again rerun)
-
 -- The probe's two streams as chunks: standard output, which carries every
 -- verdict, and standard error, which carries only the start tag of each test
--- (`mainLines`), so that what a test wrote there can be told from its
+-- (`runnerDecl`), so that what a test wrote there can be told from its
 -- neighbours'.
 data Streams = Streams (List Chunk) (List Chunk)
 
@@ -460,10 +415,10 @@ testResultsResumed : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   (Int, String, String) ->
-  (List String -> <IO> Result String (Int, String, String)) ->
+  ProbeRun ->
   <IO> List ExResult
 testResultsResumed backend nonce first tests ran rerun =
-  match resumeAfter backend nonce first tests ran rerun
+  match resumeAfter (testsEnded backend nonce) first tests ran rerun
     Err reason => map (_ => Errored reason) tests
     Ok results => results
 
@@ -539,7 +494,7 @@ groupMemberSource nonce member tsrc tests =
         "\{groupEntryName nonce member} \{arguments} =",
         "  match \{arguments}",
       ]
-      ++ entryArms nonce 0 (listLen tests)
+      ++ entryArms (runnerName nonce) 0 (listLen tests)
       ++ [""])
 
 -- This engine's part of a probe, as `tools/native_probe.mdk` merges it with
@@ -559,10 +514,6 @@ testSection nonce first tests = Section {
     testBindings nonce first tests ++ runnerDecls nonce first (listLen tests),
   secEntry = entryLines nonce first (listLen tests),
 }
-
--- The program arguments of a run that starts at test [i].
-resumeArguments : Int -> List String
-resumeArguments i = [intToString i]
 
 -- The statement that writes [tag] to standard error.  It goes through the
 -- runtime catalog, as the report does: the catalog imports nothing, so a probe
@@ -687,19 +638,11 @@ runnerDecl nonce i = [
 ]
 
 -- The body of the probe's entry: the runner of the test its arguments name
--- (`resumeArguments`), or of the first test when they name none of the later
--- ones.
+-- (`entryArms`), or of the first test when they name none of the later ones.
 entryLines : String -> Int -> Int -> List String
 entryLines nonce first count =
-  ["  match \{runtimeAlias nonce}.args ()"] ++ entryArms nonce first count
-
--- The arms of the entry's match on the program arguments.
-entryArms : String -> Int -> Int -> List String
-entryArms nonce first count =
-  map
-      (i => "    [\"\{intToString i}\"] => \{runnerName nonce i} ()")
-      [first + 1..first + count]
-    ++ ["    _ => \{runnerName nonce first} ()"]
+  ["  match \{runtimeAlias nonce}.args ()"]
+    ++ entryArms (runnerName nonce) first count
 
 -- ── reading the probe's stdout back ─────────────────────────────────────────
 
@@ -856,11 +799,11 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "splitNl" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "resumeAfter" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_test__@@")))
@@ -892,18 +835,14 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "buildAndRun" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult")))))))))))))
 (DFunDef false "buildAndRun" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "entryPath") (PVar "outPath") (PVar "tmpDir") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "extraRoots") (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EVar "extraRoots")) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "probeBuildFailure") (EVar "backend")) (EVar "paths")) (EVar "splice")) (EVar "target")) (EVar "rep")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runBuilt") (EVar "backend")) (EVar "splice")) (EVar "target")) (EVar "paths")) (EListLit)) (EVar "tests")) (EVar "nonce")))))))
 (DTypeSig false "runBuilt" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult"))))))))))))
-(DFunDef false "runBuilt" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "paths") (PVar "selector") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit)) (EBinOp "++" (EVar "selector") (EVar "arguments")))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "first")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (ELit (LInt 0))) (EVar "tests")) (EVar "first")) (EVar "run")))))))
-(DTypeSig false "testsEnded" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "Option") (TyCon "Int"))))))))))))
-(DFunDef false "testsEnded" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "code") (PVar "out") (PVar "errOut")) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EApp (EVar "splitNl") (EVar "out")))) (DoLet false false (PVar "errLines") (EApp (EVar "splitNl") (EVar "errOut"))) (DoLet false false (PVar "abort") (EApp (EVar "abortLine") (EApp (EApp (EVar "filter") (EApp (EVar "unmarked") (EVar "prefix"))) (EVar "errLines")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (EVar "first")) (EVar "tests"))) (EVar "chunks")) (EBlock (DoLet false false (PVar "streams") (EApp (EApp (EVar "Streams") (EVar "chunks")) (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EVar "errLines")))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EApp (EApp (EVar "Abort") (EVar "abort")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "abort")))) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EVar "first")) (EVar "tests")))))) (EApp (EVar "Err") (EApp (EVar "forgedTranscript") (EVar "backend")))))))
-(DTypeSig false "resumeAfter" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult")))))))))))
-(DFunDef false "resumeAfter" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PTuple (PVar "code") (PVar "out") (PVar "errOut")) (PVar "rerun")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "results") (PVar "ended")) () (EMatch (EVar "ended") (arm (PCon "Some" (PVar "j")) ((GBool (EBinOp "<" (EBinOp "+" (EBinOp "-" (EVar "j") (EVar "first")) (ELit (LInt 1))) (EApp (EVar "listLen") (EVar "tests"))))) (EBlock (DoLet false false (PVar "done") (EBinOp "+" (EBinOp "-" (EVar "j") (EVar "first")) (ELit (LInt 1)))) (DoLet false false (PVar "rest") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumedFrom") (EVar "backend")) (EVar "nonce")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EApp (EVar "drop") (EVar "done")) (EVar "tests"))) (EVar "rerun")) (EApp (EApp (EVar "drop") (EVar "done")) (EVar "results")))) (DoExpr (EApp (EVar "Ok") (EBinOp "++" (EApp (EApp (EVar "take") (EVar "done")) (EVar "results")) (EVar "rest")))))) (arm PWild () (EApp (EVar "Ok") (EVar "results")))))))))
-(DTypeSig false "resumedFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
-(DFunDef false "resumedFrom" ((PVar "backend") (PVar "nonce") (PVar "from") (PVar "tests") (PVar "rerun") (PVar "notRun")) (EMatch (EApp (EVar "rerun") (EApp (EVar "resumeArguments") (EVar "from"))) (arm (PCon "Err" PWild) () (EVar "notRun")) (arm (PCon "Ok" (PVar "again")) () (EApp (EApp (EVar "resultOr") (EVar "notRun")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (EVar "from")) (EVar "tests")) (EVar "again")) (EVar "rerun"))))))
+(DFunDef false "runBuilt" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "paths") (PVar "selector") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit)) (EBinOp "++" (EVar "selector") (EVar "arguments")))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "first")) () (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce"))) (ELit (LInt 0))) (EVar "tests")) (EVar "first")) (EVar "run")))))))
+(DTypeSig false "testsEnded" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "Option") (TyCon "Int"))))))))))
+(DFunDef false "testsEnded" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EApp (EVar "splitNl") (EVar "out")))) (DoLet false false (PVar "errLines") (EApp (EVar "splitNl") (EVar "errOut"))) (DoLet false false (PVar "abort") (EApp (EVar "abortLine") (EApp (EApp (EVar "filter") (EApp (EVar "unmarked") (EVar "prefix"))) (EVar "errLines")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (EVar "first")) (EVar "tests"))) (EVar "chunks")) (EBlock (DoLet false false (PVar "streams") (EApp (EApp (EVar "Streams") (EVar "chunks")) (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EVar "errLines")))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EApp (EApp (EVar "Abort") (EVar "abort")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "abort")))) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EVar "first")) (EVar "tests")))))) (EApp (EVar "Err") (EApp (EVar "forgedTranscript") (EVar "backend")))))))
 (DData Private "Streams" () ((variant "Streams" (ConPos (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "List") (TyCon "Chunk"))))) ())
 (DTypeSig false "unmarked" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "unmarked" ((PVar "prefix") (PVar "line")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line"))))
-(DTypeSig true "testResultsResumed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
-(DFunDef false "testResultsResumed" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "ran") (PVar "rerun")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun")) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "Errored") (EVar "reason")))) (EVar "tests"))) (arm (PCon "Ok" (PVar "results")) () (EVar "results"))))
+(DTypeSig true "testResultsResumed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyCon "ProbeRun") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
+(DFunDef false "testResultsResumed" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "ran") (PVar "rerun")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce"))) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun")) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "Errored") (EVar "reason")))) (EVar "tests"))) (arm (PCon "Ok" (PVar "results")) () (EVar "results"))))
 (DTypeSig false "expectationAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "expectationAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpTest_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "testProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
@@ -912,11 +851,9 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "groupMemberSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "String"))))))
 (DFunDef false "groupMemberSource" (PWild PWild (PVar "tsrc") (PList)) (EApp (EVar "joinNl") (EApp (EApp (EVar "withTarget") (EListLit)) (EVar "tsrc"))))
-(DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
+(DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EApp (EVar "runnerName") (EVar "nonce"))) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
 (DTypeSig true "testSection" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "Section")))))
 (DFunDef false "testSection" ((PVar "nonce") (PVar "first") (PVar "tests")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import test as ")) (EApp (EVar "$core.display") (EApp (EVar "expectationAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EBinOp "++" (EApp (EApp (EApp (EVar "testBindings") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "runnerDecls") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests"))))) (fa "secEntry" (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests")))))))
-(DTypeSig false "resumeArguments" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "resumeArguments" ((PVar "i")) (EListLit (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig false "errorMark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "errorMark" ((PVar "nonce") (PVar "tag")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".ePutStrLn \"\\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "tag")))) (ELit (LString "\""))))
 (DTypeSig false "bindingName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -949,9 +886,7 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "runnerDecl" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "runnerDecl" ((PVar "nonce") (PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " _ ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "errorMark") (EVar "nonce")) (EApp (EVar "startTag") (EVar "i"))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "startTag") (EVar "i"))))) (ELit (LString "\""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "printerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ()"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString " ()"))) (ELit (LString ""))))
 (DTypeSig false "entryLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "entryLines" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()")))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (EVar "first")) (EVar "count"))))
-(DTypeSig false "entryArms" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "entryArms" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    [\"")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "\"] => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ()"))))) (ERangeList (EBinOp "+" (EVar "first") (ELit (LInt 1))) (EBinOp "+" (EVar "first") (EVar "count")) false)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "    _ => ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "first")))) (ELit (LString " ()"))))))
+(DFunDef false "entryLines" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()")))) (EApp (EApp (EApp (EVar "entryArms") (EApp (EVar "runnerName") (EVar "nonce"))) (EVar "first")) (EVar "count"))))
 (DTypeSig false "completeField" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "completeField" ((PVar "chunks") (PVar "i") (PVar "f")) (EMatch (EApp (EApp (EVar "lookupChunk") (EApp (EApp (EVar "fieldTag") (EVar "i")) (EVar "f"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "ls") (PCon "True"))) () (EApp (EVar "decodeValue") (EVar "ls"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "startedTest" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -997,11 +932,11 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "splitNl" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "resumeAfter" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_test__@@")))
@@ -1033,18 +968,14 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "buildAndRun" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult")))))))))))))
 (DFunDef false "buildAndRun" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "entryPath") (PVar "outPath") (PVar "tmpDir") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "extraRoots") (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EVar "extraRoots")) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "probeBuildFailure") (EVar "backend")) (EVar "paths")) (EVar "splice")) (EVar "target")) (EVar "rep")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runBuilt") (EVar "backend")) (EVar "splice")) (EVar "target")) (EVar "paths")) (EListLit)) (EVar "tests")) (EVar "nonce")))))))
 (DTypeSig false "runBuilt" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult"))))))))))))
-(DFunDef false "runBuilt" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "paths") (PVar "selector") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit)) (EBinOp "++" (EVar "selector") (EVar "arguments")))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "first")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (ELit (LInt 0))) (EVar "tests")) (EVar "first")) (EVar "run")))))))
-(DTypeSig false "testsEnded" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "Option") (TyCon "Int"))))))))))))
-(DFunDef false "testsEnded" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "code") (PVar "out") (PVar "errOut")) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EApp (EVar "splitNl") (EVar "out")))) (DoLet false false (PVar "errLines") (EApp (EVar "splitNl") (EVar "errOut"))) (DoLet false false (PVar "abort") (EApp (EVar "abortLine") (EApp (EApp (EMethodRef "filter") (EApp (EVar "unmarked") (EVar "prefix"))) (EVar "errLines")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (EVar "first")) (EVar "tests"))) (EVar "chunks")) (EBlock (DoLet false false (PVar "streams") (EApp (EApp (EVar "Streams") (EVar "chunks")) (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EVar "errLines")))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EApp (EApp (EVar "Abort") (EVar "abort")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "abort")))) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EVar "first")) (EVar "tests")))))) (EApp (EVar "Err") (EApp (EVar "forgedTranscript") (EVar "backend")))))))
-(DTypeSig false "resumeAfter" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExResult")))))))))))
-(DFunDef false "resumeAfter" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PTuple (PVar "code") (PVar "out") (PVar "errOut")) (PVar "rerun")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "results") (PVar "ended")) () (EMatch (EVar "ended") (arm (PCon "Some" (PVar "j")) ((GBool (EBinOp "<" (EBinOp "+" (EBinOp "-" (EVar "j") (EVar "first")) (ELit (LInt 1))) (EApp (EVar "listLen") (EVar "tests"))))) (EBlock (DoLet false false (PVar "done") (EBinOp "+" (EBinOp "-" (EVar "j") (EVar "first")) (ELit (LInt 1)))) (DoLet false false (PVar "rest") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumedFrom") (EVar "backend")) (EVar "nonce")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EApp (EVar "drop") (EVar "done")) (EVar "tests"))) (EVar "rerun")) (EApp (EApp (EVar "drop") (EVar "done")) (EVar "results")))) (DoExpr (EApp (EVar "Ok") (EBinOp "++" (EApp (EApp (EVar "take") (EVar "done")) (EVar "results")) (EVar "rest")))))) (arm PWild () (EApp (EVar "Ok") (EVar "results")))))))))
-(DTypeSig false "resumedFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
-(DFunDef false "resumedFrom" ((PVar "backend") (PVar "nonce") (PVar "from") (PVar "tests") (PVar "rerun") (PVar "notRun")) (EMatch (EApp (EVar "rerun") (EApp (EVar "resumeArguments") (EVar "from"))) (arm (PCon "Err" PWild) () (EVar "notRun")) (arm (PCon "Ok" (PVar "again")) () (EApp (EApp (EVar "resultOr") (EVar "notRun")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (EVar "from")) (EVar "tests")) (EVar "again")) (EVar "rerun"))))))
+(DFunDef false "runBuilt" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "paths") (PVar "selector") (PVar "tests") (PVar "nonce")) (EBlock (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit)) (EBinOp "++" (EVar "selector") (EVar "arguments")))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " test runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "first")) () (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce"))) (ELit (LInt 0))) (EVar "tests")) (EVar "first")) (EVar "run")))))))
+(DTypeSig false "testsEnded" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "Option") (TyCon "Int"))))))))))
+(DFunDef false "testsEnded" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EApp (EVar "splitNl") (EVar "out")))) (DoLet false false (PVar "errLines") (EApp (EVar "splitNl") (EVar "errOut"))) (DoLet false false (PVar "abort") (EApp (EVar "abortLine") (EApp (EApp (EMethodRef "filter") (EApp (EVar "unmarked") (EVar "prefix"))) (EVar "errLines")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (EVar "first")) (EVar "tests"))) (EVar "chunks")) (EBlock (DoLet false false (PVar "streams") (EApp (EApp (EVar "Streams") (EVar "chunks")) (EApp (EApp (EVar "chunksOf") (EVar "prefix")) (EVar "errLines")))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "streams")) (EApp (EApp (EVar "Abort") (EVar "abort")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "abort")))) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EVar "first")) (EVar "tests")))))) (EApp (EVar "Err") (EApp (EVar "forgedTranscript") (EVar "backend")))))))
 (DData Private "Streams" () ((variant "Streams" (ConPos (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "List") (TyCon "Chunk"))))) ())
 (DTypeSig false "unmarked" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "unmarked" ((PVar "prefix") (PVar "line")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line"))))
-(DTypeSig true "testResultsResumed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
-(DFunDef false "testResultsResumed" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "ran") (PVar "rerun")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun")) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "Errored") (EVar "reason")))) (EVar "tests"))) (arm (PCon "Ok" (PVar "results")) () (EVar "results"))))
+(DTypeSig true "testResultsResumed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyCon "ProbeRun") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ExResult"))))))))))
+(DFunDef false "testResultsResumed" ((PVar "backend") (PVar "nonce") (PVar "first") (PVar "tests") (PVar "ran") (PVar "rerun")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "resumeAfter") (EApp (EApp (EVar "testsEnded") (EVar "backend")) (EVar "nonce"))) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun")) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "Errored") (EVar "reason")))) (EVar "tests"))) (arm (PCon "Ok" (PVar "results")) () (EVar "results"))))
 (DTypeSig false "expectationAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "expectationAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpTest_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "testProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
@@ -1053,11 +984,9 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "groupMemberSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "String"))))))
 (DFunDef false "groupMemberSource" (PWild PWild (PVar "tsrc") (PList)) (EApp (EVar "joinNl") (EApp (EApp (EVar "withTarget") (EListLit)) (EVar "tsrc"))))
-(DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
+(DFunDef false "groupMemberSource" ((PVar "nonce") (PVar "member") (PVar "tsrc") (PVar "tests")) (EBlock (DoLet false false (PVar "section") (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (ELit (LInt 0))) (EVar "tests"))) (DoLet false false (PVar "arguments") (EApp (EVar "groupArgumentsName") (EVar "nonce"))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "export")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EVar "member")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString " ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EVar "arguments"))) (ELit (LString ""))))) (EApp (EApp (EApp (EVar "entryArms") (EApp (EVar "runnerName") (EVar "nonce"))) (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "tests")))) (EListLit (ELit (LString ""))))))))
 (DTypeSig true "testSection" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyCon "Section")))))
 (DFunDef false "testSection" ((PVar "nonce") (PVar "first") (PVar "tests")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import test as ")) (EApp (EVar "$core.display") (EApp (EVar "expectationAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EBinOp "++" (EApp (EApp (EApp (EVar "testBindings") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EApp (EApp (EApp (EVar "runnerDecls") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests"))))) (fa "secEntry" (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (EVar "first")) (EApp (EVar "listLen") (EVar "tests")))))))
-(DTypeSig false "resumeArguments" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "resumeArguments" ((PVar "i")) (EListLit (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig false "errorMark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "errorMark" ((PVar "nonce") (PVar "tag")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".ePutStrLn \"\\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "tag")))) (ELit (LString "\""))))
 (DTypeSig false "bindingName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -1090,9 +1019,7 @@ fromFields backend note _ _ _ _ =
 (DTypeSig false "runnerDecl" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "runnerDecl" ((PVar "nonce") (PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " _ ="))) (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "errorMark") (EVar "nonce")) (EApp (EVar "startTag") (EVar "i"))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "startTag") (EVar "i"))))) (ELit (LString "\""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  let _ = ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "printerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ()"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString " ()"))) (ELit (LString ""))))
 (DTypeSig false "entryLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "entryLines" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()")))) (EApp (EApp (EApp (EVar "entryArms") (EVar "nonce")) (EVar "first")) (EDictApp "count"))))
-(DTypeSig false "entryArms" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "entryArms" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    [\"")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "\"] => "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ()"))))) (ERangeList (EBinOp "+" (EVar "first") (ELit (LInt 1))) (EBinOp "+" (EVar "first") (EDictApp "count")) false)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "    _ => ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (EVar "first")))) (ELit (LString " ()"))))))
+(DFunDef false "entryLines" ((PVar "nonce") (PVar "first") (PVar "count")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()")))) (EApp (EApp (EApp (EVar "entryArms") (EApp (EVar "runnerName") (EVar "nonce"))) (EVar "first")) (EDictApp "count"))))
 (DTypeSig false "completeField" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "completeField" ((PVar "chunks") (PVar "i") (PVar "f")) (EMatch (EApp (EApp (EVar "lookupChunk") (EApp (EApp (EVar "fieldTag") (EVar "i")) (EVar "f"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "ls") (PCon "True"))) () (EApp (EVar "decodeValue") (EVar "ls"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "startedTest" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyCon "Bool"))))

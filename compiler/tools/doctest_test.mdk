@@ -6,6 +6,7 @@ import support.ordmap.{omEmpty, omInsert}
 import support.util.{preludeModuleId}
 import tools.doctest.{
   Example(..),
+  NotRun(..),
   buildSynthDecls,
   buildSynthResults,
   extractExamples,
@@ -13,11 +14,35 @@ import tools.doctest.{
   exampleInput,
   exampleExpected,
   exampleLabel,
+  notRunExamples,
   printedUnder,
   withoutPrinted,
   synthSrcNamed,
   withLineErrors,
 }
+
+notRunOf : String -> List NotRun
+notRunOf src = notRunExamples (collectComments src)
+
+test "a comment line that looks like an example and is none is told" = expectAll
+  [
+    expectEqual [NotRun 1 "> f 1"] (notRunOf "--  > f 1\n-- 2\nx = 1\n"),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf "--> f 1\n-- 2\nx = 1\n"),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf "-- | > f 1\n-- 2\nx = 1\n"),
+    expectEqual [NotRun 1 ">f 1"] (notRunOf "-- >f 1\n-- 2\nx = 1\n"),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf "{- | > f 1\n   2 -}\nx = 1\n"),
+  ]
+
+test "an example, a result that begins with >, prose and a pipeline are not told" = expectAll
+  [
+    expectEqual [] (notRunOf "-- > f 1\n-- 2\nx = 1\n"),
+    expectEqual [] (notRunOf "-- > f 1\n--  > 2\n-- 3\nx = 1\n"),
+    expectEqual [] (notRunOf "-- >6 digits\n-- are kept\nx = 1\n"),
+    expectEqual [] (notRunOf "--  > quoted\nx = 1\n"),
+    expectEqual
+      []
+      (notRunOf "{- xs\n     |> sum\n     |> println\n   done -}\nx = 1\n"),
+  ]
 
 -- (input, expected) of every example extracted from a source text.
 extracted : String -> List (String, Option String)

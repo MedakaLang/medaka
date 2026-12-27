@@ -1,0 +1,25 @@
+#!/bin/sh
+# usage: ab3.sh OUT RUNS REL...  -- each test file RUNS times under three arms, interleaved:
+#   whole    MEDAKA_UNIT_HEADS=0   every module read whole and handed on whole
+#   forecast MEDAKA_HEADS_FIRST=0  held modules checked from their trees, bodies dropped after
+#   heads    (default)             held modules read as their heads
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+out=$1; runs=$2; shift 2
+cd "$S/fc" || exit 1
+for rel in "$@"; do
+  run=1
+  while [ "$run" -le "$runs" ]; do
+    for arm in whole forecast heads; do
+      case "$arm" in whole) set_=MEDAKA_UNIT_HEADS=0 ;; forecast) set_=MEDAKA_HEADS_FIRST=0 ;; heads) set_=MEDAKA_HEADS_FIRST=1 ;; esac
+      env "$set_" MEDAKA_PERF=1 perf stat -x, -e instructions:u,task-clock -o "$out/stat.tmp" \
+        ./medaka test "$S/fc/$rel" > "$out/log.tmp" 2>&1
+      rc=$?
+      ins=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$out/stat.tmp")
+      cpu=$(awk -F, '/task-clock/{printf "%.2f", $1/1000}' "$out/stat.tmp")
+      emit=$(awk -F'\t' '/^\[perf\] emit-ir/ {s+=$2} END {printf "%.2f", s+0}' "$out/log.tmp")
+      tot=$(grep -a "passed" "$out/log.tmp" | tail -1 | sed 's/.*: //')
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$arm" "$run" "$rc" "$ins" "$cpu" "$emit" "$tot" >> "$out/ab.tsv"
+    done
+    run=$((run + 1))
+  done
+done

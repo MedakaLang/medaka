@@ -363,6 +363,7 @@ test "pure adapters retain tops and unchecked written-value behavior" = expectEa
       expectEqual
         "invalid effect parameter on <IO>: label `IO` is atomic and takes no parameter; declare it `effect IO Prefix` to parameterize it"
         (effectParamMsg
+          ""
           (builtinLabel "IO")
           (atomicLabelParamText (builtinLabel "IO"))),
     ),

@@ -54,12 +54,13 @@ binderTypeMsg : String -> String -> String
 boundaryAmbiguityMsg : String -> List Mono -> List Int -> List (List Ty) -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
+broughtBy : Option String -> String
 builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
 charHint : Mono -> Mono -> Option String
 closedJoinMismatchMsg : String -> String -> String
-closedRowMismatchMsg : List Atom -> List Atom -> String
+closedRowMismatchMsg : String -> List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
 cohOverlapMsg : String -> List Mono -> List Mono -> String
@@ -71,7 +72,7 @@ constrainedApplicationText : String -> String -> List String -> String
 containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contextOverExpansiveMsg : String -> Ty -> String
-contraRowMsg : List Atom -> List Atom -> List Atom -> String
+contraRowMsg : String -> List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
 cyclicSuperIfaceMsg : List String -> String
 cyclicValueMsg : String -> List String -> String
@@ -91,7 +92,7 @@ dropAmbiguity : List TcDiag -> List TcDiag
 dropRenameSuffixes : List String -> String
 effVarLaunderMsg : String -> String -> List Atom -> String
 effectArrowOnDataHeadMsg : String -> String -> KindAnn -> String
-effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
+effectEscapeMsg : String -> String -> List Atom -> List String -> List Atom -> String
 effectInclusionMsg : String -> List Atom -> List String -> String
 effectLaunderMsg : String -> String -> List Atom -> String
 effectParamAsTypeMsg : String -> String -> String
@@ -141,7 +142,7 @@ implKindMismatchMsg : String -> String -> Int -> List Kind -> List Kind -> Strin
 implSubject : String -> String -> String
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
-indexRowMismatchMsg : List Atom -> List Atom -> String
+indexRowMismatchMsg : String -> List Atom -> List Atom -> String
 indexedKindClause : List Kind -> String
 instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
@@ -157,7 +158,7 @@ joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
-labelOriginPhrase : Atom -> String
+labelOriginPhrase : String -> Atom -> String
 lambdaCallMeantHelp : String -> List String -> String
 lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
@@ -171,7 +172,7 @@ lowerTypes : List (String, String)
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
-mismatchSides : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> (String, String)
+mismatchSides : TypeScope -> Mono -> Mono -> (String, String)
 missingArgNames : List String
 missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
@@ -205,7 +206,7 @@ orphanImplMsg : String -> String -> List String -> String
 otherIfaceNote : String -> List Mono -> String -> String
 overAppliedMsg : String -> Int -> Int -> String
 ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
-paramVarianceMismatchMsg : List Atom -> List Atom -> String
+paramVarianceMismatchMsg : String -> List Atom -> List Atom -> String
 parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
 pathRefusalClause : List Atom -> List Atom -> String
@@ -213,6 +214,7 @@ pathRefusalText : PathRefusal -> String
 patternArityMsg : String -> Int -> Int -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
+performingLocalHelp : String -> String
 phantomExportMsg : String -> String -> String -> Bool -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
 ppHeadArg : Ty -> String
@@ -232,14 +234,14 @@ renderDeclaredRow : List Atom -> List String -> String
 renderEffTailVars : List String -> String
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderKindArrow : List Kind -> String
-renderedSides : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> (String, String)
+renderedSides : TypeScope -> Mono -> Mono -> (String, String)
 repeatedFieldMsg : String -> String -> String
 repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
-rowUnderRowMsg : List EffAtomTy -> List String -> List EffAtomTy -> List String -> String
+rowUnderRowMsg : ShownRow -> ShownRow -> String
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sequencingIfaceOf : String -> Option String
@@ -247,19 +249,19 @@ shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
 shapeOfGoalHint : String -> Mono -> Option String
 sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
-sharedLabelClause : String -> List Atom -> String -> List Atom -> String
+sharedLabelClause : String -> String -> List Atom -> String -> List Atom -> String
 sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> String -> Bool -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
-signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
+signatureRowHelp : String -> String -> List Atom -> List Atom -> Option String -> String
 starSpelling : String -> Option String -> String
 startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 storedFunctionHelp : String -> String
-strayRowMsg : List EffAtomTy -> List String -> String
+strayRowMsg : ShownRow -> String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
 takesRow : List Kind -> Bool
@@ -274,7 +276,7 @@ tyOfMsg : Option TabKey -> String
 tyVarNoun : List String -> String
 typeAsAuthorityMsg : String -> String -> String
 typeInRowSlotMsg : Ty -> String
-typeMismatchMsg : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> String
+typeMismatchMsg : TypeScope -> Mono -> Mono -> String
 typeParamAsRowMsg : String -> String -> String
 typeVarAsAuthorityMsg : String -> String -> String
 u64RangeText : String

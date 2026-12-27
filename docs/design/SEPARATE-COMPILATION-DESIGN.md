@@ -399,6 +399,12 @@ stored module exactly when each import has the recorded identity now
 decides where a module's files are looked for; whether they are used is decided by
 what the imports' checks produced.
 
+That digest is also kept by itself, under the module's source text and what it was read
+among (`observed/`, `module_store.savedObservedOf`). An emission that reads a module as
+its heads cannot compute it again and finds the module's files by it
+(`docs/design/IMPORT-COST-DESIGN.md` §10.1). A module's files carry the warnings of its
+own raw tree, which stand for them wherever a drive serves the module from a file.
+
 The identities chain: a change an importer can observe changes the identity of every
 module downstream, because a module's check reads its whole import closure (instances
 above all). Only a change no importer can observe is cut off.
@@ -416,7 +422,9 @@ differs and the importer is checked again.
   declaration only: a lifted local is numbered within its declaration
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
 - An emission that cannot use the program record (§7) lowers the entry unit and runs the
-  front end over every module: about 11 s with nothing else to do.
+  front end over every module, reading as its heads each module whose unit the store
+  holds (`docs/design/IMPORT-COST-DESIGN.md` §10.1): 7 to 8 s with one module added
+  (2026-12-27), 10 to 14 s where it reads every module whole.
 - A new exported function or a changed signature that no other module names is an
   emission from the record (§7). One that another module names lowers only the units
   that name it (§2.6), but the emission is of the whole program and the front end
@@ -444,6 +452,7 @@ differs and the importer is checked again.
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
 | `MEDAKA_UNIT_HEADS=0` | An emission of the whole program holds the bodies of every module; without it, of the modules the last record says it will lower (`docs/design/IMPORT-COST-DESIGN.md` §10). What it emits is the same either way. |
+| `MEDAKA_HEADS_FIRST=0` | An emission, of the whole program or of a part, parses, desugars and resolves every module whole; without it, under `MEDAKA_STORE_CUTOFF=1`, a module the store holds the unit of is read as its heads and seeded from its facts file (`docs/design/IMPORT-COST-DESIGN.md` §10.1). What it emits and says is the same either way. |
 | `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 | `MEDAKA_TEST_BUILDER=0` | `medaka test` builds every probe whole, by the tree's own emitter (§7.3). |
@@ -685,6 +694,17 @@ the same units). Measured 2026-12-26, a second run of each test, in instructions
 `ir/core_ir_lower_test` 47.2 G to 24.4 G. A probe of a few small modules costs 6% to 8%
 more, because an emission whose units are all held still runs the front end over every
 module (`archive/perf/2026-12-26-test-probe-builder-default.o7njSb/REPORT.md`).
+
+A probe's scratch program has no record of its own, so its emission is forecast from the
+record the build handed the tree (`emit_units.handedRecord`): most of its modules are
+modules of the program the build emitted, and the record says which of their units the
+store holds. Those modules are read as their heads
+(`docs/design/IMPORT-COST-DESIGN.md` §10.1). A test run prints nothing of its probe's
+emission unless `MEDAKA_PERF` is set. Measured 2026-12-27, against the same compiler
+with `MEDAKA_UNIT_HEADS=0`: `ir/core_ir_lower_test` 28.4 G to 23.5 G,
+`backend/llvm_emit_test` 28.3 G to 23.7 G, `types/tc_infer_test` 41.4 G to 35.4 G,
+`support/util_test` 10.4 G to 9.7 G
+(`archive/perf/2026-12-27-emit-heads-first.rRQ0ic/REPORT.md`).
 
 ## 8. What a unit may not decide for its program
 

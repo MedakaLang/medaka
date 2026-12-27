@@ -5,7 +5,8 @@
 import driver.source_closure.{closureDigest, sourcesUnder}
 import driver.module_store.{
   Found(..), ModuleStore(..), checkMadeBy, checkStoreAsked, keptModules,
-  soundModules, storeAsked, storedModulePath, storedDeclsPath, trimVersions
+  soundModules, storeAsked, storedModulePath, storedDeclsPath, trimChecked,
+  trimVersions
 }
 import support.ordmap.{omKeys}
 import list.{partition, sort, zip}
@@ -414,6 +415,36 @@ test "a module refused beside another owner of its C symbol is accepted without 
     match run
       Err e => fail e
       Ok code => expectNotEqual 0 code)
+
+-- A check store hands a module it holds on as its heads, which nothing could
+-- check.  A module that binds a symbol another module of the program binds is
+-- therefore never handed on so (`serve_policy.symbolSharers`): here each of
+-- the two was checked and stored alone, and the check of both says what a check
+-- with no store says.
+test "two stored modules that bind one C symbol at two signatures are refused by a check together" = withScratchDir
+  (dir =>
+    let run = do
+      _ <- stageLabs "\{dir}/i" ["ints"]
+      _ <- stageLabs "\{dir}/f" ["floats"]
+      _ <- stageLabs "\{dir}/both" ["ints", "floats"]
+      _ <- checkOver "\{dir}/store" "\{dir}/i"
+      _ <- checkOver "\{dir}/store" "\{dir}/f"
+      stored <- checkOver "\{dir}/store" "\{dir}/both"
+      bare <- checkIn ["MEDAKA_NO_CHECK_STORE=1"] [] "\{dir}/both"
+      Ok (stored, bare)
+    match run
+      Err e => fail e
+      Ok (Checked code out said _, Checked bareCode bareOut bareSaid _) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (bareCode, 1) (code, 1)),
+          labelFail
+            "the refusal"
+            (expectTrue
+              (S.contains
+                "`floatLabs` binds the C symbol `labs`"
+                (out ++ said))),
+          labelFail "what it says" (expectEqual (bareOut, bareSaid) (out, said)),
+        ])
 
 -- ── a row the graph solves ─────────────────────────────────────────────────
 
@@ -1641,7 +1672,9 @@ test "a trim of a store over its limit leaves half the limit, the newest" = with
     let stage n = do
       _ <- makeDir (version n)
       _ <- writeFile "\{version n}/m.mdki" "facts"
-      writeFile "\{version n}/m.mdkp" "observed"
+      _ <- writeFile "\{version n}/m.mdkp" "observed"
+      _ <- writeFile "\{version n}/m.mdkr0" "bodies"
+      writeFile "\{version n}/m.mdkr1" "bodies"
     -- The versions are staged within one second, so the test gives their ages:
     -- the third is the oldest and the rest are of one age, told by name.
     let age path = if S.endsWith "v3" path then 0.0 else 1.0
@@ -1840,3 +1873,29 @@ test "a module kept with its errors is served with them until its source changes
                 "row \{intToString n}"
                 (expectChecked modules writes over plain))
             (zip (zip [1..=9] rows) checks)))
+
+test "a trim removes a version that holds no facts file before any that holds one" = withScratchDir
+  (dir =>
+    let version n = "\{dir}/v\{intToString n}"
+    let stage n = do
+      _ <- makeDir (version n)
+      _ <- if n == 4 then Ok () else writeFile "\{version n}/m.mdki" "facts"
+      writeFile "\{version n}/m.mdkr1" "bodies"
+    match traverse stage [1..=5]
+      Err e => fail e
+      Ok _ =>
+        trimChecked 8 dir
+        let within = map sort (listDir dir)
+        trimChecked 4 dir
+        let left = match listDir dir
+          Ok names => names
+          Err _ => []
+        expectAll [
+          labelFail
+            "within the limit"
+            (expectEqual (Ok ["v1", "v2", "v3", "v4", "v5"]) within),
+          labelFail "two are left" (expectEqual 2 (length left)),
+          labelFail
+            "the one with no facts is gone"
+            (expectFalse (elem "v4" left)),
+        ])

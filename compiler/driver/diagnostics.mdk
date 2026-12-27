@@ -129,6 +129,7 @@ import frontend.marker.{
   preludeStandaloneShadowsWith,
 }
 import types.repr.{Scheme}
+import types.type_spelling.{scopeOfFile}
 import types.publish.{
   Behind(..), PubScheme(..), pubSchemes, TcReport(..), PartialAnalysis(..),
   partialAnalysis, noEntryTables, publishedEntrySchemes, pubSchemeIn,
@@ -1085,7 +1086,9 @@ checkFrontDriveWith steps target roots d =
   let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
       let (_, schemes, _, tcWarns) = entrySplit r
-      schemeLines r.trPartial.paTypeScope schemes ++ map tcMsg tcWarns
+      let scope =
+        option identity scopeOfFile d.fdFileModule r.trPartial.paTypeScope
+      schemeLines scope schemes ++ map tcMsg tcWarns
     _ => []
   (CheckDump { cdLines = lines, cdDrive = drive }, r, outputs)
 
@@ -1376,11 +1379,13 @@ public export data FrontInput = FrontInput {
 -- What the verb's drive is handed: the run's drive inputs and the program as
 -- resolve read it (its preludes, their memo key and the desugared modules).
 -- `fdMods` is `[]` for a single file, whose one module is named `__user__` (or as
--- `FrontNamedFile` names it) and has no file.
+-- `FrontNamedFile` names it) and has no file; `fdFileModule` is the id the loader
+-- gave that file.
 public export data FrontDriveIn = FrontDriveIn {
   fdInputs : DriveInputs,
   fdResolved : ResolvedProgram,
   fdMods : List (String, String, List Decl),
+  fdFileModule : Option String,
 }
 
 -- `foDiags` holds one bucket per loaded file, keyed by the loader's path, each
@@ -1442,6 +1447,7 @@ frontEnd exportsFor drive = go
             fdInputs = fi.fiInputs,
             fdResolved = resolved,
             fdMods = mods,
+            fdFileModule = None,
           }
         let driveWith warnings resolved =
           drivenGraph
@@ -1573,6 +1579,7 @@ frontSingle exportsFor drive fi naming (mid, path, raw) =
         fdInputs = fi.fiInputs,
         fdResolved = s.surfaceResolved,
         fdMods = [],
+        fdFileModule = Some mid,
       }
       let tcHalf = tcHalfOfPerModule (map dropModSchemes r.trDiagnostics)
       drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
@@ -1964,14 +1971,19 @@ public export data ProjectLoad = ProjectLoad {
   plCoreSrc : String,
 }
 
--- A `ProjectLoad` plus the internal-extern trust the resolve pass applies:
--- `None` trusts every module, `Some stdlibDir` trusts the modules
--- `projectTrust` derives from the loaded graph, judged against
--- `stdlibDir`.
+-- A `ProjectLoad` plus the internal-extern trust the resolve pass applies.
 public export data ProjectQuery = ProjectQuery {
   pqLoad : ProjectLoad,
-  pqTrustRoot : Option String,
+  pqTrust : QueryTrust,
 }
+
+-- The modules that may name an internal extern: every one, those `projectTrust`
+-- derives from the loaded graph as judged against the stdlib's directory, or the
+-- named ones, every other being of the class given.
+public export data QueryTrust =
+  | TrustEvery
+  | TrustJudged String
+  | TrustNamed (List String) TrustClass
 
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
 -- call (the LSP's session caches) builds its own `ProjectLoad`.
@@ -2010,7 +2022,7 @@ rootsOwnership entry roots mods = match last roots
 -- The query that trusts every module: `allowInternal` set, no trusted-module list.
 export
 openQuery : ProjectLoad -> ProjectQuery
-openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
+openQuery load = ProjectQuery { pqLoad = load, pqTrust = TrustEvery }
 
 -- The query that trusts what `check` trusts without `--allow-internal`: the
 -- modules `projectTrust` derives from the loaded graph, judged against
@@ -2018,20 +2030,21 @@ openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
 export
 checkQuery : ProjectLoad -> String -> ProjectQuery
 checkQuery load stdlibDir =
-  ProjectQuery { pqLoad = load, pqTrustRoot = Some stdlibDir }
+  ProjectQuery { pqLoad = load, pqTrust = TrustJudged stdlibDir }
 
--- The `allowInternal` flag and trusted-module list the query's trust root
+-- The `allowInternal` flag and trusted-module list the query's trust
 -- stands for over the graph [mods] a load read.  They gate the internal-extern
 -- guard on the RESOLVE pass as `resolveModulesErrorsPairsG` (the human
 -- `check`/`run`/`build` multi-module gate) does: a module is trusted (no
 -- internalExterns restriction) when `allowInternal` is set OR its modId is in
 -- the trusted set.
-queryTrust : Option String ->
+queryTrust : QueryTrust ->
   ProjectLoad ->
   List (String, String, List Decl) ->
   <IO> (Bool, List String, TrustClasses)
-queryTrust None _ _ = (True, [], noClasses)
-queryTrust (Some stdlibDir) load mods =
+queryTrust TrustEvery _ _ = (True, [], noClasses)
+queryTrust (TrustNamed trusted cls) _ _ = (False, trusted, ownClasses cls)
+queryTrust (TrustJudged stdlibDir) load mods =
   let (trusted, classes) =
     projectTrust load.plEntry load.plRoots stdlibDir (map dropPathTriple mods)
   (False, trusted, classes)
@@ -2194,7 +2207,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err le) =
 projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
-  let (allowInternal, trusted, classes) = queryTrust query.pqTrustRoot load mods
+  let (allowInternal, trusted, classes) = queryTrust query.pqTrust load mods
   let chainKey = chainKeyOf load.plEntry roots
   let (inputs, steps) = match load.plFacts
     None => (ownedInputs load mods, RecordSteps)
@@ -2731,10 +2744,15 @@ typecheckDiagsFold : DriveOutputs ->
   List (String, List Diag) ->
   List (String, List Diag)
 typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid buckets =
+  -- The rows the drive's caller read of a module it seeded from a file stand
+  -- for that module's raw-tree diagnostics when the drive served it.
+  let seeded = restrictedPairs outputs.doServed outputs.doCarried
   let (warnings, carried) = match allWarnings
-    ServedWarnings base rows stored =>
-      (base, omFromPairs (restrictedPairs outputs.doServed stored) rows)
-    _ => (allWarnings, omEmpty)
+    ServedWarnings base rows stored => (
+      base,
+      omFromPairs (restrictedPairs outputs.doServed stored ++ seeded) rows,
+    )
+    _ => (allWarnings, omFromPairs seeded omEmpty)
   let served = match warnings
     CachedWarnings key => Some key
     _ => None

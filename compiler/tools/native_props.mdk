@@ -31,14 +31,15 @@ import string.{stripPrefix}
 import int as Int
 import tools.probe_backend.{
   ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
-  probeNamed, runProbe
+  probeNamed, runProbeWith
 }
 import tools.probe_transcript.{
-  Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
-  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, Region, Splice,
-  declRegions, linesIn, noSplice, spliceAfter, withRegions, withTarget,
-  coreAlias, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
-  runtimeShimModule, sentinelLine, startTag, tagsInOrder, valuePrintExprWith
+  Chunk(..), ProbeRun, Section(..), abortLine, chunksOf, decodeValue, endTag,
+  entryArms, resumeAfter, mintNonce, freshProbeNonce, noncedPrefix,
+  probeNameNonce, Region, Splice, declRegions, linesIn, noSplice, spliceAfter,
+  withRegions, withTarget, coreAlias, runtimeAlias, runtimeDependencyName,
+  runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
+  tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{defRhsToLexableString, ppTy}
 import tools.prop_plan.{
@@ -50,7 +51,8 @@ import tools.prop_plan.{
   softCtorWeights, builtinOrigin, intMin, intMax, structuralRngModulus,
   structuralRngMultiplier, structuralRngIncrement, structuralRngMixMultiplier1,
   structuralRngMixMultiplier2, structuralRngWordModulus, structuralRngWordHalf,
-  ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps
+  ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps,
+  shrinkFuel, noInputsDetail
 }
 import tools.prop_runner.{
   PropResult(..), PropStatus(..), PropFailureKind(..), filterProps,
@@ -253,22 +255,23 @@ runnableHeads nonce lines = go
         None => more
     go (_ :: rest) i = go rest i
 
--- One probe run's exit code, stdout and stderr, read back as the plan's rows.
+-- The run [ran], and those that resume it through [rerun], read back as the
+-- plan's rows.  [ran] is the first run's exit code, stdout and stderr.
 export
 propResultsFromRun : ProbeBackend ->
   String ->
   NativePropPlan ->
-  Int ->
-  String ->
-  String ->
-  List PropResult
-propResultsFromRun _ _ (NativePropsSettled rows) _ _ _ = rows
-propResultsFromRun backend nonce (NativePropsToRun _ _ outcomes runnable) code stdout stderr =
+  (Int, String, String) ->
+  ProbeRun ->
+  <IO> List PropResult
+propResultsFromRun _ _ (NativePropsSettled rows) _ _ = rows
+propResultsFromRun backend nonce (NativePropsToRun _ _ outcomes runnable) ran rerun =
   plannedRowsFrom
     backend
     outcomes
     runnable
-    (plannedRendered backend nonce runnable code stdout stderr)
+    (plannedRendered backend nonce runnable ran rerun)
+
 plannedRoot : List PlanModule -> String
 plannedRoot [] = ""
 plannedRoot [PlanModule name _ _] = name
@@ -659,41 +662,49 @@ buildAndRunPlanned backend splice target entry out tmp jobs nonce =
       Err
         (NativeBuildFailure
           "\{probeLabel backend} property runner: \{probeBuildFailure backend paths splice target rep}")
-    Ok _ => match runProbe backend paths []
-      Err e =>
-        Err
-          (NativeRuntimeFailure
-            "\{probeLabel backend} property runner: could not run the compiled probe: \{e}")
-      Ok (code, stdout, stderr) =>
-        plannedRendered
-          backend
-          nonce
-          jobs
-          code
-          stdout
-          (probeNamed entry splice target stderr)
+    Ok _ =>
+      let run arguments =
+        map
+          ((code, stdout, stderr) =>
+            (code, stdout, probeNamed entry splice target stderr))
+          (runProbeWith backend paths [] arguments)
+      match run []
+        Err e =>
+          Err
+            (NativeRuntimeFailure
+              "\{probeLabel backend} property runner: could not run the compiled probe: \{e}")
+        Ok ran => plannedRendered backend nonce jobs ran run
 
 plannedRendered : ProbeBackend ->
   String ->
   List NativePlanOutcome ->
+  (Int, String, String) ->
+  ProbeRun ->
+  <IO> Result NativeFailure (List PropResult)
+plannedRendered backend nonce jobs ran rerun =
+  resumeAfter (propsEnded backend nonce) 0 (plannedDeclRequests jobs) ran rerun
+
+-- One run over [props], the properties from number [first] on: a row for each,
+-- with the number of the property the run ended in when one had started and not
+-- finished.
+propsEnded : ProbeBackend ->
+  String ->
   Int ->
-  String ->
-  String ->
-  Result NativeFailure (List PropResult)
-plannedRendered backend nonce jobs code stdout stderr =
-  let props = plannedDeclRequests jobs
+  List (Decl, PropRequest) ->
+  (Int, String, String) ->
+  Result NativeFailure (List PropResult, Option Int)
+propsEnded backend nonce first props (code, stdout, stderr) =
   let prefix = noncedPrefix sentinelBase nonce
   let chunks = chunksOf prefix (splitNl stdout)
   let errLines = splitNl stderr
   let note = abortNote backend code (filter (unmarked prefix) errLines)
-  if tagsInOrder (expectedTags 0 props) chunks then
-    Ok
-      (renderAll
-        backend
-        (Streams chunks (chunksOf prefix errLines))
-        note
-        0
-        props)
+  if tagsInOrder (expectedTags first props) chunks then
+    let index = indexNativeChunks chunks omEmpty
+    let errIndex = indexNativeChunks (chunksOf prefix errLines) omEmpty
+    Ok (
+      renderIndexed backend (Indexed index errIndex) note first props,
+      find (endedIn index) [first..first + listLen props],
+    )
   else
     Err
       (NativeProtocolFailure
@@ -714,7 +725,7 @@ unmarked prefix line = not (startsWith prefix line)
 
 abortNote : ProbeBackend -> Int -> List String -> String
 abortNote backend code errLines =
-  let first = firstNonEmptyLine errLines
+  let first = abortLine errLines
   "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
 
 data TranscriptField =
@@ -731,28 +742,18 @@ transcriptField tag chunks = match omLookup tag chunks
     Some text => FieldDecoded text
     None => FieldMalformed
 
--- A probe's transcript on standard output, and the chunks of its standard
--- error, which only a replay writes sentinels into.
-data Streams = Streams (List Chunk) (List Chunk)
+-- Whether the run ended in property [i]: it started and its last field is not
+-- complete.
+endedIn : OrdMap Chunk -> Int -> Bool
+endedIn chunks i =
+  omHasKey (startTag i) chunks
+    && (match omLookup (detailTag i) chunks
+      Some (Chunk _ _ done) => not done
+      None => True)
 
--- Two indexes of chunks by tag: standard output's, then standard error's.
+-- Two indexes of chunks by tag: standard output's, then standard error's, which
+-- only a replay writes sentinels into.
 data Indexed = Indexed (OrdMap Chunk) (OrdMap Chunk)
-
-renderAll : ProbeBackend ->
-  Streams ->
-  String ->
-  Int ->
-  List (Decl, PropRequest) ->
-  List PropResult
-renderAll backend (Streams chunks errChunks) note i requests =
-  renderIndexed
-    backend
-    (Indexed
-      (indexNativeChunks chunks omEmpty)
-      (indexNativeChunks errChunks omEmpty))
-    note
-    i
-    requests
 
 indexNativeChunks : List Chunk -> OrdMap Chunk -> OrdMap Chunk
 indexNativeChunks [] index = index
@@ -944,12 +945,11 @@ plannedSection nonce spellings modules env jobs =
         ]
         ++ plannedPropLines nonce modules graph jobs 0
         ++ graphLines nonce modules env (coreAlias nonce) prefix graph
-        ++ graphAuxLines nonce modules env (coreAlias nonce) prefix graph,
+        ++ graphAuxLines nonce modules env (coreAlias nonce) prefix graph
+        ++ plannedRunnerLines nonce jobs 0,
     secEntry =
-      plannedMainLines nonce jobs 0
-        ++ [
-          "  \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
-        ],
+      ["  match \{runtimeAlias nonce}.args ()"]
+        ++ entryArms (runnerName nonce) 0 (listLen jobs),
   }
 
 generatedPrefix : String -> String
@@ -2269,7 +2269,7 @@ plannedFailureLines : String ->
   List GenPlan ->
   List String
 plannedFailureLines nonce i [] _ = [
-  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"counterexample\", (_ => False))",
+  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"\{noInputsDetail}\", (_ => False))",
 ]
 plannedFailureLines nonce i ps plans = [
   "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else \{plannedShrinkStart nonce i ps plans}",
@@ -2277,7 +2277,7 @@ plannedFailureLines nonce i ps plans = [
 
 plannedShrinkStart : String -> Int -> List PropParam -> List GenPlan -> String
 plannedShrinkStart nonce i ps _plans =
-  "\{shrinkName nonce i} 100 \{joinWith " " (paramSlots nonce i ps)}"
+  "\{shrinkName nonce i} \{intToString shrinkFuel} \{joinWith " " (paramSlots nonce i ps)}"
 
 -- The run of property [i] on the arguments its shrinking ended at, which the
 -- probe's `main` calls once between the replay sentinels.
@@ -2395,7 +2395,7 @@ plannedDetailSlots : String ->
   List PropParam ->
   List GenPlan ->
   String
-plannedDetailSlots _ _ _ [] _ = "\"counterexample\""
+plannedDetailSlots _ _ _ [] _ = "\"\{noInputsDetail}\""
 plannedDetailSlots nonce graph i ps plans =
   plannedDetailSlotsGo nonce graph i ps plans 0
 
@@ -2443,10 +2443,20 @@ rebuildCtor ref fields values named =
   else
     "\{ref} \{joinWith " " (map paren values)}"
 
-plannedMainLines : String -> List NativePlanOutcome -> Int -> List String
-plannedMainLines _ [] _ = []
-plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _ _) r _plans) :: rest) i =
+runnerName : String -> Int -> String
+runnerName nonce i = "\{generatedPrefix nonce}runner_\{intToString i}"
+
+-- Per property, a runner: it seeds the generators from the property's own
+-- request, prints the property's fields and calls the next runner.  The runner
+-- after the last property writes the end tag.
+plannedRunnerLines : String -> List NativePlanOutcome -> Int -> List String
+plannedRunnerLines nonce [] i = [
+  "\{runnerName nonce i} _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
+  "",
+]
+plannedRunnerLines nonce ((NativeRunnable (DProp _ _ _params _ _) r _plans) :: rest) i =
   [
+      "\{runnerName nonce i} _ =",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
       "  let _ = \{generatedPrefix nonce}state := ((\{intToString (propRequestSeed r)} % \{intToString structuralRngModulus}) + \{intToString structuralRngModulus}) % \{intToString structuralRngModulus}",
       "  let caller = \{runtimeAlias nonce}.randomState ()",
@@ -2466,9 +2476,11 @@ plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _ _) r _plans) :: res
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (coreAlias nonce ++ ".debug ok")}",
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (detailTag i)}\"",
       "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") "detail"}",
+      "  \{runnerName nonce (i + 1)} ()",
+      "",
     ]
-    ++ plannedMainLines nonce rest (i + 1)
-plannedMainLines nonce (_ :: rest) i = plannedMainLines nonce rest i
+    ++ plannedRunnerLines nonce rest (i + 1)
+plannedRunnerLines nonce (_ :: rest) i = plannedRunnerLines nonce rest i
 
 -- [header], then the target's source when the probe holds a copy of it.
 -- `core.mdk` is the auto-prelude, so splicing its declarations into a scratch

@@ -436,3 +436,121 @@ startupAbort dir =
 -- the coded line on stderr, as native does (I5).
 test "wasm strict init: a failing initialiser aborts before main prints" =
   withScratchDir startupAbort
+
+-- Each file call over a path of each kind, printed as the token its error starts
+-- with.  The program makes the paths, and a call that would change one it needs is
+-- made on a path that refuses it.
+tokensProgram : String
+tokensProgram =
+  r#"
+import list.{replicate}
+import string.{join, splitOnce, startsWith}
+
+token : Result String a -> String
+token (Ok _) = "ok"
+token (Err e) = match splitOnce ":" e
+  Some (code, _) => code
+  None => e
+
+long : String
+long = join "" (replicate 256 "n")
+
+reads : List (String, String -> <FileRead> String)
+reads = [
+  ("readFile", p => token (readFile p)),
+  ("readFileBytes", p => token (readFileBytes p)),
+  ("listDir", p => token (listDir p)),
+  ("statFile", p => token (statFile p)),
+  ("fileMode", p => token (fileMode p)),
+  ("isSymlink", p => token (isSymlink p)),
+  ("readLink", p => token (readLink p)),
+  ("canonicalizePath", p => token (canonicalizePath p)),
+]
+
+writes : List (String, String -> <FileWrite, FileLink> String)
+writes = [
+  ("fsync", p => token (fsync p)),
+  ("makeDir", p => token (makeDir p)),
+  ("createSymlink", p => token (createSymlink "t" p)),
+  ("setFileMode", p => token (setFileMode p 0o755)),
+  ("setModifiedTime", p => token (setModifiedTime p 1.0)),
+  ("removeDir", p => token (removeDir p)),
+  ("rename", p => token (rename p "nowhere/x")),
+  ("writeFile", p => token (writeFile p "")),
+  ("writeFileBytes", p => token (writeFileBytes p [||])),
+  ("writeFileMode", p => token (writeFileMode p 0o644 "")),
+  ("appendFile", p => token (appendFile p "")),
+]
+
+refusing : List String
+refusing = ["nowhere/y", "full", "file", "file/x", "link", "loop", "dang", "", long]
+
+setUp : Unit -> <FileWrite, FileLink> Result String Unit
+setUp () = do
+  makeDir "full"
+  writeFile "full/x" "x"
+  writeFile "file" "x"
+  createSymlink "file" "link"
+  createSymlink "loop" "loop"
+  createSymlink "nothing" "dang"
+
+main =
+  println (token (setUp ()))
+  each
+    (p =>
+      each (row => println "\{fst row} \{stringSlice 0 9 p}: \{snd row p}") reads
+      -- A write through a dangling link makes its target.
+      each
+        (row =>
+          if p /= "dang" || not (startsWith "write" (fst row) || fst row == "appendFile") then
+            println "\{fst row} \{stringSlice 0 9 p}: \{snd row p}")
+        writes)
+    refusing
+"#
+
+tokensAgree : String -> <IO, Exec, FileRead, FileWrite> Expectation
+tokensAgree dir =
+  let source = "\{dir}/tokens.mdk"
+  let native = "\{dir}/tokens.native"
+  let wasm = "\{dir}/tokens.wasm"
+  let runIn at words =
+    boundedVerbSeconds
+      60
+      "sh"
+      (["-c", "mkdir \"$0\" && cd \"$0\" && exec \"$@\"", "\{dir}/\{at}"]
+        ++ words)
+  let ran = do
+    () <- writeFile source tokensProgram
+    nativeBuild <- boundedVerbSeconds 120 (medakaBin ()) [
+      "build", source, "-o", native
+    ]
+    wasmBuild <- boundedVerbSeconds 120 "env" (wasmBuildArgv source wasm)
+    onNative <- runIn "native.d" [native]
+    onWasm <- runIn "wasm.d" ["node", underRoot "test/wasm/run.js", wasm]
+    Ok ([nativeBuild, wasmBuild], onNative, onWasm)
+  match ran
+    Err e => fail e
+    Ok (builds, onNative, onWasm) =>
+      match find ((code, _, _) => code /= 0) builds
+        Some (_, _, err) => fail "build failed: \{err}"
+        None =>
+          let (code, out, err) = onWasm
+          expectAll [
+            expectEqual (0, "") (code, err),
+            expectTextContainsAll
+              [
+                "ok\nreadFile nowhere/y: ENOENT\n",
+                "setFileMode link: ENOTSUP\n",
+                "setFileMode dang: ENOTSUP\n",
+                "removeDir full: ENOTEMPTY\n",
+                "readFile full: EISDIR\n",
+                "statFile file/x: ENOTDIR\n",
+                "readFile loop: ELOOP\n",
+                "makeDir nnnnnnnnn: ENAMETOOLONG\n",
+              ]
+              out,
+            expectEqual onNative onWasm,
+          ]
+
+test "every file call's error starts with native's token under node" =
+  withScratchDir tokensAgree

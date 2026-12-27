@@ -1,5 +1,5 @@
 # META
-source_lines=4700
+source_lines=4728
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -979,22 +979,34 @@ malformedHeadReaches mctx iface args =
         ieRowIfaceMatches owner iface && isSome (matchTyMonos opened args))
       (malformedHeads mctx)
 
--- The heads of the impls in scope their own checks reject, opened (`openedHead`), each
--- with its interface.  A goal is reported once the module's declarations are registered,
--- so the answer to the first holds for every later one.
+-- The heads and the `requires` of the impls in scope their own checks reject, opened
+-- (`openedHead`), each with its interface.  A `requires` poses its goal wherever the
+-- impl is used, over a type nothing can have an impl for.  A goal is reported once the
+-- module's declarations are registered, so the answer to the first holds for every
+-- later one.
 malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
 malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
   Some heads => heads
   None =>
+    let impls = mctx.mcCells.bodyImplEnvRef.value
+    let openedOf (iface, tys) =
+      map (opened => (iface, opened)) (openedHead mctx iface tys)
     let heads =
       filterMap
-        (row =>
-          map
-            (opened => (ieRowIface row, opened))
-            (openedHead mctx (ieRowIface row) (ieRowTys row)))
-        (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+        openedOf
+        (map (row => (ieRowIface row, ieRowTys row)) (ieRowsAll impls)
+          ++ flatMap requiredHeads (ieRowsRequiring impls))
     mctx.mcCells.malformedHeadsRef := Some heads
     heads
+
+requiredHeads : ImplRow -> List (IfaceRef, List Ty)
+requiredHeads row =
+  map
+    (r => (
+      IfaceRef { irName = r.requireHead, irOrigin = r.requireOrigin },
+      r.requireArgs,
+    ))
+    (ieRowRequires row)
 
 -- Whether the goal [args] of [iface] is one a wrong number of interface arguments
 -- explains: the goal has another number than [iface] has parameters, as a refused
@@ -1082,7 +1094,8 @@ kindMisfits want (Some params) nArgs =
 -- [tys] at positions of kinds [wants], each refused occurrence, its arguments
 -- included, replaced by a variable of its own, and whether there was one.  The
 -- variable is named by its place, [at] and the argument positions below it: a digit
--- starts no name a program writes.
+-- starts no name a program writes, and a dot would make it an alias's parameter
+-- (`unplacedParam` in types/tc_diag_text).
 openHeadTys : HeadJudge ->
   List (Option Kind) ->
   String ->
@@ -1095,13 +1108,28 @@ openHeadTys judge wants at tys =
         openHeadTy
           judge
           (optionOr None (get i wants))
-          "\{at}.\{intToString i}"
+          "\{at}/\{intToString i}"
           t)
       tys
   (map fst opened, anyList snd opened)
 
 openHeadTy : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
-openHeadTy judge want at ty = match tyAppSpine ty
+openHeadTy judge want at ty
+  | option False takesTerm want && isPlainType ty = (TyVar at, True)
+  | otherwise = openTypeHead judge want at ty
+
+-- Whether a position of kind [k] takes a row or an authority, for which no plain type
+-- stands (`rowArgOf`, `authArgOf` in types/tc_decls_types).
+takesTerm : Kind -> Bool
+takesTerm (KRow | KAuth _ _) = True
+takesTerm (KType | KArrow _ _) = False
+
+isPlainType : Ty -> Bool
+isPlainType (TyCon {} | TyApp _ _ | TyFun _ _ | TyTuple _) = True
+isPlainType _ = False
+
+openTypeHead : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openTypeHead judge want at ty = match tyAppSpine ty
   (hd@(TyCon { tyConName = n, tyConOrigin = o }), args) =>
     let params = judge.hjKinds o n
     if judge.hjAlias o n || kindMisfits want params (listLen args) then
@@ -4854,7 +4882,9 @@ methodRowSameNameView rows =
 (DTypeSig true "malformedHeadReaches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "owner") (PVar "opened"))) (EBinOp "&&" (EApp (EApp (EVar "ieRowIfaceMatches") (EVar "owner")) (EVar "iface")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))))) (EApp (EVar "malformedHeads") (EVar "mctx")))))
 (DTypeSig false "malformedHeads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
-(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "filterMap") (ELam ((PVar "row")) (EApp (EApp (EVar "map") (ELam ((PVar "opened")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EApp (EVar "ieRowIface") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row")))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
+(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "impls") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoLet false true (PVar "openedOf") (ELam ((PTuple (PVar "iface") (PVar "tys"))) (EApp (EApp (EVar "map") (ELam ((PVar "opened")) (ETuple (EVar "iface") (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EVar "tys"))))) (DoLet false false (PVar "heads") (EApp (EApp (EVar "filterMap") (EVar "openedOf")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EApp (EVar "ieRowTys") (EVar "row"))))) (EApp (EVar "ieRowsAll") (EVar "impls"))) (EApp (EApp (EVar "flatMap") (EVar "requiredHeads")) (EApp (EVar "ieRowsRequiring") (EVar "impls")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
+(DTypeSig false "requiredHeads" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "requiredHeads" ((PVar "row")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EFieldAccess (EVar "r") "requireHead")) (fa "irOrigin" (EFieldAccess (EVar "r") "requireOrigin")))) (EFieldAccess (EVar "r") "requireArgs")))) (EApp (EVar "ieRowRequires") (EVar "row"))))
 (DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args")))))))) (DoExpr (EMatch (EApp (EApp (EVar "ceRowOfIface") (EVar "ce")) (EVar "iface")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieWrongCount")))))))))
 (DTypeSig false "headsMayBeMalformed" (TyFun (TyCon "ModuleCtx") (TyCon "Bool")))
@@ -4872,9 +4902,17 @@ methodRowSameNameView rows =
 (DFunDef false "kindMisfits" (PWild (PCon "None") PWild) (EVar "False"))
 (DFunDef false "kindMisfits" ((PVar "want") (PCon "Some" (PVar "params")) (PVar "nArgs")) (EBinOp "||" (EBinOp ">" (EVar "nArgs") (EApp (EVar "listLen") (EVar "params"))) (EMatch (EVar "want") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "kindClashes") (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EVar "nArgs")) (EVar "params")))) (EVar "k"))) (arm (PCon "None") () (EVar "False")))))
 (DTypeSig false "openHeadTys" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool")))))))
-(DFunDef false "openHeadTys" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "tys")) (EBlock (DoLet false false (PVar "opened") (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "openHeadTy") (EVar "judge")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "get") (EVar "i")) (EVar "wants")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "t")))) (EVar "tys"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EVar "fst")) (EVar "opened")) (EApp (EApp (EVar "anyList") (EVar "snd")) (EVar "opened"))))))
+(DFunDef false "openHeadTys" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "tys")) (EBlock (DoLet false false (PVar "opened") (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "openHeadTy") (EVar "judge")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "get") (EVar "i")) (EVar "wants")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "t")))) (EVar "tys"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EVar "fst")) (EVar "opened")) (EApp (EApp (EVar "anyList") (EVar "snd")) (EVar "opened"))))))
 (DTypeSig false "openHeadTy" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
-(DFunDef false "openHeadTy" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (PVar "args")) () (EBlock (DoLet false false (PVar "params") (EApp (EApp (EFieldAccess (EVar "judge") "hjKinds") (EVar "o")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EFieldAccess (EVar "judge") "hjAlias") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "kindMisfits") (EVar "want")) (EVar "params")) (EApp (EVar "listLen") (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "params")))) (EVar "at")) (EVar "hd")) (EVar "args")))))) (arm (PTuple (PCon "TyFun" (PVar "a") (PVar "b")) (PList)) () (EMatch (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EListLit (EApp (EVar "Some") (EVar "KType")) (EApp (EVar "Some") (EVar "KType")))) (EVar "at")) (EListLit (EVar "a") (EVar "b"))) (arm (PTuple (PList (PVar "a2") (PVar "b2")) (PVar "found")) () (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "found"))) (arm PWild () (ETuple (EVar "ty") (EVar "False"))))) (arm (PTuple (PCon "TyTuple" (PVar "ts")) (PList)) () (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "Some") (EVar "KType")))) (EVar "ts"))) (EVar "at")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "opened")) (EVar "found"))))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EListLit)) (EVar "at")) (EVar "hd")) (EVar "args")))))
+(DFunDef false "openHeadTy" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "takesTerm")) (EVar "want")) (EApp (EVar "isPlainType") (EVar "ty"))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "openTypeHead") (EVar "judge")) (EVar "want")) (EVar "at")) (EVar "ty")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "takesTerm" (TyFun (TyCon "Kind") (TyCon "Bool")))
+(DFunDef false "takesTerm" ((POr (PCon "KRow") (PCon "KAuth" PWild PWild))) (EVar "True"))
+(DFunDef false "takesTerm" ((POr (PCon "KType") (PCon "KArrow" PWild PWild))) (EVar "False"))
+(DTypeSig false "isPlainType" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "isPlainType" ((POr (PRec "TyCon" () false) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild))) (EVar "True"))
+(DFunDef false "isPlainType" (PWild) (EVar "False"))
+(DTypeSig false "openTypeHead" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
+(DFunDef false "openTypeHead" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (PVar "args")) () (EBlock (DoLet false false (PVar "params") (EApp (EApp (EFieldAccess (EVar "judge") "hjKinds") (EVar "o")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EFieldAccess (EVar "judge") "hjAlias") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "kindMisfits") (EVar "want")) (EVar "params")) (EApp (EVar "listLen") (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "params")))) (EVar "at")) (EVar "hd")) (EVar "args")))))) (arm (PTuple (PCon "TyFun" (PVar "a") (PVar "b")) (PList)) () (EMatch (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EListLit (EApp (EVar "Some") (EVar "KType")) (EApp (EVar "Some") (EVar "KType")))) (EVar "at")) (EListLit (EVar "a") (EVar "b"))) (arm (PTuple (PList (PVar "a2") (PVar "b2")) (PVar "found")) () (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "found"))) (arm PWild () (ETuple (EVar "ty") (EVar "False"))))) (arm (PTuple (PCon "TyTuple" (PVar "ts")) (PList)) () (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "Some") (EVar "KType")))) (EVar "ts"))) (EVar "at")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "opened")) (EVar "found"))))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EListLit)) (EVar "at")) (EVar "hd")) (EVar "args")))))
 (DTypeSig false "openHeadArgs" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyCon "Bool"))))))))
 (DFunDef false "openHeadArgs" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EVar "wants")) (EVar "at")) (EVar "args"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "arg")) (EApp (EApp (EVar "TyApp") (EVar "acc")) (EVar "arg")))) (EVar "hd")) (EVar "opened")) (EVar "found")))))
 (DTypeSig true "goalIsIllKinded" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
@@ -5773,7 +5811,9 @@ methodRowSameNameView rows =
 (DTypeSig true "malformedHeadReaches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "owner") (PVar "opened"))) (EBinOp "&&" (EApp (EApp (EVar "ieRowIfaceMatches") (EVar "owner")) (EVar "iface")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))))) (EApp (EVar "malformedHeads") (EVar "mctx")))))
 (DTypeSig false "malformedHeads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
-(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "row")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "opened")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EApp (EVar "ieRowIface") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row")))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
+(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "impls") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoLet false true (PVar "openedOf") (ELam ((PTuple (PVar "iface") (PVar "tys"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "opened")) (ETuple (EVar "iface") (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EVar "tys"))))) (DoLet false false (PVar "heads") (EApp (EApp (EMethodRef "filterMap") (EVar "openedOf")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EApp (EVar "ieRowTys") (EVar "row"))))) (EApp (EVar "ieRowsAll") (EVar "impls"))) (EApp (EApp (EDictApp "flatMap") (EVar "requiredHeads")) (EApp (EVar "ieRowsRequiring") (EVar "impls")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
+(DTypeSig false "requiredHeads" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "requiredHeads" ((PVar "row")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EFieldAccess (EVar "r") "requireHead")) (fa "irOrigin" (EFieldAccess (EVar "r") "requireOrigin")))) (EFieldAccess (EVar "r") "requireArgs")))) (EApp (EVar "ieRowRequires") (EVar "row"))))
 (DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EMethodRef "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args")))))))) (DoExpr (EMatch (EApp (EApp (EVar "ceRowOfIface") (EVar "ce")) (EVar "iface")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieWrongCount")))))))))
 (DTypeSig false "headsMayBeMalformed" (TyFun (TyCon "ModuleCtx") (TyCon "Bool")))
@@ -5791,9 +5831,17 @@ methodRowSameNameView rows =
 (DFunDef false "kindMisfits" (PWild (PCon "None") PWild) (EVar "False"))
 (DFunDef false "kindMisfits" ((PVar "want") (PCon "Some" (PVar "params")) (PVar "nArgs")) (EBinOp "||" (EBinOp ">" (EVar "nArgs") (EApp (EVar "listLen") (EVar "params"))) (EMatch (EVar "want") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "kindClashes") (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EVar "nArgs")) (EVar "params")))) (EVar "k"))) (arm (PCon "None") () (EVar "False")))))
 (DTypeSig false "openHeadTys" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool")))))))
-(DFunDef false "openHeadTys" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "tys")) (EBlock (DoLet false false (PVar "opened") (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "openHeadTy") (EVar "judge")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "get") (EVar "i")) (EVar "wants")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "t")))) (EVar "tys"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "opened")) (EApp (EApp (EVar "anyList") (EVar "snd")) (EVar "opened"))))))
+(DFunDef false "openHeadTys" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "tys")) (EBlock (DoLet false false (PVar "opened") (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "openHeadTy") (EVar "judge")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "get") (EVar "i")) (EVar "wants")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "t")))) (EVar "tys"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "opened")) (EApp (EApp (EVar "anyList") (EVar "snd")) (EVar "opened"))))))
 (DTypeSig false "openHeadTy" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
-(DFunDef false "openHeadTy" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (PVar "args")) () (EBlock (DoLet false false (PVar "params") (EApp (EApp (EFieldAccess (EVar "judge") "hjKinds") (EVar "o")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EFieldAccess (EVar "judge") "hjAlias") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "kindMisfits") (EVar "want")) (EVar "params")) (EApp (EVar "listLen") (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "params")))) (EVar "at")) (EVar "hd")) (EVar "args")))))) (arm (PTuple (PCon "TyFun" (PVar "a") (PVar "b")) (PList)) () (EMatch (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EListLit (EApp (EVar "Some") (EVar "KType")) (EApp (EVar "Some") (EVar "KType")))) (EVar "at")) (EListLit (EVar "a") (EVar "b"))) (arm (PTuple (PList (PVar "a2") (PVar "b2")) (PVar "found")) () (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "found"))) (arm PWild () (ETuple (EVar "ty") (EVar "False"))))) (arm (PTuple (PCon "TyTuple" (PVar "ts")) (PList)) () (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "Some") (EVar "KType")))) (EVar "ts"))) (EVar "at")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "opened")) (EVar "found"))))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EListLit)) (EVar "at")) (EVar "hd")) (EVar "args")))))
+(DFunDef false "openHeadTy" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "takesTerm")) (EVar "want")) (EApp (EVar "isPlainType") (EVar "ty"))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "openTypeHead") (EVar "judge")) (EVar "want")) (EVar "at")) (EVar "ty")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "takesTerm" (TyFun (TyCon "Kind") (TyCon "Bool")))
+(DFunDef false "takesTerm" ((POr (PCon "KRow") (PCon "KAuth" PWild PWild))) (EVar "True"))
+(DFunDef false "takesTerm" ((POr (PCon "KType") (PCon "KArrow" PWild PWild))) (EVar "False"))
+(DTypeSig false "isPlainType" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "isPlainType" ((POr (PRec "TyCon" () false) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild))) (EVar "True"))
+(DFunDef false "isPlainType" (PWild) (EVar "False"))
+(DTypeSig false "openTypeHead" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
+(DFunDef false "openTypeHead" ((PVar "judge") (PVar "want") (PVar "at") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (PVar "args")) () (EBlock (DoLet false false (PVar "params") (EApp (EApp (EFieldAccess (EVar "judge") "hjKinds") (EVar "o")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EFieldAccess (EVar "judge") "hjAlias") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "kindMisfits") (EVar "want")) (EVar "params")) (EApp (EVar "listLen") (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EVar "at")) (EVar "True")) (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "params")))) (EVar "at")) (EVar "hd")) (EVar "args")))))) (arm (PTuple (PCon "TyFun" (PVar "a") (PVar "b")) (PList)) () (EMatch (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EListLit (EApp (EVar "Some") (EVar "KType")) (EApp (EVar "Some") (EVar "KType")))) (EVar "at")) (EListLit (EVar "a") (EVar "b"))) (arm (PTuple (PList (PVar "a2") (PVar "b2")) (PVar "found")) () (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "found"))) (arm PWild () (ETuple (EVar "ty") (EVar "False"))))) (arm (PTuple (PCon "TyTuple" (PVar "ts")) (PList)) () (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "Some") (EVar "KType")))) (EVar "ts"))) (EVar "at")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "opened")) (EVar "found"))))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "openHeadArgs") (EVar "judge")) (EListLit)) (EVar "at")) (EVar "hd")) (EVar "args")))))
 (DTypeSig false "openHeadArgs" (TyFun (TyCon "HeadJudge") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyCon "Bool"))))))))
 (DFunDef false "openHeadArgs" ((PVar "judge") (PVar "wants") (PVar "at") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PTuple (PVar "opened") (PVar "found")) (EApp (EApp (EApp (EApp (EVar "openHeadTys") (EVar "judge")) (EVar "wants")) (EVar "at")) (EVar "args"))) (DoExpr (ETuple (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "arg")) (EApp (EApp (EVar "TyApp") (EVar "acc")) (EVar "arg")))) (EVar "hd")) (EVar "opened")) (EVar "found")))))
 (DTypeSig true "goalIsIllKinded" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))

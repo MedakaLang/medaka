@@ -177,7 +177,7 @@ superviseEvalWorker medaka root target filterOpt requests0 = run requests0
               stderr
           let testDetail =
             if any isExampleRequest requests then
-              exampleAbortDetail code stderr
+              workerAbortDetail "the interpreter stopped" code stderr
             else
               workerAbortDetail "interpreter test worker aborted" code stderr
           match takeEvalPropBootstrap stdout
@@ -226,23 +226,19 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
     )
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
--- worker's stderr, and without one the first non-empty line (`abortLine`).
+-- worker's stderr, and without one the first non-empty line (`abortLine`).  In a
+-- checked program the only name the interpreter finds no value for is an extern it
+-- does not implement, which a compiled engine may.
 export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
-  "\{summary} (exit \{intToString code})"
-    ++ (if quoted == "" then "" else " — \{quoted}")
-
--- The detail of a child that died over doctest examples.  In a checked program
--- the only name the interpreter finds no value for is an extern it does not
--- implement, which a compiled engine may.
-exampleAbortDetail : Int -> String -> String
-exampleAbortDetail code stderr =
-  match splitOnce "unbound identifier: " (abortLine (splitNl stderr))
+  match splitOnce "[E-PANIC]: unbound identifier: " quoted
     Some (_, name) =>
       "the interpreter does not provide the extern `\{name}`, which the run reached; `medaka test --engines native` compiles it"
-    None => workerAbortDetail "the interpreter stopped" code stderr
+    None =>
+      "\{summary} (exit \{intToString code})"
+        ++ (if quoted == "" then "" else " — \{quoted}")
 
 requestNoun : EvalWorkerRequest -> String
 requestNoun (EvalExampleRequest _ _ _) = "example"

@@ -181,7 +181,12 @@ testSummary doc =
         ("\{file}: \{outcome doc} under \{engine}."
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
             ++ map propertyLine (items "properties" doc)
-            ++ testLines (items "tests" doc))
+            ++ testLines (items "tests" doc)
+            ++ map notRunLine (items "notRun" doc))
+
+notRunLine : Json -> String
+notRunLine row =
+  "NOT RUN, line \{countField "line" row}: \{textOr "?" "text" row} (an example's line is `-- > expr`)"
 
 -- A `test` declaration that did not pass, with what it compared; those that
 -- passed are one line.
