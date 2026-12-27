@@ -2064,7 +2064,8 @@ void mdk_print_bool(long long v) { printf(v ? "True\n" : "False\n"); }
  * bit-identical double — so `debug (0.1 + 0.2)` renders "0.30000000000000004",
  * not the old "%.12g" truncation "0.3".  Digits come from `%.*e` at the smallest
  * precision whose round-trip is bit-exact (compared as uint64 bit patterns, not
- * `double ==`, so a NaN can never spuriously match).
+ * `double ==`, so a NaN can never spuriously match).  A power of two needs one more
+ * try at each precision, `mdk_float_power_of_two_up`.
  *
  * The EXPONENT THRESHOLD is unchanged from the historical "%.12g" rule
  * (scientific iff decimal exponent < -4 or >= 12), so whole/round values still
@@ -2076,6 +2077,30 @@ void mdk_print_bool(long long v) { printf(v ? "True\n" : "False\n"); }
  * shared by mdk_print_float (bare-Float auto-print) and mdk_float_to_string (the
  * floatToString extern) — they MUST stay byte-identical, and both mirror the JS
  * host copies in test/wasm/run.js and playground/worker.js. */
+/* The double below a power of two is half as far away as the one above it, so the
+ * decimal nearest to it at some precision can lie below it and read back as another
+ * double while the next decimal up reads back as `d`: 2^544 is
+ * 5.758609657015292e+163, and `%.15e` writes ...291e+163.  Moves the digits of
+ * `sci`, which is `d` as `%.*e` writes it with `p` digits, one unit away from zero. */
+static void mdk_float_power_of_two_up(char *sci, size_t cap, int p) {
+  const char *s = sci;
+  int neg = *s == '-';
+  long long digits = 0, limit = 1;
+  for (s += neg; *s != 'e'; s++) if (*s != '.') digits = digits * 10 + (*s - '0');
+  int exp = atoi(s + 1);
+  for (int i = 0; i < p; i++) limit *= 10;
+  if (++digits == limit) { digits = limit / 10; exp++; }
+  char text[24];
+  snprintf(text, sizeof text, "%lld", digits);
+  snprintf(sci, cap, "%s%c%s%se%+03d", neg ? "-" : "", text[0], p > 1 ? "." : "",
+           text + 1, exp);
+}
+
+static int mdk_same_double(const char *text, double d) {
+  double back = strtod(text, NULL);
+  return memcmp(&back, &d, 8) == 0;
+}
+
 static void mdk_float_lexeme(double d, char *out) {
   if (isnan(d)) { strcpy(out, "nan"); return; }
   if (isinf(d)) { strcpy(out, d < 0 ? "-inf" : "inf"); return; }
@@ -2083,14 +2108,15 @@ static void mdk_float_lexeme(double d, char *out) {
 
   /* shortest significant-digit count: %.*e with precision p-1 == p sig digits. */
   char sci[64];
-  int p;
+  int p, binexp;
+  int power_of_two = fabs(frexp(d, &binexp)) == 0.5;
   for (p = 1; p <= 17; p++) {
     snprintf(sci, sizeof sci, "%.*e", p - 1, d);
-    double rt = strtod(sci, NULL);
-    uint64_t a, b;
-    memcpy(&a, &rt, 8);
-    memcpy(&b, &d, 8);
-    if (a == b) break;
+    if (mdk_same_double(sci, d)) break;
+    if (power_of_two) {
+      mdk_float_power_of_two_up(sci, sizeof sci, p);
+      if (mdk_same_double(sci, d)) break;
+    }
   }
   if (p > 17) snprintf(sci, sizeof sci, "%.*e", 16, d);
 
