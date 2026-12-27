@@ -1,5 +1,5 @@
 # META
-source_lines=2717
+source_lines=2732
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -495,13 +495,28 @@ renamedTools = [
   ("medaka_lint", "medaka_check, with `lint`"),
 ]
 
--- The `tools/list` descriptor for one tool: { name, description, inputSchema }.
+-- The `tools/list` descriptor for one tool: { name, description, inputSchema },
+-- and the mark of a tool a client is to load with the session.
 toolDescriptor : McpTool -> Json
-toolDescriptor (McpTool name desc schema _) = jObject [
-  ("name", JString name),
-  ("description", JString desc),
-  ("inputSchema", schema),
-]
+toolDescriptor (McpTool name desc schema _) =
+  jObject
+    ([
+        ("name", JString name),
+        ("description", JString desc),
+        ("inputSchema", schema),
+      ]
+      ++ (if elem name loadedUpFront then
+        [("_meta", jObject [("anthropic/alwaysLoad", JBool True)])]
+      else
+        []))
+
+-- The tools a client has from the start of a session, description and schema.
+-- Claude Code gives a session only the names of the others, and a call of one
+-- takes a search for it first: no session made that search for a tool of this
+-- server. Each name here costs every session, and every subagent, the size of
+-- its descriptor.
+loadedUpFront : List String
+loadedUpFront = ["medaka_check", "medaka_find"]
 
 navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
 navigated body (Ok json) = succeeded (body json)
@@ -2821,7 +2836,9 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "renamedTools" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "renamedTools" () (EListLit (ETuple (ELit (LString "medaka_symbols")) (ELit (LString "medaka_find, with `query` or `file`"))) (ETuple (ELit (LString "medaka_definition")) (ELit (LString "medaka_find, with `what: \"definition\"`"))) (ETuple (ELit (LString "medaka_references")) (ELit (LString "medaka_find"))) (ETuple (ELit (LString "medaka_implementations")) (ELit (LString "medaka_find, with `what: \"impls\"`"))) (ETuple (ELit (LString "medaka_type_at")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_explain_dispatch")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_fmt")) (ELit (LString "medaka_check, with `fix`"))) (ETuple (ELit (LString "medaka_lint")) (ELit (LString "medaka_check, with `lint`")))))
 (DTypeSig false "toolDescriptor" (TyFun (TyCon "McpTool") (TyCon "Json")))
-(DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema")))))
+(DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema"))) (EIf (EApp (EApp (EVar "elem") (EVar "name")) (EVar "loadedUpFront")) (EListLit (ETuple (ELit (LString "_meta")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "anthropic/alwaysLoad")) (EApp (EVar "JBool") (EVar "True"))))))) (EListLit)))))
+(DTypeSig false "loadedUpFront" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "loadedUpFront" () (EListLit (ELit (LString "medaka_check")) (ELit (LString "medaka_find"))))
 (DTypeSig false "navigated" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "ToolReply"))))
 (DFunDef false "navigated" ((PVar "body") (PCon "Ok" (PVar "json"))) (EApp (EVar "succeeded") (EApp (EVar "body") (EVar "json"))))
 (DFunDef false "navigated" (PWild (PCon "Err" (PVar "message"))) (EApp (EVar "toolArgError") (EVar "message")))
@@ -3177,7 +3194,9 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "renamedTools" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "renamedTools" () (EListLit (ETuple (ELit (LString "medaka_symbols")) (ELit (LString "medaka_find, with `query` or `file`"))) (ETuple (ELit (LString "medaka_definition")) (ELit (LString "medaka_find, with `what: \"definition\"`"))) (ETuple (ELit (LString "medaka_references")) (ELit (LString "medaka_find"))) (ETuple (ELit (LString "medaka_implementations")) (ELit (LString "medaka_find, with `what: \"impls\"`"))) (ETuple (ELit (LString "medaka_type_at")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_explain_dispatch")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_fmt")) (ELit (LString "medaka_check, with `fix`"))) (ETuple (ELit (LString "medaka_lint")) (ELit (LString "medaka_check, with `lint`")))))
 (DTypeSig false "toolDescriptor" (TyFun (TyCon "McpTool") (TyCon "Json")))
-(DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema")))))
+(DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "loadedUpFront")) (EListLit (ETuple (ELit (LString "_meta")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "anthropic/alwaysLoad")) (EApp (EVar "JBool") (EVar "True"))))))) (EListLit)))))
+(DTypeSig false "loadedUpFront" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "loadedUpFront" () (EListLit (ELit (LString "medaka_check")) (ELit (LString "medaka_find"))))
 (DTypeSig false "navigated" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "ToolReply"))))
 (DFunDef false "navigated" ((PVar "body") (PCon "Ok" (PVar "json"))) (EApp (EVar "succeeded") (EApp (EVar "body") (EVar "json"))))
 (DFunDef false "navigated" (PWild (PCon "Err" (PVar "message"))) (EApp (EVar "toolArgError") (EVar "message")))
