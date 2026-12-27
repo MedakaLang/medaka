@@ -16,20 +16,24 @@ import frontend.recovery_result.{
   recoveredCompleteness, recoveredDiagnostics
 }
 import frontend.syntax_source.{publishSyntax, syntaxRecovered}
-import list.{drop, last, sortOn, span, splitAt}
+import list.{drop, last, sortOn, span, splitAt, uniqueBy}
 import string.{contains, join, split, take, toChars}
 
 -- The errors of [src], which failed to parse with [e], in source order: one for
 -- each declaration that does not parse.  The declarations after the first bad one
 -- are judged by recovery, which can lose its place; when what it found does not
--- hold [e] itself, [e] stands alone.
+-- hold [e] itself, [e] stands alone.  Recovery may read a signature again with the
+-- clauses under it, and then finds the one mistake twice.
 export
 parseFailureDiags : String -> String -> ParseError -> List Diag
 parseFailureDiags path src e =
   let first = parseErrorDiagnostic e
   let found = failuresFrom recoveryPasses src
   let told = match find (sameFailure first) found
-    Some _ => filter (d => sameFailure first d || standsAlone d) found
+    Some _ =>
+      found
+        |> filter (d => sameFailure first d || standsAlone d)
+        |> uniqueBy sameFailure
     None => [first]
   map (parseDiagnosticToDiag path) (sortOn (lineCol << diagnosticLoc) told)
 
