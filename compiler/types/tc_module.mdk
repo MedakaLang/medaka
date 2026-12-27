@@ -194,7 +194,8 @@ import types.tc_groups.{
   sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
+  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, ordinalSentinelMsg,
+  topLevelEffectMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
@@ -3659,7 +3660,10 @@ valueInitStep rules key older seed bindings marked mctx envs =
     let (violations, order) = match rules
       CheckRules => initRulesAndOrder purity g
       OrderOnly => ([], initOrder g)
-    (map (initViolationDiag at) violations, placeOrderRow older (key, order))
+    (
+      map (initViolationDiag purity.iiSchemes at) violations,
+      placeOrderRow older (key, order),
+    )
   match narrowablePart graph
     None =>
       let decided = decide graph
@@ -3667,13 +3671,25 @@ valueInitStep rules key older seed bindings marked mctx envs =
     Some part => solved => decide (narrowSolvedSites solved part)
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
-initViolationDiag : Option Loc -> InitViolation -> TcDiag
-initViolationDiag at violation =
-  let (code, loc, msg) = match violation
-    ImpureValue name row loc =>
-      (TToplevelEffect, loc, topLevelEffectMsg name row)
-    CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
-  TcDiag code 1 (orElseLoc loc at) msg None None TcAlone
+initViolationDiag : OrdMap Scheme -> Option Loc -> InitViolation -> TcDiag
+initViolationDiag _ at (ImpureValue name row loc) =
+  TcDiag
+    TToplevelEffect
+    1
+    (orElseLoc loc at)
+    (topLevelEffectMsg name row)
+    None
+    None
+    TcAlone
+initViolationDiag schemes at (CyclicValue name path others loc) =
+  TcDiag
+    TCyclicValue
+    1
+    (orElseLoc loc at)
+    (cyclicValueMsg name path others)
+    (Some (cyclicValueHelp name (map schemeMono (omLookup name schemes))))
+    None
+    TcAlone
 
 -- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
 placeOrderRow : Int ->

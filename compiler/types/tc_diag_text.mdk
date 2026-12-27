@@ -25,6 +25,7 @@ import types.tc_mono.{
   monoUnboundIds,
   firstIdConflict,
   headIdConflict,
+  headMonoNode,
   headTyconMono,
   headTyconNameMono,
   isPreludeOrigin,
@@ -73,7 +74,7 @@ import types.repr.{
   ppTyAtom,
   tupleHeadTagTc,
 }
-import types.registry.{headKeyOfCon}
+import types.registry.{HeadKey, headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
   KeyEntry(..),
@@ -82,6 +83,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, last, take}
+import string as S
 import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), Behind(..), tcCode}
@@ -97,7 +99,6 @@ import support.util.{
   joinWith,
   listLen,
   lookupAssoc,
-  orElseOpt,
   reverseL,
   setRefName,
   sortUniqS,
@@ -791,9 +792,7 @@ optionOfOtherHint a b
 -- [opt] is the prelude's `Option` applied to a type that prints as [plain].
 isOptionOf : Mono -> Mono -> Bool
 isOptionOf opt plain = match normalize opt
-  TApp h x => match normalize h
-    TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
-    _ => False
+  TApp h x => preludeHeadIs "Option" h && ppMono x == ppMono plain
   _ => False
 
 -- One side is an `Array`, the other a `List`.  Their literals differ only by
@@ -816,11 +815,50 @@ builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
 export
 shapeMismatchHint : Mono -> Mono -> Option String
 shapeMismatchHint a b =
-  orElseOpt
-    (optionOfOtherHint a b)
-    (orElseOpt
-      (arrayListHint a b)
-      (orElseOpt (intFloatHint a b) (orElseOpt (charHint a b) (refHint a b))))
+  findMap
+    (hint => hint a b)
+    [
+      optionOfOtherHint,
+      optionResultHint,
+      stringContainerHint,
+      arrayListHint,
+      intFloatHint,
+      charHint,
+      refHint,
+    ]
+
+stringCharsHelp : String
+stringCharsHelp =
+  "a `String` is not a container: `string.chars` gives the list of its characters, and `string.fromChars` makes a string of such a list"
+
+-- One side is a `String`, the other a container of characters.
+stringContainerHint : Mono -> Mono -> Option String
+stringContainerHint a b
+  | builtinHeadIs "String" a && holdsChars b
+    || holdsChars a && builtinHeadIs "String" b = Some stringCharsHelp
+  | otherwise = None
+  where
+    holdsChars t = match normalize t
+      TApp _ x =>
+        builtinHeadIs "Char" x
+          && (isNone (headTyconMono t)
+            || builtinHeadIs "List" t
+            || builtinHeadIs "Array" t)
+      _ => False
+
+optionResultHint : Mono -> Mono -> Option String
+optionResultHint a b
+  | preludeHeadIs "Option" a && preludeHeadIs "Result" b
+    || preludeHeadIs "Result" a && preludeHeadIs "Option" b =
+    Some
+      "one side is an `Option`, `Some x` or `None`, and the other a `Result`, `Ok x` or `Err e`; `okOr e` makes a `Result` of an `Option`, and `toOption` an `Option` of a `Result`"
+  | otherwise = None
+
+-- [t] is headed by the prelude's type [name].
+preludeHeadIs : String -> Mono -> Bool
+preludeHeadIs name t = match headMonoNode t
+  TCon n o => n == name && isPreludeOrUnstamped o
+  _ => False
 
 -- One side is an `Int`, the other a `Float`: neither converts to the other by
 -- itself.
@@ -1388,7 +1426,7 @@ undeclaredFieldMsg fname receiver =
 export
 fieldOfFunctionMsg : String -> String -> String
 fieldOfFunctionMsg fname receiver =
-  "no field `\{fname}` in `\{receiver}`: a function has no fields; to use a name a module exports, import it (`import m.{\{fname}}`) or qualify it through an alias (`import m as M`, then `M.\{fname}`)"
+  "no field `\{fname}` in `\{receiver}`: a function has no fields; to compose functions write `f << g` or `g >> f`, and to use a name a module exports, import it (`import m.{\{fname}}`) or qualify it through an alias (`import m as M`, then `M.\{fname}`)"
 
 -- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
 -- over such a type (`Point { x }`) never reaches here: it is a constructor
@@ -1555,8 +1593,7 @@ containerArgHint (Some "length") "String" =
   "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
 containerArgHint (Some "isEmpty") "String" =
   "a string is empty when it equals `\"\"`, so compare it: `s == \"\"`"
-containerArgHint _ "String" =
-  "to work over the string's characters, convert it with `string.toChars` first"
+containerArgHint _ "String" = stringCharsHelp
 containerArgHint _ "Bytes" =
   "convert the `Bytes` to an `Array` of its bytes with `bytes.toArray` first"
 containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
@@ -1578,15 +1615,19 @@ containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 -- own scrutinee, keeps the original List/Array message, which is the right
 -- advice there.
 export
-doBindArgMsg : String -> String
-doBindArgMsg argTy =
+doBindArgMsg : Bool -> String -> String
+doBindArgMsg True argTy =
+  "this `defer` block needs a `DeferredThenable` value here, such as `Async`, but got `\{argTy}`"
+doBindArgMsg False argTy =
   "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `\{argTy}`"
 
 export
-doBindArgHint : String -> String
-doBindArgHint "Unit" =
+doBindArgHint : Bool -> String -> String
+doBindArgHint True "Unit" =
+  "in an `Async` block, `liftIO (() => …)` of `async` makes a statement of an action that returns `Unit`; in any `defer` block it can be written `let _ = …`"
+doBindArgHint False "Unit" =
   "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
-doBindArgHint argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
+doBindArgHint _ argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
 -- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
@@ -1705,9 +1746,9 @@ letRecNonFunctionMsg name =
 
 -- [path] runs from the local value through the bindings of its group back to it.
 export
-localCyclicValueMsg : String -> List String -> String
-localCyclicValueMsg name path =
-  "`\{name}` evaluates itself while it is bound, through `\{joinWith " -> " path}`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `\{name}` does not call"
+localCyclicValueMsg : String -> List String -> List String -> String
+localCyclicValueMsg name path others =
+  "`\{name}` evaluates itself while it is bound, through `\{joinWith " -> " path}`\{alsoCyclic others}; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `\{name}` does not call"
 
 export
 ambiguousShadowHelp : String
@@ -1805,9 +1846,12 @@ superContextNoImplMsg subject derived superGoal pred predBare
     "`\{subject}` must provide its superinterface `\{superGoal}`, whose instance requires `\{pred}`, and no impl provides it; add `impl \{predBare}`"
 
 export
-missingImplMethodMsg : String -> List Ty -> String -> String
-missingImplMethodMsg iface tys method =
-  "`impl \{iface} \{joinWith " " (map ppTyAtom tys)}` is missing the method `\{method}`; define `\{method}` in the impl"
+missingImplMethodMsg : String -> List Ty -> List String -> String
+missingImplMethodMsg iface tys methods =
+  let (noun, them) = match methods
+    [method] => ("method", "`\{method}`")
+    _ => ("methods", "them")
+  "`impl \{iface} \{joinWith " " (map ppTyAtom tys)}` is missing the \{noun} \{quotedNames methods}; define \{them} in the impl"
 
 export
 ordinalSentinelMsg : String
@@ -2105,6 +2149,28 @@ signatureRowHelp here name declared extras _ = match sharedLabel extras declared
     "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
   None =>
     "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
+-- What to do when a body performs the whole of a label that [declared] bounds: the
+-- value a call was given is one whose bound its type does not carry.
+export
+unknownValueClause : List Atom -> List Atom -> String
+unknownValueClause extras declared =
+  let whole = filterList (authIsTop << atomAuth) extras
+  let bounded =
+    find
+      (y =>
+        not (authIsTop (atomAuth y)) && any (x => atomKey x == atomKey y) whole)
+      declared
+  match bounded
+    Some y =>
+      let atom = renderAtoms [y]
+      let example =
+        if S.contains ", " atom then
+          ""
+        else
+          ", as in `name : String @(\{atom})`"
+      "; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it\{example}"
+    None => ""
 
 -- The `help:` line of a fault in what a row writes for a module's label that
 -- has the spelling [name] of one of the language's own.
@@ -2499,9 +2565,28 @@ topLevelEffectMsg name row =
 -- [path] runs from the value through the nodes its initialiser evaluates back to the value,
 -- an impl node spelled `impl I T`.
 export
-cyclicValueMsg : String -> List String -> String
-cyclicValueMsg name path =
-  "top-level value `\{name}` evaluates itself while it is initialised, through `\{joinWith " -> " path}`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"
+cyclicValueMsg : String -> List String -> List String -> String
+cyclicValueMsg name path others =
+  "top-level value `\{name}` evaluates itself while it is initialised, through `\{joinWith " -> " path}`\{alsoCyclic others}; a top-level value is initialised once, in dependency order, so it cannot depend on itself"
+
+-- [others] are the values that evaluate themselves through the same cycle.
+alsoCyclic : List String -> String
+alsoCyclic [] = ""
+alsoCyclic [other] = ", and so does `\{other}`"
+alsoCyclic others = ", and so do \{quotedNames others}"
+
+parserHead : HeadKey
+parserHead = headKeyOfCon (OriginModule "parser") "ParserE"
+
+-- How [name], of type [ty] when that is known, can refer to itself.  A parser made a
+-- function would run without end, so it is told the library's own combinator.
+export
+cyclicValueHelp : String -> Option Mono -> String
+cyclicValueHelp name ty
+  | andThen ty headTyconMono == Some parserHead =
+    "a grammar that refers to itself is built with `recursive` of `parser`: write `\{name} = recursive grammar`, and `grammar \{name} = ...` with the rules that refer to `\{name}` in its `where`"
+  | otherwise =
+    "make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"
 
 -- [head] is the impl's argument types as written; [homes] are the modules that may declare
 -- it, empty where the drive carries no module identity (a flat probe with the prelude

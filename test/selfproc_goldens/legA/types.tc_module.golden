@@ -61,7 +61,7 @@ inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) 
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
-initViolationDiag : Option Loc -> InitViolation -> TcDiag
+initViolationDiag : Map String Scheme -> Option Loc -> InitViolation -> TcDiag
 isLiveMember : ModuleCtx -> Mono -> Bool
 isLiveVar : ModuleCtx -> Int -> Bool
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit

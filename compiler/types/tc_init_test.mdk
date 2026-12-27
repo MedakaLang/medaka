@@ -1275,8 +1275,8 @@ locatedParse src = fst (parseWithPositionsLocated src)
 
 violationTag : InitViolation -> String
 violationTag (ImpureValue name row loc) = locatedTag "\{name} \{row}" loc
-violationTag (CyclicValue name path loc) =
-  locatedTag "\{name}: \{joinWith " -> " path}" loc
+violationTag (v@(CyclicValue _ _ _ loc)) =
+  locatedTag (joinWith "" (cycleTag v)) loc
 
 locatedTag : String -> Option Loc -> String
 locatedTag what (Some (Loc _ l c _ _)) =
@@ -1442,7 +1442,9 @@ cyclesOf mods imported =
   flatMap cycleTag (checkInitRules inputs g)
 
 cycleTag : InitViolation -> List String
-cycleTag (CyclicValue name path _) = ["\{name}: \{joinWith " -> " path}"]
+cycleTag (CyclicValue name path others _) =
+  let rest = if isEmpty others then "" else " (and \{joinWith ", " others})"
+  ["\{name}: \{joinWith " -> " path}\{rest}"]
 cycleTag (ImpureValue _ _ _) = []
 
 cyclesOne : String -> List String
@@ -1463,9 +1465,9 @@ test "a value reading itself as an operand is rejected" =
     x = x + 1
     """)
 
-test "a value storing its partner and the partner evaluating it are both rejected" =
+test "a value storing its partner and the partner evaluating it are rejected together" =
   expectEqual
-    ["xs: xs -> ys -> xs", "ys: ys -> xs -> ys"]
+    ["xs: xs -> ys -> xs (and ys)"]
     (cyclesOne
       """
         xs : List Int
@@ -1894,9 +1896,7 @@ test "a continuation of an imported plain deferThen is not delayed" =
 test "interpRest: a defer receiver in the value's group is rejected" =
   expectEqual
     [
-      "interpRest: interpRest -> parseExpr -> parseAtom -> interpRest",
-      "parseExpr: parseExpr -> parseAtom -> interpRest -> parseExpr",
-      "parseAtom: parseAtom -> interpRest -> parseExpr -> parseAtom",
+      "interpRest: interpRest -> parseExpr -> parseAtom -> interpRest (and parseExpr, parseAtom)",
     ]
     (cyclesOne
       """
@@ -2017,9 +2017,9 @@ test "a value stored in its own constructor, list or record is rejected" =
         ts = (1, [ts])
         """)
 
-test "two values storing each other are both rejected" =
+test "two values storing each other are rejected together" =
   expectEqual
-    ["a: a -> b -> a", "b: b -> a -> b"]
+    ["a: a -> b -> a (and b)"]
     (cyclesOne
       """
         data T = T Int (List T)

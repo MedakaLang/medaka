@@ -44,6 +44,7 @@ isGuarded : WalkCtx -> Bool
 isInitialised : InitGraph -> InitNode -> Bool
 isNullaryClause : FunClause -> Bool
 isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
+joinCycles : MayReach -> List InitViolation -> List InitViolation
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
 knownIface : String -> Option String
 lambdaCtx : WalkCtx -> WalkCtx
