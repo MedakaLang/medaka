@@ -1079,8 +1079,12 @@ walkNode : InitWalk -> OrdMap (List RawClause) -> (Int, RawNode) -> InitNode
 walkNode w defaults (k, n) =
   let clauses =
     if n.rnodeKind == ImplNode then
-      let inherited = optionOr [] (omLookup n.rnodeKey defaults)
-      inherited ++ n.rnodeBodies
+      let defined = omFromNames (map (c => c.rcName) n.rnodeBodies) omEmpty
+      let inherited =
+        filter
+          (d => not (omHasKey d.rcName defined))
+          (optionOr [] (omLookup n.rnodeKey defaults))
+      n.rnodeBodies ++ inherited
     else
       n.rnodeBodies
   InitNode {

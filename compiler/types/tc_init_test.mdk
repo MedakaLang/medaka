@@ -1612,6 +1612,25 @@ test "storing a definition without parameters runs its body" =
     ),
   ]
 
+test "a default an impl defines for itself is no part of the impl" =
+  let withImpl body =
+    """
+    data T = T Int
+
+    interface I a where
+      m : a -> Int
+      m _ = total
+
+    impl I T\{body}
+
+    total : Int
+    total = m (T 3)
+    """
+  expectAll [
+    expectEqual [] (cyclesOne (withImpl " where\n  m (T n) = n")),
+    expectEqual ["total: total -> impl I T -> total"] (cyclesOne (withImpl "")),
+  ]
+
 test "an operator reaching its impl is rejected" =
   expectEqual
     ["total: total -> impl Eq Box -> total"]
