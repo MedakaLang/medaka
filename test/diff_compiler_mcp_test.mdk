@@ -3736,6 +3736,7 @@ test "medaka check --changed says so when the project has more files than it rea
   [
     "Changed: util.mdk",
     "INCOMPLETE: the project at . has more files and directories than one call reads",
+    "Checked alone, as the project above it did not read it, its walk having left it out or stopped first: util.mdk",
   ]
 
 test "medaka check --changed in a project whose own manifest is gone checks its files alone" = changedSays

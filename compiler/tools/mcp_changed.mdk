@@ -752,13 +752,16 @@ firstLine text = match split "\n" (trim text)
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
 -- programs of their own, which no check here read, and [cdReaders] those with no
 -- manifest above them that read one of them.  The caller checks both
--- (`tools.mcp.checkedPrograms`), the readers while it has time.
+-- (`tools.mcp.checkedPrograms`), the readers while it has time.  [cdUnread] are
+-- those of [cdAlone] that have a project above them whose walk did not read
+-- them.
 public export data Changed = Changed {
   cdFiles : List Json,
   cdLines : List String,
   cdProjects : List Json,
   cdErrors : Int,
   cdAlone : List String,
+  cdUnread : List String,
   cdReaders : List String,
 }
 
@@ -1003,6 +1006,7 @@ checkWithDependents session toolchain limit within dir change =
     cdProjects = map (r => r.prJson) reports,
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
+    cdUnread = flatMap (r => r.prOutside) reports,
     cdReaders = readers,
   }
 
