@@ -1,5 +1,5 @@
 # META
-source_lines=919
+source_lines=929
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -331,6 +331,14 @@ normalize m = match m
     Link t => normalizeLink cell t
     Unbound _ _ => m
   _ => m
+
+-- Whether [ty] is the builtin `String`, under whatever qualifiers.
+export
+isTextType : Mono -> Bool
+isTextType ty = match normalize ty
+  TQual inner _ => isTextType inner
+  TCon n o => sameTyConHead n o "String" OriginBuiltin
+  _ => False
 
 -- [cell] is a `Link` to [t]: resolve [t] to its root, re-point [cell] STRAIGHT at
 -- that root, and return it.  The write happens only when the chain is longer than
@@ -908,11 +916,13 @@ ppTyFunArg : Ty -> String
 ppTyFunArg (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyFunArg t = ppTy t
 
--- argument of application: wrap TyFun (prec>=1) and TyApp (prec>=2)
+-- argument of application: wrap TyFun (prec>=1), TyApp (prec>=2) and a
+-- qualified type, whose qualifier would otherwise read as the application's
 export
 ppTyAtom : Ty -> String
 ppTyAtom (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyAtom (TyApp a b) = "(" ++ ppTy (TyApp a b) ++ ")"
+ppTyAtom (t@(TyQual _ _ _)) = "(\{ppTy t})"
 ppTyAtom t = ppTy t
 
 export
@@ -942,6 +952,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "normalize" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
+(DTypeSig true "isTextType" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isTextType" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "isTextType") (EVar "inner"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "n")) (EVar "o")) (ELit (LString "String"))) (EVar "OriginBuiltin"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
@@ -1082,6 +1094,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppTyAtom" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTyAtom" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyFun") (EVar "a")) (EVar "b")))) (ELit (LString ")"))))
 (DFunDef false "ppTyAtom" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b")))) (ELit (LString ")"))))
+(DFunDef false "ppTyAtom" ((PAs "t" (PCon "TyQual" PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString ")"))))
 (DFunDef false "ppTyAtom" ((PVar "t")) (EApp (EVar "ppTy") (EVar "t")))
 (DTypeSig true "ppConstraint" (TyFun (TyCon "Constraint") (TyCon "String")))
 (DFunDef false "ppConstraint" ((PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PList))) false)) (EVar "iface"))
@@ -1107,6 +1120,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "normalize" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
+(DTypeSig true "isTextType" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isTextType" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "isTextType") (EVar "inner"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "n")) (EVar "o")) (ELit (LString "String"))) (EVar "OriginBuiltin"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
@@ -1247,6 +1262,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppTyAtom" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTyAtom" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyFun") (EVar "a")) (EVar "b")))) (ELit (LString ")"))))
 (DFunDef false "ppTyAtom" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b")))) (ELit (LString ")"))))
+(DFunDef false "ppTyAtom" ((PAs "t" (PCon "TyQual" PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString ")"))))
 (DFunDef false "ppTyAtom" ((PVar "t")) (EApp (EVar "ppTy") (EVar "t")))
 (DTypeSig true "ppConstraint" (TyFun (TyCon "Constraint") (TyCon "String")))
 (DFunDef false "ppConstraint" ((PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PList))) false)) (EVar "iface"))

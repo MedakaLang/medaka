@@ -1,5 +1,5 @@
 # META
-source_lines=2613
+source_lines=2626
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -502,6 +502,19 @@ export
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 implTupleHeadKindMsg iface n want =
   "instance head `\{ppConName (tupleHeadTagTc n)}` has the wrong kind for interface `\{iface}`: its type parameter \{indexedKindClause want}, but a tuple is kind `Type`; \{if takesRow want then "implement a non-graded interface for it, or use a row-indexed data type as the head" else "use a type whose parameters have the interface's kinds as the head"}"
+
+-- A qualifier written on a type other than `String`.
+export
+boundOffTextMsg : Ty -> List EffParamTy -> String
+boundOffTextMsg ty ps =
+  "the bound `\{qualifierSource escStr ps}` is written on `\{ppTy ty}`, and only a `String` lies within a bound"
+
+-- [moved]: the type with the bound on the `String` it ends in, where it ends in one.
+export
+boundOffTextHelp : Option Ty -> String
+boundOffTextHelp (Some moved) =
+  "write the bound on the text, as `\{ppTy moved}`"
+boundOffTextHelp None = "write the bound on a `String`, or drop it"
 
 export
 binderDomainTypeMsg : String -> String -> String
@@ -2757,6 +2770,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "implKindMismatchFix" ((PVar "iface") (PVar "ctor") (PVar "nApplied") (PVar "want")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "nApplied") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "takesRow") (EVar "want")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "an instance covers every index, so write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` with no arguments"))) (EIf (EApp (EVar "not") (EApp (EVar "takesRow") (EVar "want"))) (ELit (LString "use a type whose parameters have the interface's kinds as the head")) (EIf (EBinOp ">" (EVar "nApplied") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a graded interface binds the whole row-indexed family, so write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` with no arguments"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "give `")) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` a parameter used in an effect position at each `Row` slot, such as a field `Unit -> <e> a`, or implement a non-graded interface for it"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "implTupleHeadKindMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyCon "String")))))
 (DFunDef false "implTupleHeadKindMsg" ((PVar "iface") (PVar "n") (PVar "want")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "instance head `")) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EApp (EVar "tupleHeadTagTc") (EVar "n"))))) (ELit (LString "` has the wrong kind for interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: its type parameter "))) (EApp (EVar "$core.display") (EApp (EVar "indexedKindClause") (EVar "want")))) (ELit (LString ", but a tuple is kind `Type`; "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "takesRow") (EVar "want")) (ELit (LString "implement a non-graded interface for it, or use a row-indexed data type as the head")) (ELit (LString "use a type whose parameters have the interface's kinds as the head"))))) (ELit (LString ""))))
+(DTypeSig true "boundOffTextMsg" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
+(DFunDef false "boundOffTextMsg" ((PVar "ty") (PVar "ps")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the bound `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps")))) (ELit (LString "` is written on `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`, and only a `String` lies within a bound"))))
+(DTypeSig true "boundOffTextHelp" (TyFun (TyApp (TyCon "Option") (TyCon "Ty")) (TyCon "String")))
+(DFunDef false "boundOffTextHelp" ((PCon "Some" (PVar "moved"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write the bound on the text, as `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "moved")))) (ELit (LString "`"))))
+(DFunDef false "boundOffTextHelp" ((PCon "None")) (ELit (LString "write the bound on a `String`, or drop it")))
 (DTypeSig true "binderDomainTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "binderDomainTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` but is written with a domain, and only a `String` argument has an authority; give `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` the type `String` or drop the domain"))))
 (DTypeSig true "binderTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3509,6 +3527,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "implKindMismatchFix" ((PVar "iface") (PVar "ctor") (PVar "nApplied") (PVar "want")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "nApplied") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "takesRow") (EVar "want")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "an instance covers every index, so write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` with no arguments"))) (EIf (EApp (EVar "not") (EApp (EVar "takesRow") (EVar "want"))) (ELit (LString "use a type whose parameters have the interface's kinds as the head")) (EIf (EBinOp ">" (EVar "nApplied") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a graded interface binds the whole row-indexed family, so write `impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` with no arguments"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "give `")) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EVar "ctor")))) (ELit (LString "` a parameter used in an effect position at each `Row` slot, such as a field `Unit -> <e> a`, or implement a non-graded interface for it"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "implTupleHeadKindMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyCon "String")))))
 (DFunDef false "implTupleHeadKindMsg" ((PVar "iface") (PVar "n") (PVar "want")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "instance head `")) (EApp (EVar "$core.display") (EApp (EVar "ppConName") (EApp (EVar "tupleHeadTagTc") (EVar "n"))))) (ELit (LString "` has the wrong kind for interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: its type parameter "))) (EApp (EVar "$core.display") (EApp (EVar "indexedKindClause") (EVar "want")))) (ELit (LString ", but a tuple is kind `Type`; "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "takesRow") (EVar "want")) (ELit (LString "implement a non-graded interface for it, or use a row-indexed data type as the head")) (ELit (LString "use a type whose parameters have the interface's kinds as the head"))))) (ELit (LString ""))))
+(DTypeSig true "boundOffTextMsg" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
+(DFunDef false "boundOffTextMsg" ((PVar "ty") (PVar "ps")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the bound `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps")))) (ELit (LString "` is written on `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`, and only a `String` lies within a bound"))))
+(DTypeSig true "boundOffTextHelp" (TyFun (TyApp (TyCon "Option") (TyCon "Ty")) (TyCon "String")))
+(DFunDef false "boundOffTextHelp" ((PCon "Some" (PVar "moved"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write the bound on the text, as `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "moved")))) (ELit (LString "`"))))
+(DFunDef false "boundOffTextHelp" ((PCon "None")) (ELit (LString "write the bound on a `String`, or drop it")))
 (DTypeSig true "binderDomainTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "binderDomainTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` but is written with a domain, and only a `String` argument has an authority; give `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` the type `String` or drop the domain"))))
 (DTypeSig true "binderTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

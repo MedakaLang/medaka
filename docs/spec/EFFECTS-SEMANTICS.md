@@ -1221,7 +1221,11 @@ shadows every outer let and every outer checked type of that name (an arm that
 merely renames the scrutinee reads the scrutinee), and a let's right-hand side
 is read in the scope it was bound in, never against a later rebinding. A binder must have type `String`
 (`T-AUTHORITY-BINDER`) and serves labels of one domain (`T-AUTHORITY-DOMAIN`).
-A qualifier is written with a spaced `@`: `String @p`. A joined qualifier
+A qualifier is written with a spaced `@`: `String @p`. It is written on
+`String`, or on a type variable that a use gives `String`, and on no other
+type (`T-AUTHORITY-BINDER`): a bound holds a text, so `List String @p`, which
+would bound the list, is refused, and the texts of a list are bounded as
+`List (String @p)`. A joined qualifier
 `String @(a | b)` is bounded by the join `a ⊔ b`: a value within either
 authority, the type of a branch that returns one of two named arguments. Its
 names must be binders of one domain (`T-AUTHORITY-DOMAIN`). A qualifier or an

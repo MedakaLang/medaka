@@ -5,14 +5,14 @@
 -- `EFFECT-LEAKED` must never print.
 data Act (e : Effect) = Act (Unit -> <e> Unit)
 
-data R (p : Authority FileRead) = A { f : Act <> @p } | B { f : Act <Stdout> }
+data R (p : Authority FileRead) = A { f : (Act <>, String @p) } | B { f : (Act <Stdout>, String) }
 
 runIt : R p -> Unit
 runIt r = match r.f
-  Act g => g ()
+  (Act g, _) => g ()
 
 start : R p
-start = B { f = Act (_ => println "EFFECT-LEAKED") }
+start = B { f = (Act (_ => println "EFFECT-LEAKED"), "x") }
 
 main : Unit
 main = runIt start
