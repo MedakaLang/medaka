@@ -464,6 +464,18 @@ bounds in force, as it holds a file operation, by the real file that would run:
   without is looked up as `posix_spawnp` does, in the directories of `PATH` in
   order, and judged by the canonical form of the first executable regular file
   found.
+- A program written as a path is read by its text first, as a file path is
+  (above): made absolute over the working directory, with empty and `.`
+  components dropped, where a `..` removes a component of the working
+  directory's own. Any other `..` stays in the text, and a path that keeps
+  one is refused before its canonical form is taken. The system would pass
+  through whatever is at the components before that `..`, so the canonical
+  form would tell whether they are there. `./bin/../bin/tool` is refused
+  under `"./bin/*"`, and so is `./bin/tools/../tool`: a program path is not
+  walked beneath a directory the runtime holds, as a file path is, so no
+  `..` is known to stay inside one. Two authorities leave such a path to
+  its canonical form: one that holds `*`, and one with an exact element that
+  is the path's own text, which names what that text leads to.
 - An element that is a path is read as a file element is. An exact name is the
   file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
   directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:

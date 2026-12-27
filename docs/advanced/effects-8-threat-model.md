@@ -530,24 +530,23 @@ These are open, and each is the thing to search the tracker for.
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
   files. [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **A program's path that climbs out with `..` shows whether a directory
-  exists.** A program to start is judged by where the file system says its
+- **A program's path through a link shows whether the link leads
+  anywhere.** A program to start is judged by where the file system says its
   path leads, so the system walks the path before the check. Under
-  `Exec "tools/*"` nothing outside `tools/` is started. But a path put
-  together at run time that climbs out through a directory and back in is
-  admitted when that directory exists and refused when it does not, and one
-  that stays out is refused in different words for the two cases. The program
-  learns that the directory exists, and nothing of what it holds. A file's
-  path is not read this way: one that climbs out by its text is refused
-  before anything is looked up.
-  [#3644](https://github.com/MedakaLang/medaka/issues/3644)
+  `Exec "tools/*"` nothing outside `tools/` is started. But a path that
+  passes through a link is admitted or refused by where the link leads, and
+  is refused in different words when the link leads nowhere. The program
+  learns whether the link's target is there, and nothing of what it holds. A
+  `..` tells it nothing: a program path that keeps one when read by its
+  text is refused before anything is looked up. A file's path is not read by
+  where its links lead: one that leaves its bound by its text is refused the
+  same way, and a link out of the bound is refused whatever it leads to.
 
 One more is a place where the compiler accepts a call that the runtime then
 refuses. It lets a program do no more than its row says:
 
 - A `..` in a suffix chosen at run time is not seen by the compiler, and the
   runtime refuses it, as in the example above.
-  [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
 ## How this differs from a sandbox
 

@@ -1,0 +1,35 @@
+import string.{trim}
+
+-- Starts programs of the tree `test/exec_bound_test.mdk` lays out, from its
+-- directory, by paths that hold a `..`.  The one argument is the name of
+-- that directory in its parent.
+
+said : Result String (Int, String, String) -> String
+said (Err e) = "Err \{e}"
+said (Ok (0, out, _)) = trim out
+said (Ok (code, out, _)) = "exit \{intToString code}: \{debug out}"
+
+inDirectory : String -> <Exec "./bin/*"> String
+inDirectory name = said (runCommand ("./bin/" ++ name) [])
+
+-- The first `..` of such a path removes the working directory's own name.
+fromAbove : String -> <Exec "../*"> String
+fromAbove rest = said (runCommand ("../" ++ rest) [])
+
+-- The call's own grant is the path's text, which names what it leads to.
+exactly : Unit -> <Exec "./bin/../bin/tool"> String
+exactly () = said (runCommand "./bin/../bin/tool" [])
+
+main = match args ()
+  [here] =>
+    println "out and back: \{inDirectory "../bin/tool"}"
+    println
+      "out and back, past an absent directory: \{inDirectory "../absent/../bin/tool"}"
+    println "out and back, past a file: \{inDirectory "../solo/../bin/tool"}"
+    println "inside the directory: \{inDirectory "tools/../tool"}"
+    println "inside, past an absent directory: \{inDirectory "absent/../tool"}"
+    println "the working directory's own name: \{fromAbove "\{here}/bin/tool"}"
+    println
+      "after a name of the path's own: \{fromAbove "\{here}/bin/../bin/tool"}"
+    println "an exact element of the path's own text: \{exactly ()}"
+  _ => println "usage: the directory's name"

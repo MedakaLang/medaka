@@ -960,8 +960,8 @@ Nothing that was refused is admitted.
 Closed, for the calls each stage moves: the window between the check and the
 use (#3585) on Linux and macOS, with no `/proc`; the empty file a swapped
 write could leave; #3644's oracle, since step 3 refuses at the bottom of the
-stack before it looks at anything. The oracle stays where §5's check stays
-(below).
+stack before it looks at anything. Where §5's check stays (below) the oracle
+stays, but for a program path, which is refused by its text.
 
 Unchanged: a hard link or a mount inside a bound leads where it leads; a
 directory someone else renames into a bound's place is the bound; a
@@ -978,8 +978,17 @@ inside the bound. The two ports call by path, and give `EACCES` there.
 
 - **`Exec`.** A program is judged by its canonical path and started by that
   path. `posix_spawn` takes no descriptor, and `execveat` on a descriptor
-  opened close-on-exec cannot run a script. #3644's oracle stays for a
-  program path.
+  opened close-on-exec cannot run a script. A program path is read by its
+  text before that, and one that keeps a `..` is refused with nothing looked
+  up (`mdk_program_judge`), which closes #3644's oracle for it. That is the
+  checker's reading of a literal: a `..` after a named directory is not
+  resolved, because the directory can be a link, so such a path is within
+  no pattern and only within an exact element of its own text. Step 3
+  admits more for a file (`cfg/sub/../a.txt` under `"cfg/*"`), since its
+  walk holds the directory the `..` steps back into; no walk holds one
+  here. What a link on a program path leads to is still read: the path is
+  admitted or refused by where the link leads, and a refusal says whether
+  the link had a target.
 - **An open stream.** Each read and write is judged by §5's check, against
   the grant and the bounds in force, by its path and by the path the stream
   had when it was opened. The open is judged by the rule and acts at its
@@ -1055,6 +1064,9 @@ Each is reviewed before merge by an agent that did not write it.
    are named below.
 3. macOS confirmed in CI; what §10 built that nothing calls any more is
    removed; a faster walk where it is measured to matter.
+
+Beside the stages: a program path that keeps a `..` is refused by its text
+("What keeps §5's check", below).
 
 ### Stage 2: an entry, what a file is, a stream
 
