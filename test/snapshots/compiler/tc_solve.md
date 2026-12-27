@@ -1,5 +1,5 @@
 # META
-source_lines=2693
+source_lines=2705
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -1580,6 +1580,18 @@ determineByUniqueInstance mctx rigidIds obls =
     HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
     obls
 
+-- Determination of the goals [obls] before their boundary closes, where the rest
+-- of the program has yet to be read.  No commit binds one of [keptIds], and none of
+-- them is rigid: what is still to be read can give one a type, so an instance that
+-- needs it to is a candidate, and a goal with two candidates is left as it is.
+export
+determineKeeping : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
+determineKeeping mctx keptIds obls =
+  determineHolding
+    mctx
+    HeldVars { hvConstant = keptIds, hvRigid = omEmpty }
+    obls
+
 -- The field reads still held where a boundary closes, whose receiver can be a type only
 -- the instance of a goal gives: in `rows[0].name` it is the element `Index` determines.
 -- Improvement and determination run over the boundary's own [goals], as they will once
@@ -2969,6 +2981,8 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "improveHolding" ((PVar "dyn") (PVar "constantIds") (PVar "rigidIds") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "improveGoal") (EVar "dyn")) (EVar "constantIds")) (EVar "rigidIds")) (EVar "o")) (EApp (EApp (EVar "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "o"))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "determineByUniqueInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineByUniqueInstance" ((PVar "mctx") (PVar "rigidIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "rigidIds")) (fa "hvRigid" (EVar "rigidIds"))))) (EVar "obls")))
+(DTypeSig true "determineKeeping" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
+(DFunDef false "determineKeeping" ((PVar "mctx") (PVar "keptIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "keptIds")) (fa "hvRigid" (EVar "omEmpty"))))) (EVar "obls")))
 (DTypeSig true "settleDeterminedReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "UObligation"))) (TyCon "Unit"))))))
 (DFunDef false "settleDeterminedReads" ((PVar "dyn") (PVar "sigIds") (PVar "unownedIds") (PVar "goals")) (ELetGroup ((lgb "mctx" (clause () (EFieldAccess (EVar "dyn") "dcModule"))) (lgb "held" (clause (PWild) (EBinOp "+" (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "pendingJoinsRef") "value"))))) (lgb "go" (clause (PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "held") (ELit LUnit))) (DoLet false false (PVar "window") (EApp (EVar "goals") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "improveByUniqueImpl") (EVar "dyn")) (EApp (EVar "sigIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EApp (EApp (EVar "determineSettlingReads") (EVar "dyn")) (EVar "unownedIds")) (EVar "window"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EApp (EApp (EVar "determineByUniqueInstance") (EVar "mctx")) (EApp (EVar "unownedIds") (ELit LUnit))) (EVar "window")) (ELit LUnit))) (DoExpr (EApp (EVar "resolveShapedJoins") (EVar "dyn"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EVar "go") (ELit LUnit)) (ELit LUnit)))) (ELit LUnit))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "determineSettlingReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
@@ -3422,6 +3436,8 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "improveHolding" ((PVar "dyn") (PVar "constantIds") (PVar "rigidIds") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "improveGoal") (EVar "dyn")) (EVar "constantIds")) (EVar "rigidIds")) (EVar "o")) (EApp (EApp (EMethodRef "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "o"))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "determineByUniqueInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineByUniqueInstance" ((PVar "mctx") (PVar "rigidIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "rigidIds")) (fa "hvRigid" (EVar "rigidIds"))))) (EVar "obls")))
+(DTypeSig true "determineKeeping" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
+(DFunDef false "determineKeeping" ((PVar "mctx") (PVar "keptIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "keptIds")) (fa "hvRigid" (EVar "omEmpty"))))) (EVar "obls")))
 (DTypeSig true "settleDeterminedReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "UObligation"))) (TyCon "Unit"))))))
 (DFunDef false "settleDeterminedReads" ((PVar "dyn") (PVar "sigIds") (PVar "unownedIds") (PVar "goals")) (ELetGroup ((lgb "mctx" (clause () (EFieldAccess (EVar "dyn") "dcModule"))) (lgb "held" (clause (PWild) (EBinOp "+" (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "pendingJoinsRef") "value"))))) (lgb "go" (clause (PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "held") (ELit LUnit))) (DoLet false false (PVar "window") (EApp (EVar "goals") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "improveByUniqueImpl") (EVar "dyn")) (EApp (EVar "sigIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EApp (EApp (EVar "determineSettlingReads") (EVar "dyn")) (EVar "unownedIds")) (EVar "window"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EApp (EApp (EVar "determineByUniqueInstance") (EVar "mctx")) (EApp (EVar "unownedIds") (ELit LUnit))) (EVar "window")) (ELit LUnit))) (DoExpr (EApp (EVar "resolveShapedJoins") (EVar "dyn"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EVar "go") (ELit LUnit)) (ELit LUnit)))) (ELit LUnit))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "determineSettlingReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))

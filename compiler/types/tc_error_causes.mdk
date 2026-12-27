@@ -651,7 +651,7 @@ mismatchKey a b =
 -- leaves out the rows and authorities, which often differ between two uses of one
 -- binding.
 wholeKey : Mono -> String
-wholeKey t = oblArgKeyNaming (numberIn t) t
+wholeKey t = oblArgKeyNaming (numberIn t) intToString t
 
 shapeKey : Mono -> String
 shapeKey t = go t

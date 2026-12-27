@@ -22,7 +22,7 @@ checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
 closeMethodBody : DynCtx -> IfaceRef -> MethodBodyKind -> String -> EffectContract -> MethodBodyCheck -> Option Loc -> Bool
-cohCandidates : CohEntry -> Map String CohFile -> List CohImpl
+cohCandidates : CohEntry -> Map String CohFile -> List CohEntry
 cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohEntryOf : (Int, CohImpl) -> CohEntry
 cohFileFor : String -> Map String CohFile -> CohFile
@@ -39,6 +39,7 @@ cohIndexDrop : CohEntry -> Map String CohFile -> Map String CohFile
 cohIndexOf : List CohEntry -> Map String CohFile
 cohIsCrossModule : String -> String -> Bool
 cohKeepFirst : Option a -> Option a -> Option a
+cohKeepHard : CohSweep -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohMerge : List CohEntry -> List CohEntry -> List CohEntry
 cohMutuallySubsumes : List Mono -> List Mono -> Bool
 cohPairsPrelude : String -> String -> Bool
@@ -53,7 +54,7 @@ cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohScan : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan
 cohScanDone : CohScan -> Bool
-cohScanInner : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> List CohImpl -> CohScan -> CohScan
+cohScanInner : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> List CohEntry -> (Map Int Unit, CohScan) -> (Map Int Unit, CohScan)
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohStep : Mono -> Mono -> MStep Int Mono Mono
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool

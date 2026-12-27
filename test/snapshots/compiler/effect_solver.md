@@ -1,5 +1,5 @@
 # META
-source_lines=2592
+source_lines=2596
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -10,9 +10,9 @@ import map as M
 import map.{Map}
 import types.effect_authority.{
   renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
-  isClosedLevel, authBeyond, authNorm, authNormVars, authSub, authSubN,
-  authVars, authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern, authOrder, authTop, authvarDomain, pathReadingUnmet,
+  isClosedLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
+  linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
+  authOrder, authTop, authvarDomain, domainsApart, pathReadingUnmet,
   authPathBeyond, authUnknownTextVars, authUnheldTexts, authvarBinder,
   AuthBinder(..)
 }
@@ -1645,14 +1645,18 @@ defaultedNext _ (AConst _ | AJoin []) = False
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
 -- when any is, since its solution is then the least pattern above the lower bounds
 -- (`linkAuthvar`).
--- Variables of different orders are never one authority (EFFECTS-SEMANTICS
--- §4.1), so a class that holds two orders has no solution in which each
--- variable stands for the others.  Every member takes its own domain's top,
--- which each lower bound lies within; an upper bound that is narrower then
--- fails where it is checked.
+-- Variables of different orders or domains are never one authority
+-- (EFFECTS-SEMANTICS §4.1), so a class that holds two has no solution in which
+-- each variable stands for the others.  Every member takes its own domain's
+-- top, which each lower bound lies within; an upper bound that is narrower
+-- then fails where it is checked.
 mixedOrders : Ref Authvar -> List (Ref Authvar) -> Bool
 mixedOrders rep others =
-  anyList (cell => authOrder (AVar cell) /= authOrder (AVar rep)) others
+  anyList
+    (cell =>
+      authOrder (AVar cell) /= authOrder (AVar rep)
+        || domainsApart (authvarDomain rep) (authvarDomain cell))
+    others
 
 topEach : List (Ref Authvar) -> Unit
 topEach cells =
@@ -2598,7 +2602,7 @@ relationProven escape rel =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "pathReadingUnmet" false) (mem "authPathBeyond" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarBinder" false) (mem "AuthBinder" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "domainsApart" false) (mem "pathReadingUnmet" false) (mem "authPathBeyond" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarBinder" false) (mem "AuthBinder" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "atomsUnion" false) (mem "atomsDiff" false) (mem "atomKey" false) (mem "atomAuth" false) (mem "findAtom" false) (mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false) (mem "rowFlatMembers" false) (mem "rowHasSummary" false) (mem "linkRow" false) (mem "solveSummaryCell" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "anyList" false) (mem "allList" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -2801,7 +2805,7 @@ relationProven escape rel =
 (DFunDef false "defaultedNext" ((PVar "defaultable") (PCon "AJoin" (PCons (PVar "m") (PVar "ms")))) (EApp (EApp (EVar "allList") (EApp (EVar "defaultedNext") (EVar "defaultable"))) (EBinOp "::" (EVar "m") (EVar "ms"))))
 (DFunDef false "defaultedNext" (PWild (POr (PCon "AConst" PWild) (PCon "AJoin" (PList)))) (EVar "False"))
 (DTypeSig false "mixedOrders" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Bool"))))
-(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))))) (EVar "others")))
+(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))) (EApp (EApp (EVar "domainsApart") (EApp (EVar "authvarDomain") (EVar "rep"))) (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "others")))
 (DTypeSig false "topEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit")))
 (DFunDef false "topEach" ((PVar "cells")) (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "cells")))
 (DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
@@ -2920,7 +2924,7 @@ relationProven escape rel =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "pathReadingUnmet" false) (mem "authPathBeyond" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarBinder" false) (mem "AuthBinder" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "domainsApart" false) (mem "pathReadingUnmet" false) (mem "authPathBeyond" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarBinder" false) (mem "AuthBinder" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "atomsUnion" false) (mem "atomsDiff" false) (mem "atomKey" false) (mem "atomAuth" false) (mem "findAtom" false) (mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false) (mem "rowFlatMembers" false) (mem "rowHasSummary" false) (mem "linkRow" false) (mem "solveSummaryCell" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "anyList" false) (mem "allList" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -3123,7 +3127,7 @@ relationProven escape rel =
 (DFunDef false "defaultedNext" ((PVar "defaultable") (PCon "AJoin" (PCons (PVar "m") (PVar "ms")))) (EApp (EApp (EVar "allList") (EApp (EVar "defaultedNext") (EVar "defaultable"))) (EBinOp "::" (EVar "m") (EVar "ms"))))
 (DFunDef false "defaultedNext" (PWild (POr (PCon "AConst" PWild) (PCon "AJoin" (PList)))) (EVar "False"))
 (DTypeSig false "mixedOrders" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Bool"))))
-(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))))) (EVar "others")))
+(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))) (EApp (EApp (EVar "domainsApart") (EApp (EVar "authvarDomain") (EVar "rep"))) (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "others")))
 (DTypeSig false "topEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit")))
 (DFunDef false "topEach" ((PVar "cells")) (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "cells")))
 (DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
