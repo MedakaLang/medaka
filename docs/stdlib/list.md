@@ -637,7 +637,7 @@ Each element paired with its index, counting from `0`.
 
 ```
 mapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
-mapAccum f s _
+mapAccum f s xs
 ```
 
 A `map` that threads a state value from left to right.
@@ -1300,7 +1300,7 @@ The list split into runs of adjacent equal elements.
 
 ```
 partition : (a -> <e> Bool) -> List a -> <e> (List a, List a)
-partition p _
+partition p xs
 ```
 
 The elements satisfying `p`, and the elements that do not.
@@ -1355,6 +1355,7 @@ The values inside the `Err`s, with the `Ok`s dropped.
 
 ```
 partitionResults : List (Result e a) -> (List e, List a)
+partitionResults rs
 ```
 
 The `Err` values and the `Ok` values, as two lists.
