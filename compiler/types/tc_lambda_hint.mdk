@@ -1,0 +1,133 @@
+-- tc_lambda_hint: what a refusal at a lambda parameter says of the parameter.
+--
+-- A lambda parameter with no written type takes its type from its uses and from the value
+-- the lambda is given: a use as plain text, or a list of plain texts piped to it, makes it
+-- a type that reaches a whole domain.  An effect or authority refusal at a use of such a
+-- parameter says to write the type at the binder, where a refusal that remains names the
+-- value that does not fit.
+--
+-- The parameters are those of a lambda the source writes.  The lambdas of a `do` bind,
+-- of a section and of a local function are built without a span of their own, or their
+-- parameters without one, and are not among them.  A binder's written type reaches this
+-- tree as an annotation of the name, so a parameter whose name is annotated anywhere is
+-- not one either.
+
+import frontend.ast.{
+  Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
+}
+import frontend.ast_walk.{childExprs, declBodies, DeclBody(..)}
+import list.{head}
+import string.{split, stripPrefix}
+import support.diag_codes.{DiagCode(..)}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import types.publish.{TcDiag(..)}
+import types.tc_error_causes.{localBinding}
+
+-- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
+-- a lambda parameter with no written type saying so in its help.
+export
+lambdaParamHelps : List Decl -> List TcDiag -> List TcDiag
+lambdaParamHelps decls diags =
+  if any refusesAtBound diags then
+    let uses = parameterUses decls
+    map (helpAt uses) diags
+  else
+    diags
+
+-- An authority refusal is one at a bound.  An effect leak is one when a label it
+-- performs is a label its row holds, under a bound then: a leak of a label the row does
+-- not hold says nothing of the value at its place.
+refusesAtBound : TcDiag -> Bool
+refusesAtBound (TcDiag TAuthority _ _ _ _ _ _) = True
+refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfHeldLabel msg
+refusesAtBound _ = False
+
+-- Whether the effect leak message [msg] performs a label that its row holds.  The
+-- wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B> is
+-- allowed": a message worded otherwise is no such leak, so a change of that wording
+-- ends this help and nothing else.
+leakOfHeldLabel : String -> Bool
+leakOfHeldLabel msg = match split "> where only <" msg
+  [before, after] => match (
+    stripPrefix "performs <" before,
+    split "> is allowed" after,
+  )
+    (Some performed, allowed :: _) =>
+      let held = map labelOf (split ", " allowed)
+      any (atom => any (== labelOf atom) held) (split ", " performed)
+    _ => False
+  _ => False
+
+-- The label of an atom as a row prints it, a label and then its bound.
+labelOf : String -> String
+labelOf atom = optionOr atom (head (split " " atom))
+
+helpAt : OrdMap String -> TcDiag -> TcDiag
+helpAt uses (d@(TcDiag code sev (Some loc) msg help fix behind)) =
+  match omLookup (spanKey loc) uses
+    Some name if refusesAtBound d =>
+      let hint = parameterHelp name
+      let both = match help
+        Some h => "\{h}; \{hint}"
+        None => hint
+      TcDiag code sev (Some loc) msg (Some both) fix behind
+    _ => d
+helpAt _ d = d
+
+parameterHelp : String -> String
+parameterHelp name =
+  "`\{name}` is a lambda parameter with no type written, so its type comes from how it is used and from what it is given; write the type at the binder, as `(\{name} : T) =>`"
+
+-- What the walk of a module's bodies has found: the parameters and the annotated names by
+-- binder, and each use of a local with its span.
+data Found = Found {
+  fdParams : OrdMap String,
+  fdAnnotated : OrdMap Unit,
+  fdUses : List (Loc, String),
+}
+
+-- The name of the parameter used at each span.
+parameterUses : List Decl -> OrdMap String
+parameterUses decls =
+  let bodies =
+    flatMap (d => map ((DeclBody _ body) => body) (declBodies d)) decls
+  let found =
+    fold
+      visit
+      Found { fdParams = omEmpty, fdAnnotated = omEmpty, fdUses = [] }
+      bodies
+  fold
+    (acc (loc, binder) => match omLookup binder found.fdParams
+      Some name if isNone (omLookup binder found.fdAnnotated) =>
+        omInsert (spanKey loc) name acc
+      _ => acc)
+    omEmpty
+    found.fdUses
+
+visit : Found -> Expr -> Found
+visit found e = fold visit (note found e) (childExprs e)
+
+note : Found -> Expr -> Found
+note found (ELoc loc (ELam ps _)) =
+  if isSome (writtenLoc loc) then fold noteParam found ps else found
+note found (ELoc loc (ERef _ (Local b))) =
+  Found { found | fdUses = (loc, localBinding b) :: found.fdUses }
+note found (EAnnot inner _) = match stripLocE inner
+  ERef _ (Local b) => Found { found |
+    fdAnnotated = omInsert (localBinding b) () found.fdAnnotated,
+  }
+  _ => found
+note found _ = found
+
+noteParam : Found -> Pat -> Found
+noteParam found (PLoc _ p) = noteParam found p
+noteParam found (PVar name loc b) =
+  if isSome (writtenLoc loc) then
+    Found { found | fdParams = omInsert (localBinding b) name found.fdParams }
+  else
+    found
+noteParam found _ = found
+
+spanKey : Loc -> String
+spanKey (Loc _ line col endLine endCol) =
+  "\{intToString line}:\{intToString col}:\{intToString endLine}:\{intToString endCol}"
