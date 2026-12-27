@@ -1,5 +1,5 @@
 # META
-source_lines=95
+source_lines=99
 stages=DESUGAR,MARK
 # SOURCE
 -- parse_failures: the errors of a source that does not parse, one for each
@@ -20,20 +20,24 @@ import frontend.recovery_result.{
   recoveredCompleteness, recoveredDiagnostics
 }
 import frontend.syntax_source.{publishSyntax, syntaxRecovered}
-import list.{drop, last, sortOn, span, splitAt}
+import list.{drop, last, sortOn, span, splitAt, uniqueBy}
 import string.{contains, join, split, take, toChars}
 
 -- The errors of [src], which failed to parse with [e], in source order: one for
 -- each declaration that does not parse.  The declarations after the first bad one
 -- are judged by recovery, which can lose its place; when what it found does not
--- hold [e] itself, [e] stands alone.
+-- hold [e] itself, [e] stands alone.  Recovery may read a signature again with the
+-- clauses under it, and then finds the one mistake twice.
 export
 parseFailureDiags : String -> String -> ParseError -> List Diag
 parseFailureDiags path src e =
   let first = parseErrorDiagnostic e
   let found = failuresFrom recoveryPasses src
   let told = match find (sameFailure first) found
-    Some _ => filter (d => sameFailure first d || standsAlone d) found
+    Some _ =>
+      found
+        |> filter (d => sameFailure first d || standsAlone d)
+        |> uniqueBy sameFailure
     None => [first]
   map (parseDiagnosticToDiag path) (sortOn (lineCol << diagnosticLoc) told)
 
@@ -108,10 +112,10 @@ holdsBlockMark row = any (mark => contains mark row) ["\"\"\"", "{-", "-}"]
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "RecoveredSource" false) (mem "RecoveryCompleteness" true) (mem "RecoveryStop" true) (mem "recoveredCompleteness" false) (mem "recoveredDiagnostics" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "publishSyntax" false) (mem "syntaxRecovered" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "sortOn" false) (mem "span" false) (mem "splitAt" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "sortOn" false) (mem "span" false) (mem "splitAt" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "split" false) (mem "take" false) (mem "toChars" false))))
 (DTypeSig true "parseFailureDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "parseFailureDiags" ((PVar "path") (PVar "src") (PVar "e")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "parseErrorDiagnostic") (EVar "e"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "failuresFrom") (EVar "recoveryPasses")) (EVar "src"))) (DoLet false false (PVar "told") (EMatch (EApp (EApp (EVar "find") (EApp (EVar "sameFailure") (EVar "first"))) (EVar "found")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EBinOp "||" (EApp (EApp (EVar "sameFailure") (EVar "first")) (EVar "d")) (EApp (EVar "standsAlone") (EVar "d"))))) (EVar "found"))) (arm (PCon "None") () (EListLit (EVar "first"))))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "parseDiagnosticToDiag") (EVar "path"))) (EApp (EApp (EVar "sortOn") (EBinOp "<<" (EVar "lineCol") (EVar "diagnosticLoc"))) (EVar "told"))))))
+(DFunDef false "parseFailureDiags" ((PVar "path") (PVar "src") (PVar "e")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "parseErrorDiagnostic") (EVar "e"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "failuresFrom") (EVar "recoveryPasses")) (EVar "src"))) (DoLet false false (PVar "told") (EMatch (EApp (EApp (EVar "find") (EApp (EVar "sameFailure") (EVar "first"))) (EVar "found")) (arm (PCon "Some" PWild) () (EBinOp "|>" (EBinOp "|>" (EVar "found") (EApp (EVar "filter") (ELam ((PVar "d")) (EBinOp "||" (EApp (EApp (EVar "sameFailure") (EVar "first")) (EVar "d")) (EApp (EVar "standsAlone") (EVar "d")))))) (EApp (EVar "uniqueBy") (EVar "sameFailure")))) (arm (PCon "None") () (EListLit (EVar "first"))))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "parseDiagnosticToDiag") (EVar "path"))) (EApp (EApp (EVar "sortOn") (EBinOp "<<" (EVar "lineCol") (EVar "diagnosticLoc"))) (EVar "told"))))))
 (DTypeSig false "sameFailure" (TyFun (TyCon "ParseDiagnostic") (TyFun (TyCon "ParseDiagnostic") (TyCon "Bool"))))
 (DFunDef false "sameFailure" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "lineCol") (EApp (EVar "diagnosticLoc") (EVar "a"))) (EApp (EVar "lineCol") (EApp (EVar "diagnosticLoc") (EVar "b")))) (EBinOp "==" (EApp (EVar "renderParseDiagnostic") (EVar "a")) (EApp (EVar "renderParseDiagnostic") (EVar "b")))))
 (DTypeSig false "lineCol" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int"))))
@@ -142,10 +146,10 @@ holdsBlockMark row = any (mark => contains mark row) ["\"\"\"", "{-", "-}"]
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "RecoveredSource" false) (mem "RecoveryCompleteness" true) (mem "RecoveryStop" true) (mem "recoveredCompleteness" false) (mem "recoveredDiagnostics" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "publishSyntax" false) (mem "syntaxRecovered" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "sortOn" false) (mem "span" false) (mem "splitAt" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "sortOn" false) (mem "span" false) (mem "splitAt" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "split" false) (mem "take" false) (mem "toChars" false))))
 (DTypeSig true "parseFailureDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "parseFailureDiags" ((PVar "path") (PVar "src") (PVar "e")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "parseErrorDiagnostic") (EVar "e"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "failuresFrom") (EVar "recoveryPasses")) (EVar "src"))) (DoLet false false (PVar "told") (EMatch (EApp (EApp (EDictApp "find") (EApp (EVar "sameFailure") (EVar "first"))) (EVar "found")) (arm (PCon "Some" PWild) () (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EBinOp "||" (EApp (EApp (EVar "sameFailure") (EVar "first")) (EVar "d")) (EApp (EVar "standsAlone") (EVar "d"))))) (EVar "found"))) (arm (PCon "None") () (EListLit (EVar "first"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "parseDiagnosticToDiag") (EVar "path"))) (EApp (EApp (EVar "sortOn") (EBinOp "<<" (EVar "lineCol") (EVar "diagnosticLoc"))) (EVar "told"))))))
+(DFunDef false "parseFailureDiags" ((PVar "path") (PVar "src") (PVar "e")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "parseErrorDiagnostic") (EVar "e"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "failuresFrom") (EVar "recoveryPasses")) (EVar "src"))) (DoLet false false (PVar "told") (EMatch (EApp (EApp (EDictApp "find") (EApp (EVar "sameFailure") (EVar "first"))) (EVar "found")) (arm (PCon "Some" PWild) () (EBinOp "|>" (EBinOp "|>" (EVar "found") (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EBinOp "||" (EApp (EApp (EVar "sameFailure") (EVar "first")) (EVar "d")) (EApp (EVar "standsAlone") (EVar "d")))))) (EApp (EVar "uniqueBy") (EVar "sameFailure")))) (arm (PCon "None") () (EListLit (EVar "first"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "parseDiagnosticToDiag") (EVar "path"))) (EApp (EApp (EVar "sortOn") (EBinOp "<<" (EVar "lineCol") (EVar "diagnosticLoc"))) (EVar "told"))))))
 (DTypeSig false "sameFailure" (TyFun (TyCon "ParseDiagnostic") (TyFun (TyCon "ParseDiagnostic") (TyCon "Bool"))))
 (DFunDef false "sameFailure" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "lineCol") (EApp (EVar "diagnosticLoc") (EVar "a"))) (EApp (EVar "lineCol") (EApp (EVar "diagnosticLoc") (EVar "b")))) (EBinOp "==" (EApp (EVar "renderParseDiagnostic") (EVar "a")) (EApp (EVar "renderParseDiagnostic") (EVar "b")))))
 (DTypeSig false "lineCol" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int"))))
