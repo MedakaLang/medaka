@@ -5,7 +5,7 @@
 // it imports.  The import object, its shims and the flush discipline are
 // playground/medaka_host.mjs; this file supplies a per-run in-memory
 // vfs, the throttled posting below, and the wording of a failed run.
-import { createHost, createProgramSession, MemoryVfs, CapabilityError, OldEntryShape, HostKeyError } from './medaka_host.mjs';
+import { createHost, createProgramSession, MemoryVfs, CapabilityError, OldEntryShape, HostKeyError, EngineLimitError } from './medaka_host.mjs';
 import { createAnimationBindings } from './animation_host.mjs';
 import { PROTOCOL_VERSION, validateFrameInput } from './animation_protocol.mjs';
 
@@ -168,8 +168,9 @@ function reportError(context, r) {
     || err instanceof HostKeyError;
   const message = named ? engineMsg
     : overflow ? STACK_OVERFLOW_MSG
+    : err instanceof EngineLimitError ? engineMsg
     : coded ? coded
     : isPanic ? 'program panicked'
     : (r.inProgram ? 'runtime error: ' : 'instantiate failed: ') + engineMsg;
-  post({ type: 'error', message, shown: !!coded && !overflow && !named }, context);
+  post({ type: 'error', message, shown: message === coded }, context);
 }

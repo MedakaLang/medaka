@@ -5,6 +5,7 @@ import frontend.ast.{
   Constraint(..), Pat(..), UsePath(..), Expr(..), Decl(..), qualifierSource,
   authTermsSurface
 }
+import frontend.observed_decls.{isImport}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{
@@ -13,6 +14,8 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
+import map.{Map}
+import map as M
 import string.{replaceAll}
 import char.{isDigit, isUpperAscii}
 import tools.lint_core.{
@@ -36,7 +39,7 @@ import tools.lint_shared.{
   tyVarsOf,
   appSpineOf,
   childExprs,
-  clausesOf,
+  clauseTable,
   dedupeNamesLoc,
   stdlibModuleOfFile,
   lastSegOf,
@@ -143,11 +146,25 @@ ruleStdlibReimpl idx path facts _ prog =
   -- every NAME this file itself declares in a type-ish namespace (#2327
   -- finding 2) — see `localTyNamesL`.
   let locals = nameSetOf (flatMap localTyNamesL prog)
+  let source = Source {
+    clauses = clauseTable prog,
+    uses = filterList isImport prog,
+  }
   -- dedupe by name so a multi-clause function (consecutive DFunDefs) fires once,
   -- keeping the FIRST clause's location.
   flatMap
-    (reimplHit idx ownMod stem names sigs locals prog)
+    (reimplHit idx ownMod stem names sigs locals source)
     (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
+
+-- What a matched def is tested against: the file's functions by name, and its imports.
+data Source = Source {
+  clauses : Map String (List (List Pat, Expr)),
+  uses : List Decl,
+}
+
+-- The clauses of the file's function [name], none when it has no such function.
+clausesNamed : Source -> String -> List (List Pat, Expr)
+clausesNamed source name = optionOr [] (M.get name source.clauses)
 
 -- ── homonym guard (#2327 finding 2) ───────────────────────────────────────────
 -- `tyCanon` compares type constructors, constraint heads and effect labels by
@@ -221,19 +238,18 @@ mentionsLocalTy locals ty = anyList (n => has n locals) (tyNamesOf ty)
 -- `locals` is the homonym guard (`localTyNamesL`): a signature naming a type,
 -- interface or effect this very file declares cannot be talking about stdlib's
 -- name of the same spelling, so it is skipped before comparison.
--- `prog` is the whole file's raw decls, needed only to test the matched def
--- for the delegation exemption below (#2620) — a plain forwarding wrapper is
--- not a reimplementation.
+-- `source` is for the delegation exemption below (#2620): a plain forwarding
+-- wrapper is not a reimplementation.
 reimplHit : StdlibIndex ->
   Option String ->
   String ->
   List String ->
   HashMap String Ty ->
   HashMap String Unit ->
-  List Decl ->
+  Source ->
   (String, Option Loc) ->
   List Finding
-reimplHit idx ownMod stem names sigs locals prog (name, loc) =
+reimplHit idx ownMod stem names sigs locals source (name, loc) =
   match get name sigs
     None => []
     Some ty =>
@@ -248,8 +264,8 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
         (filterList (relaxesOnto name) names))
         None => []
         Some (modName, stdName) =>
-          if isDelegationOf prog name modName stdName
-            || buildsOn prog name stdName then
+          if isDelegationOf source name modName stdName
+            || buildsOn source name stdName then
             []
           else
             [stdlibFinding name modName stdName loc]
@@ -267,10 +283,12 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
 -- `import string as S` is `lines`; lint has no resolver to
 -- tell a local `lines` apart, and a file that defines its own is not calling
 -- the stdlib one either way.
-buildsOn : List Decl -> String -> String -> Bool
-buildsOn prog name stdName =
-  isEmptyL (clausesOf stdName prog)
-    && anyList ((_, body) => callsBelowRoot stdName body) (clausesOf name prog)
+buildsOn : Source -> String -> String -> Bool
+buildsOn source name stdName =
+  isEmptyL (clausesNamed source stdName)
+    && anyList
+      ((_, body) => callsBelowRoot stdName body)
+      (clausesNamed source name)
 
 callsBelowRoot : String -> Expr -> Bool
 callsBelowRoot stdName body =
@@ -304,19 +322,13 @@ isModuleRef q = match stripELoc q
 -- exempt — the `listContains`/`elemInt` flipped-twin class (#2312) is exactly
 -- what a naive "does the body call the stdlib name" check would wrongly wave
 -- through.
-isDelegationOf : List Decl -> String -> String -> String -> Bool
-isDelegationOf prog name modName stdName =
-  match localNameForStdlib prog modName stdName
-    None => False
-    Some local => match soleClauseOf name prog
-      None => False
-      Some (ps, body) => forwardsParams local ps body
-
--- `name`'s params/body, if it has EXACTLY one `DFunDef` clause in this file.
-soleClauseOf : String -> List Decl -> Option (List Pat, Expr)
-soleClauseOf name prog = match clausesOf name prog
-  [one] => Some one
-  _ => None
+isDelegationOf : Source -> String -> String -> String -> Bool
+isDelegationOf source name modName stdName = match clausesNamed source name
+  [(ps, body)] =>
+    any
+      (local => forwardsParams local ps body)
+      (localNameForStdlib source.uses modName stdName)
+  _ => False
 
 -- Does `body` apply `local` to exactly `ps`'s own parameters, left to right?
 -- Zero params is the bare-alias shape: `body` must be the variable `local`

@@ -1,5 +1,5 @@
 # META
-source_lines=507
+source_lines=509
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -180,8 +180,8 @@ shownOf : ModuleCtx -> List String
 shownOf m = reverse (map shownDiag (wAll m.mcCells.typeErrors))
 
 shownDiag : TcDiag -> String
-shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
-shownDiag (TcDiag _ _ _ msg None _) = msg
+shownDiag (TcDiag _ _ _ msg (Some help) _ _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _ _) = msg
 
 -- The type of every signature among [ds], in source order.
 export
@@ -318,9 +318,10 @@ readerOfLib _ =
     deMethods = methodEnvGo g [lib, user] empty.deMethods,
   }
   let m = blankModuleCtx g "user"
-  m.mcCells.methodScopeCtxRef := Some ([], 2)
+  m.mcCells.methodScopeCtxRef := Some ([], [], 2)
   m.mcCells.bodyImplEnvRef :=
-    implAccFinish (buildImplEnvGo [lib, user] emptyDeclEnvAcc.daImpls)
+    implAccFinish
+      (buildImplEnvGo emptyClassEnv [lib, user] emptyDeclEnvAcc.daImpls)
   m
 
 -- A module record named "probe" in a fresh graph, in its root scope, whose constructor oracle
@@ -458,9 +459,10 @@ envsOfModules m modules =
           (fst (snd p))
           (snd (snd p)))
       (zip (range 0 (length modules)) modules)
+  let ce = buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv
   (
-    classEnvFinish (buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv),
-    implAccFinish (buildImplEnvGo dms emptyDeclEnvAcc.daImpls),
+    classEnvFinish ce,
+    implAccFinish (buildImplEnvGo ce dms emptyDeclEnvAcc.daImpls),
   )
 
 -- An obligation of the interface [iface] over the argument monos [args], carried as the
@@ -557,8 +559,8 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "shownOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "shownOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EVar "shownDiag")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig false "shownDiag" (TyFun (TyCon "TcDiag") (TyCon "String")))
-(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
-(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild)) (EVar "msg"))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild PWild)) (EVar "msg"))
 (DTypeSig true "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "sigsOf" ((PList)) (EListLit))
 (DFunDef false "sigsOf" ((PCons (PCon "DTypeSig" PWild PWild (PVar "t") PWild) (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "sigsOf") (EVar "rest"))))
@@ -604,7 +606,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "declaredAs" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAs" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig true "readerOfLib" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
-(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EVar "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
+(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EVar "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EApp (EVar "buildImplEnvGo") (EVar "emptyClassEnv")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
 (DTypeSig true "scopedWith" (TyFun (TyCon "String") (TyCon "ModuleCtx")))
 (DFunDef false "scopedWith" ((PVar "src")) (EBlock (DoLet false false (PVar "seed") (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (ELit (LString "m")))) (EApp (EVar "parse") (EVar "src"))))) (fa "crsWarnings" (EListLit))))) (DoExpr (EApp (EVar "inRootScope") (EApp (EApp (EApp (EVar "freshModuleCtx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (EVar "seed")) (ELit (LString "probe")))))))
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
@@ -645,7 +647,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
 (DFunDef false "envsOf" ((PVar "m") (PVar "ds")) (EApp (EApp (EVar "envsOfModules") (EVar "m")) (EListLit (ETuple (ELit (LString "m")) (EVar "ds")))))
 (DTypeSig true "envsOfModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
-(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
+(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoLet false false (PVar "ce") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EVar "ce")) (EApp (EVar "implAccFinish") (EApp (EApp (EApp (EVar "buildImplEnvGo") (EVar "ce")) (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -706,8 +708,8 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "shownOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "shownOf" ((PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EVar "shownDiag")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "typeErrors")))))
 (DTypeSig false "shownDiag" (TyFun (TyCon "TcDiag") (TyCon "String")))
-(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
-(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild)) (EVar "msg"))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "Some" (PVar "help")) PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
+(DFunDef false "shownDiag" ((PCon "TcDiag" PWild PWild PWild (PVar "msg") (PCon "None") PWild PWild)) (EVar "msg"))
 (DTypeSig true "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "sigsOf" ((PList)) (EListLit))
 (DFunDef false "sigsOf" ((PCons (PCon "DTypeSig" PWild PWild (PVar "t") PWild) (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "sigsOf") (EVar "rest"))))
@@ -753,7 +755,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "declaredAs" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAs" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig true "readerOfLib" (TyFun (TyCon "Unit") (TyCon "ModuleCtx")))
-(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EMethodRef "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EMethodRef "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
+(DFunDef false "readerOfLib" (PWild) (EBlock (DoLet false false (PVar "g") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoLet false false (PVar "lib") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 1))) (ELit (LString "lib"))) (EApp (EApp (EVar "declaredIn") (ELit (LString "lib"))) (EApp (EVar "parse") (EVar "libSource"))))) (DoLet false false (PVar "user") (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EVar "g")) (ELit (LInt 2))) (ELit (LString "user"))) (EListLit))) (DoLet false false (PVar "empty") (EFieldAccess (EFieldAccess (EVar "g") "declEnvsRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "declEnvsRef")) (ERecordUpdate (EMethodRef "empty") ((fa "deMethods" (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "g")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EMethodRef "empty") "deMethods"))))))) (DoLet false false (PVar "m") (EApp (EApp (EVar "blankModuleCtx") (EVar "g")) (ELit (LString "user")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "methodScopeCtxRef")) (EApp (EVar "Some") (ETuple (EListLit) (EListLit) (ELit (LInt 2)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "bodyImplEnvRef")) (EApp (EVar "implAccFinish") (EApp (EApp (EApp (EVar "buildImplEnvGo") (EVar "emptyClassEnv")) (EListLit (EVar "lib") (EVar "user"))) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls"))))) (DoExpr (EVar "m"))))
 (DTypeSig true "scopedWith" (TyFun (TyCon "String") (TyCon "ModuleCtx")))
 (DFunDef false "scopedWith" ((PVar "src")) (EBlock (DoLet false false (PVar "seed") (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (ELit (LString "m")))) (EApp (EVar "parse") (EVar "src"))))) (fa "crsWarnings" (EListLit))))) (DoExpr (EApp (EVar "inRootScope") (EApp (EApp (EApp (EVar "freshModuleCtx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (EVar "seed")) (ELit (LString "probe")))))))
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
@@ -794,7 +796,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
 (DFunDef false "envsOf" ((PVar "m") (PVar "ds")) (EApp (EApp (EVar "envsOfModules") (EVar "m")) (EListLit (ETuple (ELit (LString "m")) (EVar "ds")))))
 (DTypeSig true "envsOfModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
-(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
+(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoLet false false (PVar "ce") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EVar "ce")) (EApp (EVar "implAccFinish") (EApp (EApp (EApp (EVar "buildImplEnvGo") (EVar "ce")) (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))

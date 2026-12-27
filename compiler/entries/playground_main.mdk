@@ -125,6 +125,7 @@ import driver.diagnostics.{
   exportsAmong,
   sourcesMentioning,
   Diag(..),
+  Places(..),
   DiagId(..),
   Severity(..),
   cjAllToJson,
@@ -327,7 +328,7 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     (
                       cfile,
                       optionOr tsrc csrc,
-                      [Diag SevError (Coded code) cmsg cloc None None],
+                      [Diag SevError (Coded code) cmsg cloc None None Alone],
                     ),
                   ])
               None => emitLoadFail entry (loadErrorMessage le)
@@ -564,7 +565,8 @@ mainShapeError decls = match findMainFunDef decls
         mainArityMsg
         (mainHeadLoc body)
         None
-        None)
+        None
+        Alone)
   Some ([], _) => None
   None => Some (missingMainDiag decls)
 
@@ -632,7 +634,7 @@ doEmit outputs resolved emit tsrc entry paths owned warnTriples =
           (
             entry,
             tsrc,
-            [Diag SevError (Coded EMainAsyncPayload) msg None None None],
+            [Diag SevError (Coded EMainAsyncPayload) msg None None None Alone],
           ),
         ])
     None =>
@@ -833,14 +835,14 @@ emitLoadFail : String -> String -> <IO> Unit
 emitLoadFail entry msg =
   emitDiagnostics
     (cjAllToJson [
-      (entry, "", [Diag SevError (Coded RModuleLoad) msg None None None]),
+      (entry, "", [Diag SevError (Coded RModuleLoad) msg None None None Alone]),
     ])
 
 cjHasErr : (String, List Diag) -> Bool
 cjHasErr (_, diags) = any isDiagError diags
 
 isDiagError : Diag -> Bool
-isDiagError (Diag SevError _ _ _ _ _) = True
+isDiagError (Diag SevError _ _ _ _ _ _) = True
 isDiagError _ = False
 
 -- ── hover / completion (stateless single-file language queries) ───────────────

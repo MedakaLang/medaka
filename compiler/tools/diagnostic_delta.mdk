@@ -8,12 +8,30 @@
 -- stands in the file after the edit, whether it is the same is not known, and both are
 -- `Unclear`.
 
-import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText}
+import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText, repeatOf}
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{findMap, partition, reverse}
 
+-- A diagnostic of one place: a mistake that shows at several has a finding for each
+-- (`eachPlace`), since an edit can bring or take away one of them.
 public export data Finding = Finding { fdFile : String, fdDiag : Diag }
+
+-- How many mistakes [findings] are: a place that repeats one is not another.
+export
+mistakes : List Finding -> Int
+mistakes findings =
+  let (repeats, firsts) = partition (f => isSome (repeatOf f.fdDiag)) findings
+  let known = hmNew ()
+  let keyAt f at = "\{f.fdFile}\t\{placeKey at}"
+  each (f => hmSet (keyAt f (locOf f)) () known) firsts
+  -- The first place may not be among [findings].
+  let isUnknown f =
+    let key = keyAt f (repeatOf f.fdDiag)
+    let unknown = isNone (hmGet key known)
+    hmSet key () known
+    unknown
+  length firsts + count isUnknown repeats
 
 public export data Unclear = Unclear {
   ucBefore : List Finding,
@@ -52,7 +70,7 @@ deltaOf move before after =
 
 wordsOf : Finding -> String
 wordsOf f =
-  let (Diag severity code _ _ _ _) = f.fdDiag
+  let (Diag severity code _ _ _ _ _) = f.fdDiag
   "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}"
 
 severityMark : Severity -> String
@@ -106,7 +124,7 @@ matchGroup move before after =
 
 locOf : Finding -> Option Loc
 locOf f =
-  let (Diag _ _ _ loc _ _) = f.fdDiag
+  let (Diag _ _ _ loc _ _ _) = f.fdDiag
   loc
 
 placeKey : Option Loc -> String

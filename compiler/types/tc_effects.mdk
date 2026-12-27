@@ -192,7 +192,7 @@ import map as IdMap
 import types.scopes.{ScopeOwner(..)}
 import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
@@ -405,6 +405,7 @@ settleWholeLabelReads mctx declared =
             (fst (wholeLabelNote read))
             (Some (snd (wholeLabelNote read)))
             None
+            TcAlone
           :: mctx.mcCells.matchWarnings.value
     _ => ()
   if isNonEmptyL open then

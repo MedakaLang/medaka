@@ -1,5 +1,5 @@
 # META
-source_lines=4070
+source_lines=4072
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -34,6 +34,7 @@ import types.tc_types.{
   CDeclared(..),
   CDeclaredPrefix(..),
   CSlot(..),
+  ArgumentRead(..),
   DynCtx(..),
   HeldFieldRead(..),
   JoinContext(..),
@@ -102,9 +103,11 @@ import types.tc_state.{
   currentScopeStore,
 }
 import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
+import frontend.ast_walk.{firstExprLoc}
 import types.tc_diag.{
   firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
+  pushTypeErrorHelp, pushTypeErrorOncePerExpr, recordOncePerBinding,
+  recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
   authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
@@ -207,7 +210,9 @@ import types.registry.{HeadKey(..)}
 import map.{Map}
 import types.effect_domain.{Param(..)}
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{
+  ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), frozenClash
+}
 import types.effect_values.{
   ValueJoinOps(..),
   joinProduced,
@@ -1509,14 +1514,13 @@ unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
 -- still flows through that arm.
 unifyN dyn t1 t2
   | spineHeadsClash t1 t2 = typeMismatch dyn t1 t2
--- (#1098, #1121): the VARIANCE gate.  `a1` is the partial spine, so
--- the number of `TApp` nodes already in `a1` is `b1`'s positional index.  When
--- the head's recorded polarity at that index is not `PCo`, an effect row inside
+-- (#1098, #1121): the VARIANCE gate.  When the head's recorded polarity at an
+-- argument's index is not `PCo`, an effect row inside
 -- the argument must be EQUAL rather than merely compatible — see
 -- `paramVarianceGuard`, which unifies the argument.
 unifyN dyn (TApp a1 b1) (TApp a2 b2) =
-  unifyIn dyn a1 a2
-  paramVarianceGuard dyn a1 b1 b2
+  let slots = unifyHeads dyn a1 a2
+  paramVarianceGuard dyn slots b1 b2
 unifyN dyn (TFun a1 r1 b1) (TFun a2 r2 b2) =
   unifyIn dyn a1 a2
   unifyRow dyn r1 r2
@@ -1538,6 +1542,19 @@ unifyN dyn a (TQual b qb) =
   wantAuthority dyn.dcModule (authTop (authDomainTop qb)) qb
   unifyIn dyn a b
 unifyN dyn a b = typeMismatch dyn a b
+
+-- [a1] and [a2], the applied parts of two spines whose heads do not clash, equated from
+-- the head out.  The answer is the polarities still open above them
+-- (`openSlotPolarities`), read once at the head after it is solved.
+unifyHeads : DynCtx -> Mono -> Mono -> Option (List Polarity)
+unifyHeads dyn a1 a2 = match (normalize a1, normalize a2)
+  (TApp c1 d1, TApp c2 d2) =>
+    let slots = unifyHeads dyn c1 c2
+    paramVarianceGuard dyn slots d1 d2
+    map (drop 1) slots
+  (h1, h2) =>
+    unifyN dyn h1 h2
+    openSlotPolarities dyn.dcModule h1
 
 -- A value of type [source] bound at type [target]: a declared parameter, a
 -- match scrutinee, a call's result.  A variable takes the source verbatim,
@@ -2043,11 +2060,10 @@ writtenIndexSlots _ _ = []
 -- equality is the only symmetric sound rule.
 -- A covariant slot nested inside a non-covariant one is unified in the copy the
 -- outer slot set, so it stays non-covariant.
-paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
-paramVarianceGuard dyn hd b1 b2
-  | monoSlotNonCovariant dyn.dcModule hd =
-    unifyIn { dyn | dcNonCovariant = True } b1 b2
-  | otherwise = unifyIn dyn b1 b2
+paramVarianceGuard : DynCtx -> Option (List Polarity) -> Mono -> Mono -> Unit
+paramVarianceGuard dyn slots b1 b2 = match nextSlot slots
+  SlotCovariant => unifyIn dyn b1 b2
+  SlotFixed | SlotUnseen => unifyIn { dyn | dcNonCovariant = True } b1 b2
 
 -- The ONE read of the polarity table, and the place the WRITE-CHANNEL SEED
 -- lives.  `Ref` and `Array` are the two mutable primitives (`stdlib/runtime.mdk`
@@ -2227,14 +2243,7 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
       TMethodMismatch
       "method `\{mname}` has type \{written} but its interface declares \{declared}"
   None => match dyn.dcTupleCall
-    Some (help, fix) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        fix
+    Some (help, fix) => pushMismatchOncePerExpr dyn a b (Some help) fix
     None => typeMismatchReportJoin dyn a b
 
 -- A mismatch inside the join of an `if` with no `else` branch is that `if`'s
@@ -2244,30 +2253,11 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
 typeMismatchReportJoin : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportJoin dyn a b = match dyn.dcJoin
   Some JoinElselessIf =>
-    pushTypeErrorHelpFixAt
-      dyn.dcModule
-      TTypeMismatch
-      dyn.dcModule.mcLoc
-      (mismatchHere dyn.dcModule a b)
-      elselessIfHelp
-      None
+    pushMismatchOncePerExpr dyn a b (Some elselessIfHelp) None
   Some JoinAppend if appendsNumber a b =>
-    pushTypeErrorHelpFixAt
-      dyn.dcModule
-      TTypeMismatch
-      dyn.dcModule.mcLoc
-      (mismatchHere dyn.dcModule a b)
-      interpolateHelp
-      None
+    pushMismatchOncePerExpr dyn a b (Some interpolateHelp) None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
-    (None, Some help) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        None
+    (None, Some help) => pushMismatchOncePerExpr dyn a b (Some help) None
     _ => typeMismatchReportRest dyn a b
 
 -- One side is an unsolved variable applied to arguments (`m Unit`), the other a
@@ -2306,54 +2296,62 @@ ifacesConstrainingVar mctx id =
 -- calls that clash the same way are two diagnostics.
 typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportRest dyn a b = match activeDo dyn
-  Some doCtx => typeMismatchInDo dyn.dcModule a b doCtx
+  Some doCtx => typeMismatchInDo dyn a b doCtx
   None => match firstTupleCallHint dyn.dcModule [a, b]
     -- P0-16: one side is a tuple-call residual (e.g. `z : Int; z = add(1, 2)`
     -- → `Type mismatch: Int vs (a, b) -> (a, b)`) — append the call-syntax hint.
-    Some (help, fix) =>
-      pushTypeErrorHelpFixAt
-        dyn.dcModule
-        TTypeMismatch
-        dyn.dcModule.mcLoc
-        (mismatchHere dyn.dcModule a b)
-        help
-        fix
+    Some (help, fix) => pushMismatchOncePerExpr dyn a b (Some help) fix
     None =>
       match sameSpellingHint dyn.dcModule.mcCells.currentModuleRef.value a b
-        Some help =>
-          pushTypeErrorHelp
-            dyn.dcModule
-            TTypeMismatch
-            (mismatchHere dyn.dcModule a b)
-            help
-        None => match (
-          argumentNote dyn a b,
-          orElseOpt
-            (shapeMismatchHint a b)
-            (orElseOpt (importedCalleeHelp dyn) (functionValueHint a b)),
-        )
-          (Some note, Some help) =>
-            pushTypeErrorHelp
-              dyn.dcModule
-              TTypeMismatch
-              "\{mismatchHere dyn.dcModule a b}; \{note}"
-              help
-          (None, Some help) =>
-            pushTypeErrorHelp
-              dyn.dcModule
-              TTypeMismatch
-              (mismatchHere dyn.dcModule a b)
-              help
-          (Some note, None) =>
-            pushTypeError
-              dyn.dcModule
-              TTypeMismatch
-              "\{mismatchHere dyn.dcModule a b}; \{note}"
-          (None, None) =>
-            pushTypeError
-              dyn.dcModule
-              TTypeMismatch
-              (mismatchHere dyn.dcModule a b)
+        Some help => pushMismatch dyn a b None (Some help)
+        None =>
+          let help =
+            orElseOpt
+              (shapeMismatchHint a b)
+              (orElseOpt (importedCalleeHelp dyn) (functionValueHint a b))
+          pushMismatch dyn a b (argumentNote dyn a b) help
+
+-- Reports that [a], the type wanted, and [b] are not one, once for each binding, place
+-- and text.  A [note] follows the two types in the message.
+pushMismatch : DynCtx -> Mono -> Mono -> Option String -> Option String -> Unit
+pushMismatch dyn a b note help =
+  let clause = option "" (n => "; \{n}") note
+  recordOncePerBinding dyn.dcModule (mismatchDiag dyn a b clause help None)
+
+-- The same, once for each expression.
+pushMismatchOncePerExpr : DynCtx ->
+  Mono ->
+  Mono ->
+  Option String ->
+  Option (Loc, String) ->
+  Unit
+pushMismatchOncePerExpr dyn a b help fix =
+  pushTypeErrorOncePerExpr dyn.dcModule (mismatchDiag dyn a b "" help fix)
+
+mismatchDiag : DynCtx ->
+  Mono ->
+  Mono ->
+  String ->
+  Option String ->
+  Option (Loc, String) ->
+  TcDiag
+mismatchDiag dyn a b clause help fix =
+  let place = match dyn.dcArgument
+    Some (WholeArgument call slot arg) if not
+      (generatedHead dyn.dcCallee) => Some ArgumentPlace {
+      apCall = firstExprLoc call,
+      apWanted = slot,
+      apGiven = arg,
+    }
+    _ => None
+  TcDiag
+    TTypeMismatch
+    1
+    dyn.dcModule.mcLoc
+    "\{mismatchHere dyn.dcModule a b}\{clause}"
+    help
+    fix
+    (TcClash (frozenClash (Mismatched a b place)))
 
 -- The mismatch is inside an argument and the slot it fills: the pair reported is
 -- a part of each (`List` and `Array`), which does not say what the argument is.
@@ -2361,7 +2359,7 @@ typeMismatchReportRest dyn a b = match activeDo dyn
 -- and at a head desugar wrote, whose argument is not one the program wrote.
 argumentNote : DynCtx -> Mono -> Mono -> Option String
 argumentNote dyn a b = match dyn.dcArgument
-  Some (slot, Some arg) =>
+  Some (WholeArgument _ slot arg) =>
     let whole = (ppMono slot, ppMono arg)
     let part = (ppMono a, ppMono b)
     if generatedHead dyn.dcCallee
@@ -2372,7 +2370,7 @@ argumentNote dyn a b = match dyn.dcArgument
       let (takes, given) = mismatchSides (typeScopeHere dyn.dcModule) slot arg
       Some (argumentText dyn.dcCallee takes given)
   -- A part of an argument, held to its slot before the argument has a type.
-  Some (slot, None) =>
+  Some (PartOfArgument slot) =>
     let takes = ppMono slot
     if generatedHead dyn.dcCallee || takes == ppMono a || takes == ppMono b then
       None
@@ -2409,7 +2407,7 @@ importedCalleeHelp dyn = do
   name <- dyn.dcCallee
   let cells = dyn.dcModule.mcCells
   let decls = match cells.methodScopeCtxRef.value
-    Some (ds, _) => ds
+    Some (ds, _, _) => ds
     None => []
   let plain =
     omLookup name cells.currentImportOriginsRef.value == Some name
@@ -2435,11 +2433,11 @@ importDeclNames _ _ = False
 -- a mismatch inside a do-lowered chain: if it is the monad-shape (`m b`) vs
 -- non-monad obligation, retarget to the tailored "do requires a monad" error;
 -- otherwise fall back to the plain mismatch (the loc stays the do-block's).
-typeMismatchInDo : ModuleCtx -> Mono -> Mono -> DoCtx -> Unit
-typeMismatchInDo mctx a b doCtx
+typeMismatchInDo : DynCtx -> Mono -> Mono -> DoCtx -> Unit
+typeMismatchInDo dyn a b doCtx
   | monoIsApp (normalize a) /= monoIsApp (normalize b) =
-    recordDoMonadError mctx doCtx
-  | otherwise = pushTypeError mctx TTypeMismatch (mismatchHere mctx a b)
+    recordDoMonadError dyn.dcModule doCtx
+  | otherwise = pushMismatch dyn a b None None
 
 -- This push site routes through `recordTypeError` like every other push, so this
 -- path's detection reaches the counter too.  (The counter is not equal to the
@@ -2455,7 +2453,8 @@ recordDoMonadError mctx doCtx =
       (Some doCtx.doLoc)
       (if doCtx.doDeferred then deferRequiresMonadMsg else doRequiresMonadMsg)
       None
-      None)
+      None
+      TcAlone)
 
 -- ── generalization & instantiation ────────────────────────────────────────
 -- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
@@ -2552,15 +2551,16 @@ variableEscaped outer m = match normalize m
 
 export
 freeGenVars : Int -> Mono -> List Int
-freeGenVars lvl t = match normalize t
-  TVar cell => if tyvarLevel cell > lvl then [tyvarId cell] else []
-  TCon _ _ => []
-  TRigid _ => []
-  TApp a b => freeGenVars lvl a ++ freeGenVars lvl b
-  TFun a _ b => freeGenVars lvl a ++ freeGenVars lvl b
-  TEff _ => []
-  TAuth _ => []
-  TQual a _ => freeGenVars lvl a
+freeGenVars lvl t0 = before t0 []
+  where
+    -- The variables of [t], in order, before [later]: a spine nests to the left.
+    before t later = match normalize t
+      TVar cell =>
+        if tyvarLevel cell > lvl then tyvarId cell :: later else later
+      TApp a b => before a (before b later)
+      TFun a _ b => before a (before b later)
+      TQual a _ => before a later
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => later
 
 export
 instantiate : ModuleCtx -> Scheme -> Mono
@@ -3669,10 +3669,12 @@ monoSlotNonCovariant mctx hd = match slotVariance mctx hd
 data SlotVariance = SlotCovariant | SlotFixed | SlotUnseen
 
 slotVariance : ModuleCtx -> Mono -> SlotVariance
-slotVariance mctx hd = match openSlotPolarities mctx hd
-  Some (PCo :: _) => SlotCovariant
-  Some (_ :: _) => SlotFixed
-  Some [] | None => SlotUnseen
+slotVariance mctx hd = nextSlot (openSlotPolarities mctx hd)
+
+nextSlot : Option (List Polarity) -> SlotVariance
+nextSlot (Some (PCo :: _)) = SlotCovariant
+nextSlot (Some (_ :: _)) = SlotFixed
+nextSlot (Some [] | None) = SlotUnseen
 
 -- The polarities of the slots still open above [head], the next one applied
 -- first, or None when the head has no variance the checker can read: a type
@@ -4075,11 +4077,12 @@ unifySourceDomains dyn meeting arity owned actual =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "ArgumentRead" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOncePerExpr" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityWholeLabelCause" false) (mem "authorityUnheldCause" false) (mem "locKey" false) (mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authOpenTextVars" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
@@ -4091,7 +4094,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("types" "effect_values") ((mem "ValueJoinOps" true) (mem "joinProduced" false) (mem "joinProducedEnvelope" false) (mem "resolveDeferredJoin" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomOfLabel" false))))
@@ -4323,7 +4326,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TCon" (PVar "a") PWild)) (PAs "tb" (PCon "TRigid" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TRigid" (PVar "a"))) (PAs "tb" (PCon "TCon" (PVar "b") PWild))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "a1")) (EVar "b1")) (EVar "b2")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
@@ -4331,6 +4334,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))
+(DTypeSig false "unifyHeads" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DFunDef false "unifyHeads" ((PVar "dyn") (PVar "a1") (PVar "a2")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a1")) (EApp (EVar "normalize") (EVar "a2"))) (arm (PTuple (PCon "TApp" (PVar "c1") (PVar "d1")) (PCon "TApp" (PVar "c2") (PVar "d2"))) () (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "c1")) (EVar "c2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "d1")) (EVar "d2"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "drop") (ELit (LInt 1)))) (EVar "slots"))))) (arm (PTuple (PVar "h1") (PVar "h2")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyN") (EVar "dyn")) (EVar "h1")) (EVar "h2"))) (DoExpr (EApp (EApp (EVar "openSlotPolarities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "h1")))))))
 (DTypeSig true "bindFrom" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "bindFrom" ((PVar "dyn") (PVar "target") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "t") (PVar "s")) (EApp (EApp (EApp (EVar "flowSides") (EVar "dyn")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "s")))))
 (DTypeSig false "flowSides" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyCon "Mono"))))))
@@ -4402,8 +4407,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EVar "listLen") (EVar "ps"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))
 (DFunDef false "writtenIndexSlots" ((PCons PWild (PVar "ks")) (PCons PWild (PVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2")))
 (DFunDef false "writtenIndexSlots" (PWild PWild) (EListLit))
-(DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
-(DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "hd") (PVar "b1") (PVar "b2")) (EIf (EApp (EApp (EVar "monoSlotNonCovariant") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "hd")) (EApp (EApp (EApp (EVar "unifyIn") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "slots") (PVar "b1") (PVar "b2")) (EMatch (EApp (EVar "nextSlot") (EVar "slots")) (arm (PCon "SlotCovariant") () (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2"))) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EApp (EApp (EApp (EVar "unifyIn") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")))))
 (DTypeSig false "paramPolaritiesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesByName") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EVar "key")))
 (DTypeSig false "unifyVars" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Unit")))))
@@ -4438,9 +4443,9 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "mismatchHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "mismatchHere" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatchMsg") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "a")) (EVar "b")))
 (DTypeSig false "typeMismatchReport" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReport" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcMethodMismatch") (arm (PCon "Some" (PVar "mname")) () (EBlock (DoLet false false (PTuple (PVar "declared") (PVar "written")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TMethodMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` has type "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString " but its interface declares "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ""))))))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "dyn") "dcTupleCall") (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typeMismatchReportJoin") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
+(DFunDef false "typeMismatchReport" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcMethodMismatch") (arm (PCon "Some" (PVar "mname")) () (EBlock (DoLet false false (PTuple (PVar "declared") (PVar "written")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TMethodMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` has type "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString " but its interface declares "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ""))))))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "dyn") "dcTupleCall") (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "fix"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typeMismatchReportJoin") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "typeMismatchReportJoin" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReportJoin" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcJoin") (arm (PCon "Some" (PCon "JoinElselessIf")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "elselessIfHelp")) (EVar "None"))) (arm (PCon "Some" (PCon "JoinAppend")) ((GBool (EApp (EApp (EVar "appendsNumber") (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "interpolateHelp")) (EVar "None"))) (arm PWild () (EMatch (ETuple (EApp (EVar "activeDo") (EVar "dyn")) (EApp (EApp (EApp (EVar "constrainedApplicationHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "None"))) (arm PWild () (EApp (EApp (EApp (EVar "typeMismatchReportRest") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
+(DFunDef false "typeMismatchReportJoin" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcJoin") (arm (PCon "Some" (PCon "JoinElselessIf")) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "elselessIfHelp"))) (EVar "None"))) (arm (PCon "Some" (PCon "JoinAppend")) ((GBool (EApp (EApp (EVar "appendsNumber") (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "interpolateHelp"))) (EVar "None"))) (arm PWild () (EMatch (ETuple (EApp (EVar "activeDo") (EVar "dyn")) (EApp (EApp (EApp (EVar "constrainedApplicationHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "None"))) (arm PWild () (EApp (EApp (EApp (EVar "typeMismatchReportRest") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "constrainedApplicationHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "constrainedApplicationHelp" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "app") (PVar "plain") (PVar "ifaces"))) (EBlock (DoLet false false (PTuple (PVar "applied") (PVar "bare")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "app")) (EVar "plain"))) (DoExpr (EApp (EApp (EApp (EVar "constrainedApplicationText") (EVar "applied")) (EVar "bare")) (EVar "ifaces")))))) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EApp (EVar "appliedVarIfaces") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EApp (EApp (EVar "appliedVarIfaces") (EVar "mctx")) (EVar "b")) (EVar "a")))))
 (DTypeSig false "appliedVarIfaces" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -4448,9 +4453,15 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "ifacesConstrainingVar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ifacesConstrainingVar" ((PVar "mctx") (PVar "id")) (EBlock (DoLet false false (PVar "pending") (EBinOp "++" (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")))) (DoLet false false (PVar "onVar") (EApp (EApp (EVar "filter") (ELam ((PVar "o")) (EApp (EApp (EVar "anyList") (EApp (EVar "sameRootId") (EVar "id"))) (EFieldAccess (EFieldAccess (EVar "o") "pred") "args")))) (EVar "pending"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") "irName"))) (EVar "onVar"))))))
 (DTypeSig false "typeMismatchReportRest" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReportRest" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "activeDo") (EVar "dyn")) (arm (PCon "Some" (PVar "doCtx")) () (EApp (EApp (EApp (EApp (EVar "typeMismatchInDo") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")) (EVar "doCtx"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EFieldAccess (EVar "dyn") "dcModule")) (EListLit (EVar "a") (EVar "b"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "sameSpellingHint") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help"))) (arm (PCon "None") () (EMatch (ETuple (EApp (EApp (EApp (EVar "argumentNote") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "shapeMismatchHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "orElseOpt") (EApp (EVar "importedCalleeHelp") (EVar "dyn"))) (EApp (EApp (EVar "functionValueHint") (EVar "a")) (EVar "b"))))) (arm (PTuple (PCon "Some" (PVar "note")) (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (EVar "help"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help"))) (arm (PTuple (PCon "Some" (PVar "note")) (PCon "None")) () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))))))))))))
+(DFunDef false "typeMismatchReportRest" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "activeDo") (EVar "dyn")) (arm (PCon "Some" (PVar "doCtx")) () (EApp (EApp (EApp (EApp (EVar "typeMismatchInDo") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "doCtx"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EFieldAccess (EVar "dyn") "dcModule")) (EListLit (EVar "a") (EVar "b"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "sameSpellingHint") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "None")) (EApp (EVar "Some") (EVar "help")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "help") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "shapeMismatchHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "orElseOpt") (EApp (EVar "importedCalleeHelp") (EVar "dyn"))) (EApp (EApp (EVar "functionValueHint") (EVar "a")) (EVar "b"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EVar "argumentNote") (EVar "dyn")) (EVar "a")) (EVar "b"))) (EVar "help")))))))))))
+(DTypeSig false "pushMismatch" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "pushMismatch" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "note") (PVar "help")) (EBlock (DoLet false false (PVar "clause") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (EVar "note"))) (DoExpr (EApp (EApp (EVar "recordOncePerBinding") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mismatchDiag") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "clause")) (EVar "help")) (EVar "None"))))))
+(DTypeSig false "pushMismatchOncePerExpr" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Unit")))))))
+(DFunDef false "pushMismatchOncePerExpr" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "help") (PVar "fix")) (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mismatchDiag") (EVar "dyn")) (EVar "a")) (EVar "b")) (ELit (LString ""))) (EVar "help")) (EVar "fix"))))
+(DTypeSig false "mismatchDiag" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "TcDiag"))))))))
+(DFunDef false "mismatchDiag" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "clause") (PVar "help") (PVar "fix")) (EBlock (DoLet false false (PVar "place") (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PCon "WholeArgument" (PVar "call") (PVar "slot") (PVar "arg"))) ((GBool (EApp (EVar "not") (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee"))))) (EApp (EVar "Some") (ERecordCreate "ArgumentPlace" ((fa "apCall" (EApp (EVar "firstExprLoc") (EVar "call"))) (fa "apWanted" (EVar "slot")) (fa "apGiven" (EVar "arg")))))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TTypeMismatch")) (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString "")))) (EVar "help")) (EVar "fix")) (EApp (EVar "TcClash") (EApp (EVar "frozenClash") (EApp (EApp (EApp (EVar "Mismatched") (EVar "a")) (EVar "b")) (EVar "place"))))))))
 (DTypeSig false "argumentNote" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "argumentNote" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PTuple (PVar "slot") (PCon "Some" (PVar "arg")))) () (EBlock (DoLet false false (PVar "whole") (ETuple (EApp (EVar "ppMono") (EVar "slot")) (EApp (EVar "ppMono") (EVar "arg")))) (DoLet false false (PVar "part") (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "whole") (EVar "part"))) (EBinOp "==" (EVar "whole") (ETuple (EApp (EVar "snd") (EVar "part")) (EApp (EVar "fst") (EVar "part"))))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "takes") (PVar "given")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "slot")) (EVar "arg"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "argumentText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes")) (EVar "given"))))))))) (arm (PCon "Some" (PTuple (PVar "slot") (PCon "None"))) () (EBlock (DoLet false false (PVar "takes") (EApp (EVar "ppMono") (EVar "slot"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "a")))) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "b")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "argumentPartText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes"))))))) (arm (PCon "None") () (EVar "None"))))
+(DFunDef false "argumentNote" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PCon "WholeArgument" PWild (PVar "slot") (PVar "arg"))) () (EBlock (DoLet false false (PVar "whole") (ETuple (EApp (EVar "ppMono") (EVar "slot")) (EApp (EVar "ppMono") (EVar "arg")))) (DoLet false false (PVar "part") (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "whole") (EVar "part"))) (EBinOp "==" (EVar "whole") (ETuple (EApp (EVar "snd") (EVar "part")) (EApp (EVar "fst") (EVar "part"))))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "takes") (PVar "given")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "slot")) (EVar "arg"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "argumentText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes")) (EVar "given"))))))))) (arm (PCon "Some" (PCon "PartOfArgument" (PVar "slot"))) () (EBlock (DoLet false false (PVar "takes") (EApp (EVar "ppMono") (EVar "slot"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "a")))) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "b")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "argumentPartText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes"))))))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "generatedHead" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "generatedHead" ((PCon "None")) (EVar "False"))
 (DFunDef false "generatedHead" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PLit (LString "")) (PCons PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
@@ -4461,17 +4472,17 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "argumentPartText" ((PCon "Some" (PVar "name")) (PVar "slot")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this is in an argument where `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes `"))) (EApp (EVar "$core.display") (EVar "slot"))) (ELit (LString "`"))))
 (DFunDef false "argumentPartText" ((PCon "None") (PVar "slot")) (EBinOp "++" (EBinOp "++" (ELit (LString "this is in an argument where `")) (EApp (EVar "$core.display") (EVar "slot"))) (ELit (LString "` is expected"))))
 (DTypeSig false "importedCalleeHelp" (TyFun (TyCon "DynCtx") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "importedCalleeHelp" ((PVar "dyn")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "dyn") "dcCallee")) (ELam ((PVar "name")) (ELet false (PVar "cells") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") (ELet false (PVar "decls") (EMatch (EFieldAccess (EFieldAccess (EVar "cells") "methodScopeCtxRef") "value") (arm (PCon "Some" (PTuple (PVar "ds") PWild)) () (EVar "ds")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "plain") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportOriginsRef") "value")) (EApp (EVar "Some") (EVar "name"))) (EApp (EApp (EVar "importsByName") (EVar "name")) (EVar "decls"))) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "name")) (EApp (EVar "declTopFnNames") (EVar "decls"))))) (ELet false (PVar "owned") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph") "config") "value") "tcStdlibOwned") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportDefinersRef") "value")) (arm (PCon "Some" (PVar "mid")) ((GBool (EBinOp "&&" (EVar "plain") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "owned"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` here is `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` (selectively imported from `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`); an unqualified `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` from any other module needs its own import"))))) (arm PWild () (EVar "None"))))))))))
+(DFunDef false "importedCalleeHelp" ((PVar "dyn")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "dyn") "dcCallee")) (ELam ((PVar "name")) (ELet false (PVar "cells") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") (ELet false (PVar "decls") (EMatch (EFieldAccess (EFieldAccess (EVar "cells") "methodScopeCtxRef") "value") (arm (PCon "Some" (PTuple (PVar "ds") PWild PWild)) () (EVar "ds")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "plain") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportOriginsRef") "value")) (EApp (EVar "Some") (EVar "name"))) (EApp (EApp (EVar "importsByName") (EVar "name")) (EVar "decls"))) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "name")) (EApp (EVar "declTopFnNames") (EVar "decls"))))) (ELet false (PVar "owned") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph") "config") "value") "tcStdlibOwned") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportDefinersRef") "value")) (arm (PCon "Some" (PVar "mid")) ((GBool (EBinOp "&&" (EVar "plain") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "owned"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` here is `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` (selectively imported from `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`); an unqualified `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` from any other module needs its own import"))))) (arm PWild () (EVar "None"))))))))))
 (DTypeSig false "importsByName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "importsByName" ((PVar "name") (PVar "decls")) (EApp (EApp (EVar "any") (EApp (EVar "importDeclNames") (EVar "name"))) (EVar "decls")))
 (DTypeSig false "importDeclNames" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "importDeclNames" ((PVar "name") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "importDeclNames") (EVar "name")) (EVar "d")))
 (DFunDef false "importDeclNames" ((PVar "name") (PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "ms")) PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "useMemberOrigin") (EVar "m")) (EVar "name")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "name"))))) (EVar "ms")))
 (DFunDef false "importDeclNames" (PWild PWild) (EVar "False"))
-(DTypeSig false "typeMismatchInDo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))))
-(DFunDef false "typeMismatchInDo" ((PVar "mctx") (PVar "a") (PVar "b") (PVar "doCtx")) (EIf (EBinOp "/=" (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "a"))) (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "b")))) (EApp (EApp (EVar "recordDoMonadError") (EVar "mctx")) (EVar "doCtx")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "typeMismatchInDo" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))))
+(DFunDef false "typeMismatchInDo" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "doCtx")) (EIf (EBinOp "/=" (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "a"))) (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "b")))) (EApp (EApp (EVar "recordDoMonadError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "doCtx")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "None")) (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "recordDoMonadError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))
-(DFunDef false "recordDoMonadError" ((PVar "mctx") (PVar "doCtx")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "doCtx") "doReported")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TDoNotMonad")) (ELit (LInt 1))) (EApp (EVar "Some") (EFieldAccess (EVar "doCtx") "doLoc"))) (EIf (EFieldAccess (EVar "doCtx") "doDeferred") (EVar "deferRequiresMonadMsg") (EVar "doRequiresMonadMsg"))) (EVar "None")) (EVar "None"))))))
+(DFunDef false "recordDoMonadError" ((PVar "mctx") (PVar "doCtx")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "doCtx") "doReported")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TDoNotMonad")) (ELit (LInt 1))) (EApp (EVar "Some") (EFieldAccess (EVar "doCtx") "doLoc"))) (EIf (EFieldAccess (EVar "doCtx") "doDeferred") (EVar "deferRequiresMonadMsg") (EVar "doRequiresMonadMsg"))) (EVar "None")) (EVar "None")) (EVar "TcAlone"))))))
 (DTypeSig true "generalize" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Scheme"))))
 (DFunDef false "generalize" ((PVar "mctx") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "quantifyFree") (EVar "mctx")) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "generalizeBindingDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme")))))))
@@ -4487,7 +4498,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "variableEscaped" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "variableEscaped" ((PVar "outer") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "<=" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "outer"))) (arm (PCon "TEff" (PVar "row")) () (EMatch (EApp (EVar "rowFlat") (EVar "row")) (arm (PTuple (PList) (PList (PVar "cell"))) () (EBinOp "<=" (EApp (EVar "effvarLevel") (EVar "cell")) (EVar "outer"))) (arm PWild () (EVar "False")))) (arm (PCon "TAuth" (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "<=" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "outer"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "freeGenVars" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EListLit (EApp (EVar "tyvarId") (EVar "cell"))) (EListLit))) (arm (PCon "TCon" PWild PWild) () (EListLit)) (arm (PCon "TRigid" PWild) () (EListLit)) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "b")))) (arm (PCon "TEff" PWild) () (EListLit)) (arm (PCon "TAuth" PWild) () (EListLit)) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")))))
+(DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t0")) (ELetGroup ((lgb "before" (clause ((PVar "t") (PVar "later")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "later")) (EVar "later"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "before") (EVar "a")) (EVar "later"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "later")))))) (EApp (EApp (EVar "before") (EVar "t0")) (EListLit))))
 (DTypeSig true "instantiate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))
 (DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
 (DTypeSig true "freshAuthSubstOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))))
@@ -4706,7 +4717,11 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "monoSlotNonCovariant" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "slotVariance") (EVar "mctx")) (EVar "hd")) (arm (PCon "SlotCovariant") () (EVar "False")) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EVar "True"))))
 (DData Private "SlotVariance" () ((variant "SlotCovariant" (ConPos)) (variant "SlotFixed" (ConPos)) (variant "SlotUnseen" (ConPos))) ())
 (DTypeSig false "slotVariance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "SlotVariance"))))
-(DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd")) (arm (PCon "Some" (PCons (PCon "PCo") PWild)) () (EVar "SlotCovariant")) (arm (PCon "Some" (PCons PWild PWild)) () (EVar "SlotFixed")) (arm (POr (PCon "Some" (PList)) (PCon "None")) () (EVar "SlotUnseen"))))
+(DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EApp (EVar "nextSlot") (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd"))))
+(DTypeSig false "nextSlot" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "SlotVariance")))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons (PCon "PCo") PWild))) (EVar "SlotCovariant"))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons PWild PWild))) (EVar "SlotFixed"))
+(DFunDef false "nextSlot" ((POr (PCon "Some" (PList)) (PCon "None"))) (EVar "SlotUnseen"))
 (DTypeSig false "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "openSlotPolarities" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EVar "headTyconMono") (EVar "head")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EBlock (DoLet false false (PVar "slot") (EApp (EVar "monoSpineDepth") (EVar "head"))) (DoExpr (EMatch (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "slot")) (EVar "polarities")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EApp (EVar "drop") (EVar "slot"))) (EApp (EVar "builtinPolarities") (EVar "key")))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "builtinPolarities" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))
@@ -4785,11 +4800,12 @@ unifySourceDomains dyn meeting arity owned actual =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "ArgumentRead" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOncePerExpr" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityWholeLabelCause" false) (mem "authorityUnheldCause" false) (mem "locKey" false) (mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityOrderMsg" false) (mem "authorityPathRefusal" false) (mem "orderRefusal" false) (mem "orderRefusalMsg" false) (mem "namePatternRefusal" false) (mem "namePatternRefusalMsg" false) (mem "refusalSubject" false) (mem "authorityTermTextIn" false) (mem "closedJoinMismatchMsg" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "appendsNumber" false) (mem "interpolateHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "pathRefusalClause" false) (mem "pathRefusalText" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "mismatchSides" false) (mem "sameSpellingHint" false) (mem "sharedLabelClause" false) (mem "shapeMismatchHint" false) (mem "functionValueHint" false) (mem "typeMismatchMsg" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authOpenTextVars" false) (mem "authUnknownTextVars" false) (mem "authUnheldTexts" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
@@ -4801,7 +4817,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("types" "effect_values") ((mem "ValueJoinOps" true) (mem "joinProduced" false) (mem "joinProducedEnvelope" false) (mem "resolveDeferredJoin" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomOfLabel" false))))
@@ -5033,7 +5049,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TCon" (PVar "a") PWild)) (PAs "tb" (PCon "TRigid" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PAs "ta" (PCon "TRigid" (PVar "a"))) (PAs "tb" (PCon "TCon" (PVar "b") PWild))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit LUnit) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "ta")) (EVar "tb"))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "t1") (PVar "t2")) (EIf (EApp (EApp (EVar "spineHeadsClash") (EVar "t1")) (EVar "t2")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "t1")) (EVar "t2")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "a1")) (EVar "b1")) (EVar "b2")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
@@ -5041,6 +5057,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))
+(DTypeSig false "unifyHeads" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DFunDef false "unifyHeads" ((PVar "dyn") (PVar "a1") (PVar "a2")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a1")) (EApp (EVar "normalize") (EVar "a2"))) (arm (PTuple (PCon "TApp" (PVar "c1") (PVar "d1")) (PCon "TApp" (PVar "c2") (PVar "d2"))) () (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "c1")) (EVar "c2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "d1")) (EVar "d2"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "drop") (ELit (LInt 1)))) (EVar "slots"))))) (arm (PTuple (PVar "h1") (PVar "h2")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyN") (EVar "dyn")) (EVar "h1")) (EVar "h2"))) (DoExpr (EApp (EApp (EVar "openSlotPolarities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "h1")))))))
 (DTypeSig true "bindFrom" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "bindFrom" ((PVar "dyn") (PVar "target") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "t") (PVar "s")) (EApp (EApp (EApp (EVar "flowSides") (EVar "dyn")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "s")))))
 (DTypeSig false "flowSides" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyCon "Mono"))))))
@@ -5112,8 +5130,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EVar "listLen") (EVar "ps"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))
 (DFunDef false "writtenIndexSlots" ((PCons PWild (PVar "ks")) (PCons PWild (PVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2")))
 (DFunDef false "writtenIndexSlots" (PWild PWild) (EListLit))
-(DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
-(DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "hd") (PVar "b1") (PVar "b2")) (EIf (EApp (EApp (EVar "monoSlotNonCovariant") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "hd")) (EApp (EApp (EApp (EVar "unifyIn") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "paramVarianceGuard" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "paramVarianceGuard" ((PVar "dyn") (PVar "slots") (PVar "b1") (PVar "b2")) (EMatch (EApp (EVar "nextSlot") (EVar "slots")) (arm (PCon "SlotCovariant") () (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2"))) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EApp (EApp (EApp (EVar "unifyIn") (ERecordUpdate (EVar "dyn") ((fa "dcNonCovariant" (EVar "True"))))) (EVar "b1")) (EVar "b2")))))
 (DTypeSig false "paramPolaritiesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "paramPolaritiesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "paramPolaritiesByName") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EVar "key")))
 (DTypeSig false "unifyVars" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Unit")))))
@@ -5148,9 +5166,9 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "mismatchHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "mismatchHere" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatchMsg") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "a")) (EVar "b")))
 (DTypeSig false "typeMismatchReport" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReport" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcMethodMismatch") (arm (PCon "Some" (PVar "mname")) () (EBlock (DoLet false false (PTuple (PVar "declared") (PVar "written")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TMethodMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` has type "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString " but its interface declares "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ""))))))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "dyn") "dcTupleCall") (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typeMismatchReportJoin") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
+(DFunDef false "typeMismatchReport" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcMethodMismatch") (arm (PCon "Some" (PVar "mname")) () (EBlock (DoLet false false (PTuple (PVar "declared") (PVar "written")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TMethodMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` has type "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString " but its interface declares "))) (EApp (EVar "$core.display") (EVar "declared"))) (ELit (LString ""))))))) (arm (PCon "None") () (EMatch (EFieldAccess (EVar "dyn") "dcTupleCall") (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "fix"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typeMismatchReportJoin") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "typeMismatchReportJoin" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReportJoin" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcJoin") (arm (PCon "Some" (PCon "JoinElselessIf")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "elselessIfHelp")) (EVar "None"))) (arm (PCon "Some" (PCon "JoinAppend")) ((GBool (EApp (EApp (EVar "appendsNumber") (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "interpolateHelp")) (EVar "None"))) (arm PWild () (EMatch (ETuple (EApp (EVar "activeDo") (EVar "dyn")) (EApp (EApp (EApp (EVar "constrainedApplicationHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "None"))) (arm PWild () (EApp (EApp (EApp (EVar "typeMismatchReportRest") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
+(DFunDef false "typeMismatchReportJoin" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcJoin") (arm (PCon "Some" (PCon "JoinElselessIf")) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "elselessIfHelp"))) (EVar "None"))) (arm (PCon "Some" (PCon "JoinAppend")) ((GBool (EApp (EApp (EVar "appendsNumber") (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "interpolateHelp"))) (EVar "None"))) (arm PWild () (EMatch (ETuple (EApp (EVar "activeDo") (EVar "dyn")) (EApp (EApp (EApp (EVar "constrainedApplicationHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "None"))) (arm PWild () (EApp (EApp (EApp (EVar "typeMismatchReportRest") (EVar "dyn")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "constrainedApplicationHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "constrainedApplicationHelp" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "app") (PVar "plain") (PVar "ifaces"))) (EBlock (DoLet false false (PTuple (PVar "applied") (PVar "bare")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "app")) (EVar "plain"))) (DoExpr (EApp (EApp (EApp (EVar "constrainedApplicationText") (EVar "applied")) (EVar "bare")) (EVar "ifaces")))))) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EApp (EVar "appliedVarIfaces") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EApp (EApp (EVar "appliedVarIfaces") (EVar "mctx")) (EVar "b")) (EVar "a")))))
 (DTypeSig false "appliedVarIfaces" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -5158,9 +5176,15 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "ifacesConstrainingVar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ifacesConstrainingVar" ((PVar "mctx") (PVar "id")) (EBlock (DoLet false false (PVar "pending") (EBinOp "++" (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")))) (DoLet false false (PVar "onVar") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "o")) (EApp (EApp (EVar "anyList") (EApp (EVar "sameRootId") (EVar "id"))) (EFieldAccess (EFieldAccess (EVar "o") "pred") "args")))) (EVar "pending"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") "irName"))) (EVar "onVar"))))))
 (DTypeSig false "typeMismatchReportRest" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "typeMismatchReportRest" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "activeDo") (EVar "dyn")) (arm (PCon "Some" (PVar "doCtx")) () (EApp (EApp (EApp (EApp (EVar "typeMismatchInDo") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")) (EVar "doCtx"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EFieldAccess (EVar "dyn") "dcModule")) (EListLit (EVar "a") (EVar "b"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "sameSpellingHint") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help"))) (arm (PCon "None") () (EMatch (ETuple (EApp (EApp (EApp (EVar "argumentNote") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "shapeMismatchHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "orElseOpt") (EApp (EVar "importedCalleeHelp") (EVar "dyn"))) (EApp (EApp (EVar "functionValueHint") (EVar "a")) (EVar "b"))))) (arm (PTuple (PCon "Some" (PVar "note")) (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (EVar "help"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "help"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (EVar "help"))) (arm (PTuple (PCon "Some" (PVar "note")) (PCon "None")) () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))))))))))))
+(DFunDef false "typeMismatchReportRest" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "activeDo") (EVar "dyn")) (arm (PCon "Some" (PVar "doCtx")) () (EApp (EApp (EApp (EApp (EVar "typeMismatchInDo") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "doCtx"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EFieldAccess (EVar "dyn") "dcModule")) (EListLit (EVar "a") (EVar "b"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatchOncePerExpr") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EVar "Some") (EVar "help"))) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "sameSpellingHint") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "None")) (EApp (EVar "Some") (EVar "help")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "help") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "shapeMismatchHint") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "orElseOpt") (EApp (EVar "importedCalleeHelp") (EVar "dyn"))) (EApp (EApp (EVar "functionValueHint") (EVar "a")) (EVar "b"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EVar "argumentNote") (EVar "dyn")) (EVar "a")) (EVar "b"))) (EVar "help")))))))))))
+(DTypeSig false "pushMismatch" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "pushMismatch" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "note") (PVar "help")) (EBlock (DoLet false false (PVar "clause") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (EVar "note"))) (DoExpr (EApp (EApp (EVar "recordOncePerBinding") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mismatchDiag") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "clause")) (EVar "help")) (EVar "None"))))))
+(DTypeSig false "pushMismatchOncePerExpr" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Unit")))))))
+(DFunDef false "pushMismatchOncePerExpr" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "help") (PVar "fix")) (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mismatchDiag") (EVar "dyn")) (EVar "a")) (EVar "b")) (ELit (LString ""))) (EVar "help")) (EVar "fix"))))
+(DTypeSig false "mismatchDiag" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "TcDiag"))))))))
+(DFunDef false "mismatchDiag" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "clause") (PVar "help") (PVar "fix")) (EBlock (DoLet false false (PVar "place") (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PCon "WholeArgument" (PVar "call") (PVar "slot") (PVar "arg"))) ((GBool (EApp (EVar "not") (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee"))))) (EApp (EVar "Some") (ERecordCreate "ArgumentPlace" ((fa "apCall" (EApp (EVar "firstExprLoc") (EVar "call"))) (fa "apWanted" (EVar "slot")) (fa "apGiven" (EVar "arg")))))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TTypeMismatch")) (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "mismatchHere") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString "")))) (EVar "help")) (EVar "fix")) (EApp (EVar "TcClash") (EApp (EVar "frozenClash") (EApp (EApp (EApp (EVar "Mismatched") (EVar "a")) (EVar "b")) (EVar "place"))))))))
 (DTypeSig false "argumentNote" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "argumentNote" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PTuple (PVar "slot") (PCon "Some" (PVar "arg")))) () (EBlock (DoLet false false (PVar "whole") (ETuple (EApp (EVar "ppMono") (EVar "slot")) (EApp (EVar "ppMono") (EVar "arg")))) (DoLet false false (PVar "part") (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "whole") (EVar "part"))) (EBinOp "==" (EVar "whole") (ETuple (EApp (EVar "snd") (EVar "part")) (EApp (EVar "fst") (EVar "part"))))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "takes") (PVar "given")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "slot")) (EVar "arg"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "argumentText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes")) (EVar "given"))))))))) (arm (PCon "Some" (PTuple (PVar "slot") (PCon "None"))) () (EBlock (DoLet false false (PVar "takes") (EApp (EVar "ppMono") (EVar "slot"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "a")))) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "b")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "argumentPartText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes"))))))) (arm (PCon "None") () (EVar "None"))))
+(DFunDef false "argumentNote" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "dyn") "dcArgument") (arm (PCon "Some" (PCon "WholeArgument" PWild (PVar "slot") (PVar "arg"))) () (EBlock (DoLet false false (PVar "whole") (ETuple (EApp (EVar "ppMono") (EVar "slot")) (EApp (EVar "ppMono") (EVar "arg")))) (DoLet false false (PVar "part") (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "whole") (EVar "part"))) (EBinOp "==" (EVar "whole") (ETuple (EApp (EVar "snd") (EVar "part")) (EApp (EVar "fst") (EVar "part"))))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "takes") (PVar "given")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "slot")) (EVar "arg"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "argumentText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes")) (EVar "given"))))))))) (arm (PCon "Some" (PCon "PartOfArgument" (PVar "slot"))) () (EBlock (DoLet false false (PVar "takes") (EApp (EVar "ppMono") (EVar "slot"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "generatedHead") (EFieldAccess (EVar "dyn") "dcCallee")) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "a")))) (EBinOp "==" (EVar "takes") (EApp (EVar "ppMono") (EVar "b")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "argumentPartText") (EFieldAccess (EVar "dyn") "dcCallee")) (EVar "takes"))))))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "generatedHead" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "generatedHead" ((PCon "None")) (EVar "False"))
 (DFunDef false "generatedHead" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PLit (LString "")) (PCons PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
@@ -5171,17 +5195,17 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "argumentPartText" ((PCon "Some" (PVar "name")) (PVar "slot")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this is in an argument where `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes `"))) (EApp (EVar "$core.display") (EVar "slot"))) (ELit (LString "`"))))
 (DFunDef false "argumentPartText" ((PCon "None") (PVar "slot")) (EBinOp "++" (EBinOp "++" (ELit (LString "this is in an argument where `")) (EApp (EVar "$core.display") (EVar "slot"))) (ELit (LString "` is expected"))))
 (DTypeSig false "importedCalleeHelp" (TyFun (TyCon "DynCtx") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "importedCalleeHelp" ((PVar "dyn")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "dyn") "dcCallee")) (ELam ((PVar "name")) (ELet false (PVar "cells") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") (ELet false (PVar "decls") (EMatch (EFieldAccess (EFieldAccess (EVar "cells") "methodScopeCtxRef") "value") (arm (PCon "Some" (PTuple (PVar "ds") PWild)) () (EVar "ds")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "plain") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportOriginsRef") "value")) (EApp (EVar "Some") (EVar "name"))) (EApp (EApp (EVar "importsByName") (EVar "name")) (EVar "decls"))) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "name")) (EApp (EVar "declTopFnNames") (EVar "decls"))))) (ELet false (PVar "owned") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph") "config") "value") "tcStdlibOwned") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportDefinersRef") "value")) (arm (PCon "Some" (PVar "mid")) ((GBool (EBinOp "&&" (EVar "plain") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "owned"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` here is `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` (selectively imported from `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`); an unqualified `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` from any other module needs its own import"))))) (arm PWild () (EVar "None"))))))))))
+(DFunDef false "importedCalleeHelp" ((PVar "dyn")) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "dyn") "dcCallee")) (ELam ((PVar "name")) (ELet false (PVar "cells") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") (ELet false (PVar "decls") (EMatch (EFieldAccess (EFieldAccess (EVar "cells") "methodScopeCtxRef") "value") (arm (PCon "Some" (PTuple (PVar "ds") PWild PWild)) () (EVar "ds")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "plain") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportOriginsRef") "value")) (EApp (EVar "Some") (EVar "name"))) (EApp (EApp (EVar "importsByName") (EVar "name")) (EVar "decls"))) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "name")) (EApp (EVar "declTopFnNames") (EVar "decls"))))) (ELet false (PVar "owned") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph") "config") "value") "tcStdlibOwned") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "cells") "currentImportDefinersRef") "value")) (arm (PCon "Some" (PVar "mid")) ((GBool (EBinOp "&&" (EVar "plain") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "owned"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` here is `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` (selectively imported from `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`); an unqualified `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` from any other module needs its own import"))))) (arm PWild () (EVar "None"))))))))))
 (DTypeSig false "importsByName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "importsByName" ((PVar "name") (PVar "decls")) (EApp (EApp (EDictApp "any") (EApp (EVar "importDeclNames") (EVar "name"))) (EVar "decls")))
 (DTypeSig false "importDeclNames" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "importDeclNames" ((PVar "name") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "importDeclNames") (EVar "name")) (EVar "d")))
 (DFunDef false "importDeclNames" ((PVar "name") (PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "ms")) PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "useMemberOrigin") (EVar "m")) (EVar "name")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "name"))))) (EVar "ms")))
 (DFunDef false "importDeclNames" (PWild PWild) (EVar "False"))
-(DTypeSig false "typeMismatchInDo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))))
-(DFunDef false "typeMismatchInDo" ((PVar "mctx") (PVar "a") (PVar "b") (PVar "doCtx")) (EIf (EBinOp "/=" (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "a"))) (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "b")))) (EApp (EApp (EVar "recordDoMonadError") (EVar "mctx")) (EVar "doCtx")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeMismatch")) (EApp (EApp (EApp (EVar "mismatchHere") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "typeMismatchInDo" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))))
+(DFunDef false "typeMismatchInDo" ((PVar "dyn") (PVar "a") (PVar "b") (PVar "doCtx")) (EIf (EBinOp "/=" (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "a"))) (EApp (EVar "monoIsApp") (EApp (EVar "normalize") (EVar "b")))) (EApp (EApp (EVar "recordDoMonadError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "doCtx")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "pushMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")) (EVar "None")) (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "recordDoMonadError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DoCtx") (TyCon "Unit"))))
-(DFunDef false "recordDoMonadError" ((PVar "mctx") (PVar "doCtx")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "doCtx") "doReported")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TDoNotMonad")) (ELit (LInt 1))) (EApp (EVar "Some") (EFieldAccess (EVar "doCtx") "doLoc"))) (EIf (EFieldAccess (EVar "doCtx") "doDeferred") (EVar "deferRequiresMonadMsg") (EVar "doRequiresMonadMsg"))) (EVar "None")) (EVar "None"))))))
+(DFunDef false "recordDoMonadError" ((PVar "mctx") (PVar "doCtx")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "doCtx") "doReported")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TDoNotMonad")) (ELit (LInt 1))) (EApp (EVar "Some") (EFieldAccess (EVar "doCtx") "doLoc"))) (EIf (EFieldAccess (EVar "doCtx") "doDeferred") (EVar "deferRequiresMonadMsg") (EVar "doRequiresMonadMsg"))) (EVar "None")) (EVar "None")) (EVar "TcAlone"))))))
 (DTypeSig true "generalize" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Scheme"))))
 (DFunDef false "generalize" ((PVar "mctx") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "quantifyFree") (EVar "mctx")) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "generalizeBindingDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme")))))))
@@ -5197,7 +5221,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "variableEscaped" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "variableEscaped" ((PVar "outer") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "<=" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "outer"))) (arm (PCon "TEff" (PVar "row")) () (EMatch (EApp (EVar "rowFlat") (EVar "row")) (arm (PTuple (PList) (PList (PVar "cell"))) () (EBinOp "<=" (EApp (EVar "effvarLevel") (EVar "cell")) (EVar "outer"))) (arm PWild () (EVar "False")))) (arm (PCon "TAuth" (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "<=" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "outer"))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "freeGenVars" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EListLit (EApp (EVar "tyvarId") (EVar "cell"))) (EListLit))) (arm (PCon "TCon" PWild PWild) () (EListLit)) (arm (PCon "TRigid" PWild) () (EListLit)) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "b")))) (arm (PCon "TEff" PWild) () (EListLit)) (arm (PCon "TAuth" PWild) () (EListLit)) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "a")))))
+(DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t0")) (ELetGroup ((lgb "before" (clause ((PVar "t") (PVar "later")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "later")) (EVar "later"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "before") (EVar "a")) (EVar "later"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "later")))))) (EApp (EApp (EVar "before") (EVar "t0")) (EListLit))))
 (DTypeSig true "instantiate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))
 (DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
 (DTypeSig true "freshAuthSubstOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))))
@@ -5416,7 +5440,11 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "monoSlotNonCovariant" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "slotVariance") (EVar "mctx")) (EVar "hd")) (arm (PCon "SlotCovariant") () (EVar "False")) (arm (POr (PCon "SlotFixed") (PCon "SlotUnseen")) () (EVar "True"))))
 (DData Private "SlotVariance" () ((variant "SlotCovariant" (ConPos)) (variant "SlotFixed" (ConPos)) (variant "SlotUnseen" (ConPos))) ())
 (DTypeSig false "slotVariance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "SlotVariance"))))
-(DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd")) (arm (PCon "Some" (PCons (PCon "PCo") PWild)) () (EVar "SlotCovariant")) (arm (PCon "Some" (PCons PWild PWild)) () (EVar "SlotFixed")) (arm (POr (PCon "Some" (PList)) (PCon "None")) () (EVar "SlotUnseen"))))
+(DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EApp (EVar "nextSlot") (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd"))))
+(DTypeSig false "nextSlot" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "SlotVariance")))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons (PCon "PCo") PWild))) (EVar "SlotCovariant"))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons PWild PWild))) (EVar "SlotFixed"))
+(DFunDef false "nextSlot" ((POr (PCon "Some" (PList)) (PCon "None"))) (EVar "SlotUnseen"))
 (DTypeSig false "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "openSlotPolarities" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EVar "headTyconMono") (EVar "head")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EBlock (DoLet false false (PVar "slot") (EApp (EVar "monoSpineDepth") (EVar "head"))) (DoExpr (EMatch (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "slot")) (EVar "polarities")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EApp (EVar "drop") (EVar "slot"))) (EApp (EVar "builtinPolarities") (EVar "key")))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "builtinPolarities" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))

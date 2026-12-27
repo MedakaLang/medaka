@@ -4,7 +4,9 @@ import frontend.parse_diagnostic.{
   ParseDiagnostic, ParseEdit(..), EditApplicability(..), diagnosticCode,
   diagnosticLoc, diagnosticHelp, diagnosticEdits, renderParseDiagnostic
 }
-import driver.diagnostic_value.{Diag(..), DiagId(..), Fix(..), Severity(..)}
+import driver.diagnostic_value.{
+  Diag(..), Places(..), DiagId(..), Fix(..), Severity(..)
+}
 
 withPath : String -> Loc -> Loc
 withPath path (Loc _ sl sc el ec) = Loc path sl sc el ec
@@ -28,3 +30,4 @@ parseDiagnosticToDiag path diagnostic =
     (Some (withPath path (diagnosticLoc diagnostic)))
     (diagnosticHelp diagnostic)
     (machineFix path (diagnosticEdits diagnostic))
+    Alone

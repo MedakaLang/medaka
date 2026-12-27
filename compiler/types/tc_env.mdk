@@ -721,15 +721,35 @@ fileOwned owned r =
 ieRowRequires : ImplRow -> List Require
 ieRowRequires (ImplRow _ _ _ _ reqs _ _) = reqs
 
+-- Files the impls of [mods] against [ce], which holds the interfaces of [mods] and of
+-- the modules before them.
 export
-buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
-buildImplEnvGo [] ia = ia
-buildImplEnvGo (m :: rest) ia =
-  let rows = implRowsOf m.demId m.demOrd ia.iaSeq (implDeclFacts m.demDecls)
-  buildImplEnvGo rest ImplAcc {
-    iaEnv = ieAddRows rows ia.iaEnv,
-    iaSeq = ia.iaSeq + listLen rows,
-  }
+buildImplEnvGo : ClassEnv -> List DeclEnvModule -> ImplAcc -> ImplAcc
+buildImplEnvGo ce mods ia0 = go mods ia0
+  where
+    go [] ia = ia
+    go (m :: rest) ia =
+      let rows = implRowsOf m.demId m.demOrd ia.iaSeq (implDeclFacts m.demDecls)
+      let (wrong, filed) = partition (ieRowWrongCount ce) rows
+      let env = ieAddRows filed ia.iaEnv
+      go rest ImplAcc {
+        iaEnv =
+          if isEmptyL wrong then
+            env
+          else
+            { env | ieWrongCount = wrong ++ env.ieWrongCount },
+        iaSeq = ia.iaSeq + listLen rows,
+      }
+
+-- Whether [r] gives its interface another number of types than it has parameters.
+ieRowWrongCount : ClassEnv -> ImplRow -> Bool
+ieRowWrongCount ce r = match ceRowOfIface ce (ieRowIface r)
+  Some row => listLen (ieRowTys r) /= listLen (ceRowTyparams row)
+  None => False
+
+ceRowOfIface : ClassEnv -> IfaceRef -> Option CeRow
+ceRowOfIface ce iface =
+  ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
 
 -- LOCKSTEP WITH `implDeclsWithReqs` / `implDeclWithReqs`: same `DAttrib` unwrap,
 -- same single-`DImpl` arm, same order.  The two are kept separate rather than one
@@ -979,19 +999,17 @@ malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
 export
 wrongCountReaches : ClassEnv -> ImplEnv -> IfaceRef -> List Mono -> Bool
 wrongCountReaches ce env iface args =
-  match ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
+  let agrees =
+    tys =>
+      let shared = min (listLen tys) (listLen args)
+      isSome (matchTyMonos (take shared tys) (take shared args))
+  match ceRowOfIface ce iface
     None => False
     Some row =>
-      let count = listLen (ceRowTyparams row)
-      let agrees =
-        tys =>
-          let shared = min (listLen tys) (listLen args)
-          listLen tys /= count
-            && isSome (matchTyMonos (take shared tys) (take shared args))
-      listLen args /= count
+      listLen args /= listLen (ceRowTyparams row)
         || anyList
           (r => ieRowOfIface iface r && agrees (ieRowTys r))
-          (ieRowsAll env)
+          (scopeRows env.ieScope env.ieWrongCount)
 
 -- A constructor applied to the wrong arguments for its kinds is reported before any
 -- goal is solved, and a misapplied alias is marked when the graph's impls are filed, so

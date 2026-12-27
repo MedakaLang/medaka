@@ -1,0 +1,168 @@
+-- resolve_repeats: one report for one mistake among a file's resolve errors.  A name
+-- that nothing binds is wrong at each of its uses, and one missing import leaves every
+-- name it would bind unbound.  The first place carries the report, which holds the errors
+-- at the others.
+
+import frontend.ast.{Loc(..)}
+import frontend.resolve.{
+  ResError(..), ppResError, resErrorHelp, resErrorLoc, resErrorName, startsUpper
+}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omInsert, omLookup}
+import support.util.{allList, contains, joinWith, listLen, reverseL}
+import list.{sortOn, uniqueOn}
+import string as S
+import string.{splitOnce}
+
+-- The reports of one file's errors, each where the first of its errors stood.
+export
+foldRepeats : List ResError -> List ResError
+foldRepeats errs = foldImports (foldNames (foldQualifiers (foldMethods errs)))
+
+-- `Q.x` for a `Q` that nothing binds is wrong at every `x`.
+foldQualifiers : List ResError -> List ResError
+foldQualifiers errs =
+  let missing = omFromNames (filterMap missingQualifier errs) omEmpty
+  merged
+    (e => find (q => omHasKey q missing) (qualifierIn e))
+    (underOne (isSome << missingQualifier))
+    errs
+
+missingQualifier : ResError -> Option String
+missingQualifier (UnboundVariable n _ _)
+  | startsUpper n && not (S.contains "." n) = Some n
+missingQualifier (UnboundQualifier q _ _) = Some q
+missingQualifier _ = None
+
+-- An impl of a method that its interface lacks leaves the uses of the method unbound.
+foldMethods : List ResError -> List ResError
+foldMethods errs =
+  let missing = omFromNames (filterMap missingMethod errs) omEmpty
+  merged
+    (e => match e
+      UnboundVariable n _ _ if omHasKey n missing => Some n
+      _ => missingMethod e)
+    (underOne (isSome << missingMethod))
+    errs
+
+missingMethod : ResError -> Option String
+missingMethod (MethodNotInInterface m _ _) = Some m
+missingMethod _ = None
+
+qualifierIn : ResError -> Option String
+qualifierIn (UnboundVariable n _ _) = Some n
+qualifierIn (UnboundQualifier q _ _) = Some q
+qualifierIn (TypeAsQualifier q _ _ _) = Some q
+qualifierIn (UnknownType n _ _) = map fst (splitOnce "." n)
+qualifierIn _ = None
+
+-- One report for a group: the first of its errors that [isMistake] says is the mistake.
+underOne : (ResError -> Bool) -> ResError -> List ResError -> ResError
+underOne isMistake first later = match find isMistake (first :: later)
+  None => Repeated first later
+  Some mistake =>
+    let isIt e =
+      resErrorLoc e == resErrorLoc mistake
+        && resErrorName e == resErrorName mistake
+    Repeated mistake (filter (not << isIt) (first :: later))
+
+foldNames : List ResError -> List ResError
+foldNames errs = merged unboundKey Repeated errs
+
+-- What two errors of one unbound name share.  None for an error of any other kind: only
+-- a name that stands for nothing has one mistake elsewhere, a misspelt or missing
+-- declaration or import, behind errors at several places.
+unboundKey : ResError -> Option String
+unboundKey e =
+  if namesNothing e then
+    Some "\{ppResError e}\n\{optionOr "" (resErrorHelp e)}"
+  else
+    None
+
+namesNothing : ResError -> Bool
+namesNothing (Repeated _ _) = False
+namesNothing (NonRecursiveValueLet _ _) = True
+namesNothing (UnboundVariable n _ _) = n /= "_"
+namesNothing (UnboundVariableExported _ _ _) = True
+namesNothing (UnboundVariableRenamed _ _ _ _) = True
+namesNothing (UnboundVariableIsModule _ _) = True
+namesNothing (UnboundVariableIsField _ _ _) = True
+namesNothing (UnboundVariableIsUnimportedModule _ _ _) = True
+namesNothing (UnboundQualifiedMember _ _ _ _ _) = True
+namesNothing (UnboundQualifier _ _ e) = namesNothing e
+namesNothing (UnknownConstructor _ _ _ _) = True
+namesNothing (CtorTypeNotImported _ _ _) = True
+namesNothing (TypeOnlyCtor _ _ _ _) = True
+namesNothing (UnknownType _ _ _) = True
+namesNothing (UnknownTypeExported _ _ _) = True
+namesNothing (UnknownInterface _ _) = True
+namesNothing (UnknownEffect _ _) = True
+namesNothing _ = False
+
+-- A name that several modules export joins the import that another name, with fewer
+-- modules to choose from, needs anyway.
+foldImports : List ResError -> List ResError
+foldImports errs =
+  let needed =
+    errs
+      |> filterMap (map snd << exported)
+      |> uniqueOn (joinWith " ")
+      |> sortOn listLen
+  let importFor mods = find (allList (m => contains m mods)) needed
+  let joinedTo e = andThen (exported e) (importFor << snd)
+  merged (map (joinWith " ") << joinedTo) (missingImport joinedTo) errs
+
+-- The report of the names [first] and [later] that the modules of [joinedTo] export.
+missingImport : (ResError -> Option (List String)) ->
+  ResError ->
+  List ResError ->
+  ResError
+missingImport joinedTo first later =
+  let here = fromModules (optionOr [] (joinedTo first))
+  match flatMap eachError (first :: later)
+    base :: others => Repeated (here base) (map here others)
+    [] => first
+
+eachError : ResError -> List ResError
+eachError (Repeated e others) = e :: others
+eachError e = [e]
+
+-- The name an import would bind, with the modules that export it.
+exported : ResError -> Option (String, List String)
+exported (UnboundVariableExported n mods _) = Some (n, mods)
+exported (UnknownTypeExported n mods _) = Some (n, mods)
+exported (Repeated e _) = exported e
+exported _ = None
+
+fromModules : List String -> ResError -> ResError
+fromModules mods (UnboundVariableExported n _ l) =
+  UnboundVariableExported n mods l
+fromModules mods (UnknownTypeExported n _ l) = UnknownTypeExported n mods l
+fromModules _ e = e
+
+-- [errs] with those of one key made one by [join], in source order, at the place in the
+-- list of the first.  An error with no key, or alone with its key, stays as it is.
+merged : (ResError -> Option String) ->
+  (ResError -> List ResError -> ResError) ->
+  List ResError ->
+  List ResError
+merged keyOf join errs =
+  let keyed = map (e => (keyOf e, e)) errs
+  let note groups (key, e) = match key
+    Some k => omInsert k (e :: optionOr [] (omLookup k groups)) groups
+    None => groups
+  go keyed (fold note omEmpty keyed)
+  where
+    go [] _ = []
+    go ((None, e) :: rest) groups = e :: go rest groups
+    go ((Some k, e) :: rest) groups = match omLookup k groups
+      Some [] => go rest groups
+      Some group => match sortOn start (reverseL group)
+        first :: later@(_ :: _) =>
+          join first later :: go rest (omInsert k [] groups)
+        _ => e :: go rest groups
+      None => e :: go rest groups
+
+start : ResError -> (Int, Int)
+start e = match resErrorLoc e
+  Some (Loc _ line col _ _) => (line, col)
+  None => (0, 0)

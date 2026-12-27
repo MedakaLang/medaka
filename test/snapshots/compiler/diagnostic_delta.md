@@ -1,5 +1,5 @@
 # META
-source_lines=126
+source_lines=144
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/diagnostic_delta.mdk — which diagnostics an edit brought, which it took
@@ -12,12 +12,30 @@ stages=DESUGAR,MARK
 -- stands in the file after the edit, whether it is the same is not known, and both are
 -- `Unclear`.
 
-import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText}
+import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText, repeatOf}
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{findMap, partition, reverse}
 
+-- A diagnostic of one place: a mistake that shows at several has a finding for each
+-- (`eachPlace`), since an edit can bring or take away one of them.
 public export data Finding = Finding { fdFile : String, fdDiag : Diag }
+
+-- How many mistakes [findings] are: a place that repeats one is not another.
+export
+mistakes : List Finding -> Int
+mistakes findings =
+  let (repeats, firsts) = partition (f => isSome (repeatOf f.fdDiag)) findings
+  let known = hmNew ()
+  let keyAt f at = "\{f.fdFile}\t\{placeKey at}"
+  each (f => hmSet (keyAt f (locOf f)) () known) firsts
+  -- The first place may not be among [findings].
+  let isUnknown f =
+    let key = keyAt f (repeatOf f.fdDiag)
+    let unknown = isNone (hmGet key known)
+    hmSet key () known
+    unknown
+  length firsts + count isUnknown repeats
 
 public export data Unclear = Unclear {
   ucBefore : List Finding,
@@ -56,7 +74,7 @@ deltaOf move before after =
 
 wordsOf : Finding -> String
 wordsOf f =
-  let (Diag severity code _ _ _ _) = f.fdDiag
+  let (Diag severity code _ _ _ _ _) = f.fdDiag
   "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}"
 
 severityMark : Severity -> String
@@ -110,7 +128,7 @@ matchGroup move before after =
 
 locOf : Finding -> Option Loc
 locOf f =
-  let (Diag _ _ _ loc _ _) = f.fdDiag
+  let (Diag _ _ _ loc _ _ _) = f.fdDiag
   loc
 
 placeKey : Option Loc -> String
@@ -130,17 +148,19 @@ leftWaiting : HashMap String (List Finding) -> Finding -> Bool
 leftWaiting waiting f = isSome (takeWaiting waiting (placeKey (locOf f)))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "diagIdText" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "diagIdText" false) (mem "repeatOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "partition" false) (mem "reverse" false))))
 (DData Public "Finding" () ((variant "Finding" (ConNamed (field "fdFile" (TyCon "String")) (field "fdDiag" (TyCon "Diag"))))) ())
+(DTypeSig true "mistakes" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Int")))
+(DFunDef false "mistakes" ((PVar "findings")) (EBlock (DoLet false false (PTuple (PVar "repeats") (PVar "firsts")) (EApp (EApp (EVar "partition") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EVar "repeatOf") (EFieldAccess (EVar "f") "fdDiag"))))) (EVar "findings"))) (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "keyAt") (ELam ((PVar "f")) (ELam ((PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "placeKey") (EVar "at")))) (ELit (LString "")))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EApp (EVar "keyAt") (EVar "f")) (EApp (EVar "locOf") (EVar "f")))) (ELit LUnit)) (EVar "known")))) (EVar "firsts"))) (DoLet false true (PVar "isUnknown") (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "keyAt") (EVar "f")) (EApp (EVar "repeatOf") (EFieldAccess (EVar "f") "fdDiag")))) (DoLet false false (PVar "unknown") (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "known")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (ELit LUnit)) (EVar "known"))) (DoExpr (EVar "unknown"))))) (DoExpr (EBinOp "+" (EApp (EVar "length") (EVar "firsts")) (EApp (EApp (EVar "count") (EVar "isUnknown")) (EVar "repeats"))))))
 (DData Public "Unclear" () ((variant "Unclear" (ConNamed (field "ucBefore" (TyApp (TyCon "List") (TyCon "Finding"))) (field "ucAfter" (TyApp (TyCon "List") (TyCon "Finding")))))) ())
 (DData Public "Delta" () ((variant "Delta" (ConNamed (field "dlNew" (TyApp (TyCon "List") (TyCon "Finding"))) (field "dlGone" (TyApp (TyCon "List") (TyCon "Finding"))) (field "dlKept" (TyApp (TyCon "List") (TyTuple (TyCon "Finding") (TyCon "Finding")))) (field "dlUnclear" (TyApp (TyCon "List") (TyCon "Unclear")))))) ())
 (DTypeSig true "deltaOf" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Delta")))))
 (DFunDef false "deltaOf" ((PVar "move") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "groups") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "file") (ELam ((PVar "isBefore")) (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "wordsOf") (EVar "f"))) (DoLet false false (PTuple (PVar "bs") (PVar "as'")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "groups")) (arm (PCon "Some" (PVar "pair")) () (EVar "pair")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "key") (EUnOp "!" (EVar "order"))))) (DoExpr (ETuple (EListLit) (EListLit))))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EIf (EVar "isBefore") (ETuple (EBinOp "::" (EVar "f") (EVar "bs")) (EVar "as'")) (ETuple (EVar "bs") (EBinOp "::" (EVar "f") (EVar "as'"))))) (EVar "groups"))))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "file") (EVar "True"))) (EVar "before"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "file") (EVar "False"))) (EVar "after"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))) (EApp (EVar "filterMap") (ELam ((PVar "key")) (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "groups"))))) (EApp (EVar "map") (ELam ((PTuple (PVar "bs") (PVar "as'"))) (EApp (EApp (EApp (EVar "matchGroup") (EVar "move")) (EApp (EVar "reverse") (EVar "bs"))) (EApp (EVar "reverse") (EVar "as'")))))) (EVar "joinDeltas")))))
 (DTypeSig false "wordsOf" (TyFun (TyCon "Finding") (TyCon "String")))
-(DFunDef false "wordsOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" (PVar "severity") (PVar "code") PWild PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "diagIdText") (EVar "code")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "severityMark") (EVar "severity")))) (ELit (LString ""))))))
+(DFunDef false "wordsOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" (PVar "severity") (PVar "code") PWild PWild PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "diagIdText") (EVar "code")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "severityMark") (EVar "severity")))) (ELit (LString ""))))))
 (DTypeSig false "severityMark" (TyFun (TyCon "Severity") (TyCon "String")))
 (DFunDef false "severityMark" ((PCon "SevError")) (ELit (LString "error")))
 (DFunDef false "severityMark" ((PCon "SevWarning")) (ELit (LString "warning")))
@@ -149,7 +169,7 @@ leftWaiting waiting f = isSome (takeWaiting waiting (placeKey (locOf f)))
 (DTypeSig false "matchGroup" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Delta")))))
 (DFunDef false "matchGroup" ((PVar "move") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "waiting") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "placeKey") (EApp (EVar "locOf") (EVar "f")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EBinOp "::" (EVar "f") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "waiting"))))) (EVar "waiting")))))) (EVar "after"))) (DoLet false false (PVar "kept") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lost") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EBlock (DoLet false false (PVar "targets") (EMatch (EApp (EVar "locOf") (EVar "b")) (arm (PCon "None") () (EListLit (EVar "None"))) (arm (PCon "Some" (PVar "loc")) () (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EVar "move") (EFieldAccess (EVar "b") "fdFile")) (EVar "loc")))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "t")) (EApp (EApp (EVar "takeWaiting") (EVar "waiting")) (EApp (EVar "placeKey") (EVar "t"))))) (EVar "targets")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "$setRef") (EVar "kept")) (EBinOp "::" (ETuple (EVar "b") (EVar "a")) (EUnOp "!" (EVar "kept"))))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "lost")) (EBinOp "::" (ETuple (EVar "b") (EApp (EVar "isEmpty") (EVar "targets"))) (EUnOp "!" (EVar "lost")))))))))) (EVar "before"))) (DoLet false false (PVar "extra") (EApp (EApp (EVar "filter") (EApp (EVar "leftWaiting") (EVar "waiting"))) (EVar "after"))) (DoLet false false (PTuple (PVar "edited") (PVar "gone")) (EApp (EApp (EVar "partition") (EVar "snd")) (EApp (EVar "reverse") (EUnOp "!" (EVar "lost"))))) (DoLet false false (PVar "unclear") (EIf (EBinOp "||" (EApp (EVar "isEmpty") (EVar "edited")) (EApp (EVar "isEmpty") (EVar "extra"))) (EListLit) (EListLit (ERecordCreate "Unclear" ((fa "ucBefore" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "edited"))) (fa "ucAfter" (EVar "extra"))))))) (DoExpr (ERecordCreate "Delta" ((fa "dlNew" (EIf (EApp (EVar "isEmpty") (EVar "unclear")) (EVar "extra") (EListLit))) (fa "dlGone" (EApp (EApp (EVar "map") (EVar "fst")) (EIf (EApp (EVar "isEmpty") (EVar "unclear")) (EBinOp "++" (EVar "edited") (EVar "gone")) (EVar "gone")))) (fa "dlKept" (EApp (EVar "reverse") (EUnOp "!" (EVar "kept")))) (fa "dlUnclear" (EVar "unclear")))))))
 (DTypeSig false "locOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "locOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EVar "loc"))))
+(DFunDef false "locOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EVar "loc"))))
 (DTypeSig false "placeKey" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "placeKey" ((PCon "None")) (ELit (LString "-")))
 (DFunDef false "placeKey" ((PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sl"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "sc"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "el"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "ec"))) (ELit (LString ""))))
@@ -159,17 +179,19 @@ leftWaiting waiting f = isSome (takeWaiting waiting (placeKey (locOf f)))
 (DFunDef false "leftWaiting" ((PVar "waiting") (PVar "f")) (EApp (EVar "isSome") (EApp (EApp (EVar "takeWaiting") (EVar "waiting")) (EApp (EVar "placeKey") (EApp (EVar "locOf") (EVar "f"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "diagIdText" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "diagIdText" false) (mem "repeatOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "partition" false) (mem "reverse" false))))
 (DData Public "Finding" () ((variant "Finding" (ConNamed (field "fdFile" (TyCon "String")) (field "fdDiag" (TyCon "Diag"))))) ())
+(DTypeSig true "mistakes" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Int")))
+(DFunDef false "mistakes" ((PVar "findings")) (EBlock (DoLet false false (PTuple (PVar "repeats") (PVar "firsts")) (EApp (EApp (EVar "partition") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EVar "repeatOf") (EFieldAccess (EVar "f") "fdDiag"))))) (EVar "findings"))) (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "keyAt") (ELam ((PVar "f")) (ELam ((PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "placeKey") (EVar "at")))) (ELit (LString "")))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EApp (EVar "keyAt") (EVar "f")) (EApp (EVar "locOf") (EVar "f")))) (ELit LUnit)) (EVar "known")))) (EVar "firsts"))) (DoLet false true (PVar "isUnknown") (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "keyAt") (EVar "f")) (EApp (EVar "repeatOf") (EFieldAccess (EVar "f") "fdDiag")))) (DoLet false false (PVar "unknown") (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "known")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (ELit LUnit)) (EVar "known"))) (DoExpr (EVar "unknown"))))) (DoExpr (EBinOp "+" (EApp (EMethodRef "length") (EVar "firsts")) (EApp (EApp (EDictApp "count") (EVar "isUnknown")) (EVar "repeats"))))))
 (DData Public "Unclear" () ((variant "Unclear" (ConNamed (field "ucBefore" (TyApp (TyCon "List") (TyCon "Finding"))) (field "ucAfter" (TyApp (TyCon "List") (TyCon "Finding")))))) ())
 (DData Public "Delta" () ((variant "Delta" (ConNamed (field "dlNew" (TyApp (TyCon "List") (TyCon "Finding"))) (field "dlGone" (TyApp (TyCon "List") (TyCon "Finding"))) (field "dlKept" (TyApp (TyCon "List") (TyTuple (TyCon "Finding") (TyCon "Finding")))) (field "dlUnclear" (TyApp (TyCon "List") (TyCon "Unclear")))))) ())
 (DTypeSig true "deltaOf" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Delta")))))
 (DFunDef false "deltaOf" ((PVar "move") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "groups") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "file") (ELam ((PVar "isBefore")) (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "wordsOf") (EVar "f"))) (DoLet false false (PTuple (PVar "bs") (PVar "as'")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "groups")) (arm (PCon "Some" (PVar "pair")) () (EVar "pair")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "key") (EUnOp "!" (EVar "order"))))) (DoExpr (ETuple (EListLit) (EListLit))))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EIf (EVar "isBefore") (ETuple (EBinOp "::" (EVar "f") (EVar "bs")) (EVar "as'")) (ETuple (EVar "bs") (EBinOp "::" (EVar "f") (EVar "as'"))))) (EVar "groups"))))))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "file") (EVar "True"))) (EVar "before"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "file") (EVar "False"))) (EVar "after"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))) (EApp (EMethodRef "filterMap") (ELam ((PVar "key")) (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "groups"))))) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "bs") (PVar "as'"))) (EApp (EApp (EApp (EVar "matchGroup") (EVar "move")) (EApp (EVar "reverse") (EVar "bs"))) (EApp (EVar "reverse") (EVar "as'")))))) (EVar "joinDeltas")))))
 (DTypeSig false "wordsOf" (TyFun (TyCon "Finding") (TyCon "String")))
-(DFunDef false "wordsOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" (PVar "severity") (PVar "code") PWild PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "diagIdText") (EVar "code")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "severityMark") (EVar "severity")))) (ELit (LString ""))))))
+(DFunDef false "wordsOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" (PVar "severity") (PVar "code") PWild PWild PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "fdFile"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "diagIdText") (EVar "code")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "severityMark") (EVar "severity")))) (ELit (LString ""))))))
 (DTypeSig false "severityMark" (TyFun (TyCon "Severity") (TyCon "String")))
 (DFunDef false "severityMark" ((PCon "SevError")) (ELit (LString "error")))
 (DFunDef false "severityMark" ((PCon "SevWarning")) (ELit (LString "warning")))
@@ -178,7 +200,7 @@ leftWaiting waiting f = isSome (takeWaiting waiting (placeKey (locOf f)))
 (DTypeSig false "matchGroup" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Delta")))))
 (DFunDef false "matchGroup" ((PVar "move") (PVar "before") (PVar "after")) (EBlock (DoLet false false (PVar "waiting") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "f")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "placeKey") (EApp (EVar "locOf") (EVar "f")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EBinOp "::" (EVar "f") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "waiting"))))) (EVar "waiting")))))) (EVar "after"))) (DoLet false false (PVar "kept") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lost") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "b")) (EBlock (DoLet false false (PVar "targets") (EMatch (EApp (EVar "locOf") (EVar "b")) (arm (PCon "None") () (EListLit (EVar "None"))) (arm (PCon "Some" (PVar "loc")) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EVar "move") (EFieldAccess (EVar "b") "fdFile")) (EVar "loc")))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "t")) (EApp (EApp (EVar "takeWaiting") (EVar "waiting")) (EApp (EVar "placeKey") (EVar "t"))))) (EVar "targets")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "$setRef") (EVar "kept")) (EBinOp "::" (ETuple (EVar "b") (EVar "a")) (EUnOp "!" (EVar "kept"))))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "lost")) (EBinOp "::" (ETuple (EVar "b") (EApp (EMethodRef "isEmpty") (EVar "targets"))) (EUnOp "!" (EVar "lost")))))))))) (EVar "before"))) (DoLet false false (PVar "extra") (EApp (EApp (EMethodRef "filter") (EApp (EVar "leftWaiting") (EVar "waiting"))) (EVar "after"))) (DoLet false false (PTuple (PVar "edited") (PVar "gone")) (EApp (EApp (EVar "partition") (EVar "snd")) (EApp (EVar "reverse") (EUnOp "!" (EVar "lost"))))) (DoLet false false (PVar "unclear") (EIf (EBinOp "||" (EApp (EMethodRef "isEmpty") (EVar "edited")) (EApp (EMethodRef "isEmpty") (EVar "extra"))) (EListLit) (EListLit (ERecordCreate "Unclear" ((fa "ucBefore" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "edited"))) (fa "ucAfter" (EVar "extra"))))))) (DoExpr (ERecordCreate "Delta" ((fa "dlNew" (EIf (EApp (EMethodRef "isEmpty") (EVar "unclear")) (EVar "extra") (EListLit))) (fa "dlGone" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EIf (EApp (EMethodRef "isEmpty") (EVar "unclear")) (EBinOp "++" (EVar "edited") (EVar "gone")) (EVar "gone")))) (fa "dlKept" (EApp (EVar "reverse") (EUnOp "!" (EVar "kept")))) (fa "dlUnclear" (EVar "unclear")))))))
 (DTypeSig false "locOf" (TyFun (TyCon "Finding") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "locOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EVar "loc"))))
+(DFunDef false "locOf" ((PVar "f")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild) (EFieldAccess (EVar "f") "fdDiag")) (DoExpr (EVar "loc"))))
 (DTypeSig false "placeKey" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))
 (DFunDef false "placeKey" ((PCon "None")) (ELit (LString "-")))
 (DFunDef false "placeKey" ((PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sl"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "sc"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "el"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "ec"))) (ELit (LString ""))))

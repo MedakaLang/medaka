@@ -1,5 +1,5 @@
 # META
-source_lines=2610
+source_lines=2611
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -136,6 +136,7 @@ import types.tc_env.{
   oblIfaceKey,
   openMalformedHead,
 }
+import types.publish.{Clash(..)}
 import types.tc_diag.{
   pushAmbiguityAt,
   pushTypeErrorOnceAt,
@@ -890,7 +891,7 @@ reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
 reportOverlapForIface sx iface goals cands =
   pushAmbiguityAt
     sx.sxModule
-    True
+    (Some (AmbiguousGoal iface goals))
     sx.sxSite
     (ambiguousOverlapMsg iface (typesHere sx.sxModule goals) cands)
 
@@ -2623,6 +2624,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieIfaceHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "Clash" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false) (mem "typesHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -2715,7 +2717,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DTypeSig false "reportAmbiguousOverlap" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "Unit")))))
 (DFunDef false "reportAmbiguousOverlap" ((PVar "sx") (PVar "goals") (PVar "cands")) (EMatch (EApp (EVar "candsOneIface") (EVar "cands")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "iface")) () (EApp (EApp (EApp (EApp (EVar "reportOverlapForIface") (EVar "sx")) (EVar "iface")) (EVar "goals")) (EVar "cands")))))
 (DTypeSig false "reportOverlapForIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "Unit"))))))
-(DFunDef false "reportOverlapForIface" ((PVar "sx") (PVar "iface") (PVar "goals") (PVar "cands")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "True")) (EFieldAccess (EVar "sx") "sxSite")) (EApp (EApp (EApp (EVar "ambiguousOverlapMsg") (EVar "iface")) (EApp (EApp (EVar "typesHere") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (EVar "cands"))))
+(DFunDef false "reportOverlapForIface" ((PVar "sx") (PVar "iface") (PVar "goals") (PVar "cands")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EFieldAccess (EVar "sx") "sxModule")) (EApp (EVar "Some") (EApp (EApp (EVar "AmbiguousGoal") (EVar "iface")) (EVar "goals")))) (EFieldAccess (EVar "sx") "sxSite")) (EApp (EApp (EApp (EVar "ambiguousOverlapMsg") (EVar "iface")) (EApp (EApp (EVar "typesHere") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (EVar "cands"))))
 (DTypeSig true "goalsClosed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "goalsClosed" ((PVar "mctx") (PVar "goals")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "goals"))))
 (DTypeSig false "candsOneIface" (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -2960,6 +2962,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieIfaceHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "Clash" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false) (mem "typesHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -3052,7 +3055,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DTypeSig false "reportAmbiguousOverlap" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "Unit")))))
 (DFunDef false "reportAmbiguousOverlap" ((PVar "sx") (PVar "goals") (PVar "cands")) (EMatch (EApp (EVar "candsOneIface") (EVar "cands")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "iface")) () (EApp (EApp (EApp (EApp (EVar "reportOverlapForIface") (EVar "sx")) (EVar "iface")) (EVar "goals")) (EVar "cands")))))
 (DTypeSig false "reportOverlapForIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "Unit"))))))
-(DFunDef false "reportOverlapForIface" ((PVar "sx") (PVar "iface") (PVar "goals") (PVar "cands")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "True")) (EFieldAccess (EVar "sx") "sxSite")) (EApp (EApp (EApp (EVar "ambiguousOverlapMsg") (EVar "iface")) (EApp (EApp (EVar "typesHere") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (EVar "cands"))))
+(DFunDef false "reportOverlapForIface" ((PVar "sx") (PVar "iface") (PVar "goals") (PVar "cands")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EFieldAccess (EVar "sx") "sxModule")) (EApp (EVar "Some") (EApp (EApp (EVar "AmbiguousGoal") (EVar "iface")) (EVar "goals")))) (EFieldAccess (EVar "sx") "sxSite")) (EApp (EApp (EApp (EVar "ambiguousOverlapMsg") (EVar "iface")) (EApp (EApp (EVar "typesHere") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (EVar "cands"))))
 (DTypeSig true "goalsClosed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "goalsClosed" ((PVar "mctx") (PVar "goals")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "goals"))))
 (DTypeSig false "candsOneIface" (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "String"))))

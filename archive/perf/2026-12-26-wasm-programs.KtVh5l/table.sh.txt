@@ -1,0 +1,9 @@
+# table.sh FINAL P_DIR ARM : best of each arm per program
+awk -v P="$2" -v A="$3" '
+{ k=$1" "$2; if(!(k in b)||$3<b[k])b[k]=$3; if(!($2 in seen)){seen[$2]=1;o[++n]=$2}; if($1=="nat")mn[$2]=$4; if($1=="base")mb[$2]=$4; if($1=="new")mw[$2]=$4 }
+function sz(f, l){ ("wc -c < " f) | getline l; return l+0 }
+END{ printf "%-15s %7s %7s %7s %6s %6s %6s %8s %8s\n","program","native","before","after","b/nat","a/nat","a/b","B before","B after"
+ for(i=1;i<=n;i++){p=o[i]; N=b["nat "p]; if(N<1)N=1; B=b["base "p]; W=b["new "p]; x=sz(P"/"p"/base.wasm"); y=sz(P"/"p"/"A".wasm"); X+=x;Y+=y
+  printf "%-15s %7d %7d %7d %6.2f %6.2f %6.2f %8d %8d %s\n",p,N,B,W,B/N,W/N,W/B,x,y,(mb[p]==mw[p]?"":"MD5")
+  s1+=log(B/N);s2+=log(W/N);s3+=log(W/B)}
+ printf "geomean over %d: before/native %.3f after/native %.3f after/before %.3f bytes %d %d %.3f\n",n,exp(s1/n),exp(s2/n),exp(s3/n),X,Y,Y/X }' "$1"

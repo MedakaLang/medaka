@@ -22,7 +22,7 @@ noteExprPart : ModuleCtx -> Loc -> Loc -> Unit
 noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 ppTypeHere : ModuleCtx -> Mono -> String
-pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
+pushAmbiguityAt : ModuleCtx -> Option Clash -> Option Loc -> String -> Unit
 pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> List (List Ty) -> Unit
 pushNamingIface : ModuleCtx -> DiagCode -> Option Loc -> WrittenIface -> String -> Unit
 pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
@@ -31,7 +31,6 @@ pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
-pushTypeErrorHelpOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit
 pushTypeErrorHelpOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
@@ -39,11 +38,14 @@ pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit
 pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushUndeterminedNoImpl : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> List Mono -> Unit
 recordOncePerBinding : ModuleCtx -> TcDiag -> Unit
+recordOncePerHelp : ModuleCtx -> TcDiag -> Unit
+recordOncePerSite : ModuleCtx -> TcDiag -> Unit
 recordTypeError : ModuleCtx -> TcDiag -> Unit
 recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
 reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
 sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, String)
+sitesOf : ModuleCtx -> String -> ReportSites
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tracedError : ModuleCtx -> TcDiag -> (String, String)
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))

@@ -35,7 +35,8 @@ import types.tc_env.{
   lookupStandaloneValue,
   methodRowIface,
 }
-import types.tc_diag.{pushTypeErrorAt, pushTypeErrorHelpFixAt}
+import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
+import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
 import types.tc_scope.{
   ifaceSortKey,
   methodAdmittedHere,
@@ -51,7 +52,7 @@ import types.tc_unify.{
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
-import frontend.ast.{EvId(..), Loc(..)}
+import frontend.ast.{EvId(..), Loc(..), orElseLoc}
 import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, ppMono}
 import support.util.{
   allList,
@@ -245,14 +246,19 @@ checkAdmittedOccObl mctx env (name, mono, loc) =
     Undecided => pushAmbiguousMethod mctx name ifs loc
     Unroutable sel => pushUnroutableAdmitted mctx name ifs sel loc
     SelectsNothing =>
-      let recv = match admittedReceiverMono mctx name ifs mono
-        Some at => ppMono at
-        None => "this receiver"
-      pushTypeErrorAt
+      let at = admittedReceiverMono mctx name ifs mono
+      let recv = option "this receiver" ppMono at
+      let wanted = joinWith " or " (map (ir => ir.irName) ifs)
+      recordOncePerBinding
         mctx
-        TNoImpl
-        loc
-        "no impl of \{joinWith " or " (map (ir => ir.irName) ifs)} for \{recv}; write an impl of one of them for it"
+        (TcDiag
+          TNoImpl
+          1
+          (orElseLoc loc mctx.mcLoc)
+          "no impl of \{wanted} for \{recv}; write an impl of one of them for it"
+          None
+          None
+          (TcClash (frozenClash (MissingImpl wanted (toList at)))))
 
 -- The receiver named in the no-impl reject: the first admitted declaration's own
 -- receiver argument.

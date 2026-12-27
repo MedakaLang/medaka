@@ -27,8 +27,6 @@ public export data WasmGeneratedFamily =
   | WLabelAexcl
   | WLabelAexfd
   | WLabelAexfl
-  | WLabelAfld
-  | WLabelAfll
   | WLabelRld
   | WLabelRll
   | WLabelRad
@@ -89,6 +87,7 @@ public export data WasmName =
   | WJSImport String
   | WJSWrapper String
   | WConstGlobal Int
+  | WStringGlobal Int
   | WDispatchHead String
   | WDispatchDest String
   | WDispatchFirst String
@@ -124,8 +123,6 @@ wasmFamily WLabelAexcd = "aexcd"
 wasmFamily WLabelAexcl = "aexcl"
 wasmFamily WLabelAexfd = "aexfd"
 wasmFamily WLabelAexfl = "aexfl"
-wasmFamily WLabelAfld = "afld"
-wasmFamily WLabelAfll = "afll"
 wasmFamily WLabelRld = "rld"
 wasmFamily WLabelRll = "rll"
 wasmFamily WLabelRad = "rad"
@@ -197,6 +194,7 @@ wasmName (WSyntheticLocal family ordinal) =
 wasmName (WJSImport name) = "f.js.import." ++ encodeComponent name
 wasmName (WJSWrapper name) = "f.js.wrapper." ++ encodeComponent name
 wasmName (WConstGlobal i) = constGlobalPrefix ++ intToString i
+wasmName (WStringGlobal i) = "g.string." ++ intToString i
 wasmName (WDispatchHead root) = "g.dispatch.head." ++ encodeComponent root
 wasmName (WDispatchDest root) = "g.dispatch.dest." ++ encodeComponent root
 wasmName (WDispatchFirst root) = "g.dispatch.first." ++ encodeComponent root

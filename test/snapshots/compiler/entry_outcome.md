@@ -14,7 +14,7 @@ import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
-import types.publish.{EntryOutcome(..), TcDiag(..)}
+import types.publish.{EntryOutcome(..), TcDiag(..), Behind(..)}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{rowFileBounds}
 
@@ -61,7 +61,7 @@ asyncPayloadDiags mctx entry =
   if mainAsyncPayloadIsUnitNow mctx.mcGraph () then
     []
   else
-    [TcDiag WMainShape 1 (mainBodySpan entry) asyncPayloadMsg None None]
+    [TcDiag WMainShape 1 (mainBodySpan entry) asyncPayloadMsg None None TcAlone]
 
 -- Unit-shaped includes an unconstrained result variable, which cannot produce a
 -- printable value. A constrained variable remains ambiguous, so the caller
@@ -158,7 +158,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
@@ -170,7 +170,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DTypeSig true "asyncPayloadMsg" (TyCon "String"))
 (DFunDef false "asyncPayloadMsg" () (ELit (LString "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead")))
 (DTypeSig true "asyncPayloadDiags" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
-(DFunDef false "asyncPayloadDiags" ((PVar "mctx") (PVar "entry")) (EIf (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WMainShape")) (ELit (LInt 1))) (EApp (EVar "mainBodySpan") (EVar "entry"))) (EVar "asyncPayloadMsg")) (EVar "None")) (EVar "None")))))
+(DFunDef false "asyncPayloadDiags" ((PVar "mctx") (PVar "entry")) (EIf (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WMainShape")) (ELit (LInt 1))) (EApp (EVar "mainBodySpan") (EVar "entry"))) (EVar "asyncPayloadMsg")) (EVar "None")) (EVar "None")) (EVar "TcAlone")))))
 (DTypeSig true "mainIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Unit") (TyCon "Bool")))))
 (DFunDef false "mainIsUnitNow" ((PVar "gctx") (PVar "hasObligations") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EApp (EVar "not") (EVar "hasObligations"))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "mainIsFloatNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -198,7 +198,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))
 (DTypeSig false "mainHead" (TyFun (TyCon "Mono") (TyCon "Mono")))
@@ -210,7 +210,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DTypeSig true "asyncPayloadMsg" (TyCon "String"))
 (DFunDef false "asyncPayloadMsg" () (ELit (LString "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead")))
 (DTypeSig true "asyncPayloadDiags" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
-(DFunDef false "asyncPayloadDiags" ((PVar "mctx") (PVar "entry")) (EIf (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WMainShape")) (ELit (LInt 1))) (EApp (EVar "mainBodySpan") (EVar "entry"))) (EVar "asyncPayloadMsg")) (EVar "None")) (EVar "None")))))
+(DFunDef false "asyncPayloadDiags" ((PVar "mctx") (PVar "entry")) (EIf (EApp (EApp (EVar "mainAsyncPayloadIsUnitNow") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WMainShape")) (ELit (LInt 1))) (EApp (EVar "mainBodySpan") (EVar "entry"))) (EVar "asyncPayloadMsg")) (EVar "None")) (EVar "None")) (EVar "TcAlone")))))
 (DTypeSig true "mainIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Unit") (TyCon "Bool")))))
 (DFunDef false "mainIsUnitNow" ((PVar "gctx") (PVar "hasObligations") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EApp (EVar "not") (EVar "hasObligations"))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "mainIsFloatNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))

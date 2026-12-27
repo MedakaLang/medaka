@@ -15,7 +15,7 @@
 -- allows.  A dependent left out is listed, never passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
-import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText}
+import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
 import driver.diagnostics.{
   CheckDrive(..), ProjectAnalysis(..), ProjectLoad(..), analyzeProjectResolved,
   checkQuery, diagIsError, freshLoad, mainShapeWarnings, stdlibExportsReader
@@ -983,7 +983,9 @@ sideOf graph entries check =
             (isFirst seen)
             (flatMap
               ((file, diags) =>
-                map (d => Finding { fdFile = file, fdDiag = d }) diags)
+                map
+                  (d => Finding { fdFile = file, fdDiag = d })
+                  (flatMap eachPlace diags))
               found))
       entries
   { side | sdFindings = findings, sdWaiting = reverse !waiting }
@@ -991,7 +993,7 @@ sideOf graph entries check =
 -- Files of several programs are reported once for each.
 isFirst : HashMap String Unit -> Finding -> Bool
 isFirst seen f =
-  let (Diag _ code message loc _ _) = f.fdDiag
+  let (Diag _ code message loc _ _ _) = f.fdDiag
   let place = match loc
     Some (Loc _ sl sc el ec) => "\{sl}:\{sc}:\{el}:\{ec}"
     None => "-"
@@ -1022,7 +1024,7 @@ untypedAmong graph entry found =
     closure (importedBy importers) unresolved
 
 isResolveError : Diag -> Bool
-isResolveError (d@(Diag _ code _ _ _ _)) =
+isResolveError (d@(Diag _ code _ _ _ _ _)) =
   diagIsError d && diagIdKind code == "resolve"
 
 -- What a check of [entry] finds in every file it reads.  [extra] is a file the snapshot

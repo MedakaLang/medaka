@@ -112,6 +112,8 @@ test "an operator Medaka does not have is named with what stands for it" = saysA
   [
     ("f x = x === 1\n", "1:8", "no `===`"),
     ("f x = (x // 2)\n", "1:9", "drops the remainder"),
+    ("f x = x <> y\n", "1:8", "write `++`"),
+    ("f x = g <| x\n", "1:8", "no `<|`"),
     ("// a comment\nx = 1\n", "1:0", "no `//` comments"),
     ("f = (a <> b)\n", "1:7", "write `++`"),
     ("f = g <| 1\n", "1:6", "no `<|`"),

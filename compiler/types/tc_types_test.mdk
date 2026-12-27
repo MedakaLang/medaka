@@ -11,7 +11,7 @@ import types.capability_manifest.{
   ManifestRequest(..),
 }
 import types.disposition.{emptyDispositionTable}
-import types.publish.{TcDiag(..), EntryOutcome(..), noEntryOutcome}
+import types.publish.{TcDiag(..), Behind(..), EntryOutcome(..), noEntryOutcome}
 import types.runtime_types.{emptyBinderTypes}
 import types.tc_types.{
   qualTableOf,
@@ -44,7 +44,7 @@ sampleFacts = ElabFacts {
 }
 
 sampleDiag : TcDiag
-sampleDiag = TcDiag TTypeMismatch 0 None "boom" None None
+sampleDiag = TcDiag TTypeMismatch 0 None "boom" None None TcAlone
 
 sampleElab : ElabResult
 sampleElab = ElabResult {

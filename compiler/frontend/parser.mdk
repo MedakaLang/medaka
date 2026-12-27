@@ -12,7 +12,7 @@ import frontend.parse_engine.{
   contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, peek4P,
   advance, emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP,
   failProblem, orElse as parseOrElse, orElseFrom, orElseFromMissed, many,
-  sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
+  sepBy1, sepThen, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
   recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
   unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
   reportedFatal, noteDiscarded, renderFail
@@ -248,9 +248,8 @@ operatorPlace = ParserE (ctx pos => POk (placeOfToken ctx pos) pos)
 placeOfToken : ParseContext -> Int -> OpPlace
 placeOfToken ctx pos = OpPlace (locOfSpan ctx pos (pos + 1)) unminted
 
--- Each optional tail is taken only when its introducing token is next.  Any
--- other next token makes the tail fail without consuming (at this same pos), so
--- the result is `POk e pos` and the tail's chain need not be built.
+-- Each optional tail is taken only when its introducing token is next.  Nothing but
+-- an assignment follows an expression with `:=`, so a failure after it is final.
 annotOpt : Expr -> Parser Expr
 annotOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
   TColon => runPWith ctx (parseOrElse (annotTail e) (deferPure e)) pos
@@ -258,7 +257,7 @@ annotOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
 
 assignOpt : Expr -> Parser Expr
 assignOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
-  TColonEq => runPWith ctx (parseOrElse (assignTail e) (deferPure e)) pos
+  TColonEq => runPWith ctx (assignTail e) pos
   _ => POk e pos)
 
 -- expression type annotation `e : ty` (loosest level)
@@ -416,11 +415,15 @@ thenPR (PFatal f q) _ = PFatal f q
 -- holds no arrow outside its brackets: without those cases each of the enclosing
 -- brackets would read the whole text again.
 gaveUp : ParseContext -> Int -> PR a -> Bool
-gaveUp ctx _ (POk _ q) =
-  isPatOnlyTok (peekTok (contextTokens ctx) q) || isSome (discardedBeyond ctx q)
+gaveUp ctx _ (POk _ q) = match discardedBeyond ctx q
+  Some (_, far) => not (atSourceEnd ctx far)
+  None => isPatOnlyTok (peekTok (contextTokens ctx) q)
 gaveUp ctx start (PErr _ q) =
-  not (atSourceEnd ctx q) && (q > start || isSome (discardedBeyond ctx start))
-gaveUp ctx _ (PFatal f q) = not (atSourceEnd ctx q) && not (isNestTooDeep f)
+  let far = option q snd (discardedBeyond ctx q)
+  far > start && not (atSourceEnd ctx far)
+gaveUp ctx _ (PFatal f q) =
+  let far = option q snd (discardedBeyond ctx q)
+  not (atSourceEnd ctx far) && not (isNestTooDeep f)
 
 isNestTooDeep : PFail -> Bool
 isNestTooDeep (FailMsg msg) = msg == nestTooDeepMsg
@@ -738,11 +741,10 @@ binRhsLevel lvl
   | lvl == consLevel = lvl
   | otherwise = lvl + 1
 
--- A right operand that fails recoverably un-consumes the operator: the level
--- yields its left operand at the operator's position.  No looser level then
--- tries that token, since each operator belongs to exactly one level.  `::`
--- stops after one operator because its right operand already took the rest
--- of the chain.
+-- A right operand that fails is the failure of the whole: no rule reads an operator
+-- after an expression but this one, so the left operand alone would only be refused
+-- at the operator, which is not where the mistake is.  `::` stops after one operator
+-- because its right operand already took the rest of the chain.
 binRhs : ParseMark ->
   Int ->
   ParseContext ->
@@ -753,29 +755,27 @@ binRhs : ParseMark ->
   PR Expr
 binRhs _ lvl ctx x pos t (POk y q) =
   binNext lvl ctx (POk (EBinOp (binOpName t) x y (placeOfToken ctx pos)) q)
-binRhs saved _ ctx _ pos _ (PErr _ q)
-  | q == pos + 1
-    && (isLineEndTok (peekTok (contextTokens ctx) q)
-      || isCloseDelim (peekTok (contextTokens ctx) q)
-      || peekTok (contextTokens ctx) q == TComma) =
+binRhs saved _ ctx _ pos t (PErr _ q)
+  | q == pos + 1 =
     rewind saved
     PFatal
-      (FailMsg (missingOperandMsg (peekTok (contextTokens ctx) q)))
+      (FailMsg (missingOperandMsg t (peekTok (contextTokens ctx) q)))
       (committedErrorPos ctx q)
-binRhs saved _ _ x pos _ (PErr _ _) =
-  rewind saved
-  POk x pos
 binRhs saved _ _ _ _ _ ry =
   rewind saved
   ry
 
--- What to say when nothing follows a binary operator, given the token that
--- stands where the operand should. Before a `)` the writer most likely meant
--- a section, which other languages write by leaving the operand out.
-missingOperandMsg : Token -> String
-missingOperandMsg TRParen =
+-- What to say when no operand follows the binary operator [op], given the token that
+-- stands where it should. Before a `)` the writer most likely meant a section, which
+-- other languages write by leaving the operand out.
+missingOperandMsg : Token -> Token -> String
+missingOperandMsg _ TRParen =
   "expected an expression after the binary operator; a section that leaves out its right operand puts `_` there, as in `(1 + _)`"
-missingOperandMsg _ = "expected an expression after the binary operator"
+missingOperandMsg op found
+  | isLineEndTok found || isCloseDelim found || found == TComma =
+    "expected an expression after the binary operator"
+  | otherwise =
+    "\{unexpectedTokenMsg found}; expected an expression after `\{binOpName op}`"
 
 binNext : Int -> ParseContext -> PR Expr -> PR Expr
 binNext lvl ctx r
@@ -1053,18 +1053,15 @@ parsePostfix = ParserE (ctx pos =>
 postfixTail : Expr -> Parser Expr
 postfixTail e = ParserE (ctx pos => postfixTailR e ctx pos)
 
--- Only `[`-tight and `.` can continue a postfix chain.  For any other next
--- token both tails fail without consuming (at this same pos), so the chain
--- would pick `deferPure e`: return that directly and skip building the chain.
+-- Only `[`-tight and `.` continue a postfix chain, and nothing else follows an
+-- expression with either: a tail that fails is the failure of the whole.  Were [e]
+-- the answer there, each expression that ends in [e] (an `else` branch, the body of
+-- a `let ... in`) would read the tail again as its own.
 postfixTailR : Expr -> ParseContext -> Int -> PR Expr
 postfixTailR e ctx pos = match peekTok (contextTokens ctx) pos
-  TLBracketTight => runPWith ctx (postfixChain e) pos
-  TDot => runPWith ctx (postfixChain e) pos
+  TLBracketTight => runPWith ctx (bracketIndexTail e) pos
+  TDot => runPWith ctx (dotTail e) pos
   _ => POk e pos
-
-postfixChain : Expr -> Parser Expr
-postfixChain e =
-  parseOrElse (bracketIndexTail e) (parseOrElse (dotTail e) (deferPure e))
 
 -- bare `a[i]` postfix indexing (no dot) — fires only on the adjacency-lexed
 -- TLBracketTight token, so a spaced `a [i]` (application to a list literal)
@@ -1230,20 +1227,37 @@ upperTail x _ = deferPure (EVar x)
 -- (a `|` follows the leading expr), or the unified `Con { kv_or_e, … }` form,
 -- which classifies into a record create (`f = v`
 -- fields + puns), a map literal (`k => v` entries), or a set literal (bare
--- elements).  `parseOrElse` backtracks, so try the update form first: it fails at
--- the first `=`/`=>`/`,`/`}` (no `|`).
+-- elements).  The first expression belongs to either form and is read once, since a
+-- second reading at each of nested braces doubles the work per level.
 upperBrace : String -> Parser Expr
 upperBrace x = defer
   expectTok TLBrace
-  parseOrElse (variantUpdateTail x) (braceItems x)
+  t <- peekP
+  u <- peek2P
+  braceFor x t u
 
--- The head stops at a `=>`: as a lambda, a map's first key that is not a pattern
--- would fail for good, and the brace would never be read as a map.
-variantUpdateTail : String -> Parser Expr
-variantUpdateTail x = defer
-  e <- updateBase (defer
-    head <- parsePipe
-    annotOpt head)
+-- By the first two tokens after the brace: no items, a first item that cannot be an
+-- update's base, or an expression whose next token decides.  The expression stops at a
+-- `=>`: as a lambda, a map's first key that is not a pattern would fail for good, and
+-- the brace would never be read as a map.
+braceFor : String -> Token -> Token -> Parser Expr
+braceFor x TRBrace _ = defer
+  advance
+  deferPure (ESetLit x [])
+braceFor x TIndent _ = braceItems x parseBraceItem
+braceFor x (TIdent _) TEqual = braceItems x parseBraceItem
+braceFor x _ _ = defer
+  start <- getPos
+  head <- parsePipe
+  t <- peekP
+  if t == TPipe || t == TColon then
+    variantUpdateTail x (updateBaseFrom start (annotOpt head))
+  else
+    braceItems x (deferMap (item => (start, item)) (kvKVorElemFor head t))
+
+variantUpdateTail : String -> Parser Expr -> Parser Expr
+variantUpdateTail x base = defer
+  e <- base
   expectTok TPipe
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
@@ -1255,20 +1269,14 @@ variantUpdateTail x = defer
 -- element/pun.  The classification of the whole brace picks the node kind.
 data KvItem = KvField String Expr | KvKV Expr Expr | KvElem Expr
 
-braceItems : String -> Parser Expr
-braceItems x = defer
-  t <- peekP
-  braceItemsFor x t
-
-braceItemsFor : String -> Token -> Parser Expr
-braceItemsFor x TRBrace = defer
-  advance
-  deferPure (ESetLit x [])
-braceItemsFor x _ = defer
-  items <- sepBy1 parseBraceItem (expectTok TComma)
+-- The items of a brace, the first read by [firstItem].
+braceItems : String -> Parser (Int, KvItem) -> Parser Expr
+braceItems x firstItem = defer
+  first <- firstItem
+  rest <- many (sepThen (expectTok TComma) parseBraceItem)
   optTrailingComma
   expectTok TRBrace
-  classifyBrace x items
+  classifyBrace x (first :: rest)
 
 -- An item paired with the token it starts at, where a misplaced one is reported.
 parseBraceItem : Parser (Int, KvItem)
@@ -1398,8 +1406,13 @@ misplacedItemMsg name kind item =
 -- tells the copies by their position.
 updateBase : Parser Expr -> Parser Expr
 updateBase p = defer
-  ctx <- contextP
   start <- getPos
+  updateBaseFrom start p
+
+-- [updateBase] for a base that begins at [start] and that [p] ends.
+updateBaseFrom : Int -> Parser Expr -> Parser Expr
+updateBaseFrom start p = defer
+  ctx <- contextP
   e <- p
   end <- getPos
   deferPure (match e
@@ -1984,26 +1997,30 @@ letExprKind TRec = letRecExpr
 letExprKind (TIdent name) = letIdentExpr name
 letExprKind _ = letPatExpr
 
--- The `in` between the binding and the body of a `let` in expression position.
--- A `let` that starts a line of a block takes no `in`, so a refusal here says
--- which of the two forms this one is.
+-- The `in` between the binding and the body of a `let` in expression position.  Where
+-- the text ends instead, the `let` has no body; at any other token the mistake is in
+-- the binding's value, and the `in` it needs is no remedy.
 expectLetIn : Parser Unit
 expectLetIn = defer
   t <- peekP
   letInFor t
 
 letInFor : Token -> Parser Unit
-letInFor (TIn | TEof) = expectTok TIn
-letInFor t = failP (letNeedsInMsg t (unexpectedTokenMsg t))
+letInFor t = match letWithoutBody t
+  Some why => failP "\{unexpectedTokenMsg t}; \{why}"
+  None => expectTok TIn
 
--- A closing bracket or a comma where the `in` belongs says the `let` sits
--- between brackets, where the lexer emits no line breaks: the block form, which
--- ends each binding at one, cannot be written there.
-letNeedsInMsg : Token -> String -> String
-letNeedsInMsg (TRParen | TRBracket | TRBrace | TRArray | TComma) found =
-  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
-letNeedsInMsg _ found =
-  "\{found}: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none"
+-- What a `let` in the middle of a line that ends at [t] lacks.  A closing bracket or a
+-- comma says that it sits between brackets, where the lexer emits no line breaks: the
+-- block form, which ends each binding at one, cannot be written there.
+letWithoutBody : Token -> Option String
+letWithoutBody (TRParen | TRBracket | TRBrace | TRArray | TComma) =
+  Some
+    "a `let` between brackets needs `in` and a value after its binding, as in `let x = 1 in x + 2`, because a line break does not end a binding there"
+letWithoutBody (TNewline | TIndent | TDedent | TThen | TElse) =
+  Some
+    "a `let` in the middle of a line needs `in` and a value after its binding, as in `let x = 1 in x + 2`; one that starts a line of a block does not"
+letWithoutBody _ = None
 
 -- IDENT-led: function-let `let f a… = e` (params present), annotated
 -- `let x : ty = e`, or plain `let x = e`, each followed by `in e2`
@@ -5522,7 +5539,7 @@ letRecStmt = defer
   q <- getPos
   pats <- many parseParamPat
   expectTok TEqual
-  e1 <- parseRhsExpr
+  e1 <- letValue
   t <- peekP
   letFunTailFor name (locOfSpan ctx s q) pats e1 t
 
@@ -5543,7 +5560,7 @@ letIdentBody name nameLoc [] TColon = defer
   advance
   ty <- parseTy
   localTypeEquals
-  e1 <- parseRhsExpr
+  e1 <- letValue
   letIdentRest name nameLoc [] (EAnnot e1 ty)
 letIdentBody _ _ _ TPipe = failP letGuardMsg
 letIdentBody _ _ _ TLBrace = failP recordParamMsg
@@ -5552,8 +5569,18 @@ letIdentBody name nameLoc pats t = defer
   deferWhen (t == TIndent && u == TPipe) (failP letGuardMsg)
   deferWhen (t == TIndent && u == TEqual) (failP equalsLineMsg)
   expectTok TEqual
-  e1 <- parseRhsExpr
+  e1 <- letValue
   letIdentRest name nameLoc pats e1
+
+-- The right side of a `let` statement.
+letValue : Parser Expr
+letValue = defer
+  t <- peekP
+  if t == TNewline || t == TDedent || t == TEof then
+    failP
+      "expected a value after the `=` of this `let`; it stands on the same line, or on the next one indented deeper than the `let`"
+  else
+    parseRhsExpr
 
 -- The `=` after a local binding's type.
 localTypeEquals : Parser Unit
@@ -5607,7 +5634,7 @@ letPat : Parser DoStmt
 letPat = defer
   pat <- parsePat
   expectTok TEqual
-  e1 <- parseRhsExpr
+  e1 <- letValue
   t <- peekP
   letTailFor pat e1 t
 

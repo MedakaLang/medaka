@@ -1,0 +1,70 @@
+-- Tests of `frontend.resolve_repeats`: one mistake among a file's resolve errors is one
+-- report that names every place, and a second mistake keeps a report of its own.
+
+import frontend.ast.{Loc(..)}
+import frontend.resolve.{ResError(..), ppResError}
+import frontend.resolve_repeats.{foldRepeats}
+import test.{expectAll, expectEqual}
+
+at : Int -> Option Loc
+at line = Some (Loc "a.mdk" line 0 line 3)
+
+unbound : String -> Int -> ResError
+unbound n line = UnboundVariable n (at line) None
+
+messages : List ResError -> List String
+messages errs = map ppResError (foldRepeats errs)
+
+test "a name that nothing binds is one report at its first use" = expectAll [
+  expectEqual
+    ["unbound variable `rate`, and again on line 9"]
+    (messages [unbound "rate" 4, unbound "rate" 9]),
+  expectEqual
+    ["unbound variable `rate`, and again on lines 5, 6 and 7"]
+    (messages (map (unbound "rate") [4, 5, 6, 7])),
+  expectEqual
+    ["unbound variable `rate`, and again on lines 5, 6, 7 and 2 more"]
+    (messages (map (unbound "rate") [4, 5, 6, 7, 8, 9])),
+]
+
+test "two names that nothing binds are two reports" =
+  expectEqual
+    ["unbound variable `rate`, and again on line 9", "unbound variable `cost`"]
+    (messages [unbound "rate" 4, unbound "cost" 6, unbound "rate" 9])
+
+test "a report alone is left as it is" =
+  expectEqual ["unbound variable `rate`"] (messages [unbound "rate" 4])
+
+test "names that one import would bind are one report that names each" =
+  expectEqual
+    ["unbound variable `contains`; the same import binds `lines` (line 8)"]
+    (messages [
+      UnboundVariableExported "contains" ["bytes", "string"] (at 4),
+      UnboundVariableExported "lines" ["string"] (at 8),
+    ])
+
+test "names of two modules are two reports" =
+  expectEqual
+    2
+    (length
+      (messages [
+        UnboundVariableExported "sortOn" ["list"] (at 4),
+        UnboundVariableExported "lines" ["string"] (at 8),
+      ]))
+
+-- Law: the reports of n unbound names, each used at some places, are n.
+prop "as many reports as names" (uses : List Int) =
+  let errs = map (i => unbound "v\{abs i % 5}" (1 + abs i)) uses
+  length (foldRepeats errs) == length (distinct (map (i => abs i % 5) uses))
+
+distinct : List Int -> List Int
+distinct xs = filter (i => elem i xs) [0..=4]
+
+test "a second use on the same line is said to be there" = expectAll [
+  expectEqual
+    ["unbound variable `rate`, and again on this line"]
+    (messages [unbound "rate" 4, unbound "rate" 4]),
+  expectEqual
+    ["unbound variable `rate`, and again on line 6"]
+    (messages [unbound "rate" 4, unbound "rate" 4, unbound "rate" 6]),
+]

@@ -149,7 +149,8 @@ sameIfaceIn m names = DInterface {
 -- Ordinal 0 is `amod`, ordinal 1 is `zmod`; no import edge exists between them.
 -- The envelope's own builders, composed from their exported halves.
 buildImplEnv : List DeclEnvModule -> ImplEnv
-buildImplEnv mods = implAccFinish (buildImplEnvGo mods emptyDeclEnvAcc.daImpls)
+buildImplEnv mods =
+  implAccFinish (buildImplEnvGo emptyClassEnv mods emptyDeclEnvAcc.daImpls)
 
 buildClassEnv : GraphCtx -> List DeclEnvModule -> ClassEnv
 buildClassEnv g mods =

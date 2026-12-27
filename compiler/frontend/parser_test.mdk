@@ -32,7 +32,8 @@ import frontend.parser.{
 }
 import test.{
   expectEqual, expectEach, expectAll, expectSome, expectNone, expectOkThen,
-  expectErrContains, Expectation, expectTextContainsAll, expectTrue
+  expectErrContains, Expectation, expectLessThan, expectTextContainsAll,
+  expectTrue
 }
 import frontend.parser as P
 import frontend.parse_engine as E
@@ -1105,9 +1106,12 @@ boundedCues src =
     PFatal f q => ("fatal: " ++ renderFail f, q)
   (result, E.contextCues ctx)
 
-test "raw operator RHS fallback discards cues from its failed operand" =
+test "an operand that fails is the failure of the whole and discards its cues" =
   let (outcome, cues) = boundedCues "main = a + Box { [1, 2,]\n"
-  expectAll [expectEqual "ok" (fst outcome), expectEqual ([], []) cues]
+  expectAll [
+    expectEqual "unexpected line break; expected `}`" (fst outcome),
+    expectEqual ([], []) cues,
+  ]
 
 test "a failed match arm restores its entry cues" =
   let (outcome, cues) = boundedCues """
@@ -2008,7 +2012,7 @@ test "text that is not a pattern in a lambda, do bind or guard bind is a located
 -- What a `let` between brackets is told when [found] stands where its `in` belongs.
 letNeedsIn : String -> String
 letNeedsIn found =
-  "unexpected `\{found}`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; between brackets a line break does not end a binding, so a block of `let` lines cannot be written there: give each `let` its `in`, or move the block into a function"
+  "unexpected `\{found}`; a `let` between brackets needs `in` and a value after its binding, as in `let x = 1 in x + 2`, because a line break does not end a binding there"
 
 test "a let inside an expression without its in says which form it is" = expectEach
   [
@@ -2054,12 +2058,75 @@ test "a let inside an expression without its in says which form it is" = expectE
       "outside brackets, no word of them",
       expectEqual
         (Err (
-          "unexpected `then`: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none",
+          "unexpected `then`; a `let` in the middle of a line needs `in` and a value after its binding, as in `let x = 1 in x + 2`; one that starts a line of a block does not",
           (1, 14),
         ))
         (rejection (parseResult "f = let a = 1 then 2\n")),
     ),
   ]
+
+test "a mistake in the value of a let is not told to add in" = expectEach [
+  (
+    "a second word where an operator belongs",
+    expectEqual
+      (Err ("unexpected `=`; expected `in`", (1, 14)))
+      (rejection (parseResult "f = let a = 1 = 2 in a\n")),
+  ),
+  (
+    "no value at all",
+    expectEqual
+      (Err (
+        "expected a value after the `=` of this `let`; it stands on the same line, or on the next one indented deeper than the `let`",
+        (2, 9),
+      ))
+      (rejection (parseResult "f x =\n  let y =\n  y\n")),
+  ),
+]
+
+test "a missing operand is reported at the token in its place" = expectEach [
+  (
+    "an operator",
+    expectEqual
+      (Err ("unexpected `*`; expected an expression after `+`", (1, 8)))
+      (rejection (parseResult "f = 1 + * 2\n")),
+  ),
+  (
+    "a comparison in a condition",
+    expectEqual
+      (Err ("unexpected `then`; expected an expression after `>`", (1, 13)))
+      (rejection (parseResult "f x = if x > then 1 else 2\n")),
+  ),
+]
+
+-- Each nested reading doubles the work where a second attempt reads the same text again.
+nestingCost : (Int -> String) -> Int -> <IO> Float
+nestingCost program depth =
+  let src = program depth
+  let before = allocBytes ()
+  let _ = debug (rejection (parseResult src))
+  allocBytes () - before
+
+nestingRow : (String, String) -> <IO> (String, Expectation)
+nestingRow (opening, closing) =
+  let small = nestingCost (nested opening closing) 10
+  let large = nestingCost (nested opening closing) 20
+  (opening ++ closing, expectLessThan (small * 4.0) large)
+
+nested : String -> String -> Int -> String
+nested opening closing n = "f = \{S.repeat n opening}1\{S.repeat n closing}\n"
+
+test "the work of nested brackets grows with their depth, closed or not" =
+  expectEach
+    (map nestingRow [
+      ("x[", ""),
+      ("x[", "]"),
+      ("1[", ""),
+      ("P { ", ""),
+      ("P { ", " }"),
+      ("P { a = ", ""),
+      ("if x then x[", ""),
+      ("let y = 1 in x[", ""),
+    ])
 
 test "a capitalised name after a lower-case name and a dot says how a module is named" = expectEach
   [

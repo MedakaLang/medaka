@@ -1,5 +1,5 @@
 # META
-source_lines=624
+source_lines=636
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-stdlib-reimpl: a top-level function that reimplements an exported stdlib function under another name (same declared signature) (STYLE §7a).
@@ -9,6 +9,7 @@ import frontend.ast.{
   Constraint(..), Pat(..), UsePath(..), Expr(..), Decl(..), qualifierSource,
   authTermsSurface
 }
+import frontend.observed_decls.{isImport}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{
@@ -17,6 +18,8 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
+import map.{Map}
+import map as M
 import string.{replaceAll}
 import char.{isDigit, isUpperAscii}
 import tools.lint_core.{
@@ -40,7 +43,7 @@ import tools.lint_shared.{
   tyVarsOf,
   appSpineOf,
   childExprs,
-  clausesOf,
+  clauseTable,
   dedupeNamesLoc,
   stdlibModuleOfFile,
   lastSegOf,
@@ -147,11 +150,25 @@ ruleStdlibReimpl idx path facts _ prog =
   -- every NAME this file itself declares in a type-ish namespace (#2327
   -- finding 2) — see `localTyNamesL`.
   let locals = nameSetOf (flatMap localTyNamesL prog)
+  let source = Source {
+    clauses = clauseTable prog,
+    uses = filterList isImport prog,
+  }
   -- dedupe by name so a multi-clause function (consecutive DFunDefs) fires once,
   -- keeping the FIRST clause's location.
   flatMap
-    (reimplHit idx ownMod stem names sigs locals prog)
+    (reimplHit idx ownMod stem names sigs locals source)
     (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
+
+-- What a matched def is tested against: the file's functions by name, and its imports.
+data Source = Source {
+  clauses : Map String (List (List Pat, Expr)),
+  uses : List Decl,
+}
+
+-- The clauses of the file's function [name], none when it has no such function.
+clausesNamed : Source -> String -> List (List Pat, Expr)
+clausesNamed source name = optionOr [] (M.get name source.clauses)
 
 -- ── homonym guard (#2327 finding 2) ───────────────────────────────────────────
 -- `tyCanon` compares type constructors, constraint heads and effect labels by
@@ -225,19 +242,18 @@ mentionsLocalTy locals ty = anyList (n => has n locals) (tyNamesOf ty)
 -- `locals` is the homonym guard (`localTyNamesL`): a signature naming a type,
 -- interface or effect this very file declares cannot be talking about stdlib's
 -- name of the same spelling, so it is skipped before comparison.
--- `prog` is the whole file's raw decls, needed only to test the matched def
--- for the delegation exemption below (#2620) — a plain forwarding wrapper is
--- not a reimplementation.
+-- `source` is for the delegation exemption below (#2620): a plain forwarding
+-- wrapper is not a reimplementation.
 reimplHit : StdlibIndex ->
   Option String ->
   String ->
   List String ->
   HashMap String Ty ->
   HashMap String Unit ->
-  List Decl ->
+  Source ->
   (String, Option Loc) ->
   List Finding
-reimplHit idx ownMod stem names sigs locals prog (name, loc) =
+reimplHit idx ownMod stem names sigs locals source (name, loc) =
   match get name sigs
     None => []
     Some ty =>
@@ -252,8 +268,8 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
         (filterList (relaxesOnto name) names))
         None => []
         Some (modName, stdName) =>
-          if isDelegationOf prog name modName stdName
-            || buildsOn prog name stdName then
+          if isDelegationOf source name modName stdName
+            || buildsOn source name stdName then
             []
           else
             [stdlibFinding name modName stdName loc]
@@ -271,10 +287,12 @@ reimplHit idx ownMod stem names sigs locals prog (name, loc) =
 -- `import string as S` is `lines`; lint has no resolver to
 -- tell a local `lines` apart, and a file that defines its own is not calling
 -- the stdlib one either way.
-buildsOn : List Decl -> String -> String -> Bool
-buildsOn prog name stdName =
-  isEmptyL (clausesOf stdName prog)
-    && anyList ((_, body) => callsBelowRoot stdName body) (clausesOf name prog)
+buildsOn : Source -> String -> String -> Bool
+buildsOn source name stdName =
+  isEmptyL (clausesNamed source stdName)
+    && anyList
+      ((_, body) => callsBelowRoot stdName body)
+      (clausesNamed source name)
 
 callsBelowRoot : String -> Expr -> Bool
 callsBelowRoot stdName body =
@@ -308,19 +326,13 @@ isModuleRef q = match stripELoc q
 -- exempt — the `listContains`/`elemInt` flipped-twin class (#2312) is exactly
 -- what a naive "does the body call the stdlib name" check would wrongly wave
 -- through.
-isDelegationOf : List Decl -> String -> String -> String -> Bool
-isDelegationOf prog name modName stdName =
-  match localNameForStdlib prog modName stdName
-    None => False
-    Some local => match soleClauseOf name prog
-      None => False
-      Some (ps, body) => forwardsParams local ps body
-
--- `name`'s params/body, if it has EXACTLY one `DFunDef` clause in this file.
-soleClauseOf : String -> List Decl -> Option (List Pat, Expr)
-soleClauseOf name prog = match clausesOf name prog
-  [one] => Some one
-  _ => None
+isDelegationOf : Source -> String -> String -> String -> Bool
+isDelegationOf source name modName stdName = match clausesNamed source name
+  [(ps, body)] =>
+    any
+      (local => forwardsParams local ps body)
+      (localNameForStdlib source.uses modName stdName)
+  _ => False
 
 -- Does `body` apply `local` to exactly `ps`'s own parameters, left to right?
 -- Zero params is the bare-alias shape: `body` must be the variable `local`
@@ -629,19 +641,25 @@ indexInGo x (y :: ys) i
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "qualifierSource" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "observed_decls") ((mem "isImport" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "tyVarsOf" false) (mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "tyVarsOf" false) (mem "appSpineOf" false) (mem "childExprs" false) (mem "clauseTable" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
 (DTypeSig false "ruleStdlibReimpl" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EVar "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "prog"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EVar "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
+(DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EVar "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoLet false false (PVar "source") (ERecordCreate "Source" ((fa "clauses" (EApp (EVar "clauseTable") (EVar "prog"))) (fa "uses" (EApp (EApp (EVar "filterList") (EVar "isImport")) (EVar "prog")))))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "source"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EVar "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
+(DData Private "Source" () ((variant "Source" (ConNamed (field "clauses" (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))) (field "uses" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DTypeSig false "clausesNamed" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "clausesNamed" ((PVar "source") (PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "source") "clauses"))))
 (DTypeSig false "localTyNamesL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "localTyNamesL" ((PRec "DData" ((rf "dataName" (PVar "n"))) false)) (EListLit (EVar "n")))
 (DFunDef false "localTyNamesL" ((PRec "DNewtype" ((rf "newtypeName" (PVar "n"))) false)) (EListLit (EVar "n")))
@@ -668,10 +686,10 @@ indexInGo x (y :: ys) i
 (DFunDef false "constrTyNames" ((PRec "Constraint" ((rf "constraintHead" (PVar "h")) (rf "constraintArgs" (PVar "args"))) false)) (EBinOp "::" (EVar "h") (EApp (EApp (EVar "flatMap") (EVar "tyNamesOf")) (EVar "args"))))
 (DTypeSig false "mentionsLocalTy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "mentionsLocalTy" ((PVar "locals") (PVar "ty")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "locals")))) (EApp (EVar "tyNamesOf") (EVar "ty"))))
-(DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "prog")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
-(DTypeSig false "buildsOn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "buildsOn" ((PVar "prog") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesOf") (EVar "stdName")) (EVar "prog"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")))))
+(DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Source") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "source") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "source")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "source")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DTypeSig false "buildsOn" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "buildsOn" ((PVar "source") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "stdName"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "name")))))
 (DTypeSig false "callsBelowRoot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "callsBelowRoot" ((PVar "stdName") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") PWild) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "headE"))) (EApp (EApp (EVar "mentionsStd") (EVar "stdName")) (EVar "body"))))))
 (DTypeSig false "mentionsStd" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
@@ -680,10 +698,8 @@ indexInGo x (y :: ys) i
 (DFunDef false "refersTo" ((PVar "stdName") (PVar "e")) (EMatch (EApp (EVar "stripELoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "stdName"))) (arm (PCon "EFieldAccess" (PVar "q") (PVar "field") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "field") (EVar "stdName")) (EApp (EVar "isModuleRef") (EVar "q")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isModuleRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isModuleRef" ((PVar "q")) (EMatch (EApp (EVar "stripELoc") (EVar "q")) (arm (PCon "EVar" (PVar "m")) () (EBinOp "&&" (EBinOp "/=" (EVar "m") (ELit (LString ""))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (ELit (LInt 0))) (EVar "m"))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "isDelegationOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
-(DFunDef false "isDelegationOf" ((PVar "prog") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EApp (EVar "localNameForStdlib") (EVar "prog")) (EVar "modName")) (EVar "stdName")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "soleClauseOf") (EVar "name")) (EVar "prog")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))))))
-(DTypeSig false "soleClauseOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "soleClauseOf" ((PVar "name") (PVar "prog")) (EMatch (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")) (arm (PList (PVar "one")) () (EApp (EVar "Some") (EVar "one"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isDelegationOf" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "isDelegationOf" ((PVar "source") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "name")) (arm (PList (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EVar "any") (ELam ((PVar "local")) (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))) (EApp (EApp (EApp (EVar "localNameForStdlib") (EFieldAccess (EVar "source") "uses")) (EVar "modName")) (EVar "stdName")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "forwardsParams" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "forwardsParams" ((PVar "local") (PList) (PVar "body")) (EMatch (EApp (EVar "stripELoc") (EVar "body")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "local"))) (arm PWild () (EVar "False"))))
 (DFunDef false "forwardsParams" ((PVar "local") (PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") (PVar "args")) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EMatch (EVar "headE") (arm (PCon "EVar" (PVar "n")) () (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "local")) (EApp (EApp (EVar "paramsMatchArgs") (EVar "ps")) (EVar "args")))) (arm PWild () (EVar "False"))))))
@@ -772,19 +788,25 @@ indexInGo x (y :: ys) i
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "qualifierSource" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "observed_decls") ((mem "isImport" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "anyList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false) (mem "isEmptyL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("path") "P"))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "isUpperAscii" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "stdlibEntriesOf" false) (mem "stdlibIndexNames" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "tyVarsOf" false) (mem "appSpineOf" false) (mem "childExprs" false) (mem "clausesOf" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "tyVarsOf" false) (mem "appSpineOf" false) (mem "childExprs" false) (mem "clauseTable" false) (mem "dedupeNamesLoc" false) (mem "stdlibModuleOfFile" false) (mem "lastSegOf" false) (mem "memberLocalIfOrigin" false) (mem "nameSetOf" false) (mem "paramNameOf" false) (mem "ruleNameStdlibReimpl" false) (mem "stripELoc" false) (mem "topDefNameL" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameStdlibReimpl")) (fa "summary" (ELit (LString "top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)"))) (fa "doc" (ELit (LString "A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.\n\nBefore:\n  sumAll : List Int -> Int\n  sumAll xs = foldl (+) 0 xs\nAfter:\n  use `sum` from the stdlib"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsStdlibIndex")))))) (EVar "ruleStdlibReimpl")) (EVar "None")))
 (DTypeSig false "ruleStdlibReimpl" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EDictApp "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "prog"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EDictApp "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
+(DFunDef false "ruleStdlibReimpl" ((PVar "idx") (PVar "path") (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "ownMod") (EApp (EApp (EVar "stdlibModuleOfFile") (EVar "facts")) (EVar "path"))) (DoLet false false (PVar "stem") (EApp (EVar "stringToLower") (EApp (EVar "P.stem") (EVar "path")))) (DoLet false false (PVar "names") (EApp (EVar "stdlibIndexNames") (EVar "idx"))) (DoLet false false (PVar "sigs") (EApp (EVar "sigTyMapOf") (EVar "prog"))) (DoLet false false (PVar "locals") (EApp (EVar "nameSetOf") (EApp (EApp (EDictApp "flatMap") (EVar "localTyNamesL")) (EVar "prog")))) (DoLet false false (PVar "source") (ERecordCreate "Source" ((fa "clauses" (EApp (EVar "clauseTable") (EVar "prog"))) (fa "uses" (EApp (EApp (EVar "filterList") (EVar "isImport")) (EVar "prog")))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reimplHit") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "names")) (EVar "sigs")) (EVar "locals")) (EVar "source"))) (EApp (EVar "dedupeNamesLoc") (EApp (EApp (EDictApp "flatMap") (EVar "topDefNameL")) (EApp (EVar "factDeclLocs") (EVar "facts"))))))))
+(DData Private "Source" () ((variant "Source" (ConNamed (field "clauses" (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))) (field "uses" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DTypeSig false "clausesNamed" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "clausesNamed" ((PVar "source") (PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "source") "clauses"))))
 (DTypeSig false "localTyNamesL" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "localTyNamesL" ((PRec "DData" ((rf "dataName" (PVar "n"))) false)) (EListLit (EVar "n")))
 (DFunDef false "localTyNamesL" ((PRec "DNewtype" ((rf "newtypeName" (PVar "n"))) false)) (EListLit (EVar "n")))
@@ -811,10 +833,10 @@ indexInGo x (y :: ys) i
 (DFunDef false "constrTyNames" ((PRec "Constraint" ((rf "constraintHead" (PVar "h")) (rf "constraintArgs" (PVar "args"))) false)) (EBinOp "::" (EVar "h") (EApp (EApp (EDictApp "flatMap") (EVar "tyNamesOf")) (EVar "args"))))
 (DTypeSig false "mentionsLocalTy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "mentionsLocalTy" ((PVar "locals") (PVar "ty")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "locals")))) (EApp (EVar "tyNamesOf") (EVar "ty"))))
-(DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "prog") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "prog")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "prog")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
-(DTypeSig false "buildsOn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "buildsOn" ((PVar "prog") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesOf") (EVar "stdName")) (EVar "prog"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")))))
+(DTypeSig false "reimplHit" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Ty")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Source") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "reimplHit" ((PVar "idx") (PVar "ownMod") (PVar "stem") (PVar "names") (PVar "sigs") (PVar "locals") (PVar "source") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "get") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "mentionsLocalTy") (EVar "locals")) (EVar "ty")) (EListLit) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstMatchingExport") (EVar "idx")) (EVar "ownMod")) (EVar "stem")) (EVar "name")) (EApp (EVar "tyCanon") (EVar "ty"))) (EApp (EApp (EVar "filterList") (EApp (EVar "relaxesOnto") (EVar "name"))) (EVar "names"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "modName") (PVar "stdName"))) () (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "isDelegationOf") (EVar "source")) (EVar "name")) (EVar "modName")) (EVar "stdName")) (EApp (EApp (EApp (EVar "buildsOn") (EVar "source")) (EVar "name")) (EVar "stdName"))) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "stdlibFinding") (EVar "name")) (EVar "modName")) (EVar "stdName")) (EVar "loc"))))))))))
+(DTypeSig false "buildsOn" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "buildsOn" ((PVar "source") (PVar "name") (PVar "stdName")) (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "stdName"))) (EApp (EApp (EVar "anyList") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EVar "callsBelowRoot") (EVar "stdName")) (EVar "body")))) (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "name")))))
 (DTypeSig false "callsBelowRoot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "callsBelowRoot" ((PVar "stdName") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") PWild) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "refersTo") (EVar "stdName")) (EVar "headE"))) (EApp (EApp (EVar "mentionsStd") (EVar "stdName")) (EVar "body"))))))
 (DTypeSig false "mentionsStd" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
@@ -823,10 +845,8 @@ indexInGo x (y :: ys) i
 (DFunDef false "refersTo" ((PVar "stdName") (PVar "e")) (EMatch (EApp (EVar "stripELoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "stdName"))) (arm (PCon "EFieldAccess" (PVar "q") (PVar "field") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "field") (EVar "stdName")) (EApp (EVar "isModuleRef") (EVar "q")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isModuleRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isModuleRef" ((PVar "q")) (EMatch (EApp (EVar "stripELoc") (EVar "q")) (arm (PCon "EVar" (PVar "m")) () (EBinOp "&&" (EBinOp "/=" (EVar "m") (ELit (LString ""))) (EApp (EVar "isUpperAscii") (EApp (EApp (EVar "charAt") (ELit (LInt 0))) (EVar "m"))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "isDelegationOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
-(DFunDef false "isDelegationOf" ((PVar "prog") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EApp (EVar "localNameForStdlib") (EVar "prog")) (EVar "modName")) (EVar "stdName")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "local")) () (EMatch (EApp (EApp (EVar "soleClauseOf") (EVar "name")) (EVar "prog")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))))))
-(DTypeSig false "soleClauseOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "soleClauseOf" ((PVar "name") (PVar "prog")) (EMatch (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "prog")) (arm (PList (PVar "one")) () (EApp (EVar "Some") (EVar "one"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isDelegationOf" (TyFun (TyCon "Source") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "isDelegationOf" ((PVar "source") (PVar "name") (PVar "modName") (PVar "stdName")) (EMatch (EApp (EApp (EVar "clausesNamed") (EVar "source")) (EVar "name")) (arm (PList (PTuple (PVar "ps") (PVar "body"))) () (EApp (EApp (EDictApp "any") (ELam ((PVar "local")) (EApp (EApp (EApp (EVar "forwardsParams") (EVar "local")) (EVar "ps")) (EVar "body")))) (EApp (EApp (EApp (EVar "localNameForStdlib") (EFieldAccess (EVar "source") "uses")) (EVar "modName")) (EVar "stdName")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "forwardsParams" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "forwardsParams" ((PVar "local") (PList) (PVar "body")) (EMatch (EApp (EVar "stripELoc") (EVar "body")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "local"))) (arm PWild () (EVar "False"))))
 (DFunDef false "forwardsParams" ((PVar "local") (PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "headE") (PVar "args")) (EApp (EVar "appSpineOf") (EVar "body"))) (DoExpr (EMatch (EVar "headE") (arm (PCon "EVar" (PVar "n")) () (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "local")) (EApp (EApp (EVar "paramsMatchArgs") (EVar "ps")) (EVar "args")))) (arm PWild () (EVar "False"))))))

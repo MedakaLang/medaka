@@ -285,6 +285,26 @@ main = match page
   let _ = sleepMs 400
   println "after"
 `,
+  toodeep: String.raw`depth : Int -> Int
+depth n = if n == 0 then 0 else 1 + depth (n - 1)
+
+main =
+  println "before"
+  println (depth 100000000)
+`,
+  hugearray: String.raw`main =
+  println "before"
+  println (arrayLength (arrayMake (300 * 1000 * 1000) 0))
+`,
+  widths: String.raw`main =
+  each (n => println (stringConcat (map (i => if i % 7 == 3 then "é" else "a") [0..n]))) [0..=40]
+`,
+  readers: String.raw`main =
+  println (optionOr "-" (readLineOpt ()))
+  println (optionOr "-" (readExactly 5))
+  println (optionOr "-" (readLineOpt ()))
+  print (readAll ())
+`,
   bigexit: BIG_LOOP + 'main =\n  let _ = loop 1\n  exit 3\n',
   bigtrap: BIG_LOOP + 'main =\n  let _ = loop 1\n  let z = length [1] - 1\n  println (10 / z)\n',
 };
@@ -985,6 +1005,53 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     r4.kind === 'exit' && r4.code === 3 && h4.imports.env.mdk_exit === envExit
       && h4.imports.env.mdk_exit !== shadow && h4.sink.text('stdout') === 'ABC\n',
     JSON.stringify({ kind: r4.kind, code: r4.code, error: r4.error && r4.error.message }));
+}
+
+// (y) An engine limit is the coded line, after what the program wrote: a stack
+// overflow, and an array longer than V8 allows (134,217,724 elements).
+{
+  const deep = spawnSync(process.execPath, [runJs, build('toodeep', 'wasmgc/node')], { encoding: 'utf8' });
+  check('(y) run.js: a stack overflow is E-STACK-OVERFLOW',
+    deep.status === 1 && deep.stdout === 'before\n'
+      && deep.stderr === 'runtime error [E-STACK-OVERFLOW]: stack overflow (recursion too deep)\n',
+    JSON.stringify({ status: deep.status, stdout: deep.stdout, stderr: deep.stderr }));
+  const msgs = await runInWorker(build('toodeep', 'wasmgc/browser-worker'));
+  check('(y) worker: a stack overflow is worded for the browser, once',
+    last(msgs).type === 'error' && streamText(msgs, 'stdout') === 'before\n'
+      && last(msgs).message.startsWith('stack overflow: recursion too deep for the browser'),
+    JSON.stringify(msgs));
+  const huge = spawnSync(process.execPath, [runJs, build('hugearray', 'wasmgc/node')], { encoding: 'utf8' });
+  check('(y) run.js: an array past the engine limit is E-OUT-OF-MEMORY',
+    huge.status === 1 && huge.stdout === 'before\n'
+      && huge.stderr === 'runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate 2400000008 bytes)\n',
+    JSON.stringify({ status: huge.status, stdout: huge.stdout, stderr: huge.stderr }));
+}
+
+// (z) Text crosses to the host sixteen bytes to a call: every length around that, with
+// two-byte characters at every offset, arrives whole.
+{
+  const want = Array.from({ length: 41 }, (_, n) =>
+    Array.from({ length: n }, (_, i) => (i % 7 === 3 ? 'é' : 'a')).join('') + '\n').join('');
+  const r = spawnSync(process.execPath, [runJs, build('widths', 'wasmgc/node')], { encoding: 'utf8' });
+  check('(z) run.js: a line of every length arrives whole', r.status === 0 && r.stdout === want,
+    JSON.stringify({ status: r.status, stdout: r.stdout, stderr: r.stderr }));
+}
+
+// (z2) The stdin readers share one buffer, whatever the sizes the source answers in.
+{
+  const rest = Array.from({ length: 300 }, (_, i) => `row ${i}\n`).join('');
+  const input = new TextEncoder().encode('first line\r\n12345tail\n' + rest);
+  const want = 'first line\n12345\ntail\n' + rest;
+  const bad = [];
+  for (const size of [1, 2, 3, 7, 13, 64, 1000, input.length]) {
+    let at = 0;
+    const h = createHost('wasmgc/node', {
+      stdin: () => { const c = input.subarray(at, at + size); at += c.length; return c; },
+    });
+    const r = await runProgram(readFileSync(build('readers', 'wasmgc/node')), h);
+    if (r.kind !== 'done' || h.sink.text('stdout') !== want) bad.push([size, r.kind, h.sink.text('stdout').slice(0, 80)]);
+  }
+  check('(z2) stdin: a line, a count, a line and the rest, from chunks of any size', bad.length === 0, JSON.stringify(bad));
 }
 
 // (t) JSPI (docs/design/WASM-ASYNC-DESIGN.md WA-5) and the synchronous jsffi rule.

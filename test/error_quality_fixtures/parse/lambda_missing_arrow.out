@@ -1,11 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/lambda_missing_arrow.mdk:1:6: unbound variable `x`
+error: test/error_quality_fixtures/parse/lambda_missing_arrow.mdk:1:6: unbound variable `x`, and again on this line
   |
 1 | inc = x x + 1
   |       ^
-error: test/error_quality_fixtures/parse/lambda_missing_arrow.mdk:1:8: unbound variable `x`
-  |
-1 | inc = x x + 1
-  |         ^

@@ -286,6 +286,8 @@ function renderProblems() {
   let count = 0;
   for (const f of files) {
     for (const d of f.diagnostics) {
+      // Another place of a mistake already listed: the editor marks it.
+      if (d.repeatOf) continue;
       count++;
       const s = d.range && d.range.start;
       const loc = s ? (s.line + 1) + ':' + (s.character + 1) : '?';

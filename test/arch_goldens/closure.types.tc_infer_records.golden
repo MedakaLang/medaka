@@ -36,6 +36,7 @@ types.manifest_publish
 types.private_mangle
 types.publish
 types.registry
+types.report_sites
 types.repr
 types.route_key
 types.runtime_abi

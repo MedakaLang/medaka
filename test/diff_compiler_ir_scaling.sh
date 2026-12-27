@@ -566,6 +566,22 @@ JOINCHAIN_N="${IR_JOINCHAIN_N:-90}"
 # level. Every commit walks the types of the goals of all levels.
 DEEPGOAL_N="${IR_DEEPGOAL_N:-12}"
 
+# uses: one binding of the wrong type, used as a number in N others. Every clash is asked
+# against the earlier ones of its text and against the literals of the module.
+USES_N="${IR_USES_N:-400}"
+# arity: N calls that each give a function one argument too many. Every refused call leaves
+# variables behind that the later ones ask after.
+ARITY_N="${IR_ARITY_N:-400}"
+# ifacecycle: one cycle through N superinterfaces, which must not search the walk's path
+# at every step.
+IFACECYCLE_N="${IR_IFACECYCLE_N:-250}"
+# tuplewidth: a tuple pattern of N variables against one tuple type, whose heads and
+# variances must not be read again at every position.
+TUPLEWIDTH_N="${IR_TUPLEWIDTH_N:-500}"
+# opchain: one chain of N operators, each operand an unbound name, whose errors must not
+# be copied at every operator, nor the long line at every report.
+OPCHAIN_N="${IR_OPCHAIN_N:-2000}"
+
 # A netting-noise guard, and the `Ir` analogue of perf_scaling's TIME_FLOOR — but
 # justified differently. It is NOT about a stage being too fast to time: `Ir` has
 # no such problem. It is about the SUBTRACTION: if net(N) is a small difference
@@ -771,6 +787,55 @@ gen_deepgoal() {
   }' > "$gf"
 }
 
+gen_uses() {
+  gn=$1; gf=$2
+  {
+    printf 'count = "3"\n'
+    gi=0
+    while [ "$gi" -lt "$gn" ]; do
+      printf 'e%s = count + %s\n' "$gi" "$gi"
+      gi=$((gi + 1))
+    done
+  } > "$gf"
+}
+
+gen_ifacecycle() {
+  awk -v n="$1" 'BEGIN {
+    for (i = 0; i < n; i++)
+      printf "interface A%d a requires A%d a where\n  m%d : a -> Int\n\n", i, (i + 1) % n, i
+    print "main = println 1"
+  }' > "$2"
+}
+
+gen_tuplewidth() {
+  awk -v n="$1" 'BEGIN {
+    printf "pick t = match t\n  (a"
+    for (i = 0; i < n; i++) printf ", b%d", i
+    print ") => a"
+    print "main = println 1"
+  }' > "$2"
+}
+
+gen_opchain() {
+  awk -v n="$1" 'BEGIN {
+    printf "f = 0"
+    for (i = 0; i < n; i++) printf " + zork%d", i
+    print "\nmain = println 1"
+  }' > "$2"
+}
+
+gen_arity() {
+  gn=$1; gf=$2
+  {
+    printf 'h : Int -> Int -> Int\nh x y = x\n'
+    gi=0
+    while [ "$gi" -lt "$gn" ]; do
+      printf 'e%s = h 1 2 %s\n' "$gi" "$gi"
+      gi=$((gi + 1))
+    done
+  } > "$gf"
+}
+
 # gen_ifacemods N FILE: FILE imports the last of N modules written beside it.
 gen_ifacemods() {
   gn=$1; gf=$2; gb="${gf%.mdk}"; gm="$(basename "$gb")"; gi=0
@@ -901,6 +966,8 @@ assert_regime() {
   case "$1" in
     clean) assert_clean "$2" ;;
     diags) assert_diags "$2" "$3" ;;
+    # one mistake behind N clashes, which is one report
+    one) assert_diags "$2" 1 ;;
     # ⚠️ HOLE, reported not papered over (#2160 phase 2). This arm fires only on a
     # regime string that no call site passes — `grade_shape`'s 3rd argument is
     # written at six literal call sites and defaults to `clean`. There is no
@@ -1120,6 +1187,11 @@ fan_out localnest grade_shape localnest "$LOCALNEST_N" clean
 fan_out ring grade_shape ring "$RING_N" clean
 fan_out joinchain grade_shape joinchain "$JOINCHAIN_N" clean
 fan_out deepgoal grade_shape deepgoal "$DEEPGOAL_N" clean
+fan_out uses grade_shape uses "$USES_N" one
+fan_out arity grade_shape arity "$ARITY_N" diags
+fan_out ifacecycle grade_shape ifacecycle "$IFACECYCLE_N" one
+fan_out tuplewidth grade_shape tuplewidth "$TUPLEWIDTH_N" clean
+fan_out opchain grade_shape opchain "$OPCHAIN_N" diags
 fan_join
 
 echo

@@ -9,6 +9,10 @@ import backend.wasm_demand.{
   binaryF64Sig
 }
 import backend.wasm_demand.{JsImport(..)}
+import backend.wasm_closures.{
+  ClosureReach(..), alwaysExact, appliesArray, ascending, closTypeName,
+  closureReach, isDirectArity, partialCounts, slotTypeName
+}
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
   defineSymbol
@@ -84,100 +88,199 @@ importLines = [
 -- which kills the native backend's table-miss miscompile class by construction.
 --
 --   $argarr  = (array (mut (ref null eq)))  — args / captured-env vector
---   $codety  = (func (param $self (ref eq)) (param $args (ref $argarr))
---                     (result (ref eq)))    — ONE uniform code signature (no
---                     per-arity funcref type; over/under/exact stay uniform)
---   $clos    = (struct $code $arity $env)   — funcref + arity + spill/env array
+--   $clos    = (struct $arity $env)         — what every closure cell starts with
+--   $closN   = $clos + $code                — N parameters, 1 to `directArityMax`; its
+--                     code is a `$slotN+1`: the closure itself, then the operands
+--   $closn   = $clos + $code                — any other count; its code is a $codety,
+--                     (func (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq)))
 --
--- A lifted lambda reads its captures from `self`'s $env array and its params from
--- the $args array.  A capture-free top-level fn used as a VALUE gets a wrapper
+-- A lifted lambda reads its captures from `self`'s $env array.  A capture-free top-level fn used as a VALUE gets a wrapper
 -- closure (arity = param count, env = []).  Direct saturated top-level calls stay
 -- a plain `call` (the fast path) and never touch this machinery.
+--
+-- [closures] are the parameter counts to declare a cell for.
 export
-closTypeLines : List String
-closTypeLines = [
-  "    ;; ── §4 closure ABI (arity-in-struct, uniform code sig) ──",
-  "    (type $argarr (array (mut (ref null eq))))",
-  "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
-  "    (type $clos (sub (struct (field $code (ref $codety)) (field $arity i32) (field $env (ref $argarr)))))"
-]
+closTypeLines : List Int -> List String
+closTypeLines closures =
+  [
+      "    ;; ── §4 closure ABI (one cell type an arity, code taking its operands) ──",
+      "    (type $argarr (array (mut (ref null eq))))",
+      "    (type $clos (sub (struct (field $arity i32) (field $env (ref $argarr)))))",
+    ]
+    ++ (if all isDirectArity closures then
+      []
+    else
+      [
+        "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
+        "    (type $closn (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $codety)))))",
+      ])
+    ++ map
+      (n =>
+        "    (type $\{closTypeName n} (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $\{slotTypeName (n + 1)})))))")
+      (filter isDirectArity closures)
 
 -- the universal apply runtime (emitted once, after the function defs).  `$__mdk_apply`
 -- takes a closure value + an args array and dispatches on the closure's arity:
 --   exact  (argc == arity) → return_call_ref the code (guaranteed-tail);
---   under  (argc <  arity) → build a PAP closure (env = [orig, partialArgs…],
---                            code = $mdk_pap) with the REMAINING arity;
---   over   (argc >  arity) → saturate the first `arity` args (call_ref), then
+--   under  (argc <  arity) → build a PAP closure (env = [orig, partialArgs…]) with the
+--                            REMAINING arity;
+--   over   (argc >  arity) → saturate the first `arity` args, then
 --                            return_call $__mdk_apply on the result with the surplus.
--- `$mdk_pap` is the PAP code: env[0] is the original closure, env[1..] the saved
--- partial args; it concatenates saved + incoming and re-applies the original.
+-- `$mdk_apN` applies a closure to N operands: a closure of N parameters is entered with
+-- them, any other goes through `$__mdk_apply`.  `$mdk_papN` is the code of a partial
+-- application N operands short: env[0] is the original closure, env[1..] the operands
+-- it was given.  `$mdk_pap` is the same past `directArityMax`, on an args array.
+-- A function, or an arm of one, that no application in [reach] takes is left out.
 export
 closApplyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
+  ClosureReach ->
   List String
-closApplyLines _callW tailW = [
-  "  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──",
+closApplyLines callW tailW reach =
+  let partial = partialCounts reach
+  let applied = ascending reach.use.applied
+  ["  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──"]
+    ++ (if all isDirectArity partial then [] else manyPapLines tailW)
+    ++ (if appliesArray reach then arrayApplyLines callW tailW reach else [])
+    ++ flatMap (applyOfW tailW reach) applied
+    ++ flatMap (papOfW tailW reach) (filter isDirectArity partial)
+
+manyPapLines : (String -> Int -> String) -> List String
+manyPapLines tailW = [
   "  (func $mdk_pap (type $codety) (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
-  "    (local $c (ref $clos)) (local $env (ref $argarr)) (local $orig (ref eq))",
-  "    (local $ne i32) (local $na i32) (local $total (ref $argarr)) (local $i i32)",
-  "    (local.set $c (ref.cast (ref $clos) (local.get $self)))",
-  "    (local.set $env (struct.get $clos $env (local.get $c)))",
-  "    (local.set $orig (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))))",
+  "    (local $env (ref $argarr)) (local $ne i32) (local $na i32) (local $total (ref $argarr))",
+  "    (local.set $env (struct.get $clos $env (ref.cast (ref $clos) (local.get $self))))",
   "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
   "    (local.set $na (array.len (local.get $args)))",
   "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (local.get $na))))",
-  "    (local.set $i (i32.const 0))",
-  "    (block $pd (loop $pl",
-  "      (br_if $pd (i32.ge_s (local.get $i) (local.get $ne)))",
-  "      (array.set $argarr (local.get $total) (local.get $i)",
-  "        (array.get $argarr (local.get $env) (i32.add (local.get $i) (i32.const 1))))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $pl)))",
-  "    (local.set $i (i32.const 0))",
-  "    (block $pd2 (loop $pl2",
-  "      (br_if $pd2 (i32.ge_s (local.get $i) (local.get $na)))",
-  "      (array.set $argarr (local.get $total) (i32.add (local.get $ne) (local.get $i))",
-  "        (array.get $argarr (local.get $args) (local.get $i)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $pl2)))",
-  "    (\{tailW "__mdk_apply" 2} (local.get $orig) (local.get $total)))",
-  "  (func $__mdk_apply (param $f (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
-  "    (local $c (ref $clos)) (local $ar i32) (local $na i32)",
-  "    (local $sat (ref $argarr)) (local $surplus (ref $argarr)) (local $i i32) (local $r (ref eq))",
-  "    (local $penv (ref $argarr))",
-  "    (local.set $c (ref.cast (ref $clos) (local.get $f)))",
-  "    (local.set $ar (struct.get $clos $arity (local.get $c)))",
-  "    (local.set $na (array.len (local.get $args)))",
-  "    (if (result (ref eq)) (i32.eq (local.get $na) (local.get $ar))",
-  "      (then (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $clos $code (local.get $c))))",
-  "      (else",
-  "        (if (result (ref eq)) (i32.lt_s (local.get $na) (local.get $ar))",
-  "          (then",
-  "            (local.set $penv (array.new $argarr (ref.null eq) (i32.add (local.get $na) (i32.const 1))))",
-  "            (array.set $argarr (local.get $penv) (i32.const 0) (local.get $f))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $ud (loop $ul",
-  "              (br_if $ud (i32.ge_s (local.get $i) (local.get $na)))",
-  "              (array.set $argarr (local.get $penv) (i32.add (local.get $i) (i32.const 1))",
-  "                (array.get $argarr (local.get $args) (local.get $i)))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $ul)))",
-  "            (struct.new $clos (ref.func $mdk_pap) (i32.sub (local.get $ar) (local.get $na)) (local.get $penv)))",
-  "          (else",
-  "            (local.set $sat (array.new $argarr (ref.null eq) (local.get $ar)))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $sd (loop $sl",
-  "              (br_if $sd (i32.ge_s (local.get $i) (local.get $ar)))",
-  "              (array.set $argarr (local.get $sat) (local.get $i)",
-  "                (array.get $argarr (local.get $args) (local.get $i)))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $sl)))",
-  "            (local.set $r (call_ref $codety (local.get $f) (local.get $sat) (struct.get $clos $code (local.get $c))))",
-  "            (local.set $surplus (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $od (loop $ol",
-  "              (br_if $od (i32.ge_s (local.get $i) (i32.sub (local.get $na) (local.get $ar))))",
-  "              (array.set $argarr (local.get $surplus) (local.get $i)",
-  "                (array.get $argarr (local.get $args) (i32.add (local.get $i) (local.get $ar))))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $ol)))",
-  "            (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $surplus)))))))",
+  "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
+  "    (array.copy $argarr $argarr (local.get $total) (local.get $ne) (local.get $args) (i32.const 0) (local.get $na))",
+  "    (\{tailW "__mdk_apply" 2} (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))) (local.get $total)))",
 ]
+
+arrayApplyLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  ClosureReach ->
+  List String
+arrayApplyLines callW tailW reach =
+  let partial = partialCounts reach
+  let surplus = any (c => any (> c) reach.applied) reach.closures
+  [
+      "  (func $__mdk_apply (param $f (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
+      "    (local $ar i32) (local $na i32) (local $part (ref $argarr)) (local $r (ref eq))",
+      "    (local.set $ar (struct.get $clos $arity (ref.cast (ref $clos) (local.get $f))))",
+      "    (local.set $na (array.len (local.get $args)))",
+      "    (if (i32.eq (local.get $na) (local.get $ar))",
+      "      (then",
+    ]
+    ++ map
+      (n =>
+        "        (if (ref.test (ref $\{closTypeName n}) (local.get $f)) (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "args" i}") [0..n])} (struct.get $\{closTypeName n} $code (ref.cast (ref $\{closTypeName n}) (local.get $f))))))")
+      (filter isDirectArity reach.closures)
+    ++ [
+      if all isDirectArity reach.closures then
+        "        (unreachable)))"
+      else
+        "        (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $closn $code (ref.cast (ref $closn) (local.get $f))))))",
+    ]
+    ++ (if isEmpty partial then [] else underApplyLines partial)
+    ++ (if surplus then overApplyLines callW tailW else ["    (unreachable))"])
+
+underApplyLines : List Int -> List String
+underApplyLines partial =
+  [
+      "    (if (i32.lt_s (local.get $na) (local.get $ar))",
+      "      (then",
+      "        (local.set $ar (i32.sub (local.get $ar) (local.get $na)))",
+      "        (local.set $part (array.new $argarr (local.get $f) (i32.add (local.get $na) (i32.const 1))))",
+      "        (array.copy $argarr $argarr (local.get $part) (i32.const 1) (local.get $args) (i32.const 0) (local.get $na))",
+    ]
+    ++ map
+      (n =>
+        "        (if (i32.eq (local.get $ar) (i32.const \{n})) (then (return (struct.new $\{closTypeName n} (local.get $ar) (local.get $part) (ref.func $mdk_pap\{n})))))")
+      (filter isDirectArity partial)
+    ++ [
+      if all isDirectArity partial then
+        "        (unreachable)))"
+      else
+        "        (return (struct.new $closn (local.get $ar) (local.get $part) (ref.func $mdk_pap)))))",
+    ]
+
+overApplyLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+overApplyLines callW tailW = [
+  "    (local.set $part (array.new $argarr (ref.null eq) (local.get $ar)))",
+  "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (i32.const 0) (local.get $ar))",
+  "    (local.set $r (\{callW "__mdk_apply" 2} (local.get $f) (local.get $part)))",
+  "    (local.set $part (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
+  "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (local.get $ar) (i32.sub (local.get $na) (local.get $ar)))",
+  "    (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $part)))",
+]
+
+-- item [i] of the argument array in local [arr]
+argItemW : String -> Int -> String
+argItemW arr i =
+  "(ref.as_non_null (array.get $argarr (local.get $\{arr}) (i32.const \{i})))"
+
+-- the operands `$a0`.. of a function taking a closure and [n] of them
+operandParamsW : Int -> String
+operandParamsW n = joinWith "" (map (i => " (param $a\{i} (ref eq))") [0..n])
+
+operandReadsW : Int -> String
+operandReadsW n = joinWith "" (map (i => " (local.get $a\{i})") [0..n])
+
+applyOfW : (String -> Int -> String) -> ClosureReach -> Int -> List String
+applyOfW tailW reach n =
+  let cell = "(ref $\{closTypeName n})"
+  let enter =
+    "(return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{operandReadsW n} (struct.get $\{closTypeName n} $code (ref.cast \{cell} (local.get $f))))"
+  let head =
+    "  (func $mdk_ap\{n} (param $f (ref eq))\{operandParamsW n} (result (ref eq))"
+  if alwaysExact reach n then
+    [head, "    \{enter})"]
+  else
+    [head]
+      ++ (if elem n reach.closures then
+        ["    (if (ref.test \{cell} (local.get $f))", "      (then \{enter}))"]
+      else
+        [])
+      ++ [
+        "    (\{tailW "__mdk_apply" 2} (local.get $f) (array.new_fixed $argarr \{n}\{operandReadsW n})))",
+      ]
+
+-- A partial application [n] operands short, whose original has [n] parameters more than
+-- it was given: entered directly where those are at most `directArityMax`.
+papOfW : (String -> Int -> String) -> ClosureReach -> Int -> List String
+papOfW tailW reach n =
+  let originals = filter (> n) reach.closures
+  let direct given =
+    let cell = closTypeName (given + n)
+    "    (if (i32.eq (array.len (local.get $env)) (i32.const \{given + 1})) (then (return_call_ref $\{slotTypeName (given + n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "env" i}") [1..=given])}\{operandReadsW n} (struct.get $\{cell} $code (ref.cast (ref $\{cell}) (local.get $f))))))"
+  [
+      "  (func $mdk_pap\{n} (type $\{slotTypeName (n + 1)}) (param $self (ref eq))\{operandParamsW n} (result (ref eq))",
+      "    (local $env (ref $argarr)) (local $f (ref eq)) (local $total (ref $argarr)) (local $ne i32)",
+      "    (local.set $env (struct.get $clos $env (ref.cast (ref $\{closTypeName n}) (local.get $self))))",
+      "    (local.set $f \{argItemW "env" 0})",
+    ]
+    ++ map (c => direct (c - n)) (filter isDirectArity originals)
+    ++ (if all isDirectArity originals then
+      ["    (unreachable))"]
+    else
+      papByArrayLines tailW n)
+
+papByArrayLines : (String -> Int -> String) -> Int -> List String
+papByArrayLines tailW n =
+  [
+      "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
+      "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (i32.const \{n}))))",
+      "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
+    ]
+    ++ map
+      (i =>
+        "    (array.set $argarr (local.get $total) (i32.add (local.get $ne) (i32.const \{i})) (local.get $a\{i}))")
+      [0..n]
+    ++ ["    (\{tailW "__mdk_apply" 2} (local.get $f) (local.get $total)))"]
 
 -- the SCALAR-only preamble (no ADTs in the program): the W2 shape verbatim — an
 -- empty forward-compat rec group + the imports.  Kept byte-identical to the W2
@@ -192,9 +295,9 @@ preambleScalarLines =
       "  ;; the print boundary is reached; the unitype scaffolding is declared unused.",
       "  (rec",
       "    ;; boxed Int outside the i31 range (§3.2) — declared, unused.",
-      "    (type $boxint (sub (struct (field i64))))",
+      "    (type $boxint (sub final (struct (field i64))))",
       "    ;; boxed Float (§3.3) — declared, unused until a Float fixture needs it.",
-      "    (type $float (sub (struct (field f64))))", "  )"
+      "    (type $float (sub final (struct (field f64))))", "  )"
     ]
     ++ importLines
 
@@ -221,7 +324,7 @@ strTypeLines : List String
 strTypeLines = [
   "    ;; ── §3.3 String aggregate (UTF-8 bytes + cached codepoint count) ──",
   "    (type $u8arr (array (mut i8)))",
-  "    (type $str (sub (struct (field $cp_count i32) (field $bytes (ref $u8arr)))))",
+  "    (type $str (sub final (struct (field $cp_count i32) (field $bytes (ref $u8arr)))))",
 ]
 
 -- the byte-write print runtime (emitted once, after the function defs, when the
@@ -262,6 +365,11 @@ ioRuntimeLines callW _tailW = [
   "  ;; native's retag does, and u64TruncateToInt keeps the low 63.  This is the SOLE",
   "  ;; producer of $boxint.",
   "  (func $mdk_box_int (param $n i64) (result (ref eq))",
+  "    (if (result (ref eq))",
+  "        (i64.lt_u (i64.add (local.get $n) (i64.const 1073741824)) (i64.const 2147483648))",
+  "      (then (ref.i31 (i32.wrap_i64 (local.get $n))))",
+  "      (else (\{callW "mdk_box_wide_int" 1} (local.get $n)))))",
+  "  (func $mdk_box_wide_int (param $n i64) (result (ref eq))",
   "    (local.set $n (i64.shr_s (i64.shl (local.get $n) (i64.const 1)) (i64.const 1)))",
   "    (if (result (ref eq))",
   "        (i32.and (i64.ge_s (local.get $n) (i64.const -1073741824))",
@@ -309,15 +417,32 @@ ioStrRuntimeLines : (String -> Int -> String) ->
   List String
 ioStrRuntimeLines callW _tailW = [
   "  ;; ── §6 string byte-write runtime ($str-dependent) ──",
-  "  (func $mdk_print_str (param $s (ref $str))",
-  "    (local $b (ref $u8arr)) (local $i i32) (local $n i32)",
-  "    (local.set $b (struct.get $str $bytes (local.get $s)))",
+  "  ;; the bytes from $i on as one i32, low byte first; a byte past the end is 0.",
+  "  (func $mdk_u8_word (param $b (ref $u8arr)) (param $i i32) (result i32)",
+  "    (local $k i32) (local $w i32)",
+  "    (local.set $k (array.len (local.get $b)))",
+  "    (if (i32.gt_s (i32.sub (local.get $k) (local.get $i)) (i32.const 4))",
+  "      (then (local.set $k (i32.add (local.get $i) (i32.const 4)))))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.le_s (local.get $k) (local.get $i)))",
+  "      (local.set $k (i32.sub (local.get $k) (i32.const 1)))",
+  "      (local.set $w (i32.or (i32.shl (local.get $w) (i32.const 8)) (array.get_u $u8arr (local.get $b) (local.get $k))))",
+  "      (br $l)))",
+  "    (local.get $w))",
+  "  ;; writes a $u8arr to stdout, up to sixteen bytes a host call.",
+  "  (func $mdk_print_bytes (param $b (ref $u8arr))",
+  "    (local $i i32) (local $n i32)",
   "    (local.set $n (array.len (local.get $b)))",
-  "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (\{callW "mdk_write_byte" 1} (array.get_u $u8arr (local.get $b) (local.get $i)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))))",
+  "      (\{callW "mdk_write_words" 5} (i32.sub (local.get $n) (local.get $i))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (local.get $i))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 4)))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 8)))",
+  "        (\{callW "mdk_u8_word" 2} (local.get $b) (i32.add (local.get $i) (i32.const 12))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 16))) (br $l))))",
+  "  (func $mdk_print_str (param $s (ref $str))",
+  "    (\{callW "mdk_print_bytes" 1} (struct.get $str $bytes (local.get $s))))",
   "  (func $mdk_print_strln (param $s (ref $str))",
   "    (\{callW "mdk_print_str" 1} (local.get $s))",
   "    (\{callW "mdk_write_byte" 1} (i32.const 10)))",
@@ -547,6 +672,7 @@ argCheckRuntimeLines callW tailW =
           tailW
           "runtime error [\{EPanic}]: arrayMake: array size overflow\n"
         ++ ["      unreachable))"])
+      "134217724"
       "(i64.shl (i64.add (local.get $n) (i64.const 1)) (i64.const 3))"
     ++ sizeCheckW
       callW
@@ -554,6 +680,7 @@ argCheckRuntimeLines callW tailW =
       "mdk_bb_size"
       "byteBlockMake: invalid buffer length"
       []
+      "1073741799"
       "(i64.and (i64.add (local.get $n) (i64.const 23)) (i64.const -8))"
     ++ [
       "  (func $mdk_float64_offset (param $v (ref eq)) (param $len i32) (result i32) (local $n i64)",
@@ -573,8 +700,9 @@ sizeCheckW : (String -> Int -> String) ->
   String ->
   List String ->
   String ->
+  String ->
   List String
-sizeCheckW callW tailW name negative overflow nativeBytes =
+sizeCheckW callW tailW name negative overflow longest nativeBytes =
   [
       "  (func $\{name} (param $v (ref eq)) (result i32) (local $n i64)",
       "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
@@ -583,7 +711,7 @@ sizeCheckW callW tailW name negative overflow nativeBytes =
     ++ asciiTrapBytesW callW tailW "runtime error [\{EPanic}]: \{negative}\n"
     ++ ["      unreachable))"]
     ++ overflow
-    ++ ["    (if (i64.gt_s (local.get $n) (i64.const 2147483647)) (then"]
+    ++ ["    (if (i64.gt_s (local.get $n) (i64.const \{longest})) (then"]
     ++ asciiTrapBytesW
       callW
       tailW
@@ -725,10 +853,13 @@ checkedIntOpW callW tailW "mul" = [
   "    (local $r i64)",
   "    (local.set $r (i64.mul (local.get $a) (local.get $b)))",
   "    (if \{outOfIntRangeW} (then \{overflowCallW callW tailW "42"}))",
-  "    (if (i64.ne (local.get $a) (i64.const 0))",
+  "    ;; a product of two i32 values is exact in an i64: only a wider one can have wrapped",
+  "    (if (i32.eqz (i32.and (i64.eq (i64.extend32_s (local.get $a)) (local.get $a)) (i64.eq (i64.extend32_s (local.get $b)) (local.get $b))))",
   "      (then",
-  "        (if (i64.ne (i64.div_s (local.get $r) (local.get $a)) (local.get $b))",
-  "          (then \{overflowCallW callW tailW "42"}))))",
+  "        (if (i64.ne (local.get $a) (i64.const 0))",
+  "          (then",
+  "            (if (i64.ne (i64.div_s (local.get $r) (local.get $a)) (local.get $b))",
+  "              (then \{overflowCallW callW tailW "42"}))))))",
   "    (local.get $r))",
 ]
 checkedIntOpW callW tailW "add" =
@@ -1503,9 +1634,7 @@ valueEqRuntimeLines callW _tailW w =
       "  (func $mdk_value_eq (param $a (ref eq)) (param $b (ref eq)) (result (ref eq))",
       "    ;; both operands are $str structs -> byte equality.",
       "    (if (i32.and (ref.test (ref $str) (local.get $a)) (ref.test (ref $str) (local.get $b)))",
-      "      (then (return (ref.i31 (i32.eq",
-      "        (i32.const 1)",
-      "        (i31.get_u (ref.cast (ref i31) (\{callW "mdk_str_compare" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b)))))))))) ;; Eq == ordinal 1",
+      "      (then (return (ref.i31 (\{callW "mdk_str_eq" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b)))))))",
     ]
     ++ wideEqArmsW w
     ++ [
@@ -1523,12 +1652,9 @@ valueEqRuntimeLines callW _tailW w =
       "    (ref.i31 (i32.eqz (i32.eqz (ref.eq (local.get $a) (local.get $b))))))",
       "  ;; -- layer-9 runtime-shape-dispatched ordering (String byte-order OR i31 signed) -> i32 -1/0/1 --",
       "  (func $mdk_value_cmp (param $a (ref eq)) (param $b (ref eq)) (result i32)",
-      "    (local $o i32) (local $ia i64) (local $ib i64) (local $fa f64) (local $fb f64)",
+      "    (local $ia i64) (local $ib i64) (local $fa f64) (local $fb f64)",
       "    (if (i32.and (ref.test (ref $str) (local.get $a)) (ref.test (ref $str) (local.get $b)))",
-      "      (then",
-      "        ;; $mdk_str_compare -> Ordering i31 (Lt 0 / Eq 1 / Gt 2); map to -1/0/1.",
-      "        (local.set $o (i31.get_u (ref.cast (ref i31) (\{callW "mdk_str_compare" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b))))))",
-      "        (return (i32.sub (local.get $o) (i32.const 1)))))",
+      "      (then (return (\{callW "mdk_str_cmp" 2} (ref.cast (ref $str) (local.get $a)) (ref.cast (ref $str) (local.get $b))))))",
       "    ;; A2 (poly-Ord-on-Float): a boxed $float operand -> f64 compare -> -1/0/1.",
       "    ;; Mirrors the arith helpers' left-operand $float discriminant.  A poly `Ord`",
       "    ;; compare (`a > b` on a Num/Ord type-var param) reaches here with $float cells;",
@@ -2133,7 +2259,7 @@ hostImportSigOf "mdk_args_count" = Some " (result i32)"
 hostImportSigOf "mdk_arg_len" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_arg_byte" = Some " (param i32) (param i32) (result i32)"
 hostImportSigOf "mdk_result_len" = Some " (result i32)"
-hostImportSigOf "mdk_result_byte" = Some " (param i32) (result i32)"
+hostImportSigOf "mdk_result_word" = Some " (param i32) (result i32)"
 hostImportSigOf "mdk_write_file_reset" = Some ""
 hostImportSigOf "mdk_write_file_push" = Some " (param i32)"
 hostImportSigOf "mdk_write_file_commit" = Some " (result i32)"
@@ -2426,7 +2552,7 @@ randomFloatRuntimeLines callW _tailW = [
 --   SENDING a string TO the host (a path / env-var name): the guest calls
 --     $mdk_path_reset() then loops the arg $str's bytes calling mdk_path_push(byte).
 --   READING a string FROM the host (file contents / env value / arg): after the host
---     caches the result bytes, the guest reads mdk_result_len() + mdk_result_byte(i)
+--     caches the result bytes, the guest reads mdk_result_len() + mdk_result_word(i)
 --     per byte and rebuilds a fresh $str ($mdk_io_result_to_str), read as UTF-8 by
 --     $mdk_u8_to_str_lossy (utf8LossyRuntimeLines).
 --   readFile  : push path, mdk_read_file() -> i32 (1=Ok, 0=Err); rebuild the result
@@ -2632,7 +2758,7 @@ ioRefusedPanicLines callW _tailW = [
   "  ;; the host's refusal message (result channel) as an E-PANIC line, then trap.",
   "  (func $mdk_refused_panic",
   "    (\{callW "mdk_err_u8arr" 1} \{panicBannerWat})",
-  "    (\{callW "mdk_err_u8arr" 1} (\{callW "mdk_io_result_bytes" 0}))",
+  "    (\{callW "mdk_err_u8arr" 1} (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (\{callW "mdk_write_err_byte" 1} (i32.const 10))",
   "    (unreachable))",
   "  (func $mdk_err_u8arr (param $b (ref $u8arr))",
@@ -2653,20 +2779,23 @@ ioResultLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioResultLines callW _tailW = [
-  "  ;; copy the host result buffer (length + byte-at-index) into a fresh $u8arr.",
-  "  (func $mdk_io_result_bytes (result (ref $u8arr))",
-  "    (local $n i32) (local $i i32) (local $buf (ref $u8arr))",
-  "    (local.set $n (\{callW "mdk_result_len" 0}))",
+  "  ;; copy the host result buffer from $off on into a fresh $u8arr, four bytes a",
+  "  ;; host call.",
+  "  (func $mdk_io_result_bytes (param $off i32) (result (ref $u8arr))",
+  "    (local $n i32) (local $i i32) (local $w i32) (local $buf (ref $u8arr))",
+  "    (local.set $n (i32.sub (\{callW "mdk_result_len" 0}) (local.get $off)))",
   "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $n)))",
-  "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (array.set $u8arr (local.get $buf) (local.get $i) (\{callW "mdk_result_byte" 1} (local.get $i)))",
+  "      (if (i32.and (local.get $i) (i32.const 3))",
+  "        (then (local.set $w (i32.shr_u (local.get $w) (i32.const 8))))",
+  "        (else (local.set $w (\{callW "mdk_result_word" 1} (i32.add (local.get $off) (local.get $i))))))",
+  "      (array.set $u8arr (local.get $buf) (local.get $i) (local.get $w))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $buf))",
   "  ;; the host result buffer as a $str, read as UTF-8 by $mdk_u8_to_str_lossy.",
   "  (func $mdk_io_result_to_str (result (ref $str))",
-  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 0})))",
+  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 1} (i32.const 0))))",
 ]
 
 -- ── user `js` bindings: the `jsffi` import module (WASM-SEMANTICS.md §3.1) ──
@@ -2895,15 +3024,8 @@ jsffiArrayLines callW _tailW = [
   "    )",
   "  ;; the 8 LE bytes at $at of the host result buffer, as an i64.",
   "  (func $mdk_jsffi_result_i64 (param $at i32) (result i64)",
-  "    (local $k i32) (local $w i64)",
-  "    (local.set $k (i32.const 8))",
-  "    (block $d (loop $l",
-  "      (br_if $d (i32.eqz (local.get $k)))",
-  "      (local.set $k (i32.sub (local.get $k) (i32.const 1)))",
-  "      (local.set $w (i64.or (i64.shl (local.get $w) (i64.const 8))",
-  "        (i64.extend_i32_u (i32.and (\{callW "mdk_result_byte" 1} (i32.add (local.get $at) (local.get $k))) (i32.const 255)))))",
-  "      (br $l)))",
-  "    (local.get $w))",
+  "    (i64.or (i64.extend_i32_u (\{callW "mdk_result_word" 1} (local.get $at)))",
+  "      (i64.shl (i64.extend_i32_u (\{callW "mdk_result_word" 1} (i32.add (local.get $at) (i32.const 4)))) (i64.const 32))))",
   "  ;; copy an Array Int argument back from the result buffer at $off: the next",
   "  ;; offset, or -1 with nothing written when a word is outside Int's 63 bits.",
   "  (func $mdk_jsffi_copy_back (param $a (ref $arr)) (param $off i32) (result i32)",
@@ -2932,15 +3054,7 @@ jsffiResultStrLines : (String -> Int -> String) ->
 jsffiResultStrLines callW _tailW = [
   "  ;; the host result buffer from $off to its end, as a $str.",
   "  (func $mdk_jsffi_result_str (param $off i32) (result (ref $str))",
-  "    (local $n i32) (local $i i32) (local $buf (ref $u8arr))",
-  "    (local.set $n (i32.sub (\{callW "mdk_result_len" 0}) (local.get $off)))",
-  "    (local.set $buf (array.new $u8arr (i32.const 0) (local.get $n)))",
-  "    (block $d (loop $l",
-  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (array.set $u8arr (local.get $buf) (local.get $i)",
-  "        (\{callW "mdk_result_byte" 1} (i32.add (local.get $off) (local.get $i))))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
-  "    (\{callW "mdk_u8_to_str_lossy" 1} (local.get $buf)))",
+  "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 1} (local.get $off))))",
 ]
 
 ioReadFileLines : (String -> Int -> String) ->
@@ -2969,7 +3083,7 @@ ioReadFileLines callW _tailW = [
   "    (local.set $st (\{callW "mdk_read_file" 0}))",
   "    (if (i32.eqz (local.get $st))",
   "      (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
-  "    (local.set $buf (\{callW "mdk_io_result_bytes" 0}))",
+  "    (local.set $buf (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (local.set $c (\{callW "mdk_utf8_valid_count" 1} (local.get $buf)))",
   "    (if (result (ref eq)) (i32.ge_s (local.get $c) (i32.const 0))",
   "      (then (struct.new $C_Ok (i32.const 0) (struct.new $str (local.get $c) (local.get $buf))))",
@@ -3116,7 +3230,7 @@ ioListDirLines callW _tailW = [
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
   "    (if (i32.eqz (\{callW "mdk_list_dir" 0}))",
   "      (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
-  "    (local.set $buf (\{callW "mdk_io_result_bytes" 0}))",
+  "    (local.set $buf (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
   "    (local.set $acc (ref.i31 (i32.const 1)))",
   "    (local.set $pos (array.len (local.get $buf)))",
   "    (block $d (loop $l",
@@ -3366,14 +3480,15 @@ ioReadAllBytesLines : (String -> Int -> String) ->
 ioReadAllBytesLines callW _tailW = [
   "  ;; readAllBytes : Unit -> Array Int.  The rest of the host's stdin buffer, undecoded.",
   "  (func $mdk_read_all_bytes_io (result (ref eq))",
-  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $len i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (\{callW "mdk_read_all" 0})",
-  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "    (local.set $len (array.len (local.get $b)))",
   "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
   "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
-  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $out))",
 ]
@@ -3442,7 +3557,7 @@ ioArgsLines callW _tailW = [
 
 -- ── stage-D: byte-clean file I/O host surface (readFileBytes / writeFileBytes) ─
 -- The FILE seam for the bytes-first sqlite lib.  readFileBytes reuses the existing
--- read byte-channel ($mdk_read_file + $mdk_result_len/$mdk_result_byte) but rebuilds
+-- read byte-channel ($mdk_read_file + $mdk_result_len/$mdk_result_word) but rebuilds
 -- an $arr of i31 Int bytes (NOT a UTF-8 $str), so it needs no new host import — only
 -- the runtime body ($mdk_read_file_bytes_io).  writeFileBytes is the genuinely NEW
 -- direction: three new host imports stream the path (reuse $mdk_push_path) + the byte
@@ -3497,18 +3612,19 @@ readFileBytesLines callW _tailW = [
   "  ;; readFileBytes : $str path -> Result String (Array Int).  1=Ok bytes / 0=Err msg.",
   "  ;; Reuses the read byte-channel but rebuilds an $arr of i31 Int bytes (0..255).",
   "  (func $mdk_read_file_bytes_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
-  "    (local $st i32) (local $n i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $st i32) (local $n i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
   "    (local.set $st (\{callW "mdk_read_file" 0}))",
   "    (if (result (ref eq)) (local.get $st)",
   "      (then",
-  "        (local.set $n (\{callW "mdk_result_len" 0}))",
+  "        (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "        (local.set $n (array.len (local.get $b)))",
   "        (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $n)))",
   "        (local.set $i (i32.const 0))",
   "        (block $d (loop $l",
   "          (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "          (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "          (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "          (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "        (struct.new $C_Ok (i32.const 0) (local.get $out)))",
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
@@ -3523,14 +3639,15 @@ osEntropyLines : (String -> Int -> String) ->
 osEntropyLines callW _tailW = [
   "  ;; osEntropyBytes : Int -> Array Int.  1=n random bytes / 0=a refusal (its text on the channel).",
   "  (func $mdk_os_entropy_io (param $n i64) (result (ref eq))",
-  "    (local $len i32) (local $i i32) (local $out (ref $arr))",
+  "    (local $len i32) (local $i i32) (local $b (ref $u8arr)) (local $out (ref $arr))",
   "    (if (i32.eqz (\{callW "mdk_os_entropy" 1} (local.get $n))) (then (\{callW "mdk_refused_panic" 0})))",
-  "    (local.set $len (\{callW "mdk_result_len" 0}))",
+  "    (local.set $b (\{callW "mdk_io_result_bytes" 1} (i32.const 0)))",
+  "    (local.set $len (array.len (local.get $b)))",
   "    (local.set $out (array.new $arr (ref.i31 (i32.const 0)) (local.get $len)))",
   "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $len)))",
-  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (\{callW "mdk_result_byte" 1} (local.get $i))))",
+  "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $out))",
 ]
@@ -3661,7 +3778,21 @@ strSearchRuntimeLines callW _tailW = [
   "      (then (return (ref.i31 (i32.const 1)))))",
   "    (struct.new $C_Some (i32.const 0)",
   "      (ref.i31 (\{callW "mdk_cp_count" 2} (local.get $hb) (local.get $last)))))",
-  "  (func $mdk_str_compare (param $a (ref $str)) (param $b (ref $str)) (result (ref eq))",
+  "  (func $mdk_str_eq (param $a (ref $str)) (param $b (ref $str)) (result i32)",
+  "    (local $ab (ref $u8arr)) (local $bb (ref $u8arr)) (local $i i32)",
+  "    (if (ref.eq (local.get $a) (local.get $b)) (then (return (i32.const 1))))",
+  "    (local.set $ab (struct.get $str $bytes (local.get $a)))",
+  "    (local.set $bb (struct.get $str $bytes (local.get $b)))",
+  "    (local.set $i (array.len (local.get $ab)))",
+  "    (if (i32.ne (local.get $i) (array.len (local.get $bb))) (then (return (i32.const 0))))",
+  "    (block $done (loop $l",
+  "      (br_if $done (i32.eqz (local.get $i)))",
+  "      (local.set $i (i32.sub (local.get $i) (i32.const 1)))",
+  "      (br_if $l (i32.eq (array.get_u $u8arr (local.get $ab) (local.get $i)) (array.get_u $u8arr (local.get $bb) (local.get $i))))",
+  "      (return (i32.const 0))))",
+  "    (i32.const 1))",
+  "  ;; byte order, a shorter prefix first: -1, 0 or 1",
+  "  (func $mdk_str_cmp (param $a (ref $str)) (param $b (ref $str)) (result i32)",
   "    (local $ab (ref $u8arr)) (local $bb (ref $u8arr)) (local $al i32) (local $bl i32)",
   "    (local $m i32) (local $i i32) (local $ca i32) (local $cb i32)",
   "    (local.set $ab (struct.get $str $bytes (local.get $a)))",
@@ -3675,14 +3806,14 @@ strSearchRuntimeLines callW _tailW = [
   "      (br_if $done (i32.ge_s (local.get $i) (local.get $m)))",
   "      (local.set $ca (array.get_u $u8arr (local.get $ab) (local.get $i)))",
   "      (local.set $cb (array.get_u $u8arr (local.get $bb) (local.get $i)))",
-  "      ;; byte less -> Lt (i31 0); byte greater -> Gt (i31 2).",
-  "      (if (i32.lt_u (local.get $ca) (local.get $cb)) (then (return (ref.i31 (i32.const 0)))))",
-  "      (if (i32.gt_u (local.get $ca) (local.get $cb)) (then (return (ref.i31 (i32.const 2)))))",
+  "      (if (i32.lt_u (local.get $ca) (local.get $cb)) (then (return (i32.const -1))))",
+  "      (if (i32.gt_u (local.get $ca) (local.get $cb)) (then (return (i32.const 1))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    ;; common prefix equal: shorter < longer; equal length -> Eq.",
-  "    (if (i32.lt_s (local.get $al) (local.get $bl)) (then (return (ref.i31 (i32.const 0)))))",
-  "    (if (i32.gt_s (local.get $al) (local.get $bl)) (then (return (ref.i31 (i32.const 2)))))",
-  "    (ref.i31 (i32.const 1)))",
+  "    (i32.sub (i32.gt_s (local.get $al) (local.get $bl)) (i32.lt_s (local.get $al) (local.get $bl))))",
+  "  ;; the same as an `Ordering`: Lt 0, Eq 1, Gt 2",
+  "  (func $mdk_str_compare (param $a (ref $str)) (param $b (ref $str)) (result (ref eq))",
+  "    (ref.i31 (i32.add (\{callW "mdk_str_cmp" 2} (local.get $a) (local.get $b)) (i32.const 1))))",
 ]
 
 -- ── UTF-8 validation: bytes from outside the program into a $str ─────────────
@@ -3991,13 +4122,7 @@ byteBlockRuntimeLines callW tailW =
       "  ;; encoding assumption -- unlike $mdk_print_str, there is no $str/cp_count to",
       "  ;; read, just the raw $u8arr length.",
       "  (func $mdk_bb_write_stdout (param $b (ref $u8arr))",
-      "    (local $i i32) (local $n i32)",
-      "    (local.set $n (array.len (local.get $b)))",
-      "    (local.set $i (i32.const 0))",
-      "    (block $d (loop $l",
-      "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-      "      (\{callW "mdk_write_byte" 1} (array.get_u $u8arr (local.get $b) (local.get $i)))",
-      "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))))",
+      "    (\{callW "mdk_print_bytes" 1} (local.get $b)))",
     ]
     ++ sha256RuntimeLines callW tailW
 
@@ -4255,8 +4380,8 @@ plannedHelperBlock : (String -> Int -> String) ->
   List (Int, List Int) ->
   String ->
   List String
-plannedHelperBlock callW tailW _plan _files "closApplyLines" =
-  closApplyLines callW tailW
+plannedHelperBlock callW tailW plan _files "closApplyLines" =
+  closApplyLines callW tailW (closureReach plan.closureUse)
 plannedHelperBlock callW tailW _plan _files "ioRuntimeLines" =
   ioRuntimeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioStrRuntimeLines" =

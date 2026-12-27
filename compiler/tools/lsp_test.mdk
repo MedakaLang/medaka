@@ -1,0 +1,33 @@
+import driver.diagnostic_value.{
+  Diag(..), DiagId(..), Fix(..), Places(..), Severity(..)
+}
+import frontend.ast.{Loc(..)}
+import tools.lsp.{diagsToJson}
+import json.{Json(..), get, jObject}
+import test.{expectEqual}
+
+lineRange : Int -> Int -> Int -> Json
+lineRange line from to =
+  let at n = jObject [("line", JInt line), ("character", JInt n)]
+  jObject [("start", at from), ("end", at to)]
+
+test "every place of a mistake is marked in the editor, each with its own fix" =
+  let at from = Loc "a.mdk" 1 from 1 (from + 4)
+  let unbound from places =
+    Diag
+      SevError
+      (LintRule "r")
+      "unbound"
+      (Some (at from))
+      None
+      (Some (Fix (at from) "rate"))
+      places
+  let folded = unbound 4 (AlsoAt ", and again on this line" [unbound 11 Alone])
+  let shown d =
+    (get "range" d, andThen (get "fix" d) (get "range"), get "message" d)
+  let marked from =
+    let range = Some (lineRange 0 from (from + 4))
+    (range, range, Some (JString "unbound"))
+  expectEqual
+    [marked 4, marked 11]
+    (map shown (diagsToJson "x = rato + rato\n" [folded]))

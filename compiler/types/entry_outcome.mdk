@@ -10,7 +10,7 @@ import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
-import types.publish.{EntryOutcome(..), TcDiag(..)}
+import types.publish.{EntryOutcome(..), TcDiag(..), Behind(..)}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{rowFileBounds}
 
@@ -57,7 +57,7 @@ asyncPayloadDiags mctx entry =
   if mainAsyncPayloadIsUnitNow mctx.mcGraph () then
     []
   else
-    [TcDiag WMainShape 1 (mainBodySpan entry) asyncPayloadMsg None None]
+    [TcDiag WMainShape 1 (mainBodySpan entry) asyncPayloadMsg None None TcAlone]
 
 -- Unit-shaped includes an unconstrained result variable, which cannot produce a
 -- printable value. A constrained variable remains ambiguous, so the caller

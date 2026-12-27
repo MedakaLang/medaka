@@ -79,7 +79,7 @@ inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppExpr : TcEnv -> Expr -> Expr -> Mono
-inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono
+inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono -> Mono
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferArgument : TcEnv -> Expr -> Expr -> Mono -> Mono
 inferArgumentAt : TcEnv -> Option String -> Expr -> Mono -> Mono

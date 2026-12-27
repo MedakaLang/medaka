@@ -67,8 +67,8 @@ import types.registry.{
 }
 import types.effect_solver.{SummaryFailure}
 import types.publish.{
-  EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), freezePub,
-  freezeRows, noEntryTables
+  EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
+  freezePub, freezeRows, noEntryTables
 }
 import types.tc_env.{
   aliasTable, ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt,
@@ -166,10 +166,11 @@ import types.tc_global.{
   numCallObls
 }
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
+import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  generalize, qualConstraintKey, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  generalize, isPoisoned, qualConstraintKey, resolvePendingJoins, rowInto,
+  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
@@ -201,6 +202,7 @@ import types.tc_foreign.{
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
+import types.iface_spelling.{usePathsOf}
 import list.{findMap, last, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
@@ -526,7 +528,7 @@ checkOneIfaceCycle mctx prog ce cur done row =
           (cycleReportLoc mctx.mcGraph.declEnvsRef.value.deReach prog cur row)
           mctx)
         TCyclicSuperinterface)
-      (ifaceDfsCycle ce cur done [row] row)
+      (ifaceDfsCycle ce cur done (onPath row emptyCyclePath) row)
 
 -- A cycle is reported at the name of the interface its walk started from when
 -- the reading module [cur] declares it.  A module that only sees it reports it
@@ -540,13 +542,23 @@ cycleReportLoc reach prog cur row
     OriginModule owner => importLocFor reach prog owner
     _ => None
 
--- DFS from [current]; [path] is the stack of ROWS visited so far (including
--- [current] as its last element, from which the cycle message is reconstructed).
+-- The interfaces a walk stands inside, innermost first, and the keys of their rows.
+data CyclePath = CyclePath (List CeRow) (OrdMap Unit)
+
+emptyCyclePath : CyclePath
+emptyCyclePath = CyclePath [] omEmpty
+
+onPath : CeRow -> CyclePath -> CyclePath
+onPath row (CyclePath rows keys) =
+  CyclePath (row :: rows) (omInsert (ceRowDoneKey row) () keys)
+
+-- DFS from [current]; [path] is the rows visited so far (including [current], its
+-- innermost, from which the cycle message is reconstructed).
 -- Marks [current] as done after all its supers are explored.
 ifaceDfsCycle : ClassEnv ->
   Int ->
   Ref (OrdMap Unit) ->
-  List CeRow ->
+  CyclePath ->
   CeRow ->
   List String
 ifaceDfsCycle ce cur done path current =
@@ -557,7 +569,7 @@ ifaceDfsCycle ce cur done path current =
 ifaceDfsCycleSupers : ClassEnv ->
   Int ->
   Ref (OrdMap Unit) ->
-  List CeRow ->
+  CyclePath ->
   List Super ->
   List String
 ifaceDfsCycleSupers ce cur done path xs0 = go xs0
@@ -573,26 +585,21 @@ ifaceDfsCycleSupers ce cur done path xs0 = go xs0
 ifaceDfsCycleOneSuper : ClassEnv ->
   Int ->
   Ref (OrdMap Unit) ->
-  List CeRow ->
+  CyclePath ->
   TyConOrigin ->
   String ->
   List String
 ifaceDfsCycleOneSuper ce cur done path so superName =
   let key = regKeyOfTab (ifaceTabKey so superName)
   let rendered = regKeyRender key
-  if containsRowKey rendered path then
-    [cyclicSuperIfaceMsg (map ceRowIfaceName path ++ [superName])]
+  let (CyclePath rows keys) = path
+  if omHasKey rendered keys then
+    [cyclicSuperIfaceMsg (map ceRowIfaceName (reverseL rows) ++ [superName])]
   else if omHasKey rendered !done then
     []
   else match ceLookupAt key cur ce
     None => []
-    Some r => ifaceDfsCycle ce cur done (path ++ [r]) r
-
-containsRowKey : String -> List CeRow -> Bool
-containsRowKey _ [] = False
-containsRowKey k (r :: rest)
-  | ceRowDoneKey r == k = True
-  | otherwise = containsRowKey k rest
+    Some r => ifaceDfsCycle ce cur done (onPath r path) r
 
 -- The drive's method rows grown by the interfaces module [mctx] sees and no module
 -- before it read: its own, whose rows are [own], and those of [prior], the interfaces
@@ -891,7 +898,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- `deMethods` is the whole graph; nothing is copied per module).
 
   mctx.mcCells.methodScopeCtxRef :=
-    Some (prog, declEnvsOrdOf mid gctx.declEnvsRef.value)
+    Some (prog, usePathsOf prog, declEnvsOrdOf mid gctx.declEnvsRef.value)
   -- #1386: the alias-qualified spellings (`A.mth`) this module's imports supply.
   -- A key the scope binds to several declarations has no entry and is reported only
   -- where it is written (`reportAmbiguousAliasUse`, L10(b)).
@@ -1462,9 +1469,9 @@ noteLiveMembers mctx monos = match filterList (isLiveMember mctx) monos
 -- quantifies in the types of the top-level members closed so far
 -- (`noteLiveMembers`).  A member grounded since is dropped: a binding is final and the
 -- quantified variables only grow, so it cannot come back.  The walk is over every such
--- member, so a group with no goal to judge does not make it.  A variable that stands
--- for a refused type (`refusedVar`) is no group's to ground: its error explains every goal
--- on it, in this module and in an importer.
+-- member, so a group with no goal to judge does not make it.  A variable that an
+-- error explains (`isPoisoned`) is no group's to ground: the error explains every goal on
+-- it, in this module and in an importer.
 liveMemberIds : ModuleCtx -> OrdMap Unit
 liveMemberIds mctx =
   let open =
@@ -1480,7 +1487,9 @@ isLiveMember mctx m = isNonEmptyL (liveVarIdsOf mctx m)
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 liveVarIdsOf mctx m =
   filterList
-    (i => i >= 0 && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
+    (i =>
+      not (isPoisoned mctx i)
+        && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
     (monoUnboundIds m)
 
 -- The DECLARATION-site sibling of `externSchemes` (#2072).
@@ -3281,7 +3290,10 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   (
     schemes,
     marked,
-    reverseL mctx.mcCells.typeErrors.items.value,
+    reportsByCause
+      (importedInt mctx seedVars)
+      marked
+      (reverseL mctx.mcCells.typeErrors.items.value),
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )
@@ -3622,7 +3634,7 @@ initViolationDiag at violation =
     ImpureValue name row loc =>
       (TToplevelEffect, loc, topLevelEffectMsg name row)
     CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
-  TcDiag code 1 (orElseLoc loc at) msg None None
+  TcDiag code 1 (orElseLoc loc at) msg None None TcAlone
 
 -- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
 placeOrderRow : Int ->

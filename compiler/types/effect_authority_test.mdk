@@ -1176,7 +1176,7 @@ errorLines source =
   map diagLine errors
 
 diagLine : TcDiag -> Int
-diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _) = line - 6
+diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _ _) = line - 6
 diagLine _ = 0
 
 test "the review's S2 findings: one domain per binder, the offending site, distinct axes, a Set-first literal, a signature's own span" = expectAll
@@ -2175,7 +2175,7 @@ aliasResidualLine =
           ),
         ]))
   match filter (d => S.contains "needs" (tcMsg d)) diags
-    (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _) :: _ => Some line
+    (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _ _) :: _ => Some line
     _ => None
 
 test "an alias-qualified occurrence is located at its own name" =

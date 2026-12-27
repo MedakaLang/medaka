@@ -92,7 +92,7 @@ import support.util.{
   anyList,
   contains,
   dedupBy,
-  typoDistance,
+  typoWithin,
   filterList,
   isEmptyL,
   isNonEmptyL,
@@ -1262,8 +1262,9 @@ bestFieldCandidate fname lim xs0 acc0 = go xs0 acc0
     go [] acc = acc
     go (c :: cs) acc
       | c == fname = go cs acc
-      | typoDistance fname c > lim = go cs acc
-      | otherwise = go cs (keepBetterField c (typoDistance fname c) acc)
+      | otherwise = match typoWithin lim fname c
+        Some d => go cs (keepBetterField c d acc)
+        None => go cs acc
 
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBetterField c d None = Some (c, d)

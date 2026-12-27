@@ -21,16 +21,17 @@ import driver.diagnostics.{
   SourcesAnalysis(..), rootsOwnership, graphIdSame, noStdlibExports,
   graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom, frontEnd,
   checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
-  FrontOutput(..), Diag(..), diagIdText, passCacheRef, PassCaches(..),
-  PassEntry(..), checkJsonFileParts, sourceCheckFiles, ppCheckJson,
-  checkJsonText, stdlibExportsReader, exportsAmong, desugaredModPairs,
-  checkedGuardLines, ChainSteps(..), ppDiagCliSrc, DiagId(..), Severity(..),
-  Fix(..), cjFileEntry, cjDiagnostic, internalFrontWalk, guardedFrontWalk,
-  diagOfCarried, rawPassRows, projectWarnings, deriveErrToDiag, guardWarnToDiag,
-  preludeShadowWarnToDiag, diagOfTypeError, servedResolve, LibraryTrees(..),
-  noLibraryTrees, desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef,
-  resDiagText, resErrorHelpFix, mainArityWarning, stdlibExportsRef,
-  moduleExports, spellsName
+  FrontOutput(..), Diag(..), Places(..), diagIdText, passCacheRef,
+  PassCaches(..), PassEntry(..), checkJsonFileParts, sourceCheckFiles,
+  ppCheckJson, checkJsonText, stdlibExportsReader, exportsAmong,
+  desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
+  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
+  internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows,
+  projectWarnings, deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
+  diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
+  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef, resDiagText,
+  resErrorHelpFix, diagOfResError, messageText, mainArityWarning,
+  stdlibExportsRef, moduleExports, spellsName
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolve.{
@@ -60,7 +61,7 @@ import frontend.parser.{parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, last, sort}
 import path.{dirname, stem}
-import json.{Json(..), render, get as jsonGet}
+import json.{Json(..), asArray, asInt, asString, render, get as jsonGet}
 import string.{contains, endsWith, indexOf, lines, split, trim, unlines}
 import test.{
   Expectation, expectOk, expectAll, expectEach, expectEqual, expectFalse,
@@ -68,7 +69,8 @@ import test.{
   expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
-  TcDiag(..), PubScheme(..), LiveCell(..), TcReport(..), graphCells, pubSchemes
+  TcDiag(..), Behind(..), PubScheme(..), LiveCell(..), TcReport(..), graphCells,
+  pubSchemes
 }
 import types.repr.{ppSchemeCon}
 import test_process.{withScratchDir}
@@ -358,7 +360,7 @@ test "a check drive built from a report holds that report's schemes after a late
 -- ── the front end carries every verdict ────────────────────────────────────
 
 diagText : Diag -> String
-diagText (Diag _ code msg _ _ _) = "\{diagIdText code}: \{msg}"
+diagText (Diag _ code msg _ _ _ _) = "\{diagIdText code}: \{msg}"
 
 -- One single-file front-end run of [src] under `check`'s drive.
 frontOfFile : String -> String -> String -> FrontOutput CheckDump
@@ -1123,7 +1125,7 @@ diagsContaining needle rsrc csrc src =
     |> filter (contains needle)
 
 diagTextWithHelp : Diag -> String
-diagTextWithHelp (d@(Diag _ _ _ _ (Some help) _)) =
+diagTextWithHelp (d@(Diag _ _ _ _ (Some help) _ _)) =
   "\{diagText d}\nhelp: \{help}"
 diagTextWithHelp d = diagText d
 
@@ -1205,7 +1207,7 @@ diagStarts rsrc csrc src =
     |> map diagStart
 
 diagStart : Diag -> Option (Int, Int)
-diagStart (Diag _ _ _ at _ _) = map ((Loc _ line col _ _) => (line, col)) at
+diagStart (Diag _ _ _ at _ _ _) = map ((Loc _ line col _ _) => (line, col)) at
 
 expectDiagStarts : List (Int, Int) -> String -> <IO> Expectation
 expectDiagStarts want src = withPrelude (rsrc csrc =>
@@ -1714,7 +1716,7 @@ siblingBuckets file =
       sort (flatMap (b => map (d => diagCodeText d) (snd b)) buckets))
 
 diagCodeText : Diag -> String
-diagCodeText (Diag _ code _ _ _ _) = diagIdText code
+diagCodeText (Diag _ code _ _ _ _ _) = diagIdText code
 
 -- Whether the import seed `projectEntryAnalysis` (hover and completion) hands the
 -- last module of fixture [file] holds a binding for [name].
@@ -1889,9 +1891,11 @@ resolveCachedIdentity mid =
 
 test "the plain renderer prints a diagnostic's help after the caret block" =
   let loc = Some (Loc "m" 1 4 1 5)
-  let withHelp = Diag SevError (LintRule "r") "msg" loc (Some "try this") None
-  let noHelp = Diag SevError (LintRule "r") "msg" loc None None
-  let unlocated = Diag SevError (LintRule "r") "msg" None (Some "try this") None
+  let withHelp =
+    Diag SevError (LintRule "r") "msg" loc (Some "try this") None Alone
+  let noHelp = Diag SevError (LintRule "r") "msg" loc None None Alone
+  let unlocated =
+    Diag SevError (LintRule "r") "msg" None (Some "try this") None Alone
   expectAll [
     expectEqual
       "error: f.mdk:1:4: msg\n  |\n1 | abcdef\n  |     ^\n  help: try this"
@@ -1907,24 +1911,33 @@ test "the plain renderer prints a diagnostic's help after the caret block" =
 test "a file's JSON diagnostics render as each diagnostic rendered alone" =
   let src = "first line\nsecond 😀 line\nthird"
   let diags = [
-    Diag SevError (LintRule "r") "a" (Some (Loc "m" 1 2 1 5)) None None,
-    Diag SevWarning (LintRule "r") "b" (Some (Loc "m" 2 7 2 9)) None None,
-    Diag SevError (LintRule "r") "c" (Some (Loc "m" 3 0 3 5)) (Some "h") None,
-    Diag SevError (LintRule "r") "d" None None None,
+    Diag SevError (LintRule "r") "a" (Some (Loc "m" 1 2 1 5)) None None Alone,
+    Diag SevWarning (LintRule "r") "b" (Some (Loc "m" 2 7 2 9)) None None Alone,
+    Diag
+      SevError
+      (LintRule "r")
+      "c"
+      (Some (Loc "m" 3 0 3 5))
+      (Some "h")
+      None
+      Alone,
+    Diag SevError (LintRule "r") "d" None None None Alone,
     Diag
       SevWarning
       (LintRule "r")
       "e"
       None
       None
-      (Some (Fix (Loc "m" 2 0 2 6) "second")),
+      (Some (Fix (Loc "m" 2 0 2 6) "second"))
+      Alone,
     Diag
       SevWarning
       (LintRule "r")
       "f"
       (Some (Loc "m" 1 0 1 5))
       None
-      (Some (FixEdits "safe" [(Loc "m" 3 1 3 2, "x"), (Loc "m" 2 8 2 9, "y")])),
+      (Some (FixEdits "safe" [(Loc "m" 3 1 3 2, "x"), (Loc "m" 2 8 2 9, "y")]))
+      Alone,
   ]
   expectAll [
     expectEqual
@@ -2535,7 +2548,7 @@ rawRows = [
 
 -- A row as a text carrying everything a report renders from it.
 diagRow : Diag -> String
-diagRow (Diag sev code msg loc help fix) =
+diagRow (Diag sev code msg loc help fix _) =
   "\{severityText sev}|\{diagIdText code}|\{msg}|\{debug (map locRow loc)}|\{debug help}|\{debug (map fixRow fix)}"
 
 severityText : Severity -> String
@@ -2555,7 +2568,8 @@ test "a raw-tree row is carried and replayed as the row the pass gave" =
     (map (r => diagRow (diagOfCarried r)) (rawPassRows rawRows))
 
 test "only the rows the raw passes give are carried" =
-  let tc = diagOfTypeError (TcDiag TTypeMismatch 1 None "mismatch" None None)
+  let tc =
+    diagOfTypeError (TcDiag TTypeMismatch 1 None "mismatch" None None TcAlone)
   expectEqual
     (map diagRow rawRows)
     (map (r => diagRow (diagOfCarried r)) (rawPassRows (tc :: rawRows)))
@@ -2571,7 +2585,7 @@ projectWarningCodes foreign =
   (
     map
       ((path, _, ds) =>
-        (path, map ((Diag _ code _ _ _ _) => diagIdText code) ds))
+        (path, map ((Diag _ code _ _ _ _ _) => diagIdText code) ds))
       shown,
     hidden,
   )
@@ -2932,7 +2946,7 @@ impl Shape Dot where
 """))))
 
 startOf : Diag -> Option (Int, Int)
-startOf (Diag _ _ _ (Some (Loc _ l c _ _)) _ _) = Some (l, c)
+startOf (Diag _ _ _ (Some (Loc _ l c _ _)) _ _ _) = Some (l, c)
 startOf _ = None
 
 test "a record pattern of a positional constructor is told how its argument is read" =
@@ -2940,3 +2954,37 @@ test "a record pattern of a positional constructor is told how its argument is r
     "f o = match o\n  Some { x, y } => x\n  None => 0\n"
     "no named fields"
     "write that record's own pattern in parentheses, as in `Some (Point { x, y })`"
+
+-- The line of each diagnostic of [errs] as a machine reads them, the line of the place it
+-- repeats, and the text its fix writes.
+placesRead : List ResError -> List (Option Int, Option Int, Option String)
+placesRead errs =
+  let lineOf key d = do
+    range <- jsonGet key d
+    start <- jsonGet "start" range
+    line <- jsonGet "line" start
+    asInt line
+  let fixOf d = do
+    fix <- jsonGet "fix" d
+    text <- jsonGet "replacement" fix
+    asString text
+  let entry = cjFileEntry "a.mdk" "" (map diagOfResError errs)
+  option [] toList (andThen (jsonGet "diagnostics" entry) asArray)
+    |> map (d => (lineOf "range" d, lineOf "repeatOf" d, fixOf d))
+
+test "every place of a mistake is a diagnostic, with its own fix, that names the first" =
+  let at line = Some (Loc "a.mdk" line 2 line 6)
+  let unbound line = UnboundVariable "rato" (at line) (Some "rate")
+  let folded = Repeated (unbound 4) [unbound 8, unbound 9]
+  expectAll [
+    expectEqual
+      [
+        (Some 3, None, Some "rate"),
+        (Some 7, Some 3, Some "rate"),
+        (Some 8, Some 3, Some "rate"),
+      ]
+      (placesRead [folded]),
+    expectEqual
+      "unbound variable `rato`, and again on lines 8 and 9"
+      (messageText (diagOfResError folded)),
+  ]

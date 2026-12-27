@@ -1,5 +1,5 @@
 # META
-source_lines=434
+source_lines=435
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
@@ -240,16 +240,17 @@ findingRuleOf f = f.rule
 
 export
 diagCodeOf : Diag -> String
-diagCodeOf (Diag _ code _ _ _ _) = diagIdText code
+diagCodeOf (Diag _ code _ _ _ _ _) = diagIdText code
 
 promoteDiags : List String -> List Diag -> List Diag
 promoteDiags [] diags = diags
 promoteDiags names diags = map (d => promoteDiag names d) diags
 
 promoteDiag : List String -> Diag -> Diag
-promoteDiag names (Diag sev code msg loc help fix)
-  | contains (diagIdText code) names = Diag SevError code msg loc help fix
-  | otherwise = Diag sev code msg loc help fix
+promoteDiag names (Diag sev code msg loc help fix others)
+  | contains (diagIdText code) names =
+    Diag SevError code msg loc help fix others
+  | otherwise = Diag sev code msg loc help fix others
 
 -- ── writing ─────────────────────────────────────────────────────────────────
 
@@ -492,12 +493,12 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "findingRuleOf" (TyFun (TyCon "Finding") (TyCon "String")))
 (DFunDef false "findingRuleOf" ((PVar "f")) (EFieldAccess (EVar "f") "rule"))
 (DTypeSig true "diagCodeOf" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
+(DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
 (DTypeSig false "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
 (DFunDef false "promoteDiags" ((PList) (PVar "diags")) (EVar "diags"))
 (DFunDef false "promoteDiags" ((PVar "names") (PVar "diags")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EVar "promoteDiag") (EVar "names")) (EVar "d")))) (EVar "diags")))
 (DTypeSig false "promoteDiag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
-(DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "others"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
 (DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
@@ -591,12 +592,12 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "findingRuleOf" (TyFun (TyCon "Finding") (TyCon "String")))
 (DFunDef false "findingRuleOf" ((PVar "f")) (EFieldAccess (EVar "f") "rule"))
 (DTypeSig true "diagCodeOf" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
+(DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
 (DTypeSig false "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
 (DFunDef false "promoteDiags" ((PList) (PVar "diags")) (EVar "diags"))
 (DFunDef false "promoteDiags" ((PVar "names") (PVar "diags")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EVar "promoteDiag") (EVar "names")) (EVar "d")))) (EVar "diags")))
 (DTypeSig false "promoteDiag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
-(DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "others"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
 (DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))

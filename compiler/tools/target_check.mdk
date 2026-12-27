@@ -189,7 +189,7 @@ runRefusal terms profile file paths analysis =
 -- the entry.
 export
 targetDiagFile : String -> Diag -> String
-targetDiagFile entry (Diag _ _ _ (Some (Loc f _ _ _ _)) _ _) =
+targetDiagFile entry (Diag _ _ _ (Some (Loc f _ _ _ _)) _ _ _) =
   if f == "" then entry else f
 targetDiagFile entry _ = entry
 
@@ -206,7 +206,7 @@ ppTargetDiag entry entrySrc d =
     ppDiagCliLines (srcLinesArr src) file d
 
 unlocated : Diag -> Bool
-unlocated (Diag _ _ _ None _ _) = True
+unlocated (Diag _ _ _ None _ _ _) = True
 unlocated _ = False
 
 -- The refusals folded into a JSON report's per-file triples: each into its
@@ -408,7 +408,8 @@ refusedByPolicy policy analysis =
   refusedLike domains (decidingEntries domains policy)
 
 withHelp : Option String -> Diag -> Diag
-withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
+withHelp help (Diag sev code msg loc _ fix others) =
+  Diag sev code msg loc help fix others
 
 -- What to write in the policy to grant the refused effects: for each, the line
 -- `medaka manifest` prints for it.  A key the policy already has takes the new

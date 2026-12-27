@@ -16,7 +16,6 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import frontend.parser.{
-  DeclPos,
   Positions(..),
   declPosEndLine,
   declPosLine,
@@ -100,17 +99,22 @@ ruleUnusedParam _ _ facts pos prog =
     let text = FileText {
       names = memoNew (_ => namesOf fs),
       interpolates = memoNew (_ => holdsText "${" facts.ffSrc),
+      declEnds = memoNew (_ =>
+        M.fromList
+          (map
+            (d => (declPosLine d, declPosEndLine d))
+            (reverse (positionsDecls pos)))),
     }
     flatMap
-      (b =>
-        paramFinding facts text pos (optionOr [] (M.get b.binderId sites)) b)
+      (b => paramFinding facts text (optionOr [] (M.get b.binderId sites)) b)
       unused
 
--- What the fix of every finding first asks of the whole file: the names it has, and
--- whether it writes a `${` at all.
+-- What the fix of every finding asks of the whole file: the names it has, whether it
+-- writes a `${` at all, and the last line of each top-level declaration by its first.
 data FileText = FileText {
   names : Memo (OrdMap Unit),
   interpolates : Memo Bool,
+  declEnds : Memo (Map Int Int),
 }
 
 -- [backwards], the sites in reverse, under the binder the scope model resolves each
@@ -151,40 +155,30 @@ clauseNameSites : FunClause -> List NameSite
 clauseNameSites (FunClause ps _) = flatMap patNameSites ps
 
 -- One finding per unused parameter, at its binder token.  [mine] are its sites.
-paramFinding : FileFacts ->
-  FileText ->
-  Positions ->
-  List NameSite ->
-  Binder ->
-  List Finding
-paramFinding facts text pos mine b = [
+paramFinding : FileFacts -> FileText -> List NameSite -> Binder -> List Finding
+paramFinding facts text mine b = [
   Finding {
     rule = ruleNameUnusedParam,
     message =
       "parameter '\{b.binderName}' is never used. Rename it to '_\{b.binderName}' to mark it intentionally unused",
     severity = SevWarning,
     loc = Some b.binderSpan,
-    fix = fixLater (_ => paramFix facts text (declLines pos b) b mine),
+    fix = fixLater (_ => paramFix facts text (declLines text b) b mine),
   },
 ]
 
 -- The first and last line of the top-level declaration that holds the binder.
-declLines : Positions -> Binder -> (Int, Int)
-declLines pos b =
+declLines : FileText -> Binder -> (Int, Int)
+declLines text b =
   let line = locLine b.binderSpan
-  optionOr
-    (1, maxLine)
-    (find
-      (r => fst r <= line && line <= snd r)
-      (map declPosRange (positionsDecls pos)))
+  match M.getAtMost line (memoGet text.declEnds)
+    Some (first, last) if line <= last => (first, last)
+    _ => (1, maxLine)
 
 -- Past any line a source can have, so a binder no declaration holds is checked
 -- against the whole file.
 maxLine : Int
 maxLine = 1073741824
-
-declPosRange : DeclPos -> (Int, Int)
-declPosRange d = (declPosLine d, declPosEndLine d)
 
 -- The fix of every site of the binder.  An unused as-binder that is only ever
 -- written as one drops its `x@`.  Otherwise the sites are renamed.  No fix when
