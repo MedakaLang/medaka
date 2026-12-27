@@ -158,8 +158,8 @@ gives in full:
 - A path under `/proc`, and the names `/dev` has for the process's own
   descriptors (`/dev/fd`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`), are
   not walked: a link there is not an ordinary link. Such a path is judged by
-  its real path, with `..` and links resolved, as a program to start is. The
-  rest of `/dev` is walked like any directory.
+  its real path, with `..` and links resolved. The rest of `/dev` is walked
+  like any directory.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
   `Bool` and has no `Err` to give, so it panics with a message that names the
   path and the bound.
@@ -535,12 +535,14 @@ These are open, and each is the thing to search the tracker for.
   path leads, so the system walks the path before the check. Under
   `Exec "tools/*"` nothing outside `tools/` is started. But a path that
   passes through a link is admitted or refused by where the link leads, and
-  is refused in different words when the link leads nowhere. The program
-  learns whether the link's target is there, and nothing of what it holds. A
-  `..` tells it nothing: a program path that keeps one when read by its
-  text is refused before anything is looked up. A file's path is not read by
-  where its links lead: one that leaves its bound by its text is refused the
-  same way, and a link out of the bound is refused whatever it leads to.
+  is refused in different words when a link on it leads nowhere or back to
+  itself. That holds of every name the program can put in a program path,
+  and it learns of such a name that it is a link with no target, and nothing
+  of what a target holds. A `..` tells it nothing: a program path that keeps
+  one when read by its text is refused before anything is looked up. A
+  file's path is not read by where its links lead: one that leaves its bound
+  by its text is refused the same way, and a link out of the bound is
+  refused whatever it leads to.
 
 One more is a place where the compiler accepts a call that the runtime then
 refuses. It lets a program do no more than its row says:

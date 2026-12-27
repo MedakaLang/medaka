@@ -20,6 +20,11 @@ fromAbove rest = said (runCommand ("../" ++ rest) [])
 exactly : Unit -> <Exec "./bin/../bin/tool"> String
 exactly () = said (runCommand "./bin/../bin/tool" [])
 
+-- The pattern's own directory is written with a `..`, and each path begins
+-- with that spelling.
+viaOther : String -> <Exec "./other/../bin/*"> String
+viaOther name = said (runCommand ("./other/../bin/" ++ name) [])
+
 main = match args ()
   [here] =>
     println "out and back: \{inDirectory "../bin/tool"}"
@@ -32,4 +37,7 @@ main = match args ()
     println
       "after a name of the path's own: \{fromAbove "\{here}/bin/../bin/tool"}"
     println "an exact element of the path's own text: \{exactly ()}"
+    println "a pattern written with the path's own ..: \{viaOther "tool"}"
+    println
+      "that pattern, and a .. after its directory: \{viaOther "tools/../tool"}"
   _ => println "usage: the directory's name"

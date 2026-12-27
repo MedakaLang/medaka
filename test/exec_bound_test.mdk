@@ -186,7 +186,7 @@ test "a call and the bounds around it admit the real file that would run" =
 -- up, so the answer does not tell what lies at the names it passes.
 test "a program path that climbs with .. is refused whatever lies on its way" = expectRunsIn
   "climbs"
-  "\"./bin/*\", \"../*\", \"./bin/../bin/tool\""
+  "\"./bin/*\", \"../*\", \"./bin/../bin/tool\", \"./other/../bin/*\""
   (dir =>
     let said = climbs (basename dir)
     ([basename dir], said, said))
@@ -203,6 +203,8 @@ climbs here =
     "the working directory's own name: bin/tool",
     "after a name of the path's own: \{refused "../\{here}/bin/../bin/tool" "\"../*\""}",
     "an exact element of the path's own text: bin/tool",
+    "a pattern written with the path's own ..: bin/tool",
+    "that pattern, and a .. after its directory: \{refused "./other/../bin/tools/../tool" "\"./other/../bin/*\""}",
   ]
 
 test "an exact element admits what a link names, and a policy's directory refuses the link" =

@@ -983,12 +983,16 @@ inside the bound. The two ports call by path, and give `EACCES` there.
   up (`mdk_program_judge`), which closes #3644's oracle for it. That is the
   checker's reading of a literal: a `..` after a named directory is not
   resolved, because the directory can be a link, so such a path is within
-  no pattern and only within an exact element of its own text. Step 3
-  admits more for a file (`cfg/sub/../a.txt` under `"cfg/*"`), since its
-  walk holds the directory the `..` steps back into; no walk holds one
-  here. What a link on a program path leads to is still read: the path is
-  admitted or refused by where the link leads, and a refusal says whether
-  the link had a target.
+  an element only by the element's own spelling: an exact element of the
+  same text, or a pattern whose directory is written with the same `..`
+  (`"./sub/../bin/" ++ name` under `"./sub/../bin/*"`). The runtime leaves
+  those two to the canonical form, and `*`. Step 3 admits more for a file
+  (`cfg/sub/../a.txt` under `"cfg/*"`), since its walk holds the directory
+  the `..` steps back into; no walk holds one here. What a link on a
+  program path leads to is still read: the path is admitted or refused by
+  where the link leads, and a refusal says whether a link on it had a
+  target, of any name a program path can hold. One wording for every
+  refused start would close that; it is not taken here.
 - **An open stream.** Each read and write is judged by §5's check, against
   the grant and the bounds in force, by its path and by the path the stream
   had when it was opened. The open is judged by the rule and acts at its
@@ -1066,7 +1070,7 @@ Each is reviewed before merge by an agent that did not write it.
    removed; a faster walk where it is measured to matter.
 
 Beside the stages: a program path that keeps a `..` is refused by its text
-("What keeps §5's check", below).
+("What keeps §5's check", above).
 
 ### Stage 2: an entry, what a file is, a stream
 

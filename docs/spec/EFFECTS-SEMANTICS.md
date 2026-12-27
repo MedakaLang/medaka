@@ -473,9 +473,15 @@ bounds in force, as it holds a file operation, by the real file that would run:
   form would tell whether they are there. `./bin/../bin/tool` is refused
   under `"./bin/*"`, and so is `./bin/tools/../tool`: a program path is not
   walked beneath a directory the runtime holds, as a file path is, so no
-  `..` is known to stay inside one. Two authorities leave such a path to
-  its canonical form: one that holds `*`, and one with an exact element that
-  is the path's own text, which names what that text leads to.
+  `..` is known to stay inside one. An authority leaves such a path to its
+  canonical form when it holds `*`, or when the path leads into one of its
+  elements by that element's own spelling, so that the path passes only the
+  names the element passes: an exact element that is the path's own text,
+  or a pattern whose directory as written the text begins with, where no
+  `..` follows the directory (`"./sub/../bin/" ++ name` under
+  `"./sub/../bin/*"`). Where the working directory has no path the runtime
+  can read (it was removed, or its path is longer than the system gives), a
+  relative program path that holds a `..` is refused.
 - An element that is a path is read as a file element is. An exact name is the
   file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
   directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
