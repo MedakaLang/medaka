@@ -134,3 +134,35 @@ runs:
       shell: bash
       run: ./medaka test --native test/dist_install_smoke_test.mdk
 
+    # The wasm arm of the fixtures below, where its tools install: the host's
+    # port of the file rule on a system that follows a link before a `/`.
+    - name: Node.js for the wasm arm
+      continue-on-error: true
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+
+    - name: The wasm emitter for the wasm arm
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -eu
+        brew install wasm-tools
+        wasm-tools --version
+        sh test/build_oracles.sh --build-one wasm_emit_modules_main
+
+    # The file rule at run time (docs/design/HOST-AUTHORITY-DESIGN.md §14), on
+    # every engine that runs here: the built binary, `medaka run`, the tree
+    # evaluator, and the wasm host where the step above built its emitter.
+    - name: Confinement fixtures
+      shell: bash
+      run: |
+        set -u
+        status=0
+        sh test/native_fixtures/run.sh || status=1
+        for t in test/exec_bound_test.mdk test/net_bound_test.mdk test/diff_compiler_runtime_c_abi_test.mdk; do
+          echo "== medaka test $t"
+          ./medaka test "$t" || status=1
+        done
+        exit "$status"
+

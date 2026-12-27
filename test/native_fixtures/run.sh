@@ -814,7 +814,7 @@ above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" inter
 # are refusals.  The table holds Linux's answers, and another system gives
 # other codes for some cells (removing a directory as a file, a name `.`), so
 # the case runs on Linux.
-if [ "$(uname -s)" = Linux ]; then
+if [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ]; then
   confine_case spellings . "$(cat "$CONFINE/spellings.expected")" interp
   # Answers the system gives late.  A path longer than the system reads is
   # judged by the place it names before its length is answered for.  A

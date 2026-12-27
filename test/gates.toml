@@ -3674,7 +3674,8 @@ name = "native_fixtures/run"
 area = "infra"
 shard = "gates_1"
 project = "compiler"
-tiers = ["merge"]
+# `nightly`: nightly.yml's macos-smoke job also runs it, on macOS.
+tiers = ["merge", "nightly"]
 cost = "cheap"
 kind = "exec"
 migration = "inverted-polarity"
