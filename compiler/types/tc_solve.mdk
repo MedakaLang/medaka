@@ -121,6 +121,7 @@ import types.publish.{GraphFacts(..)}
 import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
 import types.tc_env.{
   ifaceTabKey,
+  tyTabKey,
   ieRowInst,
   ieRowOfIface,
   ieRowsAll,
@@ -238,7 +239,9 @@ import frontend.ast.{
   mkIdent,
   tyConBuiltin,
 }
-import types.effect_rows.{EffRow(..), atomLabelOf, labelKey, pureRow, rowFlat}
+import types.effect_rows.{
+  EffRow(..), atomKey, atomLabelOf, labelKey, pureRow, rowFlat
+}
 import types.evidence.{
   SolverEvidence(..),
   PrerequisiteEvidence(..),
@@ -282,7 +285,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{filterMap, get, head, indexed, mapAccum, reverse, zip}
+import list.{filterMap, get, head, indexed, mapAccum, reverse, sort, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -1061,7 +1064,7 @@ data PosedGoal = PosedGoal { pgText : String, pgAnswers : List (List String) }
 -- instance to choose, and its own declaration answers for it.
 goalsUnanswered : ModuleCtx -> IfaceRef -> List Mono -> List String
 goalsUnanswered mctx iface0 args0 =
-  let ((_, goals), _) = visit selectionDepth (omEmpty, []) (iface0, args0)
+  let ((_, goals), _) = visit (omEmpty, []) (iface0, args0)
   let answered = answeredGoals goals omEmpty
   dedup
     (map
@@ -1069,10 +1072,9 @@ goalsUnanswered mctx iface0 args0 =
       (filterList (g => not (omHasKey (fst g) answered)) (reverseL goals)))
   where
     rows = ieRowsAll mctx.mcGraph.declEnvsRef.value.deImpls
-    visit depth (seen, goals) (iface, args) =
+    visit (seen, goals) (iface, args) =
       let text = ppGoal iface args
-      let key =
-        "\{regKeyRender (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName))} \{text}"
+      let key = stringConcat (text :: declaredIn iface args)
       if goalVectorClosed args then
         ((seen, goals), None)
       else if omHasKey key seen then
@@ -1080,17 +1082,15 @@ goalsUnanswered mctx iface0 args0 =
       else
         let known = omInsert key () seen
         let ready =
-          if depth <= 0 || omSize known > posedGoalLimit then
+          if monoSizes args > posedSizeLimit
+            || omSize known > posedGoalLimit then
             []
           else
             filterMap (instanceAt iface args) rows
         let (below, answers) =
           mapAccum
             (st (row, common) =>
-              mapAccum
-                (visit (depth - 1))
-                st
-                (rowFollowUps (siteFor mctx) row common))
+              mapAccum visit st (rowFollowUps (siteFor mctx) row common))
             (known, [])
             ready
         let (seenBelow, found) = below
@@ -1107,18 +1107,45 @@ goalsUnanswered mctx iface0 args0 =
       else
         None
 
--- How many goals below an entry's are followed.  One past the limit counts as unanswered.
+-- How many goals below an entry's are followed, and how large a goal may be: an instance may
+-- pose a larger goal than it answers.  One past either limit counts as unanswered.
 posedGoalLimit : Int
 posedGoalLimit = 1000
 
+posedSizeLimit : Int
+posedSizeLimit = 100
+
+-- The declarations that the names of a goal's text stand for, in one order: two modules may
+-- each declare a type or a label of one name.
+declaredIn : IfaceRef -> List Mono -> List String
+declaredIn iface args = declared iface.irOrigin iface.irName ifaceTabKey :: flatMap namesOf args
+  where
+    declared origin name tabKey =
+      regKeyRender (regKeyOfTab (tabKey origin name))
+    namesOf t = match normalize t
+      TCon name origin => [declared origin name tyTabKey]
+      TApp f a => namesOf f ++ namesOf a
+      TFun a row b => namesOf a ++ rowNames row ++ namesOf b
+      TQual a _ => namesOf a
+      TEff row => rowNames row
+      TVar _ | TRigid _ | TAuth _ => []
+    rowNames row = sort (map atomKey (fst (rowFlat row)))
+
 answeredGoals : List (String, PosedGoal) -> OrdMap Unit -> OrdMap Unit
 answeredGoals goals answered =
-  let holds (key, goal) =
-    not (omHasKey key answered)
-      && anyList (allList (k => omHasKey k answered)) goal.pgAnswers
-  match filterList holds goals
-    [] => answered
-    more => answeredGoals goals (omFromNames (map fst more) answered)
+  let holds known goal =
+    anyList (allList (k => omHasKey k known)) goal.pgAnswers
+  -- A goal stands after those below it, so a chain is answered in one pass.
+  let next =
+    fold
+      (known (key, goal) =>
+        if not (omHasKey key known) && holds known goal then
+          omInsert key () known
+        else
+          known)
+      answered
+      goals
+  if omSize next == omSize answered then answered else answeredGoals goals next
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as

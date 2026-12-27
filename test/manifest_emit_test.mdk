@@ -13,7 +13,7 @@ import string as S
 import string.{join, trim, lines}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectEqualText,
-  expectSatisfies, expectTextContainsAll, fail, pass
+  expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
 }
 
 fixture : String -> <IO> String
@@ -508,6 +508,97 @@ test "manifest_emit: an instance that needs its own answer answers nothing" =
       "another instance ends the recursion",
       shows "ended" "\nStderr = true\{hostsInstance "Deep (Box a) b"}",
     ),
+  ]
+
+-- What `manifest --fn plugin` prints for `main.mdk` of the tree [files], judged by [holds].
+pluginShows : List (String, String) ->
+  (String -> Expectation) ->
+  <Exec, IO> Expectation
+pluginShows files holds = withScratchDir (dir =>
+  let args = ["manifest", "\{dir}/main.mdk", "--fn", "plugin"]
+  let ran = do
+    _ <- writeTree dir files
+    boundedInTree 90 (medakaBin ()) args
+  match ran
+    Err e => fail e
+    Ok (0, out, _) => holds out
+    Ok (code, _, err) => fail "exited \{code}: \{err}")
+
+jobAndMk : String
+jobAndMk =
+  """
+data Job (e : Effect) = Job (Unit -> <e> Int)
+data Box a = Box a
+interface Mk k r where
+  mk : k -> r
+"""
+
+-- [Mk T0 r] is answered through [n] instances, each by the next.
+chainOf : Int -> String
+chainOf n =
+  let types = map (i => "data T\{i} = T\{i}\n") [0..=n]
+  let link i =
+    "impl Mk T\{i} r requires Mk T\{i + 1} r where\n  mk _ = mk T\{i + 1}\n"
+  let end =
+    """
+impl Mk T\{n} (Job <Stderr>) where
+  mk _ = Job (_ => 1)
+plugin : Mk T0 r => Int -> r
+plugin _ = mk T0
+main = println 1
+"""
+  "\{jobAndMk}\{join "" types}\{join "" (map link [0..n])}\{end}"
+
+test "manifest_emit: a long chain of premises is followed to its end" =
+  pluginShows
+    [("main.mdk", chainOf 40)]
+    (expectEqualText
+      "[package.capabilities]\nStderr = true\{hostsInstance "Mk T0 a"}\n")
+
+-- Each goal is three times the one it answers.
+test "manifest_emit: premises that grow end as unresolved" =
+  let source =
+    """
+\{jobAndMk}impl Mk (Box a) r requires Mk (Box (a, a, a)) r where
+  mk (Box a) = mk (Box (a, a, a))
+plugin : Mk (Box a) r => a -> r
+plugin a = mk (Box a)
+main = println 1
+"""
+  pluginShows
+    [("main.mdk", source)]
+    (out => expectAll [
+      expectTextContainsAll [unansweredGoal "Mk (Box a) b"] out,
+      expectTrue (S.length out < 5000),
+    ])
+
+-- `Mk a.T r` has no instance, whichever of the two is met first.
+test "manifest_emit: goals at two types of one name are two goals" =
+  let source premises =
+    """
+import a as A
+import b as B
+\{jobAndMk}interface Go k r where
+  go : k -> r
+impl Mk B.T (Job <Stderr>) where
+  mk _ = Job (_ => 1)
+impl Go (Box a) r requires \{premises} where
+  go _ = mk A.T
+plugin : Go (Box a) r => a -> r
+plugin x = go (Box x)
+main = println 1
+"""
+  let declaresT = "public export data T = T\n"
+  let unresolved premises =
+    let files = [
+      ("a.mdk", declaresT),
+      ("b.mdk", declaresT),
+      ("main.mdk", source premises),
+    ]
+    pluginShows files (expectTextContainsAll [unansweredGoal "Mk T a"])
+  expectEach [
+    ("the answered one first", unresolved "Mk B.T r, Mk A.T r"),
+    ("the other first", unresolved "Mk A.T r, Mk B.T r"),
   ]
 
 -- An importer can declare the instance no module here has.
