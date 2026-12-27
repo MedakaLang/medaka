@@ -1,0 +1,22 @@
+-- matrix product over arrays, `for`-like index recursion
+import array
+
+mul : Int -> Array Float -> Array Float -> Array Float
+mul n a b =
+  arrayMakeWith (n * n) (ix =>
+    let i = ix / n
+    let j = ix % n
+    inner n a b i j 0 0.0)
+
+inner : Int -> Array Float -> Array Float -> Int -> Int -> Int -> Float -> Float
+inner n a b i j k acc = match k == n
+  True => acc
+  False => inner n a b i j (k + 1) (acc + a.[i * n + k] * b.[k * n + j])
+
+main : <Stdout> Unit
+main =
+  let n = 200
+  let a = arrayMakeWith (n * n) (i => intToFloat (i % 7) * 0.25)
+  let b = arrayMakeWith (n * n) (i => intToFloat (i % 11) - 3.5)
+  let c = mul n a (mul n a b)
+  println (c.[777])

@@ -1,0 +1,7 @@
+type p = {pos:float; vel:float; mass:float}
+type force = Gravity of float | Drag of float | Spring of float*float
+let force f p = match f with Gravity g -> g*.p.mass | Drag k -> 0.0-.k*.p.vel*.abs_float p.vel | Spring(k,x0) -> 0.0-.k*.(p.pos-.x0)
+let rec total l p acc = match l with [] -> acc | f::fs -> total fs p (acc+.force f p)
+let step dt fs p = let a = total fs p 0.0/.p.mass in let v=p.vel+.a*.dt in {p with pos=p.pos+.v*.dt; vel=v}
+let rec run n dt fs p = match n with 0 -> p | _ -> run (n-1) dt fs (step dt fs p)
+let () = let p = run 3000000 0.001 [Gravity (-9.8);Drag 0.1;Spring(4.0,1.0)] {pos=0.0;vel=1.0;mass=2.0} in Printf.printf "%.17g\n%.17g\n" p.pos p.vel

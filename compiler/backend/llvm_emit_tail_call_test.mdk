@@ -629,7 +629,7 @@ test "native tailcc wide final C call restores the caller stack" =
   expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (wideAppend 1 2 3 4 5 6 7 8 9 10)
 
 -- A self tail call whose loop carries `Float` parameters and returns an `Int`
--- goes through the float worker, which takes the floats as doubles (#5070):
+-- goes through the function's raw worker, which takes the floats as doubles (#5070):
 -- the call is still a jump, and no iteration boxes a float.
 countFloatSteps : Float -> Float -> Int -> Int -> Int
 countFloatSteps x step n acc =
@@ -653,3 +653,97 @@ floatLoopAllocation n =
 -- Two 16-byte boxes per iteration would be 32 MB over a million iterations.
 test "a Float loop with an Int result allocates no float boxes" =
   expectLessThan 65536.0 (floatLoopAllocation 1000000)
+
+-- `narrowExit` leaves through a tail call that needs no stack frame and through
+-- one that passes more stack words than it was given (`unwrappedDefines` in
+-- backend/llvm_text_coverage.mdk).  Only -O2 shrink-wraps.
+@noinline
+narrowExit : Int -> Int
+narrowExit n =
+  if n <= 0 then
+    lastExit n
+  else
+    wideExit (n - 1) (narrowExit (n - 1)) n n n n n n n n
+
+@noinline
+lastExit : Int -> Int
+lastExit n = if n < -5 then narrowExit n else n + 1
+
+@noinline
+wideExit : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+wideExit a b _ _ _ _ _ _ _ m = if b > 100 then narrowExit a else a + b + m
+
+-- `wideOwn` has more parameters than AArch64 passes in registers and returns
+-- early from an exit that needs no frame.
+@noinline
+wideOwn : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+wideOwn n b c d e f g h i j =
+  if n <= 0 then
+    j
+  else
+    wideOwn (narrowExit n - narrowExit n) c d e f g h i b (j + n)
+
+wideOwnSum : Int -> Int -> Int
+wideOwnSum 0 acc = acc
+wideOwnSum n acc = wideOwnSum (n - 1) (acc + wideOwn (n % 2) 0 0 0 0 0 0 0 0 n)
+
+test "a function with an exit that needs no frame keeps the stack level" = expectAll
+  [
+    -- 1; 0 + 1 + 1; 1 + 2 + 2; 2 + 5 + 3; 3 + 10 + 4
+    expectEqual 17 (narrowExit 4),
+    -- 1 + … + 1000, and 1 more for each odd one
+    expectEqual 501000 (wideOwnSum 1000 0),
+  ]
+
+walked : Ref Int
+walked = Ref 0
+
+-- Once LLVM inlines `back`, `walk` calls itself, has work after that call, and
+-- has a tail call of `jump` (`anchorCalls` in backend/llvm_text_coverage.mdk).
+-- LLVM then refused the module at -O2.
+walk : Int -> Int -> Int
+walk n a =
+  if n <= 0 then
+    a
+  else if isEven n then
+    jump (n - 1) n
+  else
+    unused (back a n)
+    a
+
+unused : Int -> Unit
+unused _ = ()
+
+back : Int -> Int -> Int
+back y n = if y == 7 then 0 else walk (n - 1) y
+
+@noinline
+jump : Int -> Int -> Int
+jump n a =
+  walked := !walked + n
+  walk (n - 2) a
+
+test "a self-call that inlining exposes, beside a tail call of another function" =
+  let result = walk 21 1
+  -- jump runs at 19, 15, 11, 7 and 3
+  expectEqual (1, 55) (result, !walked)

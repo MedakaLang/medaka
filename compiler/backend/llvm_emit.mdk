@@ -1,6 +1,7 @@
 import backend.native_call_plan.{
-  NativeArgument(..), NativeResult(..), emitterCall
+  NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
+import backend.float_reads.{FloatReads, floatReads}
 import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
@@ -22,7 +23,9 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import ir.core_locs.{mapEntryLocs}
 import support.symbol_encoding.{encodeComponent, encodePair, hashName}
-import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
+import ir.core_walk.{
+  fieldExpr, foldExpr, foldExprScoped, guardBinders, patBinders
+}
 import ir.match_decision.{sharedArms}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
@@ -234,8 +237,8 @@ import backend.llvm_vm_bridge.{
   tailsToExport
 }
 import backend.llvm_preamble.{
-  RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
-  runtimeDecls, runtimePrototype, siteTrapDecl
+  RuntimeDecl(..), callsBack, declareLine, declareRuntime, ffiRuntimeDecls,
+  preambleLines, runtimeDecls, runtimePrototype, sideEffectDecl, siteTrapDecl
 }
 import backend.llvm_symbols.{
   CallConvention(..),
@@ -253,14 +256,17 @@ import backend.llvm_symbols.{
   emptyRegistry,
   excuseSymbol,
   prototypeText,
+  registeredPrototype,
   retuneRegistry,
   unresolved,
+  unwrapRegistry,
   waitingNames,
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
   checkedNativeIndirectCall, currentDefine, emptyCoverage, enterDefine,
-  fastDefines, finishCheckedText, finishUncheckedText, retuneCoverage
+  anchorCalls, fastDefines, finishCheckedText, finishUncheckedText,
+  retuneCoverage, unwrappedDefines
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -506,10 +512,6 @@ gDispFnArity e n =
   else
     0 - 1
 
--- is `n` a member (root included) of a detected group?
-gDispIsMember : Emit -> String -> Bool
-gDispIsMember e n = isSome (dispGroupOf !e.gDispGroups n)
-
 -- set the binding name attributed to subsequent gaps (the probe sets this per
 -- top-level binding / impl entry before emitting it).
 setGapBind : Emit -> String -> Unit
@@ -667,11 +669,13 @@ data LTy =
   | LTChar
   | LTUnknown
   | LTNum
-  -- LTFloatU: the register holds an UNBOXED `double`, not an i64 word.  Used ONLY
-  -- for a let-bound float that is not captured by any lambda (so it never reaches
-  -- the pure `lookupVar`/capWords path).  Every read through `lookupVarG` boxes it
-  -- back to an i64 word (escape coercion); only `emitFloatLeaf` consumes it raw.
+  -- LTFloatU: the register holds an unboxed `double`, not an i64 word: a `let`'s
+  -- Float, or a parameter of a raw worker.  Every read through `lookupVarG` boxes
+  -- it back to an i64 word (escape coercion); only `floatVarReg` gives it raw.
   | LTFloatU
+  -- LTFloatS: LTFloatU whose box is kept: the slot `boxSlot` names after the
+  -- register holds the box word, 0 until a read as a word makes the box.
+  | LTFloatS
   -- LTU64: a boxed `U64` cell word (`boxU64`).  Its own constructor rather than
   -- `LTCon` or `LTInt`, so a path keyed on the operand type (the unstamped
   -- arithmetic and comparison fallbacks, unary minus, the auto-print) can take the
@@ -816,7 +820,7 @@ withNoInlineFns names input =
   { input | noInlineFns = omFromPairs (map (n => (n, ())) names) omEmpty }
 
 -- The function attributes after the parameter list of each define emitted for
--- top-level function [name], its float and raw workers included: ` noinline`
+-- top-level function [name], its raw worker included: ` noinline`
 -- when `@noinline` marks it, so LLVM keeps it a symbol of its own however small
 -- or singly called it is.
 fnAttrs : Emit -> String -> String
@@ -836,10 +840,13 @@ preludeImplIndexOf ((method, key, symTag) :: rest) acc =
 -- how many words it takes after its closure word, and whether it takes its own
 -- closure word `%clos` first.  A tail call of it is a `musttail call` exactly when
 -- its operands fill those parameters, which the emitter checks from this record.
-data TailDefine = TailDefine String Int Bool
+-- The last field is the kind its result is returned as.
+data TailDefine = TailDefine String Int Bool RawKind
 
 data ClauseReturn =
   | JoinValue
+  -- the arms join with a value of this kind, held raw, in the result slot
+  | JoinRaw RawKind
   | NativeTail TailDefine
   | VmTransfer
   | PackageTail TailDefine
@@ -940,9 +947,8 @@ data Emit = Emit {
   -- literal text) and mapping to the minted global's name — see `emitLit`.
   strLitCache : Ref (OrdMap String),
   closConstCache : Ref (OrdMap String),
-  floatFwSet : Ref (List (String, (Int, List Int))),
   floatClosureFns : Ref (List String),
-  -- the functions with a raw worker (`rawWorkerOf`), by name; built once per
+  -- the functions with a raw worker (`rawWorkerOf`, `floatFnOf`), by name; built once per
   -- program, since a call site can precede its callee's define.
   rawWorkers : Ref (OrdMap RawWorker),
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
@@ -1309,7 +1315,8 @@ checkedDirectCall e modifier convention sym ret ops =
 
 -- Preserve explicit musttail transfers. Non-tail source applications use
 -- notail so LLVM's accumulator-recursion pass cannot move work after another
--- musttail exit, including when inlining first exposes the recursive edge.
+-- musttail exit. A recursive edge that only inlining exposes is `anchorCalls`' to
+-- close (backend/llvm_text_coverage.mdk).
 effectiveNativeModifier : Emit -> CallModifier -> CallModifier
 effectiveNativeModifier e OrdinaryCall = !e.nativeCallModifier
 effectiveNativeModifier _ modifier = modifier
@@ -1940,6 +1947,10 @@ isLocal env x = isSome (omLookup x env)
 lookupVarG : Emit -> OrdMap (String, LTy) -> String -> (String, LTy)
 lookupVarG e env x = match omLookup x env
   Some (reg, LTFloatU) => (boxFloat e reg, LTFloat)
+  Some (reg, LTFloatS) =>
+    let w = floatBox e reg (loadBoxSlot e reg)
+    emit e "  store i64 \{w}, ptr \{boxSlot reg}"
+    (w, LTFloat)
   Some (reg, LTU64U) => (boxU64 e reg, LTU64)
   Some (reg, LTU32U) => (tagU32 e reg, LTInt)
   Some (reg, LTI32U) => (tagI32 e reg, LTInt)
@@ -2000,9 +2011,20 @@ emitLit e (LU64 hi lo) = (emitCell64Lit e ".u64c" u64CellTag hi lo, LTU64)
 -- an `I64` literal: the same constant cell under the I64 header, the halves
 -- being its two's complement pattern.
 emitLit e (LI64 hi lo) = (emitCell64Lit e ".i64c" i64CellTag hi lo, LTI64)
+-- a Float literal read as a word: its cell as a module-scope constant, as a U64
+-- literal's is, one a scope.
 emitLit e (LFloat f) =
-  let w = boxFloat e (ensureFloatDot (floatToString f))
-  (w, LTFloat)
+  let init = "{ i64, double } { i64 2, double \{floatBitsHex f} }"
+  let key = constCellKey e init
+  match omLookup key !e.dictConstCache
+    Some gid => ("ptrtoint (ptr @" ++ symRef e gid ++ " to i64)", LTFloat)
+    None =>
+      let gid = generatedName e LN.GenFloat ""
+      registerGlobal e False gid "{ i64, double }"
+      emitGlobal e "@\{gid} = private unnamed_addr constant \{init}"
+      noteStaticCell e gid 2
+      e.dictConstCache := omInsert key gid !e.dictConstCache
+      ("ptrtoint (ptr @" ++ symRef e gid ++ " to i64)", LTFloat)
 -- a String literal: emit the ENTIRE boxed String
 -- cell — header, byte_len, cached cp_count and the NUL-terminated UTF-8 bytes — as
 -- a single private module-scope compile-time constant global, and yield
@@ -2185,21 +2207,21 @@ emitNumExtern e env "intToFloat" args = match emitArgs e env args
 -- Int bounds BEFORE tagInt.  Those literals are the UNTAGGED bounds; the tagged
 -- words emitVar uses for `intMaxBound`/`intMinBound` are these << 1 | 1.
 -- icmp+select (not llvm.smin/smax) keeps the preamble to a single new declare.
-emitNumExtern e env "floatToInt" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "llvm.fptosi.sat.i64.f64" [("double", d)])
-    let hi = freshReg e
-    emit e "  \{hi} = icmp sgt i64 \{r}, 4611686018427387903"
-    let rhi = freshReg e
-    emit e "  \{rhi} = select i1 \{hi}, i64 4611686018427387903, i64 \{r}"
-    let lo = freshReg e
-    emit e "  \{lo} = icmp slt i64 \{rhi}, -4611686018427387904"
-    let rlo = freshReg e
-    emit e "  \{rlo} = select i1 \{lo}, i64 -4611686018427387904, i64 \{rhi}"
-    (tagInt e rlo, LTInt)
-  _ => panic "llvm: floatToInt takes exactly one argument"
+emitNumExtern e env "floatToInt" [a] =
+  let d = emitFloatD e env a
+  let r = freshReg e
+  emit e (rtLine e r "i64" "llvm.fptosi.sat.i64.f64" [("double", d)])
+  let hi = freshReg e
+  emit e "  \{hi} = icmp sgt i64 \{r}, 4611686018427387903"
+  let rhi = freshReg e
+  emit e "  \{rhi} = select i1 \{hi}, i64 4611686018427387903, i64 \{r}"
+  let lo = freshReg e
+  emit e "  \{lo} = icmp slt i64 \{rhi}, -4611686018427387904"
+  let rlo = freshReg e
+  emit e "  \{rlo} = select i1 \{lo}, i64 -4611686018427387904, i64 \{rhi}"
+  (tagInt e rlo, LTInt)
+emitNumExtern _ _ "floatToInt" _ =
+  panic "llvm: floatToInt takes exactly one argument"
 emitNumExtern e env name args = emitPlannedNative e env name args
 
 plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
@@ -2210,6 +2232,17 @@ plannedArgument e (UntagInt | UntagChar | UntagBool, value) =
 plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
 plannedArgument _ (IgnoreSite, _) =
   panic "llvm: site tokens require abort lowering"
+
+-- Each argument of a planned call as its C operand, evaluated left to right.
+plannedOperands : Emit ->
+  OrdMap (String, LTy) ->
+  List NativeArgument ->
+  List CExpr ->
+  List (String, String)
+plannedOperands e env kinds args = map operand (zip kinds args)
+  where
+    operand (UnboxFloat, a) = ("double", emitFloatD e env a)
+    operand (kind, a) = plannedArgument e (kind, fst (emitExpr e env a))
 
 -- One call into the C runtime, read off the extern's native call plan.
 -- An extern whose path is an authority takes, after its value arguments, the
@@ -2227,8 +2260,7 @@ emitPlannedNative e env name args = match emitterCall name
     if lengthS args /= plan.shape.loweredCoreArity then
       gapE e ("native call arity mismatch for " ++ name)
     else
-      let arguments =
-        map (plannedArgument e) (zip plan.arguments (emitArgs e env args))
+      let arguments = plannedOperands e env plan.arguments args
       let ty =
         option LTCon (value => value) (fieldNameToLTy plan.shape.resultHead)
       match plan.result
@@ -2569,23 +2601,28 @@ emitU64RawApp e env ex (CVar f _, args)
     emitU64Kernel e env (runtimeName e f) args
   | isLocal env f = unboxU64 e (fst (emitExpr e env ex))
   | otherwise = match rawWorkerReturning e f (lengthS args) RawU64
-    Some (sym, w) => emitRawWorkerCall e (sourceCallModifier ex) env sym w args
+    Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
 
 -- ── Raw workers: U64 and U32 across parameter and return (N5) ───────────────
 -- An annotated single-clause function whose declared signature names `U64` or
--- `U32` in a parameter or the result gets a raw worker `@mdk_<f>__rw`: the same
+-- `U32` in a parameter or the result gets a raw worker (`LRawWorker`): the same
 -- body, with each such parameter held raw (a `U64` as its 64-bit payload,
 -- LTU64U; a `U32` as an `i32`, LTU32U) and such a result returned raw.
--- `@mdk_<f>` stays the uniform-ABI entry, a wrapper that unboxes or untags,
+-- The function's own symbol stays the uniform-ABI entry, a wrapper that unboxes or untags,
 -- calls the worker, and boxes or retags.  A saturated direct call calls the
 -- worker, so the value crosses the call with no cell and no tag, and a tail
 -- self-call in the worker is a loop on raw registers.  The declared signature
 -- is what typecheck checked, so a position is raw only where the program says
 -- `U64` or `U32`.  An `I32` position is raw as a U32's is (RawI32, an `i32`),
 -- and differs only where it is retagged: sign-extended, not zero-extended.
-data RawKind = RawWord | RawU64 | RawU32 | RawI32
+--
+-- A function that computes with a `Float` it takes or returns has one too, with
+-- or without a signature and whatever its clauses (`collectFloatWorkers`).  The
+-- `Float` is raw as a `double` alone (RawF64), or as a `double` beside the word of
+-- its box, 0 when it has none (RawF64B).
+data RawKind = RawWord | RawU64 | RawU32 | RawI32 | RawF64 | RawF64B
 
 data RawWorker = RawWorker Int (List RawKind) RawKind
 
@@ -2606,11 +2643,19 @@ rawKindOfStamp _ = RawWord
 rawKindTy : RawKind -> String
 rawKindTy RawU32 = "i32"
 rawKindTy RawI32 = "i32"
+rawKindTy RawF64 = "double"
+rawKindTy RawF64B = "{ double, i64 }"
 rawKindTy _ = "i64"
 
 isRawWord : RawKind -> Bool
 isRawWord RawWord = True
 isRawWord _ = False
+
+-- a kind that holds a Float's `double`.
+isRawF64 : RawKind -> Bool
+isRawF64 RawF64 = True
+isRawF64 RawF64B = True
+isRawF64 _ = False
 
 -- a kind held as an `i32` (a U32 or an I32).
 isRaw32 : RawKind -> Bool
@@ -2623,6 +2668,8 @@ sameRawKind RawWord RawWord = True
 sameRawKind RawU64 RawU64 = True
 sameRawKind RawU32 RawU32 = True
 sameRawKind RawI32 RawI32 = True
+sameRawKind RawF64 RawF64 = True
+sameRawKind RawF64B RawF64B = True
 sameRawKind _ _ = False
 
 -- an `i32` register of kind `k` -> its tagged word.
@@ -2661,8 +2708,8 @@ rawWorkerReturning e f n k = do
   if sameRawKind (rawWorkerRet w) k then Some (sym, w) else None
 
 -- A call of a raw worker: each argument as its position's kind (a payload, an
--- `i32` or a word), evaluated left to right.  Returns the result register, of
--- the worker's result kind.
+-- `i32`, a `double` alone or beside its box, or a word), evaluated left to right.
+-- Returns the result register, of the worker's result kind.
 emitRawWorkerCall : Emit ->
   CallModifier ->
   OrdMap (String, LTy) ->
@@ -2671,29 +2718,73 @@ emitRawWorkerCall : Emit ->
   List CExpr ->
   String
 emitRawWorkerCall e modifier env sym (RawWorker _ ks r) args =
-  let ops = emitRawArgs e env ks args
+  let ops = emitRawArgs e env False ks args
   let res = freshReg e
   let call = directCallWith e modifier (Generated sym) (rawKindTy r) ops
   emit e "  \{res} = \{call}"
   res
 
+-- [last] says that nothing after the call reads a local: a Float local that keeps
+-- its box then hands on what the slot holds once every argument is evaluated,
+-- box or none.  One that two positions take is boxed first, or each would box it.
 emitRawArgs : Emit ->
   OrdMap (String, LTy) ->
+  Bool ->
   List RawKind ->
   List CExpr ->
   List (String, String)
-emitRawArgs e env kinds0 args0 = go kinds0 args0
+emitRawArgs e env last kinds0 args0 = map ((ty, op) => if ty == "slot" then ("i64", loadBoxSlot e op) else (ty, op)) (go kinds0 args0)
   where
+    handed = if last then boxesHandedOn env kinds0 args0 else []
+    once x = lengthS (filterList (== x) handed) == 1
+    go (RawF64B :: ks) ((CVar x _) :: rest)
+      | once x =
+        let reg = option "" fst (omLookup x env)
+        ("double", reg) :: ("slot", reg) :: go ks rest
+    go (RawF64B :: ks) (a :: rest) =
+      let (d, w) = emitFloatPair e env a
+      ("double", d) :: ("i64", w) :: go ks rest
     go (k :: ks) (a :: rest) =
       let op = emitRawAs e env k a
       (rawKindTy k, op) :: go ks rest
     go _ _ = []
+
+-- the locals that keep their box and stand in a position that takes one.
+boxesHandedOn : OrdMap (String, LTy) ->
+  List RawKind ->
+  List CExpr ->
+  List String
+boxesHandedOn env kinds args = flatMap handed (zip kinds args)
+  where
+    handed (RawF64B, CVar x _) = match omLookup x env
+      Some (_, LTFloatS) => [x]
+      _ => []
+    handed _ = []
+
+loadBoxSlot : Emit -> String -> String
+loadBoxSlot e reg =
+  let w = freshReg e
+  emit e "  \{w} = load i64, ptr \{boxSlot reg}"
+  w
 
 -- the worker of `f` whose result is an `i32` (a U32 or an I32).
 rawWorkerReturning32 : Emit -> String -> Int -> Option (String, RawWorker)
 rawWorkerReturning32 e f n = do
   (sym, w) <- rawWorkerCall e f n
   if isRaw32 (rawWorkerRet w) then Some (sym, w) else None
+
+-- `ex` as a value of kind `k` when it is an `if`, a block, a `let` or a `match`:
+-- the expression that gives it its value is computed as that kind, so no arm boxes
+-- or retags.
+emitRawFlow : Emit -> OrdMap (String, LTy) -> RawKind -> CExpr -> Option String
+emitRawFlow e env k (CIf c t f) = Some (emitRawIf e env k c t f)
+emitRawFlow e env k (CBlock stmts) = Some (emitRawBlock e env k stmts)
+emitRawFlow e env k (CDecision scrut arms tree) =
+  Some (fst (emitDecisionAs e env k scrut arms tree))
+emitRawFlow _ _ _ (CLet _ _ (CLam _ _) _) = None
+emitRawFlow e env k (CLet False (PVar x _ bid) e1 e2) =
+  Some (emitRawAs e (bindLetRaw e env x bid e1 e2) k e2)
+emitRawFlow _ _ _ _ = None
 
 -- A U64- or U32-valued `if` or block on raw values: each arm stores its raw
 -- value in the slot, so neither boxes or retags (emitIf's slot holds words).
@@ -2744,13 +2835,30 @@ rawOfWord : Emit -> RawKind -> String -> String
 rawOfWord e RawU64 w = unboxU64 e w
 rawOfWord e RawU32 w = untagU32 e w
 rawOfWord e RawI32 w = untagU32 e w
+rawOfWord e RawF64 w = unboxFloat e w
+rawOfWord e RawF64B w = packFloat e (unboxFloat e w, w)
 rawOfWord _ RawWord w = w
+
+-- a value of kind `k` as a word: rawOfWord's inverse.
+wordOfRaw : Emit -> RawKind -> String -> String
+wordOfRaw e RawU64 r = boxU64 e r
+wordOfRaw e RawU32 r = tagU32 e r
+wordOfRaw e RawI32 r = tagI32 e r
+wordOfRaw e RawF64 r = boxFloat e r
+wordOfRaw e RawF64B r =
+  let (d, w) = unpackFloat e r
+  floatBox e d w
+wordOfRaw _ RawWord r = r
 
 -- `a` as a value of kind `k`.
 emitRawAs : Emit -> OrdMap (String, LTy) -> RawKind -> CExpr -> String
 emitRawAs e env RawU64 a = emitU64Raw e env a
 emitRawAs e env RawU32 a = emitU32Raw e env a
 emitRawAs e env RawI32 a = emitU32Raw e env a
+emitRawAs e env RawF64 a = emitFloatD e env a
+emitRawAs e env RawF64B a = match emitRawFlow e env RawF64B a
+  Some r => r
+  None => packFloat e (emitFloatPair e env a)
 emitRawAs e env RawWord a = fst (emitExpr e env a)
 
 -- The word result of a saturated call of a raw worker, for an ordinary (word)
@@ -2769,11 +2877,13 @@ emitRawWorkerCallW e env sym w args resTy =
     else
       NoTailCall
   let r = emitRawWorkerCall e modifier env sym w args
-  match rawWorkerRet w
-    RawU64 => (boxU64 e r, LTU64)
-    RawU32 => (tagU32 e r, LTInt)
-    RawI32 => (tagI32 e r, LTInt)
-    RawWord => (r, resTy)
+  let ret = rawWorkerRet w
+  let ty = match ret
+    RawU64 => LTU64
+    RawU32 | RawI32 => LTInt
+    RawF64 | RawF64B => LTFloat
+    RawWord => resTy
+  (wordOfRaw e ret r, ty)
 
 -- Is `ex` statically a `U64` that `emitU64Raw` computes on payloads?  Conservative:
 -- a U64 literal, a local already holding a payload or cell, U64-stamped
@@ -2871,8 +2981,7 @@ emitU32Raw e env ex = match flattenApp ex []
     if isLocal env f then
       untagU32 e (fst (emitExpr e env ex))
     else match rawWorkerReturning32 e f (lengthS args)
-      Some (sym, w) =>
-        emitRawWorkerCall e (sourceCallModifier ex) env sym w args
+      Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
       None => untagU32 e (fst (emitExpr e env ex))
   _ => untagU32 e (fst (emitExpr e env ex))
 
@@ -2901,8 +3010,10 @@ bindLetRaw e env x bid (CVar y a) _ = match omLookup y env
   Some entry => omInsert x (stampWord e bid entry) env
   None => omInsert x (stampWord e bid (emitExpr e env (CVar y a))) env
 bindLetRaw e env x bid ex scope =
-  if computesAsDouble env ex then
-    omInsert x (emitFloatD e env ex, LTFloatU) env
+  if isFloatLit ex then
+    omInsert x (emitExpr e env ex) env
+  else if mayBeFloat e bid && floatComputes e env ex then
+    omInsert x (bindFloat e env x ex scope) env
   else if staticIsU64 e env ex && u64Escapes e x False scope <= 1 then
     omInsert x (emitU64Raw e env ex, LTU64U) env
   else
@@ -2911,6 +3022,104 @@ bindLetRaw e env x bid ex scope =
       omInsert x (emitU32Raw e env ex, w32LocalLTy k) env
     else
       omInsert x (stampWord e bid (emitExpr e env ex)) env
+
+-- whether a binder's stamp leaves room for a Float.
+mayBeFloat : Emit -> BinderId -> Bool
+mayBeFloat e (BinderId _ n) = match BM.get n e.binderRows
+  Some row => row.brType == RTFloat || row.brType == RTValue
+  None => True
+
+isFloatLit : CExpr -> Bool
+isFloatLit (CLit (LFloat _)) = True
+isFloatLit _ = False
+
+-- The Float `ex` in a `double` for the rest of its scope.  Read as a word at most
+-- once a run, it is boxed there; read so more often, or boxed already, it keeps
+-- its box in a slot (LTFloatS), so that no run boxes it twice.
+bindFloat : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  CExpr ->
+  CExpr ->
+  (String, LTy)
+bindFloat e env x ex scope =
+  let reads = floatReads (argDoubles e env) floatLetBudget x scope
+  if reads.asWord == 0 then
+    (emitFloatD e env ex, LTFloatU)
+  else
+    let (d, w) = emitFloatPair e env ex
+    if w == "0" && reads.asWord == 1 then
+      (d, LTFloatU)
+    else
+      let reg = if startsWith "%" d then d else copyDouble e d
+      (reg, openBoxSlot e reg w)
+
+-- How far a `let`'s scope is searched for word reads: a bound, since a body of
+-- many `let`s searches from each of them.
+floatLetBudget : Int
+floatLetBudget = 400
+
+-- a register that holds the constant [d].
+copyDouble : Emit -> String -> String
+copyDouble e d =
+  let r = freshReg e
+  emit e "  \{r} = bitcast double \{d} to double"
+  r
+
+-- Open the slot that keeps the box of the `double` in [reg], holding the box word
+-- [w] ("0" for none), and give the type of a local in it.
+openBoxSlot : Emit -> String -> String -> LTy
+openBoxSlot e reg w =
+  emitEntryAlloca e "  \{boxSlot reg} = alloca i64"
+  emit e "  store i64 \{w}, ptr \{boxSlot reg}"
+  LTFloatS
+
+boxSlot : String -> String
+boxSlot reg = reg ++ ".box"
+
+-- The box of the `double` [d]: the word [w], or a new one when [w] is 0.
+floatBox : Emit -> String -> String -> String
+floatBox e d w =
+  let sym = LN.llvmName LN.LFloatBox
+  if not (omHasKey sym !e.sharedCallHelpers) then
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitFloatBoxHelper e sym)
+  let r = freshReg e
+  let call = directCallWith e NoTailCall (Generated sym) "i64" [
+    ("double", d),
+    ("i64", w),
+  ]
+  emit e "  \{r} = \{call}"
+  r
+
+emitFloatBoxHelper : Emit -> String -> Unit
+emitFloatBoxHelper e sym =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto
+      TailCC
+      "i64"
+      [LlvmParam "double" "%d", LlvmParam "i64" "%box"]
+      " alwaysinline")
+  emit e "entry:"
+  emit e "  %none = icmp eq i64 %box, 0"
+  emit e "  br i1 %none, label %make, label %have"
+  emit e "have:"
+  emit e "  ret i64 %box"
+  emit e "make:"
+  let w = boxFloat e "%d"
+  emit e "  ret i64 \{w}"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
 
 -- The word bound to binder [bid], read at the binder's stamp where the word's
 -- own type is only `LTNum` (the result of a call to a polymorphic function).
@@ -3988,6 +4197,7 @@ varIsKnownFloat : OrdMap (String, LTy) -> String -> Bool
 varIsKnownFloat env x = match omLookup x env
   Some (_, LTFloat) => True
   Some (_, LTFloatU) => True
+  Some (_, LTFloatS) => True
   _ => False
 
 -- Is `ex` a Float that `emitFloatD` computes in a `double` without first
@@ -4123,10 +4333,11 @@ bytesHexBE arr i =
   else
     hex2 (arrayGetUnsafe i arr) ++ bytesHexBE arr (i + 1)
 
--- Emit `ex` as an UNBOXED double register (no heap box).  Recurses through float
--- arith nodes; a non-arith leaf is emitted normally to a word then unboxed once
--- (matching emitArith's existing LTFloat branch, which already unboxes operands on
--- the strength of the left's type).  Only called in statically-Float context.
+-- Emit `ex` as an unboxed double register (no heap box).  Float arithmetic and
+-- negation compute on doubles, an `if`, a block, a `let` and a `match` hand the
+-- context on to the arms that give their value, and a call that returns a double
+-- is used as it is; any other leaf is emitted to a word and unboxed once.  Only
+-- called in statically-Float context.
 emitFloatD : Emit -> OrdMap (String, LTy) -> CExpr -> String
 emitFloatD e env ex0 = go ex0
   where
@@ -4144,74 +4355,168 @@ emitFloatD e env ex0 = go ex0
           emit e "  \{res} = \{floatOp op} double \{ldf}, \{rd}"
           res
       else
-        emitFloatLeaf e env ex
-    go ex = emitFloatLeaf e env ex
+        unboxFloat e (fst (emitExpr e env ex))
+    go (CUnOp "-" x _ _) =
+      let d = go x
+      let r = freshReg e
+      emit e "  \{r} = fneg double \{d}"
+      r
+    go ex = match emitRawFlow e env RawF64 ex
+      Some r => r
+      None => match emitFloatCall e env ex
+        Some (d, _) => d
+        None => match floatVarReg env ex
+          Some reg => reg
+          None => unboxFloat e (fst (emitExpr e env ex))
 
-emitFloatLeaf : Emit -> OrdMap (String, LTy) -> CExpr -> String
-emitFloatLeaf e env ex = match floatFromIntArg e env ex
-  Some a =>
-    let (aw, _) = emitExpr e env a
-    let i = untagInt e aw
+-- `ex` as a double and the word of its box, "0" when it has none yet.  A local
+-- whose box is kept (LTFloatS) is boxed here if it was not: what the pair is
+-- handed to could box it too, and the local still read as a word later.
+emitFloatPair : Emit -> OrdMap (String, LTy) -> CExpr -> (String, String)
+emitFloatPair e env ex = match ex
+  CLit (LFloat f) =>
+    (ensureFloatDot (floatToString f), fst (emitLit e (LFloat f)))
+  CVar x _ => match omLookup x env
+    Some (reg, LTFloatU) => (reg, "0")
+    Some (reg, LTFloatS) => (reg, fst (lookupVarG e env x))
+    _ => boxedPair ()
+  CBinPrim op _ _ _ _ if isArithOp op => (emitFloatD e env ex, "0")
+  CUnOp "-" _ _ _ => (emitFloatD e env ex, "0")
+  _ => match emitRawFlow e env RawF64B ex
+    Some r => unpackFloat e r
+    None => match emitFloatCall e env ex
+      Some pair => pair
+      None => boxedPair ()
+  where
+    boxedPair () =
+      let (w, _) = emitExpr e env ex
+      (unboxFloat e w, w)
+
+-- the `{ double, i64 }` a Float result travels as (RawF64B), taken apart and put
+-- together.
+unpackFloat : Emit -> String -> (String, String)
+unpackFloat e r =
+  let d = freshReg e
+  emit e "  \{d} = extractvalue \{rawKindTy RawF64B} \{r}, 0"
+  let w = freshReg e
+  emit e "  \{w} = extractvalue \{rawKindTy RawF64B} \{r}, 1"
+  (d, w)
+
+packFloat : Emit -> (String, String) -> String
+packFloat e (d, w) =
+  let ty = rawKindTy RawF64B
+  let half = freshReg e
+  emit e "  \{half} = insertvalue \{ty} undef, double \{d}, 0"
+  let r = freshReg e
+  emit e "  \{r} = insertvalue \{ty} \{half}, i64 \{w}, 1"
+  r
+
+-- A call whose result is a double before it is a word, as `emitFloatPair`: the
+-- conversion `intToFloat`, a math function of the C runtime, a function whose
+-- worker returns one.
+emitFloatCall : Emit -> OrdMap (String, LTy) -> CExpr -> Option (String, String)
+emitFloatCall e env ex = match floatCallOf e env ex
+  None => None
+  Some (FromInt a) =>
+    let i = untagInt e (fst (emitExpr e env a))
     let r = freshReg e
     emit e "  \{r} = sitofp i64 \{i} to double"
-    r
-  None => emitFloatLeafN e env ex
+    Some (r, "0")
+  Some (FromNative plan args) =>
+    let ops = plannedOperands e env plan.arguments args
+    let r = freshReg e
+    emit e (rtLine e r "double" plan.symbol ops)
+    Some (r, "0")
+  Some (FromWorker sym w args) =>
+    let call = emitRawWorkerCall e NoTailCall env sym w args
+    Some (unpackFloat e call)
 
--- a saturated call to a float-fw fn → call its `$fw` (double-ABI) directly (float-pos
--- args as doubles, others i64) and use the returned double — no box/unbox round-trip.
-emitFloatLeafN : Emit -> OrdMap (String, LTy) -> CExpr -> String
-emitFloatLeafN e env ex = match flattenApp ex []
-  (CVar f _, args) => match floatFwHas e f (lengthS args) && not (isLocal env f)
-    True =>
-      let ops = emitWorkerArgs e env (floatFwFp e f) 0 args
-      let r = freshReg e
-      let call =
-        directCallWith
-          e
-          (sourceCallModifier ex)
-          (Generated (LN.llvmName (LN.LFloatWorker f)))
-          "double"
-          ops
-      emit e "  \{r} = \{call}"
-      r
-    False => emitFloatLeafVar e env ex
-  _ => emitFloatLeafVar e env ex
+data FloatCall =
+  | FromInt CExpr
+  | FromNative NativeCall (List CExpr)
+  | FromWorker String RawWorker (List CExpr)
 
-emitFloatLeafVar : Emit -> OrdMap (String, LTy) -> CExpr -> String
-emitFloatLeafVar e env ex = match floatVarReg env ex
-  Some reg => reg
-  None =>
-    let (w, _) = emitExpr e env ex
-    unboxFloat e w
-
--- `e.floatFwSet` accessors: does `f` have a `$fw` of arity `n`, and its float positions.
-floatFwHas : Emit -> String -> Int -> Bool
-floatFwHas e f n = match lookupAssoc f !e.floatFwSet
-  Some (ar, _) => ar == n
-  None => False
-
-floatFwFp : Emit -> String -> List Int
-floatFwFp e f = match lookupAssoc f !e.floatFwSet
-  Some (_, fp) => fp
-  None => []
-
--- in a statically-Float context, `intToFloat x` / `fromInt x` (@ Float) is just an
--- int→double conversion: emit `sitofp` directly instead of the extern/impl call's
--- box-then-unbox. Returns the Int arg if `ex` is such a call (head name match, arity 1).
-floatFromIntArg : Emit -> OrdMap (String, LTy) -> CExpr -> Option CExpr
-floatFromIntArg e env ex = match flattenApp ex []
-  (CVar f _, a :: []) =>
-    if runtimeName e f == "intToFloat" && not (isLocal env f) then
-      Some a
-    else
-      None
+floatCallOf : Emit -> OrdMap (String, LTy) -> CExpr -> Option FloatCall
+floatCallOf e env ex = match appParts ex
+  (CVar f _, args, _) if not (isLocal env f) => match (runtimeName e f, args)
+    ("intToFloat", [a]) => Some (FromInt a)
+    (name, _) => match floatNative e f name (lengthS args)
+      Some plan => Some (FromNative plan args)
+      None =>
+        map
+          ((sym, w) => FromWorker sym w args)
+          (rawWorkerReturning e f (lengthS args) RawF64B)
   _ => None
 
--- the unboxed-double register for an LTFloatU let-bound CVar (a float-let kept
--- unboxed in the env), else None — then emitFloatLeaf unboxes the boxed word.
+-- the native call plan of extern [f], runtime name [name], when it returns a
+-- double for [n] arguments.
+floatNative : Emit -> String -> String -> Int -> Option NativeCall
+floatNative e f name n =
+  if isAnyExtern e f then match emitterCall name
+    Ok (Some plan) =>
+      if plan.result == BoxFloat && plan.shape.loweredCoreArity == n then
+        Some plan
+      else
+        None
+    _ => None
+  else
+    None
+
+-- Whether some leaf that gives [ex] its value is computed as a double, so that
+-- emitting [ex] as a word would box it.  [env]'s registers are not read, only
+-- which locals it holds and which of them are doubles.
+floatComputes : Emit -> OrdMap (String, LTy) -> CExpr -> Bool
+floatComputes e env0 ex0 = go env0 ex0
+  where
+    go _ (CLit (LFloat _)) = True
+    go env (CVar x _) = match omLookup x env
+      Some (_, LTFloatU) => True
+      Some (_, LTFloatS) => True
+      _ => False
+    go _ (CBinPrim op _ _ tag _) = isArithOp op && scalarTagIsFloat tag
+    go _ (CUnOp "-" _ tag _) = scalarTagIsFloat tag
+    go env (CIf _ t f) = go env t || go env f
+    go env (CDecision _ arms _) = any (goArm env) arms
+    go env (CLet False (PVar x a bid) rhs body) = match rhs
+      CLam _ _ => False
+      _ => go (letLocals e (PVar x a bid) rhs env) body
+    go env (CBlock stmts) = match lastStmtExpr stmts
+      Some last => go (stmtsLocals e stmts env) last
+      None => False
+    go env ex = isSome (floatCallOf e env ex)
+    goArm env (CArm pat guards body) =
+      go
+        (fold
+          (acc x => wordLocal x acc)
+          (patsLocals [pat] env)
+          (flatMap guardBinders guards))
+        body
+    goArm _ (CArmAlt _ _ _) = False
+
+-- which arguments of a call of `f` under the locals [env] are read as a double: the
+-- Float positions of a raw worker that keeps no box, and the Float operands of the
+-- C runtime.  A local function reads each as a word.
+argDoubles : Emit -> OrdMap (String, LTy) -> String -> Int -> List Bool
+argDoubles e env f n =
+  if isLocal env f then
+    []
+  else match rawWorkerCall e f n
+    Some (_, RawWorker _ kinds _) => map (sameRawKind RawF64) kinds
+    None =>
+      let name = runtimeName e f
+      if not (isAnyExtern e f) then
+        []
+      else if name == "floatToInt" then
+        [True]
+      else match emitterCall name
+        Ok (Some plan) => map (== UnboxFloat) plan.arguments
+        _ => []
+
+-- the register of a local held as a `double`.
 floatVarReg : OrdMap (String, LTy) -> CExpr -> Option String
 floatVarReg env (CVar x _) = match omLookup x env
   Some (reg, LTFloatU) => Some reg
+  Some (reg, LTFloatS) => Some reg
   _ => None
 floatVarReg _ _ = None
 
@@ -4335,6 +4640,7 @@ emitArithUnsized : Emit ->
 emitArithUnsized e env op l r tag site =
   if scalarTagIsFloat tag
     || computesAsDouble env l
+    || computesAsDouble env r
     || isFloatFieldAccess e l
     || isFloatFieldAccess e r then
     emitFloatArith e env op l r
@@ -4347,7 +4653,7 @@ emitArithUnsized e env op l r tag site =
 
 -- True when `ex` is a record field ACCESS of a declared-Float field.  Used ONLY to
 -- route arith to the float path (emitFloatArith unboxes the boxed-float field word
--- via emitFloatLeafVar) — `r.dx + r.dy` over Float fields otherwise defaulted both
+-- in emitFloatD) — `r.dx + r.dy` over Float fields otherwise defaulted both
 -- operands to LTInt (emitFieldAccess always returns LTInt) and did INTEGER arith on
 -- boxed-float pointers → garbage.  Scoped to the arith ROUTING decision (no change
 -- to emitFieldAccess's returned LTy), so field accesses flowing elsewhere — e.g.
@@ -4757,7 +5063,9 @@ emitCmp e env op l r tag =
     emitIntCmp e env op l r
   else if tag == "String" then
     emitStrTagCmp e env op l r
-  else if computesAsDouble env l then
+  else if scalarTagIsFloat tag
+    || computesAsDouble env l
+    || computesAsDouble env r then
     emitFloatCmp e env op l r
   else
     emitCmpW e env op l r
@@ -5018,6 +5326,11 @@ emitUn : Emit ->
   String ->
   Loc ->
   (String, LTy)
+emitUn e env "-" x tag loc
+  | scalarTagIsFloat tag = (
+    boxFloat e (emitFloatD e env (CUnOp "-" x tag loc)),
+    LTFloat,
+  )
 emitUn e env "-" x tag loc =
   let (v, ty) = emitExpr e env x
   -- The tag outranks the operand's recovered type, which defaults to `Int` for a
@@ -5326,7 +5639,7 @@ emitGroupBindDefine e env lamName name arity clauses captured site =
   emitTailClauseTree
     e
     (envMergeL (omInsert name ("%clos", LTClosure) cenv) (implParamEnv arity 0))
-    (TailDefine lamName arity True)
+    (TailDefine lamName arity True RawWord)
     arity
     (clauseList clauses)
     site
@@ -5673,8 +5986,6 @@ emitAppBody e env app =
             _ => runtimeLTy RTValue
           (r, resultTy)
         _ => panic "llvm: file bound takes a grant and a thunk"
-      else if isRefCellName e fname then
-        emitRefCellExtern e env (runtimeName e fname) args
       else if fname == siteSentinelName then
         emitSiteLiteral e args
       else if fname == intNumTestName then
@@ -5691,6 +6002,8 @@ emitAppBody e env app =
         -- correct (eval treats the param as the local it is).  Mirrors emitVar's
         -- isLocal-first priority for the same name in VALUE position.
         emitIndirect e env hd args mode (packageCallSite e app)
+      else if isRefCellName e fname then
+        emitRefCellExtern e env (runtimeName e fname) args
       else if isAnyExtern e fname && hasArgs args then
         emitExternApplied (appSourceLoc app) e env fname args
       else if isFfiExtern e fname && hasArgs args then
@@ -5871,9 +6184,12 @@ nativeIndirectCall e modifier pointer ret ops =
 
 -- AArch64 reloads caller spills before correcting tailcc's callee-pop stack
 -- adjustment. A non-inlined C bridge has no work after that call except return.
+-- Integers and doubles have eight argument registers each.
 bridgeRequired : CallModifier -> List (String, String) -> Bool
 bridgeRequired MustTailCall _ = False
-bridgeRequired _ ops = lengthS ops > 8
+bridgeRequired _ ops =
+  let doubles = lengthS (filterList (op => fst op == "double") ops)
+  doubles > 8 || lengthS ops - doubles > 8
 
 nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
 nativeBridgeCall e pointer ret ops =
@@ -6737,13 +7053,12 @@ libraryHalf input =
 -- which calls every unit's initialiser; every other unit is a library half.
 
 -- What a call of another unit's function reads of it: its physical arity, its
--- parameter and result types, its raw and float workers, and whether it
--- returns a closure that returns a Float.
+-- parameter and result types, its raw worker, and whether it returns a
+-- closure that returns a Float.
 data ForeignFn = ForeignFn {
   ffArity : Int,
   ffSig : FnSig,
   ffRaw : Option RawWorker,
-  ffFloat : Option (Int, List Int),
   ffFloatClosure : Bool,
 }
 
@@ -6878,12 +7193,12 @@ unitImplHeads facts = facts.ufImpls
 -- placeholder body.
 export
 encodeUnitFacts : UnitFacts -> String
-encodeUnitFacts facts = encodeStream "mdkfacts1" (wUnitFacts facts)
+encodeUnitFacts facts = encodeStream "mdkfacts2" (wUnitFacts facts)
 
 -- The inverse.  `Err` names what was malformed and roughly where (token index).
 export
 decodeUnitFacts : String -> Result String UnitFacts
-decodeUnitFacts text = decodeStream "mdkfacts1" rUnitFacts text
+decodeUnitFacts text = decodeStream "mdkfacts2" rUnitFacts text
 
 wUnitFacts : UnitFacts -> Writer -> Unit
 wUnitFacts (UnitFacts functions values symbols impls inits) w =
@@ -6926,11 +7241,10 @@ rRow f r =
   (key, value)
 
 wForeignFn : Writer -> ForeignFn -> Unit
-wForeignFn w (ForeignFn arity sig raw float floatClosure) =
+wForeignFn w (ForeignFn arity sig raw floatClosure) =
   wInt w arity
   wFnSig w sig
   wOpt wRawWorker w raw
-  wOpt wFloatWorker w float
   wBool w floatClosure
 
 rForeignFn : Reader -> ForeignFn
@@ -6938,13 +7252,11 @@ rForeignFn r =
   let arity = rInt r
   let sig = rFnSig r
   let raw = rOpt rRawWorker r
-  let float = rOpt rFloatWorker r
   let floatClosure = rBool r
   ForeignFn {
     ffArity = arity,
     ffSig = sig,
     ffRaw = raw,
-    ffFloat = float,
     ffFloatClosure = floatClosure,
   }
 
@@ -6972,17 +7284,6 @@ rRawWorker r =
   let ret = rRawKind r
   RawWorker arity params ret
 
-wFloatWorker : Writer -> (Int, List Int) -> Unit
-wFloatWorker w (arity, positions) =
-  wInt w arity
-  wList wInt w positions
-
-rFloatWorker : Reader -> (Int, List Int)
-rFloatWorker r =
-  let arity = rInt r
-  let positions = rList rInt r
-  (arity, positions)
-
 wValueTys : Writer -> (LTy, Option LTy) -> Unit
 wValueTys w (init, stamp) =
   wLTy w init
@@ -6999,6 +7300,8 @@ wRawKind w RawWord = wInt w 0
 wRawKind w RawU64 = wInt w 1
 wRawKind w RawU32 = wInt w 2
 wRawKind w RawI32 = wInt w 3
+wRawKind w RawF64 = wInt w 4
+wRawKind w RawF64B = wInt w 5
 
 rRawKind : Reader -> RawKind
 rRawKind r = match rInt r
@@ -7006,6 +7309,8 @@ rRawKind r = match rInt r
   1 => RawU64
   2 => RawU32
   3 => RawI32
+  4 => RawF64
+  5 => RawF64B
   _ => refuse r "bad RawKind tag" RawWord
 
 wLTy : Writer -> LTy -> Unit
@@ -7025,6 +7330,7 @@ wLTy w LTI64 = wInt w 12
 wLTy w LTU64U = wInt w 13
 wLTy w LTU32U = wInt w 14
 wLTy w LTI32U = wInt w 15
+wLTy w LTFloatS = wInt w 16
 
 rLTy : Reader -> LTy
 rLTy r = match rInt r
@@ -7044,6 +7350,7 @@ rLTy r = match rInt r
   13 => LTU64U
   14 => LTU32U
   15 => LTI32U
+  16 => LTFloatS
   _ => refuse r "bad LTy tag" LTInt
 
 wPrototype : Writer -> Prototype -> Unit
@@ -7155,13 +7462,6 @@ withoutOwn groups foreign = { foreign |
   ufValues = fold (acc b => omDelete (bindName b) acc) foreign.ufValues groups,
 }
 
-foreignFloatWorkers : UnitFacts -> List (String, (Int, List Int))
-foreignFloatWorkers foreign =
-  filterMap floatWorkerRow (BM.entries foreign.ufFunctions)
-
-floatWorkerRow : (String, ForeignFn) -> Option (String, (Int, List Int))
-floatWorkerRow (name, fn) = map (worker => (name, worker)) fn.ffFloat
-
 foreignFloatClosures : UnitFacts -> List String
 foreignFloatClosures foreign =
   filterMap floatClosureName (BM.entries foreign.ufFunctions)
@@ -7256,7 +7556,6 @@ bindingFactsOf e told groups = { noUnitFacts |
             ffArity = bindClauseArity b,
             ffSig = foreignSigOf e name,
             ffRaw = omLookup name !e.rawWorkers,
-            ffFloat = lookupAssoc name !e.floatFwSet,
             ffFloatClosure = contains name !e.floatClosureFns,
           }
           acc)
@@ -7452,7 +7751,7 @@ hasPreludeImpl e method key = isSome (preludeImplSym e method key)
 -- Each `declare` is rendered from the prototype the walk's own `defineHeader`
 -- registered, never re-derived, which is what makes the two halves' ABI
 -- impossible to drift apart.  It also handles, for free, the cases where a bind
--- emits no define (a TMC dispatch-group MEMBER) or more than one (a float `__fw`
+-- emits no define (a TMC dispatch-group MEMBER) or more than one (a raw
 -- worker): whatever was written at top level is exactly what gets declared.  A
 -- lifted define the walk writes stays a definition in `lams`.
 emitAsDeclares : Emit -> (Unit -> Unit) -> Unit
@@ -8721,7 +9020,7 @@ emitGroupBody : Emit ->
   List (List Pat, CExpr) ->
   Unit
 emitGroupBody e fname _ _ 0 [([], body)] =
-  emitFnBody e omEmpty (TailDefine fname 0 False) body
+  emitFnBody e omEmpty (TailDefine fname 0 False RawWord) body
 emitGroupBody e _fname _ _ 0 _ =
   gapU e "nullary impl group with more than one clause"
 -- Fast path: single-clause all-PVar impl (e.g. `append xs ys = xs ++ ys`).
@@ -8741,12 +9040,12 @@ emitGroupBody e fname tag positions arity (clauses@[(pats, body)]) =
   if allPVar pats then
     let tyList = patPosTys tag positions (listLen pats) 0
     let env = paramEnvByPos pats tyList 0
-    emitFnBody e env (TailDefine fname arity False) body
+    emitFnBody e env (TailDefine fname arity False RawWord) body
   else
     emitTailClauseTree
       e
       (implParamEnvByPos tag positions arity 0)
-      (TailDefine fname arity False)
+      (TailDefine fname arity False RawWord)
       arity
       clauses
       noDeclLoc
@@ -8754,7 +9053,7 @@ emitGroupBody e fname tag positions arity clauses =
   emitTailClauseTree
     e
     (implParamEnvByPos tag positions arity 0)
-    (TailDefine fname arity False)
+    (TailDefine fname arity False RawWord)
     arity
     clauses
     noDeclLoc
@@ -8825,7 +9124,7 @@ emitClauseResult : Emit ->
   Loc ->
   String
 emitClauseResult e env arity clauses outer site =
-  let roots = emitArgs e env (implScrutVars arity 0)
+  let roots = map (clauseRoot e env) (implScrutVars arity 0)
   let slot = freshReg e
   emit e ("  " ++ slot ++ " = alloca i64")
   let endL = "decend" ++ intToString (freshLocal e)
@@ -8902,6 +9201,13 @@ ftClause lbl (pats, body) = (pats, labelFallthrough body lbl)
 chainNextLabel : Emit -> List (List Pat, CExpr) -> String -> String
 chainNextLabel _ [] outer = outer
 chainNextLabel e _ _ = "clause" ++ intToString (freshLocal e)
+
+-- A root is the word its column tests.  A worker's `double` parameter has none:
+-- its column is all wildcards (`rawClause`), so no test reads this one.
+clauseRoot : Emit -> OrdMap (String, LTy) -> CExpr -> String
+clauseRoot e env root = match floatVarReg env root
+  Some _ => "0"
+  None => fst (emitExpr e env root)
 
 -- the synthetic scrutinee components of a group: `[a0, a1, …]`.  Emitted through
 -- `emitArgs`, so each resolves to the param's operand word — `%argK` for an
@@ -9190,7 +9496,7 @@ emitRecLamDefine e env lamName f pats captured body =
   emitFnBody
     e
     (envMergeL (omInsert f ("%clos", LTClosure) cenv) penv)
-    (TailDefine lamName (listLen pats) True)
+    (TailDefine lamName (listLen pats) True RawWord)
     body
   closeDefine e
   emit e ""
@@ -9232,7 +9538,7 @@ emitPatLamDefine e env lamName extra pats captured body =
   emitTailClauseTree
     e
     (envMergeL extra (envMergeL cenv (implParamEnv arity 0)))
-    (TailDefine lamName arity True)
+    (TailDefine lamName arity True RawWord)
     arity
     [(pats, body)]
     noDeclLoc
@@ -9371,7 +9677,7 @@ emitLiftedTransfer e callbacks env lamName pats captured body =
   let arity = lengthS pats
   let args = wordNames "%arg" arity 0
   let parameters = closureParamDecls pats
-  let self = TailDefine lamName arity True
+  let self = TailDefine lamName arity True RawWord
   let saved = (bufRef e).value
   bufRef e := []
   let scope = beginDefine e
@@ -9461,7 +9767,7 @@ emitLamDefine e env lamName pats captured body =
   emitFnBody
     e
     (envMergeL cenv penv)
-    (TailDefine lamName (listLen pats) True)
+    (TailDefine lamName (listLen pats) True RawWord)
     body
   closeDefine e
   emit e ""
@@ -9678,6 +9984,7 @@ capTypeOf : OrdMap (String, LTy) -> String -> LTy
 capTypeOf env c = match omLookup c env
   Some (_, LTFloat) => LTFloat
   Some (_, LTFloatU) => LTFloat
+  Some (_, LTFloatS) => LTFloat
   Some (_, LTU64) => LTU64
   Some (_, LTU64U) => LTU64
   Some (_, LTI64) => LTI64
@@ -10104,9 +10411,20 @@ emitDecision : Emit ->
   CTree ->
   (String, LTy)
 emitDecision e env scrut arms tree =
+  emitDecisionAs e env RawWord scrut arms tree
+
+-- the same with every arm's value, and the result, of kind [k].
+emitDecisionAs : Emit ->
+  OrdMap (String, LTy) ->
+  RawKind ->
+  CExpr ->
+  List CArm ->
+  CTree ->
+  (String, LTy)
+emitDecisionAs e env k scrut arms tree =
   let (sv, _) = emitExpr e env scrut
   let slot = freshReg e
-  emit e ("  " ++ slot ++ " = alloca i64")
+  emit e "  \{slot} = alloca \{rawKindTy k}"
   let endL = "decend" ++ intToString (freshLocal e)
   let rty = Ref LTInt
   let savedTrmc = !e.trmcCtx
@@ -10114,7 +10432,7 @@ emitDecision e env scrut arms tree =
   let savedGDisp = !e.gDispCtx
   e.gDispCtx := GDispOff
   let savedSelfTail = !e.clauseReturn
-  e.clauseReturn := JoinValue
+  e.clauseReturn := if isRawWord k then JoinValue else JoinRaw k
   -- "" = a miss in an expression-position match is a genuine non-exhaustive abort,
   -- NOT the enclosing clause chain's fallthrough (the clause's pattern already
   -- matched to get here).  Passing it as an argument replaces the old
@@ -10125,7 +10443,7 @@ emitDecision e env scrut arms tree =
   e.clauseReturn := savedSelfTail
   emit e (endL ++ ":")
   let r = freshReg e
-  emit e "  \{r} = load i64, ptr \{slot}"
+  emit e "  \{r} = load \{rawKindTy k}, ptr \{slot}"
   (r, !rty)
 -- A `match` in expression position is self-contained: its own non-exhaustive
 -- CTFail is a genuine abort, NOT the enclosing clause-chain's fallthrough.  Save
@@ -10488,6 +10806,10 @@ emitArmBody : Emit ->
   Unit
 emitArmBody e env body slot endL rty = match !e.clauseReturn
   JoinValue => emitArmValue e env body slot endL rty
+  JoinRaw k =>
+    let r = emitRawAs e env k body
+    emit e "  store \{rawKindTy k} \{r}, ptr \{slot}"
+    emit e ("  br label %" ++ endL)
   mode => emitTailArm e env mode body slot endL rty
 
 emitArmValue : Emit ->
@@ -10532,15 +10854,15 @@ emitTailArm e env0 mode body0 slot endL rty = go env0 body0
       if letBinds recF pat e1 then
         go (bindLet e env recF pat e1 e2) e2
       else
-        emitArmValue e env (CLet recF pat e1 e2) slot endL rty
+        leaf env (CLet recF pat e1 e2)
     go env (CLetGroup binds body) = match bindLetGroup e env binds body
       Some env2 => go env2 body
       None => emitArmWord e (letGroupGap e) slot endL rty
     go env (CBlock stmts) = match lastStmtExpr stmts
       Some last => go (emitBlockInit e env stmts) last
-      None => emitArmValue e env (CBlock stmts) slot endL rty
+      None => leaf env (CBlock stmts)
     go env body =
-      let value _ = emitArmValue e env body slot endL rty
+      let value _ = leaf env body
       match (mode, body)
         (NativeTail self, _) => emitTailLeaf e env self body value
         (VmTransfer, CApp _ _ _) => match vmTailOperands e env body
@@ -10553,6 +10875,11 @@ emitTailArm e env0 mode body0 slot endL rty = go env0 body0
             emitPackageTailCall e env self hd body closure arguments
           None => emitTailLeaf e env self body value
         _ => value ()
+    -- a raw result has no slot to join in: each leaf returns it
+    leaf env body = match mode
+      NativeTail self if not (isRawWord (tailDefineRet self)) =>
+        emitRet e env self body
+      _ => emitArmValue e env body slot endL rty
 
 vmTailOperands : Emit ->
   OrdMap (String, LTy) ->
@@ -11511,17 +11838,18 @@ emitFn e (CBind name [CClause pats body] site _) =
   match dispGroupOf !e.gDispGroups name
     Some grp => emitGDispFor e grp name
     None => match omLookup name !e.rawWorkers
-      Some w => emitRawWorkerFn e name pats (siteFtBody e site body) w
+      Some w => emitRawWorkerFn e name [(pats, body)] site w
       None => emitFnSingle e name pats (siteFtBody e site body) site
 
 emitFn e (CBind name (c :: rest) site _) = match dispGroupOf !e.gDispGroups name
   Some grp => emitGDispFor e grp name
   None =>
     let clauses = clausePairs (c :: rest)
-    if trmcTryFn e name clauses False site then
-      ()
-    else
-      emitMultiClauseFn e name clauses site
+    match omLookup name !e.rawWorkers
+      Some w => emitRawWorkerFn e name clauses site w
+      None =>
+        if not (trmcTryFn e name clauses False site) then
+          emitMultiClauseFn e name clauses site
 emitFn e (CBind name [] _ _) =
   -- in record mode the gap stands in for this function's define
   let sym = Generated (LN.llvmName (LN.LUserFunction name))
@@ -11529,7 +11857,7 @@ emitFn e (CBind name [] _ _) =
   e.excusedCalls := sym :: !e.excusedCalls
   gapU e "top-level function with no clauses"
 
--- a single-clause function with no raw U64 worker.
+-- a single-clause function with no raw worker.
 emitFnSingle : Emit -> String -> List Pat -> CExpr -> Loc -> Unit
 emitFnSingle e name pats body site =
   if trmcTryFn e name [(pats, body)] True site then
@@ -11595,7 +11923,7 @@ emitMultiClauseFn e name clauses site =
   emitTailClauseTree
     e
     env
-    (TailDefine (LN.llvmName (LN.LUserFunction name)) arity False)
+    (TailDefine (LN.llvmName (LN.LUserFunction name)) arity False RawWord)
     arity
     clauses
     site
@@ -12312,18 +12640,6 @@ emitGDispEdge e env f routes args uslots =
   trmcStoreParamSlots e uslots (dictWords ++ argOps)
   emit e ("  br label %" ++ gDispLabel f)
 
--- drop group members from the float worker-wrapper advertisement set.
-gDispDropMembers : Emit ->
-  List (String, (Int, List Int)) ->
-  List (String, (Int, List Int))
-gDispDropMembers _ [] = []
-gDispDropMembers e ((n, v) :: rest) =
-  let isMember = gDispIsMember e n
-  if isMember then
-    gDispDropMembers e rest
-  else
-    (n, v) :: gDispDropMembers e rest
-
 -- like implParamEnv, but types each synthetic `$aK` scrutinee param from the fn's
 -- inferred signature param types (FnSig ts) instead of defaulting to LTInt.
 -- Params past the signature length (or with no sig) fall back to LTInt.
@@ -12342,135 +12658,6 @@ implParamEnvTyped n [] i =
     (implParamEnvTyped n [] (i + 1))
 
 -- emit one variable-pattern function clause (the slice-2 path).
--- ── worker-wrapper float-param unboxing (perf/float-param-unbox) ─────────────
--- A self-recursive float-accumulator fn (`f acc n | n==0 = acc | otherwise =
--- f (acc + e) (n-1)`) boxes `acc` at every self-call (i64 ABI) then unboxes it
--- next iteration; clang TCO-loops the self-call, so the box is the only cost.
--- Emit a WORKER `@mdk_<name>__fw(double acc, …)` that carries float params as
--- native `double` (self-calls musttail back into it with unboxed args → NO box per
--- iteration) + a WRAPPER `@mdk_<name>(i64 …)` (the original ABI) that unboxes float
--- params, calls the worker, boxes the result. External callers + eta/dispatch see
--- the unchanged wrapper. Scope: single-clause, all-PVar, non-dict, ≥1 Float param,
--- body is CIf/value only (every leaf is a full-arity tail self-call OR a self-free
--- value). A `match`-bodied fn (CDecision) falls back to normal codegen (safe; the
--- CDecision-double extension is future work). The result is a double when the
--- function returns `Float` and the ordinary i64 word otherwise, which the
--- wrapper returns as it is (#5070: Mandelbrot's `escape` returns an `Int`).
-floatPositions : List LTy -> Int -> List Int
-floatPositions [] _ = []
-floatPositions (LTFloat :: rest) i = i :: floatPositions rest (i + 1)
-floatPositions (_ :: rest) i = floatPositions rest (i + 1)
-
-elemInt : Int -> List Int -> Bool
-elemInt _ [] = False
-elemInt n (x :: rest) = if n == x then True else elemInt n rest
-
-hasFloatPty : List LTy -> Bool
-hasFloatPty [] = False
-hasFloatPty (LTFloat :: _) = True
-hasFloatPty (_ :: rest) = hasFloatPty rest
-
--- a 2-arm `match scrut { lit => A ; _ => B }` (literal pattern then wildcard, no
--- guards) as the equivalent `if scrut == lit then A else B`, so a match-bodied float
--- accumulator (the idiomatic floatsum form) reuses the CIf worker machinery. None for
--- any other shape → the function stays ineligible / falls back. == on a scalar literal
--- is value-equality (emitCmp routes Int/Char/Bool/String), matching match semantics.
-decisionToIf : CExpr -> List CArm -> Option CExpr
-decisionToIf scrut ((CArm (PLit l) [] a) :: (CArm PWild [] b) :: []) =
-  Some (CIf (CBinPrim "==" scrut (CLit l) "" noDeclLoc) a b)
-decisionToIf _ _ = None
-
--- `self` does not occur free in `ex` (so the leaf is an ordinary value, safe to
--- compute via the wrapper-ABI path).
-selfFreeW : String -> CExpr -> Bool
-selfFreeW self ex = not (contains self (freeVars [] ex))
-
--- every leaf of the body is either a full-arity tail self-call or a self-free value;
--- descends CIf and a desugarable 2-arm match. Any self outside a tail self-call ⇒
--- ineligible.
-floatWorkerOk : String -> Int -> CExpr -> Bool
-floatWorkerOk self arity ex0 = go ex0
-  where
-    go (CIf c t f) = selfFreeW self c && go t && go f
-    go (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go cif
-      None => selfFreeW self (CDecision scrut arms tree)
-    go (CBlock stmts) = floatWorkerBlockOk self arity stmts
-    go ex = match flattenApp ex []
-      (CVar f _, args) =>
-        if f == self then lengthS args == arity else selfFreeW self ex
-      _ => selfFreeW self ex
-
--- a let-block body is worker-eligible if every leading CSLet binds a plain var with a
--- self-free RHS (the lets are evaluated before the tail) and the final stmt is a
--- CSExpr that is itself worker-eligible (the tail). Any other stmt shape (assign,
--- let-else, non-PVar pattern, non-CSExpr final) disqualifies → fall back.
-floatWorkerBlockOk : String -> Int -> List CStmt -> Bool
-floatWorkerBlockOk self arity xs0 = go xs0
-  where
-    go ((CSExpr ex) :: []) = floatWorkerOk self arity ex
-    go ((CSLet _ (PVar _ _ _) rhs) :: rest) = selfFreeW self rhs && go rest
-    go _ = False
-
-floatWorkerEligible : Emit -> String -> List Pat -> List LTy -> CExpr -> Bool
-floatWorkerEligible e name pats ptys body =
-  let rty = match sigLookup e name
-    Some (FnSig _ r) => r
-    None => LTInt
-  let isFloatRet = match rty
-    LTFloat => True
-    _ => False
-  let arity = lengthS pats
-  allPVar pats
-    && leadingDictParams pats == 0
-    && hasFloatPty ptys
-    && (isFloatRet
-      || isNone (dispGroupOf !e.gDispGroups name) && not (isTrmcFn e.trmc name))
-    && contains name (freeVars [] body)
-    && floatWorkerOk name arity body
-    -- Re-entering the boxed wrapper would leave one result conversion on
-    -- the stack per iteration. Cross-function tails use the word entry.
-    && foldExpr
-      (ok node =>
-        ok
-          && (not (isTailCall node)
-            || isSelfSatApp (SelfByVar name) arity node))
-      True
-      body
-
--- a float-RETURNING fn that gets a `$fw` double-ABI variant for float-context callers
--- (no self-recursive / float-param requirement — return-unboxing alone is a win).
--- Single-clause, all-PVar, non-dict, float return, body shape `emitFnBodyD` handles.
-floatFwEligible : Emit -> String -> List Pat -> List LTy -> CExpr -> Bool
-floatFwEligible e name pats _ptys body =
-  let rty = match sigLookup e name
-    Some (FnSig _ r) => r
-    None => LTInt
-  let isFloatRet = match rty
-    LTFloat => True
-    _ => False
-  allPVar pats
-    && leadingDictParams pats == 0
-    && isFloatRet
-    && floatWorkerOk name (lengthS pats) body
-
--- module set of fns that have an emitted `@mdk_<name>__fw` (name → (arity, float
--- param positions)), for emitFloatLeaf to reroute float-context calls. Built once
--- per program (call sites may precede the callee's emission).
-
--- collect the float-fw set from the program's single-clause function binds.
-collectFloatFw : Emit -> List CBind -> List (String, (Int, List Int))
-collectFloatFw _ [] = []
-collectFloatFw e ((CBind name ((CClause pats body) :: []) _ _) :: rest) =
-  let ptys = match sigLookup e name
-    Some (FnSig ts _) => ts
-    None => allInt pats
-  if floatFwEligible e name pats ptys body then
-    (name, (lengthS pats, floatPositions ptys 0)) :: collectFloatFw e rest
-  else
-    collectFloatFw e rest
-collectFloatFw e (_ :: rest) = collectFloatFw e rest
-
 -- module set of top-level fns that RETURN a float-returning closure (their single
 -- clause body is a CLam whose body evidently returns Float, e.g.
 -- `mkAdd base = (x => x + base)`).  A SATURATED call to such a fn yields a closure
@@ -12505,221 +12692,12 @@ recordFloatClosureResult e fname mode (reg, _) =
   if isExactCall mode && contains fname !e.floatClosureFns then
     e.closureRetTy := (reg, LTFloat) :: !e.closureRetTy
 
--- param decls with `double` at the float positions, `i64` elsewhere.
-paramDeclsD : List Pat -> List Int -> Int -> List LlvmParam
-paramDeclsD [] _ _ = []
-paramDeclsD ((PVar _ _ _) :: rest) fp i =
-  let ty = if elemInt i fp then "double" else "i64"
-  LlvmParam ty ("%arg" ++ intToString i) :: paramDeclsD rest fp (i + 1)
-paramDeclsD _ _ _ = panic "llvm: float-worker params must be plain variables"
-
--- env for the worker: float params are unboxed doubles (LTFloatU → %argN holds a
--- double); other params keep their LTy.
-paramEnvD : List Pat -> List LTy -> List Int -> Int -> OrdMap (String, LTy)
-paramEnvD [] _ _ _ = omEmpty
-paramEnvD ((PVar x _ _) :: rest) (ty :: tys) fp i =
-  let lty = if elemInt i fp then LTFloatU else ty
-  omInsert x ("%arg" ++ intToString i, lty) (paramEnvD rest tys fp (i + 1))
-paramEnvD ((PVar x _ _) :: rest) [] fp i =
-  omInsert x ("%arg" ++ intToString i, LTInt) (paramEnvD rest [] fp (i + 1))
-paramEnvD _ _ _ _ = panic "llvm: float-worker params must be plain variables"
-
--- a self-call's argument operands: `double <d>` at float positions, `i64 <w>` else,
--- emitted left-to-right.
-emitWorkerArgs : Emit ->
-  OrdMap (String, LTy) ->
-  List Int ->
-  Int ->
-  List CExpr ->
-  List (String, String)
-emitWorkerArgs e env fp i0 args = go i0 args
-  where
-    go _ [] = []
-    go i (a :: rest) =
-      let op = match elemInt i fp
-        True => ("double", emitFloatD e env a)
-        False =>
-          let (w, _) = emitExpr e env a
-          ("i64", w)
-      op :: go (i + 1) rest
-
--- the worker body in tail position: CIf recurses; a full-arity tail self-call
--- musttails into the worker (NO box); any other (self-free) value rets a double.
-emitFnBodyD : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  String ->
-  List Int ->
-  Int ->
-  Bool ->
-  CExpr ->
-  Unit
-emitFnBodyD e env self worker fp arity floatRet other0 = go other0
-  where
-    go (CIf c t f) =
-      let (cv, _) = emitExpr e env c
-      let ci = untagInt e cv
-      let cb = freshReg e
-      emit e "  \{cb} = icmp ne i64 \{ci}, 0"
-      let n = intToString (freshLocal e)
-      let thenL = "then" ++ n
-      let elseL = "else" ++ n
-      emit e "  br i1 \{cb}, label %\{thenL}, label %\{elseL}"
-      emit e (thenL ++ ":")
-      go t
-      emit e (elseL ++ ":")
-      go f
-    go (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go cif
-      None => emitWorkerRet e env floatRet (CDecision scrut arms tree)
-    go (CBlock stmts) =
-      emitFnBodyDBlock e env self worker fp arity floatRet stmts
-    go other =
-      emitTailLeafD
-        e
-        env
-        self
-        worker
-        fp
-        arity
-        floatRet
-        other
-        (flattenApp other [])
-
--- Return a self-free value from a float worker: a double when the function
--- returns `Float`, else its ordinary word.
-emitWorkerRet : Emit -> OrdMap (String, LTy) -> Bool -> CExpr -> Unit
-emitWorkerRet e env True ex = emit e ("  ret double " ++ emitFloatD e env ex)
-emitWorkerRet e env False ex =
-  let (v, _) = emitExpr e env ex
-  emit e ("  ret i64 " ++ v)
-
--- The LLVM type a float worker returns.
-workerRetTy : Bool -> String
-workerRetTy True = "double"
-workerRetTy False = "i64"
-
--- emit a worker-mode let-block: bind each leading CSLet as emitBlock does, then
--- emit the final CSExpr in tail (double-return) mode. Gated by floatWorkerBlockOk, so the shape is guaranteed.
-emitFnBodyDBlock : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  String ->
-  List Int ->
-  Int ->
-  Bool ->
-  List CStmt ->
-  Unit
-emitFnBodyDBlock e env0 self worker fp arity floatRet xs0 = go env0 xs0
-  where
-    go env ((CSExpr ex) :: []) =
-      emitFnBodyD e env self worker fp arity floatRet ex
-    go env (s :: rest@(_ :: _)) = go (emitBlockLead e env s rest) rest
-    go _env _ =
-      gapU
-        e
-        "float-worker block: unexpected statement shape (should be gated by floatWorkerBlockOk)"
-
-emitTailLeafD : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  String ->
-  List Int ->
-  Int ->
-  Bool ->
-  CExpr ->
-  (CExpr, List CExpr) ->
-  Unit
-emitTailLeafD e env self worker fp arity floatRet _ (CVar f0 _, args)
-  | f0 == self && lengthS args == arity =
-    let ops = emitWorkerArgs e env fp 0 args
-    let r = freshReg e
-    let rty = workerRetTy floatRet
-    let call = directCallWith e MustTailCall (Generated worker) rty ops
-    emit e "  \{r} = \{call}"
-    emit e "  ret \{rty} \{r}"
-emitTailLeafD e env _ _ _ _ floatRet other _ =
-  emitWorkerRet e env floatRet other
-
--- the wrapper's call args: `double <unbox %argN>` at float positions, `i64 %argN` else.
-wrapperCallArgs : Emit -> List Int -> Int -> List Pat -> List (String, String)
-wrapperCallArgs e fp i0 pats = go i0 pats
-  where
-    go _ [] = []
-    go i (_ :: rest) =
-      let op = match elemInt i fp
-        True => ("double", unboxFloat e ("%arg" ++ intToString i))
-        False => ("i64", "%arg" ++ intToString i)
-      op :: go (i + 1) rest
-
--- emit ONLY the double-ABI `$fw` variant of a float fn (no wrapper) — used both by
--- emitFloatWorkerFn (self-recursive: wrapper added separately) and for non-recursive
--- float fns emitted alongside their original i64-ABI definition.
-emitFloatFwOnly : Emit ->
-  String ->
-  List Pat ->
-  List LTy ->
-  Bool ->
-  CExpr ->
-  Unit
-emitFloatFwOnly e name pats ptys floatRet body =
-  let fp = floatPositions ptys 0
-  let arity = lengthS pats
-  let worker = LN.llvmName (LN.LFloatWorker name)
-  let wenv = paramEnvD pats ptys fp 0
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    worker
-    (FuncProto
-      TailCC
-      (workerRetTy floatRet)
-      (paramDeclsD pats fp 0)
-      (fnAttrs e name))
-  emit e "entry:"
-  emitFnBodyD e wenv name worker fp arity floatRet body
-  closeDefine e
-  emit e ""
-
-emitFloatWorkerFn : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
-emitFloatWorkerFn e name pats ptys body =
-  let fp = floatPositions ptys 0
-  let worker = LN.llvmName (LN.LFloatWorker name)
-  let floatRet = match sigLookup e name
-    Some (FnSig _ LTFloat) => True
-    _ => False
-  -- worker ($fw): float params as doubles; a float result returned as a double
-  emitFloatFwOnly e name pats ptys floatRet body
-  -- wrapper: original i64 ABI; unbox float params, call worker, box the result
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    (LN.llvmName (LN.LUserFunction name))
-    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
-  emit e "entry:"
-  let callArgs = wrapperCallArgs e fp 0 pats
-  let r = freshReg e
-  let call =
-    directCallWith
-      e
-      NoTailCall
-      (Generated worker)
-      (workerRetTy floatRet)
-      callArgs
-  emit e "  \{r} = \{call}"
-  let b = if floatRet then boxFloat e r else r
-  emit e ("  ret i64 " ++ b)
-  closeDefine e
-  emit e ""
-
--- ── the raw worker (see `RawWorker`) ────────────────────────────────────────
+-- ── the integer raw worker (see `RawWorker`) ────────────────────────────────
 -- Which functions get one: a single clause of plain-variable parameters, no
 -- dictionary parameters, a declared signature (`brSigned`: an inferred type never
 -- changes a function's calling convention) whose stamps give a parameter or the
 -- result a `U64`, `U32` or `I32` and nothing a `Float` (whose own worker is
--- `__fw`), and none of the shapes emitFn routes elsewhere (a dispatch-group
+-- `collectFloatWorkers`'s), and none of the shapes emitFn routes elsewhere (a dispatch-group
 -- member, a TRMC loop, an eta-saturated method body).
 rawWorkerOf : Emit -> Bool -> CBind -> Option RawWorker
 rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
@@ -12795,30 +12773,24 @@ rawKindKey RawWord = "w"
 rawKindKey RawU64 = "u"
 rawKindKey RawU32 = "i"
 rawKindKey RawI32 = "s"
+rawKindKey RawF64 = "d"
+rawKindKey RawF64B = "b"
 
 -- A raw result is kept only when every call in tail position returns without
--- a box or a retag between it and the `ret`: a saturated self-call, which
--- `emitFnBodyRaw` makes a `musttail`, or a call of a worker whose result is raw
--- of the same kind.  Any other tail call would box its result before
--- returning, which is no longer a tail call, so a deep recursion through it
--- (a `match` arm, a mutual recursion through an ordinary function) would grow
--- the stack where the uniform define loops. Such a function keeps its boxed entry.
+-- a box or a retag between it and the `ret`: a call of a worker whose result is
+-- raw of the same kind, the function's own included, which `emitTailLeaf` makes a
+-- `musttail`.  Any other tail call would box its result before returning, which
+-- is no longer a tail call, so a deep recursion through it (a mutual recursion
+-- through an ordinary function) would grow the stack where the uniform define
+-- loops.  Such a function keeps its boxed entry.
 rawRetOk : Emit -> String -> List Pat -> RawKind -> CExpr -> Bool
-rawRetOk e self pats k ex0 = go (omFromNames (flatMap patBinders pats) omEmpty) ex0
+rawRetOk e self pats k body = allTailLeaves e ok (patsLocals pats omEmpty) body
   where
     arity = lengthS pats
-    go scope (CIf _ t f) = go scope t && go scope f
-    go scope (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go scope cif
-      None => not (tailCalls (CDecision scrut arms tree))
-    go scope (CBlock stmts) = goStmts scope stmts
-    go scope (CLet False (PVar x _ _) e1 e2) = match e1
-      CLam _ _ => not (tailCalls e2)
-      _ => go (omInsert x () scope) e2
-    go scope (CApp (CVar f _) args _) =
+    ok env (CApp (CVar f _) args _) =
       let name = canonFnName e f
       let n = lengthS args
-      if omHasKey f scope then
+      if isLocal env f then
         False
       else if name == self then
         n == arity
@@ -12827,46 +12799,64 @@ rawRetOk e self pats k ex0 = go (omFromNames (flatMap patBinders pats) omEmpty) 
       else
         let key = runtimeName e f
         isW64RawKernel key n || n == 1 && isTruncate32 key
-    go _ ex = not (tailCalls ex)
-    goStmts scope [CSExpr ex] = go scope ex
-    goStmts scope ((CSLet _ pat _) :: rest) =
-      goStmts (omFromNames (patBinders pat) scope) rest
-    goStmts scope (_ :: rest) = goStmts scope rest
-    goStmts _ [] = True
+    ok _ (CApp _ _ _) = False
+    ok _ _ = True
 
--- In a body emitted by the general value path, a final call returns a word.
-tailCalls : CExpr -> Bool
-tailCalls (CApp _ _ _) = True
-tailCalls (CIf _ t f) = tailCalls t || tailCalls f
-tailCalls (CDecision _ arms _) = armsTailCall arms
-tailCalls (CMatch _ arms) = armsTailCall arms
-tailCalls (CBlock stmts) = match reverseL stmts
-  (CSExpr ex) :: _ => tailCalls ex
-  _ => False
-tailCalls (CLet _ _ _ body) = tailCalls body
-tailCalls (CLetGroup _ body) = tailCalls body
-tailCalls (CStatic body) = tailCalls body
-tailCalls (CLit _) = False
-tailCalls (CVar _ _) = False
-tailCalls (CLam _ _) = False
-tailCalls (CBinPrim _ _ _ _ _) = False
-tailCalls (CUnOp _ _ _ _) = False
-tailCalls (CTuple _) = False
-tailCalls (CList _) = False
-tailCalls (CRecord _ _) = False
-tailCalls (CFieldAccess _ _ _ _) = False
-tailCalls (CRecordUpdate _ _ _) = False
-tailCalls (CVariantUpdate _ _ _) = False
-tailCalls (CArray _) = False
-tailCalls (CRangeList _ _ _) = False
-tailCalls (CRangeArray _ _ _) = False
-tailCalls (CMethod _ _) = False
-tailCalls (CDict _ _) = False
+-- Whether [ok] holds of every leaf `emitFnBody`'s descent reaches in tail position
+-- in [ex], each given the locals in force there with their types; [env] holds
+-- those in force at [ex].
+allTailLeaves : Emit ->
+  (OrdMap (String, LTy) -> CExpr -> Bool) ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Bool
+allTailLeaves e ok env0 ex0 = go env0 ex0
+  where
+    go env (CIf _ t f) = go env t && go env f
+    go env (CDecision _ arms _) = allList (goArm env) arms
+    go env (CLet recF pat e1 e2) =
+      if letBinds recF pat e1 then
+        go (letLocals e pat e1 env) e2
+      else
+        ok env (CLet recF pat e1 e2)
+    go env (CLetGroup binds body) =
+      go (fold (acc b => wordLocal (bindName b) acc) env binds) body
+    go env (CBlock stmts) = match lastStmtExpr stmts
+      Some last => go (stmtsLocals e stmts env) last
+      None => ok env (CBlock stmts)
+    go env ex = ok env ex
+    goArm env (CArm pat guards body) =
+      go
+        (fold
+          (acc x => wordLocal x acc)
+          (patsLocals [pat] env)
+          (flatMap guardBinders guards))
+        body
+    goArm _ (CArmAlt _ _ _) = True
 
-armsTailCall : List CArm -> Bool
-armsTailCall [] = False
-armsTailCall ((CArm _ _ body) :: rest) = tailCalls body || armsTailCall rest
-armsTailCall ((CArmAlt _ _ _) :: rest) = armsTailCall rest
+-- [env] with a local that is held as a word, or whose value is not known to be a
+-- `double`.
+wordLocal : String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+wordLocal x env = omInsert x ("", LTUnknown) env
+
+patsLocals : List Pat -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+patsLocals pats env =
+  fold (acc x => wordLocal x acc) env (flatMap patBinders pats)
+
+letLocals : Emit -> Pat -> CExpr -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+letLocals e (PVar x _ _) rhs env =
+  if floatComputes e env rhs then
+    omInsert x ("", LTFloatU) env
+  else
+    wordLocal x env
+letLocals _ pat _ env = patsLocals [pat] env
+
+stmtsLocals : Emit -> List CStmt -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+stmtsLocals e stmts env0 = fold step env0 stmts
+  where
+    step env (CSLet _ pat rhs) = letLocals e pat rhs env
+    step env (CSAssign x _) = wordLocal x env
+    step env (CSExpr _) = env
 
 collectRawWorkersPass : Emit -> Bool -> List CBind -> OrdMap RawWorker
 collectRawWorkersPass e refine xs0 = go xs0
@@ -12891,23 +12881,350 @@ refineU64Params e retRaw body pats0 kinds0 = go pats0 kinds0
     go (_ :: ps) (k :: ks) = k :: go ps ks
     go _ ks = ks
 
--- The worker `@mdk_<name>__rw` and the uniform-ABI wrapper `@mdk_<name>`.
-emitRawWorkerFn : Emit -> String -> List Pat -> CExpr -> RawWorker -> Unit
-emitRawWorkerFn e name pats body (RawWorker arity ks rk) =
+-- ── which Floats a worker takes and returns as a `double` ───────────────────
+-- A Float parameter is taken as a `double` when the body reads it as one: in
+-- arithmetic, in a comparison, or by passing it on to such a position; or when a
+-- self-call passes one the call has just computed.  Every clause must bind the
+-- position to a variable or ignore it.  If the body also reads the parameter as
+-- a word (stores, returns or captures it), its box travels beside the `double`
+-- (RawF64B), so a Float that came with a box is never boxed again and one that
+-- did not is boxed at the first such read.  A parameter the body only stores
+-- stays a word.
+--
+-- A Float result is returned as a `double`, beside its box when it has one, when
+-- the body computes it at some leaf and every call in tail position can stay a
+-- tail call (`floatRetOk`).
+--
+-- A stamp says what is a Float.  A specialised copy of a polymorphic function has
+-- stamps that say nothing (`Unstamped`); there an operation stamped Float, a
+-- parameter already known to be one, or a leaf that computes one says it, and
+-- holds for every call, as a parameter has one type.
+--
+-- No annotation is needed: whatever a worker takes, a caller that does not know
+-- it calls the word entry.
+data FloatFn = FloatFn {
+  ffnName : String,
+  ffnArity : Int,
+  ffnClauses : List (List Pat, CExpr),
+  ffnParams : List FloatStamp,
+  ffnResult : FloatStamp,
+}
+
+data FloatStamp = StampedFloat | Unstamped | NotFloat
+
+-- [b] as a candidate for a float worker: not a function another worker or
+-- another lowering takes, nor one with dictionary parameters.
+floatFnOf : Emit -> CBind -> Option FloatFn
+floatFnOf e (CBind name clauses _ _) =
+  let pairs = clausePairs clauses
+  let (ptys, rty) = match sigLookup e name
+    Some (FnSig ts r) => (ts, r)
+    None => ([], LTInt)
+  let stamp i ty = if rawAt pairs i then floatStamp ty else NotFloat
+  let params = mapWithIndex stamp ptys
+  let stamps = floatStamp rty :: params
+  if (any isStampedFloat stamps
+      || any isUnstamped stamps && any ((_, body) => usesFloat body) pairs)
+    && isNone (omLookup name !e.rawWorkers)
+    && all ((pats, _) => leadingDictParams pats == 0) pairs
+    && isNone (dispGroupOf !e.gDispGroups name)
+    && not (isTrmcFn e.trmc name) then
+    Some FloatFn {
+      ffnName = name,
+      ffnArity = clauseArity pairs,
+      ffnClauses = pairs,
+      ffnParams = params,
+      ffnResult = floatStamp rty,
+    }
+  else
+    None
+
+floatStamp : LTy -> FloatStamp
+floatStamp LTFloat = StampedFloat
+floatStamp LTNum = Unstamped
+floatStamp _ = NotFloat
+
+isStampedFloat : FloatStamp -> Bool
+isStampedFloat StampedFloat = True
+isStampedFloat _ = False
+
+isUnstamped : FloatStamp -> Bool
+isUnstamped Unstamped = True
+isUnstamped _ = False
+
+-- whether [body] holds an operation stamped Float.
+usesFloat : CExpr -> Bool
+usesFloat body =
+  foldExpr
+    (found node =>
+      found
+        || (match node
+          CBinPrim _ _ _ tag _ => scalarTagIsFloat tag
+          CUnOp _ _ tag _ => scalarTagIsFloat tag
+          _ => False))
+    False
+    body
+
+-- whether every clause binds position [i] to a variable or ignores it.
+rawAt : List (List Pat, CExpr) -> Int -> Bool
+rawAt clauses i =
+  all
+    ((pats, _) => match nthPat pats i
+      Some (PVar _ _ _) => True
+      Some PWild => True
+      _ => False)
+    clauses
+
+-- Add the float workers of [binds] to `e.rawWorkers`.  Each step reads the
+-- workers the last one left there, so a loop runs until a pass changes nothing.
+-- The first finds the Floats: a position turns raw there and never back, so that
+-- what it reads of another function is a fact about its type.  Then a result only
+-- turns from raw to word and a parameter only from `double` to `double` with box,
+-- so each loop ends.  Every loop is capped.  Any choice of the parameters is sound;
+-- the results must reach their fixed point, since a tail call relies on its
+-- callee's, so past the cap all of them are words.
+collectFloatWorkers : Emit -> List CBind -> Unit
+collectFloatWorkers e binds =
+  let fns = filterMap (floatFnOf e) binds
+  each (startFloatWorker e) fns
+  settle (_ => anyChange (findFloats e) fns) (_ => ())
+  settle (_ => settleReturns e fns) (_ => each (returnWord e) fns)
+  settle (_ => anyChange (boxParams e) fns) (_ => ())
+  each (dropWordWorker e) fns
+
+-- the worker a candidate starts from: its result raw when stamped Float.
+startFloatWorker : Emit -> FloatFn -> Unit
+startFloatWorker e fn =
+  let ret = if isStampedFloat fn.ffnResult then RawF64B else RawWord
+  setFloatWorker e fn (map (_ => RawWord) fn.ffnParams) ret
+
+setFloatWorker : Emit -> FloatFn -> List RawKind -> RawKind -> Unit
+setFloatWorker e fn kinds ret =
+  e.rawWorkers :=
+    omInsert fn.ffnName (RawWorker fn.ffnArity kinds ret) !e.rawWorkers
+
+-- Turn raw each position of [fn] seen to be a Float the body computes with, and
+-- its result when a leaf computes one: whether there was one.
+findFloats : Emit -> FloatFn -> Bool
+findFloats e fn =
+  let params = settleParams e readsAsDouble RawWord RawF64 fn
+  match (floatWorkerNow e fn, fn.ffnResult)
+    ((kinds, RawWord), Unstamped) if computesResult e fn =>
+      setFloatWorker e fn kinds RawF64B
+      True
+    _ => params
+
+floatWorkerNow : Emit -> FloatFn -> (List RawKind, RawKind)
+floatWorkerNow e fn = match omLookup fn.ffnName !e.rawWorkers
+  Some (RawWorker _ kinds ret) => (kinds, ret)
+  None => ([], RawWord)
+
+-- Run [pass] until it reports no change; [giveUp] when twenty runs each did.
+settle : (Unit -> Bool) -> (Unit -> Unit) -> Unit
+settle pass giveUp = go 20
+  where
+    go 0 = giveUp ()
+    go fuel = if pass () then go (fuel - 1)
+
+returnWord : Emit -> FloatFn -> Unit
+returnWord e fn =
+  let (kinds, _) = floatWorkerNow e fn
+  setFloatWorker e fn kinds RawWord
+
+-- give each `double` parameter that the body reads as a word its box beside it.
+boxParams : Emit -> FloatFn -> Bool
+boxParams e fn = settleParams e readsAsWord RawF64 RawF64B fn
+
+-- [f] on every element, whatever the others answer: whether it changed any.
+anyChange : (a -> Bool) -> List a -> Bool
+anyChange f xs = fold (changed x => f x || changed) False xs
+
+-- Take the raw result from each function that cannot keep it, last function
+-- first and then first function first, so a chain of calls settles in one pass
+-- whichever way it runs.
+settleReturns : Emit -> List FloatFn -> Bool
+settleReturns e fns =
+  let demote fn = match floatWorkerNow e fn
+    (_, RawF64B) if not (floatRetOk e fn && computesResult e fn) =>
+      returnWord e fn
+      True
+    _ => False
+  let backward = anyChange demote (reverseL fns)
+  let forward = anyChange demote fns
+  backward || forward
+
+-- Whether each call in tail position in [fn] stays a tail call when the result is
+-- a `double` and its box: a call of a function whose worker returns the same, or
+-- one that is no transfer of control anyway (an extern).
+floatRetOk : Emit -> FloatFn -> Bool
+floatRetOk e fn =
+  allFloatLeaves
+    e
+    (env leaf => not (isTailCall leaf) || not (transfers e env leaf))
+    fn
+
+transfers : Emit -> OrdMap (String, LTy) -> CExpr -> Bool
+transfers e env leaf = match appParts leaf
+  (CVar f _, args, _) =>
+    if isLocal env f || isRuntimeBoundHead f then
+      True
+    else if isAnyExtern e f || isFfiExtern e f || isCtor e f then
+      False
+    else
+      isNone (rawWorkerReturning e f (lengthS args) RawF64B)
+  _ => True
+
+-- Whether some leaf of [fn] that is not its own call computes a `double`.
+computesResult : Emit -> FloatFn -> Bool
+computesResult e fn = not (allFloatLeaves e (env leaf => isSelfCall env leaf || not (floatComputes e env leaf)) fn)
+  where
+    isSelfCall env leaf = match appParts leaf
+      (CVar f _, _, _) => not (isLocal env f) && canonFnName e f == fn.ffnName
+      _ => False
+
+allFloatLeaves : Emit ->
+  (OrdMap (String, LTy) -> CExpr -> Bool) ->
+  FloatFn ->
+  Bool
+allFloatLeaves e ok fn =
+  let (kinds, _) = floatWorkerNow e fn
+  all
+    ((pats, body) => allTailLeaves e ok (paramLocals pats kinds) body)
+    fn.ffnClauses
+
+-- the parameters of one clause, those taken as a `double` typed so.
+paramLocals : List Pat -> List RawKind -> OrdMap (String, LTy)
+paramLocals (p :: ps) (k :: ks) = match (p, isRawF64 k)
+  (PVar x _ _, True) => omInsert x ("", LTFloatU) (paramLocals ps ks)
+  _ => patsLocals [p] (paramLocals ps ks)
+paramLocals pats [] = patsLocals pats omEmpty
+paramLocals [] _ = omEmpty
+
+-- Turn each position of [fn] that is of kind [from] and that [wants] picks into
+-- kind [to]: whether there was one.
+settleParams : Emit ->
+  (Emit -> FloatFn -> FloatStamp -> Int -> Bool) ->
+  RawKind ->
+  RawKind ->
+  FloatFn ->
+  Bool
+settleParams e wants from to fn =
+  let (kinds, ret) = floatWorkerNow e fn
+  let turned =
+    mapWithIndex
+      (i (stamp, k) => sameRawKind k from && wants e fn stamp i)
+      (zip fn.ffnParams kinds)
+  if any identity turned then
+    setFloatWorker
+      e
+      fn
+      (map ((turn, k) => if turn then to else k) (zip turned kinds))
+      ret
+    True
+  else
+    False
+
+-- An unstamped position is a Float when the body reads it as one.  That a
+-- self-call computes one there does not say so: polymorphic recursion may pass
+-- another type.
+readsAsDouble : Emit -> FloatFn -> FloatStamp -> Int -> Bool
+readsAsDouble _ _ NotFloat _ = False
+readsAsDouble e fn stamp i =
+  any
+      ((pats, body) => match nthPat pats i
+        Some (PVar x _ _) => (paramReads e pats body x).asDouble
+        _ => False)
+      fn.ffnClauses
+    || isStampedFloat stamp
+      && any ((pats, body) => recomputes e fn i pats body) fn.ffnClauses
+
+-- whether a self-call in the clause of [pats] and [body] passes a Float it
+-- computes at position [i].
+recomputes : Emit -> FloatFn -> Int -> List Pat -> CExpr -> Bool
+recomputes e fn i pats body =
+  foldExprScoped
+    (locals found node =>
+      found
+        || (match appParts node
+          (CVar f _, args, _) =>
+            not (omHasKey f locals)
+              && canonFnName e f == fn.ffnName
+              && lengthS args == fn.ffnArity
+              && floatComputes e omEmpty (nthArg args i)
+          _ => False))
+    (omFromNames (flatMap patBinders pats) omEmpty)
+    False
+    body
+
+nthArg : List CExpr -> Int -> CExpr
+nthArg args i = match dropS i args
+  a :: _ => a
+  [] => CLit LUnit
+
+readsAsWord : Emit -> FloatFn -> FloatStamp -> Int -> Bool
+readsAsWord e fn _ i =
+  any
+    ((pats, body) => match nthPat pats i
+      Some (PVar x _ _) => (paramReads e pats body x).asWord > 0
+      _ => False)
+    fn.ffnClauses
+
+-- the reads of the parameter [x] in the clause of [pats] and [body].
+paramReads : Emit -> List Pat -> CExpr -> String -> FloatReads
+paramReads e pats body x =
+  floatReads (argDoubles e (patsLocals pats omEmpty)) wholeBody x body
+
+wholeBody : Int
+wholeBody = intMaxBound
+
+-- A function with neither a `double` parameter nor a raw result needs no worker.
+dropWordWorker : Emit -> FloatFn -> Unit
+dropWordWorker e fn =
+  let (kinds, ret) = floatWorkerNow e fn
+  if all isRawWord (ret :: kinds) then
+    e.rawWorkers := omDelete fn.ffnName !e.rawWorkers
+
+-- The worker `@mdk.worker.raw.<name>` and the uniform-ABI wrapper
+-- `@mdk.user.<name>`.
+emitRawWorkerFn : Emit ->
+  String ->
+  List (List Pat, CExpr) ->
+  Loc ->
+  RawWorker ->
+  Unit
+emitRawWorkerFn e name clauses site (RawWorker arity ks rk) =
   let ptys = match sigLookup e name
     Some (FnSig ts _) => ts
-    None => allInt pats
+    None => []
   let worker = LN.llvmName (LN.LRawWorker name)
   let rty = rawKindTy rk
-  let wenv = paramEnvRaw pats ptys ks 0
   let _ = beginDefine e
   defineHeader
     e
     TopLevelDefine
     worker
-    (FuncProto TailCC rty (rawParamDecls ks 0) (fnAttrs e name))
+    (FuncProto
+      TailCC
+      rty
+      (rawParamDecls ks 0)
+      (fnAttrs e name ++ workerAttrs (rk :: ks)))
   emit e "entry:"
-  emitFnBodyRaw e wenv (RawTail name worker (RawWorker arity ks rk)) body
+  let self = TailDefine worker arity False rk
+  let _ = match clauses
+    [(pats, body)] if allPVar pats =>
+      emitFnBody
+        e
+        (rawParamEnv e (flatMap patBinders pats) ptys ks 0)
+        self
+        (siteFtBody e site body)
+    _ =>
+      emitTailClauseTree
+        e
+        (rawParamEnv e (map clauseParamName [0..arity]) ptys ks 0)
+        self
+        arity
+        (map (rawClause ks) clauses)
+        site
   closeDefine e
   emit e ""
   let _ = beginDefine e
@@ -12915,28 +13232,53 @@ emitRawWorkerFn e name pats body (RawWorker arity ks rk) =
     e
     TopLevelDefine
     (LN.llvmName (LN.LUserFunction name))
-    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
+    (FuncProto TailCC "i64" (map argParam [0..arity]) (fnAttrs e name))
   emit e "entry:"
   let ops = rawWrapperArgs e ks 0
   let r = freshReg e
   let modifier = if sameRawKind rk RawWord then TailCall else NoTailCall
   let call = directCallWith e modifier (Generated worker) rty ops
   emit e "  \{r} = \{call}"
-  let out = match rk
-    RawU64 => boxU64 e r
-    RawU32 => tagU32 e r
-    RawI32 => tagI32 e r
-    RawWord => r
-  emit e "  ret i64 \{out}"
+  emit e "  ret i64 \{wordOfRaw e rk r}"
   closeDefine e
   emit e ""
 
--- the worker's parameter list: `i32` for a U32 or I32 position, `i64` otherwise.
+-- Inlining a worker that takes or returns a `double` also saves moving it between
+-- register files, which LLVM's cost of a call leaves out: twice its default bound.
+workerAttrs : List RawKind -> String
+workerAttrs ks =
+  if any isRawF64 ks then " \"function-inline-threshold\"=\"450\"" else ""
+
+-- A clause whose Float positions of a worker are `double`s: its patterns there,
+-- each a variable or `_`, leave the matrix, whose columns are words, and a `let`
+-- gives the variable the parameter's name.
+rawClause : List RawKind -> (List Pat, CExpr) -> (List Pat, CExpr)
+rawClause ks (pats, body) =
+  let named =
+    filterMap
+      identity
+      (mapWithIndex
+        (i (p, k) => match p
+          PVar _ _ _ if isRawF64 k =>
+            Some (CSLet False p (CVar (clauseParamName i) AGlobal))
+          _ => None)
+        (zip pats ks))
+  let kept = map ((p, k) => if isRawF64 k then PWild else p) (zip pats ks)
+  match named
+    [] => (kept, body)
+    _ => (kept, CBlock (named ++ [CSExpr body]))
+
+-- the worker's parameter list.
 rawParamDecls : List RawKind -> Int -> List LlvmParam
 rawParamDecls [] _ = []
 rawParamDecls (k :: rest) i =
-  LlvmParam (rawKindTy k) ("%arg" ++ intToString i)
-    :: rawParamDecls rest (i + 1)
+  let arg = "%arg" ++ intToString i
+  match k
+    RawF64B =>
+      LlvmParam "double" arg
+        :: LlvmParam "i64" (arg ++ "w")
+        :: rawParamDecls rest (i + 1)
+    _ => LlvmParam (rawKindTy k) arg :: rawParamDecls rest (i + 1)
 
 -- the wrapper's worker arguments: each parameter's word unboxed or untagged to
 -- its position's kind.
@@ -12944,21 +13286,26 @@ rawWrapperArgs : Emit -> List RawKind -> Int -> List (String, String)
 rawWrapperArgs _ [] _ = []
 rawWrapperArgs e (k :: rest) i =
   let a = "%arg" ++ intToString i
-  let op = match k
-    RawU64 => unboxU64 e a
-    RawU32 => untagU32 e a
-    RawI32 => untagU32 e a
-    RawWord => a
-  (rawKindTy k, op) :: rawWrapperArgs e rest (i + 1)
+  match k
+    RawF64B =>
+      let d = unboxFloat e a
+      ("double", d) :: ("i64", a) :: rawWrapperArgs e rest (i + 1)
+    _ =>
+      let op = rawOfWord e k a
+      (rawKindTy k, op) :: rawWrapperArgs e rest (i + 1)
 
--- the worker's env: a raw parameter holds its payload (LTU64U) or its `i32`
--- (LTU32U, LTI32U), the others their words at the signature's types.
-paramEnvRaw : List Pat ->
+-- The worker's env, each parameter under its name: a raw one holds its payload
+-- (LTU64U), its `i32` (LTU32U, LTI32U) or its `double` (LTFloatU, LTFloatS with
+-- the box it came with in its slot), the others their words at the signature's
+-- types.
+rawParamEnv : Emit ->
+  List String ->
   List LTy ->
   List RawKind ->
   Int ->
   OrdMap (String, LTy)
-paramEnvRaw ((PVar x _ _) :: rest) tys (k :: ks) i =
+rawParamEnv e (x :: rest) tys (k :: ks) i =
+  let arg = "%arg" ++ intToString i
   let (ty, tys2) = match tys
     t :: ts => (t, ts)
     [] => (LTInt, [])
@@ -12966,111 +13313,21 @@ paramEnvRaw ((PVar x _ _) :: rest) tys (k :: ks) i =
     RawU64 => LTU64U
     RawU32 => LTU32U
     RawI32 => LTI32U
+    RawF64 => LTFloatU
+    RawF64B => openBoxSlot e arg (arg ++ "w")
     RawWord => ty
-  omInsert x ("%arg" ++ intToString i, lty) (paramEnvRaw rest tys2 ks (i + 1))
-paramEnvRaw [] _ _ _ = omEmpty
-paramEnvRaw _ _ _ _ = panic "llvm: raw-worker params must be plain variables"
-
--- the function a worker body belongs to: its name, its worker symbol, its shape.
-data RawTail = RawTail String String RawWorker
-
--- A worker body in tail position.  `if`, a two-arm literal match, a block and a
--- `let` pass tail position on; a saturated self-call is a `musttail` call of the
--- worker on raw values (the loop); any other value is returned in the worker's
--- result kind.
-emitFnBodyRaw : Emit -> OrdMap (String, LTy) -> RawTail -> CExpr -> Unit
-emitFnBodyRaw e env0 t ex0 = go env0 ex0
-  where
-    go env (CIf c th el) =
-      let (cv, _) = emitExpr e env c
-      let ci = untagInt e cv
-      let cb = freshReg e
-      emit e "  \{cb} = icmp ne i64 \{ci}, 0"
-      let n = intToString (freshLocal e)
-      let thenL = "then" ++ n
-      let elseL = "else" ++ n
-      emit e "  br i1 \{cb}, label %\{thenL}, label %\{elseL}"
-      emit e (thenL ++ ":")
-      go env th
-      emit e (elseL ++ ":")
-      go env el
-    go env (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go env cif
-      None => emitRawValueRet e env t (CDecision scrut arms tree)
-    go env (CBlock stmts) = emitFnBodyRawBlock e env t stmts
-    go env (CLet False (PVar x a bid) e1 e2) = match e1
-      CLam _ _ => emitRawValueRet e env t (CLet False (PVar x a bid) e1 e2)
-      _ => go (bindLetRaw e env x bid e1 e2) e2
-    go env other = match t
-      RawTail self worker w => match flattenApp other []
-        (CVar f _, args) =>
-          if not (isLocal env f)
-            && canonFnName e f == self
-            && lengthS args == rawWorkerArity w then
-            let ops = emitRawArgs e env (rawWorkerKinds w) args
-            let rty = rawKindTy (rawWorkerRet w)
-            let r = freshReg e
-            let call = directCallWith e MustTailCall (Generated worker) rty ops
-            emit e "  \{r} = \{call}"
-            emit e "  ret \{rty} \{r}"
-          else
-            emitRawValueRet e env t other
-        _ => emitRawValueRet e env t other
-
-emitFnBodyRawBlock : Emit ->
-  OrdMap (String, LTy) ->
-  RawTail ->
-  List CStmt ->
-  Unit
-emitFnBodyRawBlock e env0 t ss0 = go env0 ss0
-  where
-    go env [CSExpr ex] = emitFnBodyRaw e env t ex
-    go env [s] = match t
-      RawTail _ _ w =>
-        let (v, _) = emitBlockLast e env s
-        emitRawWordRet e (rawWorkerRet w) v
-    go env (s :: rest) = go (emitBlockLead e env s rest) rest
-    go _ [] = gapU e "empty block"
-
--- return a worker body's value in the worker's result kind.
-emitRawValueRet : Emit -> OrdMap (String, LTy) -> RawTail -> CExpr -> Unit
-emitRawValueRet e env (RawTail _ _ w) ex = match rawWorkerRet w
-  RawU64 => emit e "  ret i64 \{emitU64Raw e env ex}"
-  RawU32 => emit e "  ret i32 \{emitU32Raw e env ex}"
-  RawI32 => emit e "  ret i32 \{emitU32Raw e env ex}"
-  RawWord => emitValueRet e env ex
+  omInsert x (arg, lty) (rawParamEnv e rest tys2 ks (i + 1))
+rawParamEnv _ _ _ _ _ = omEmpty
 
 -- return an already-emitted word in the worker's result kind.
 emitRawWordRet : Emit -> RawKind -> String -> Unit
 emitRawWordRet e k v = emit e "  ret \{rawKindTy k} \{rawOfWord e k v}"
-
-rawWorkerArity : RawWorker -> Int
-rawWorkerArity (RawWorker n _ _) = n
-
-rawWorkerKinds : RawWorker -> List RawKind
-rawWorkerKinds (RawWorker _ ks _) = ks
 
 emitFnClause : Emit -> String -> List Pat -> CExpr -> Unit
 emitFnClause e name pats body =
   let ptys = match sigLookup e name
     Some (FnSig ts _) => ts
     None => allInt pats
-  if floatWorkerEligible e name pats ptys body then
-    emitFloatWorkerFn e name pats ptys body
-  else
-    emitFnClauseStd e name pats ptys body
-
--- non-worker single-clause fn: emit the original i64-ABI define; if it is a
--- float-returning fn `emitFnBodyD` can handle, ALSO emit a standalone `$fw` variant
--- (the original stays for i64-ABI callers; float-context callers use `$fw`).
-emitFnClauseStd : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
-emitFnClauseStd e name pats ptys body =
-  emitFnClauseW e name pats ptys body
-  if floatFwEligible e name pats ptys body then
-    emitFloatFwOnly e name pats ptys True body
-
-emitFnClauseW : Emit -> String -> List Pat -> List LTy -> CExpr -> Unit
-emitFnClauseW e name pats ptys body =
   let env = paramEnv pats ptys 0
   let _ = beginDefine e
   defineHeader
@@ -13082,7 +13339,11 @@ emitFnClauseW e name pats ptys body =
   emitFnBody
     e
     env
-    (TailDefine (LN.llvmName (LN.LUserFunction name)) (listLen pats) False)
+    (TailDefine
+      (LN.llvmName (LN.LUserFunction name))
+      (listLen pats)
+      False
+      RawWord)
     body
   closeDefine e
   emit e ""
@@ -13151,16 +13412,16 @@ emitFnBody e env0 self other0 = go env0 other0
       if letBinds recF pat e1 then
         go (bindLet e env recF pat e1 e2) e2
       else
-        emitValueRet e env (CLet recF pat e1 e2)
+        emitRet e env self (CLet recF pat e1 e2)
     go env (CLetGroup binds body) = match bindLetGroup e env binds body
       Some env2 => go env2 body
       None =>
         let (v, _) = letGroupGap e
-        emit e ("  ret i64 " ++ v)
+        emitRawWordRet e (tailDefineRet self) v
     go env (CBlock stmts) = match lastStmtExpr stmts
       Some last => go (emitBlockInit e env stmts) last
-      None => emitValueRet e env (CBlock stmts)
-    go env other = emitTailLeaf e env self other (_ => emitValueRet e env other)
+      None => emitRet e env self (CBlock stmts)
+    go env other = emitTailLeaf e env self other (_ => emitRet e env self other)
 
 -- emit every statement of a block but the last, exactly as `emitBlock` does
 -- (each one's scope is the rest of the block, the last statement included), and
@@ -13211,7 +13472,7 @@ emitTailDecision e env self scrut arms tree =
   emit e (endL ++ ":")
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{slot}"
-  emit e ("  ret i64 " ++ r)
+  emitJoinedRet e self r
 
 -- `emitClauseTree` for a define whose clause bodies are its tail position: the
 -- leaves are descended under `e.clauseReturn` (see `emitArmBody`).
@@ -13225,8 +13486,18 @@ emitTailClauseTree : Emit ->
 emitTailClauseTree e env self arity clauses site =
   let saved = !e.clauseReturn
   e.clauseReturn := NativeTail self
-  emitClauseTree e env arity clauses "" site
+  let word = emitClauseResult e env arity clauses "" site
+  emitJoinedRet e self word
   e.clauseReturn := saved
+
+-- Return the word the arms of a tail `match` joined with.  Every arm of a define
+-- with a raw result returns for itself, so nothing reaches its join.
+emitJoinedRet : Emit -> TailDefine -> String -> Unit
+emitJoinedRet e self word =
+  if isRawWord (tailDefineRet self) then
+    emit e ("  ret i64 " ++ word)
+  else
+    emit e "  unreachable"
 
 -- A leaf in the tail position of the define `self`.  An application the
 -- lowering flagged as the tail call (`isTailCall`) returns its result from the
@@ -13244,24 +13515,64 @@ emitTailLeaf : Emit ->
   (Unit -> Unit) ->
   Unit
 emitTailLeaf e env self ex orValue =
-  if isTailCall ex then match directCallOperands e env ex
-    Some (sym, ops) => emitDirectTailCall e self sym ops
-    None => match overCallOperands e env ex
-      Some (sym, ops, extra) =>
-        let (cw, _) = emitImplCallWith e NoTailCall sym ops LTInt
-        emitApplyAnyRet e (packageCallSite e ex) cw extra
-      None => match ownClosureOperands e env self ex
-        Some ops =>
-          emitDirectTailCall e self (tailDefineSym self) ("%clos" :: ops)
-        None => match slotTailOperands e env ex
-          Some (clos, ops) => emitApplyAnyRet e "0" clos ops
-          None => match closureTailOperands e env ex
-            Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
-            None => match fileBoundArgs ex
-              Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
-              None => emitValueRet e env ex
-  else
+  if not (isTailCall ex) then
     orValue ()
+  else match tailWorker e env self ex
+    Some (sym, w, args) => emitWorkerTailCall e env sym w args
+    None =>
+      if isRawWord (tailDefineRet self) then
+        emitWordTailLeaf e env self ex
+      else
+        emitRet e env self ex
+
+-- The raw worker the flagged tail call `ex` can transfer to from `self`: that of
+-- the function it calls exactly, when both return the same kind.
+tailWorker : Emit ->
+  OrdMap (String, LTy) ->
+  TailDefine ->
+  CExpr ->
+  Option (String, RawWorker, List CExpr)
+tailWorker e env self ex = match appParts ex
+  (CVar f _, args, mode) =>
+    if isExactCall mode && not (isLocal env f) then
+      map
+        ((sym, w) => (sym, w, args))
+        (rawWorkerReturning e f (lengthS args) (tailDefineRet self))
+    else
+      None
+  _ => None
+
+emitWorkerTailCall : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  RawWorker ->
+  List CExpr ->
+  Unit
+emitWorkerTailCall e env sym (RawWorker _ ks ret) args =
+  let ops = emitRawArgs e env True ks args
+  let ty = rawKindTy ret
+  let r = freshReg e
+  emit e "  \{r} = \{directCallWith e MustTailCall (Generated sym) ty ops}"
+  emit e "  ret \{ty} \{r}"
+
+-- a flagged tail call in a define that returns a word.
+emitWordTailLeaf : Emit -> OrdMap (String, LTy) -> TailDefine -> CExpr -> Unit
+emitWordTailLeaf e env self ex = match directCallOperands e env ex
+  Some (sym, ops) => emitDirectTailCall e self sym ops
+  None => match overCallOperands e env ex
+    Some (sym, ops, extra) =>
+      let (cw, _) = emitImplCallWith e NoTailCall sym ops LTInt
+      emitApplyAnyRet e (packageCallSite e ex) cw extra
+    None => match ownClosureOperands e env self ex
+      Some ops =>
+        emitDirectTailCall e self (tailDefineSym self) ("%clos" :: ops)
+      None => match slotTailOperands e env ex
+        Some (clos, ops) => emitApplyAnyRet e "0" clos ops
+        None => match closureTailOperands e env ex
+          Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
+          None => match fileBoundArgs ex
+            Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
+            None => emitValueRet e env ex
 
 -- The kind (`runtimeBoundKind`) and the grant and thunk of a declared bound.
 fileBoundArgs : CExpr -> Option (String, List CExpr)
@@ -13412,7 +13723,7 @@ ownClosureOperands : Emit ->
   TailDefine ->
   CExpr ->
   Option (List String)
-ownClosureOperands e env (TailDefine _ _ True) ex =
+ownClosureOperands e env (TailDefine _ _ True _) ex =
   let (hd, args, mode) = appParts ex
   if not (isExactCall mode) then
     None
@@ -13433,7 +13744,10 @@ isOwnClosure env f = match omLookup f env
   None => False
 
 tailDefineSym : TailDefine -> String
-tailDefineSym (TailDefine sym _ _) = sym
+tailDefineSym (TailDefine sym _ _ _) = sym
+
+tailDefineRet : TailDefine -> RawKind
+tailDefineRet (TailDefine _ _ _ ret) = ret
 
 -- Native word definitions share tailcc, which permits differing parameter
 -- counts at a musttail call. The registry checks the callee's full prototype.
@@ -13443,6 +13757,20 @@ emitDirectTailCall e _ sym ops =
   let r = freshReg e
   emit e "  \{r} = \{call}"
   emit e ("  ret i64 " ++ r)
+
+-- Compute [ex] and return it in the kind the define's result is returned as.  No
+-- local is read after it, so a Float local that keeps its box hands on what its
+-- slot holds.
+emitRet : Emit -> OrdMap (String, LTy) -> TailDefine -> CExpr -> Unit
+emitRet e env self ex = match tailDefineRet self
+  RawWord => emitValueRet e env ex
+  ret =>
+    let r = match (ret, ex)
+      (RawF64B, CVar x _) => match omLookup x env
+        Some (reg, LTFloatS) => packFloat e (reg, loadBoxSlot e reg)
+        _ => emitRawAs e env ret ex
+      _ => emitRawAs e env ret ex
+    emit e "  ret \{rawKindTy ret} \{r}"
 
 emitValueRet : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitValueRet e env ex =
@@ -13752,7 +14080,8 @@ typeOf e env app =
         callRetTy e fname
       else
         typeOf e env hd
-    CDict fname _ => callRetTy e fname
+    CDict fname _ =>
+      if isLocal env fname then runtimeLTy RTValue else callRetTy e fname
     CMethod fname _ => callRetTy e fname
     _ => runtimeLTy RTValue
 
@@ -13764,6 +14093,7 @@ globalStampTy e x =
 -- the type a local's recorded LTy reads as, its raw register kinds as the word
 valueLTy : LTy -> LTy
 valueLTy LTFloatU = LTFloat
+valueLTy LTFloatS = LTFloat
 valueLTy LTU64U = LTU64
 valueLTy LTU32U = LTInt
 valueLTy LTI32U = LTInt
@@ -14675,44 +15005,62 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   let siteFiles = siteFileTable e
   match symbolDefectsL e True
     [] =>
-      let fast = fastDefines !e.symbols (omKeys !e.internalDefines) !e.coverage
-      let fastSet = omFromNames fast omEmpty
-      let headers = fastHeaders fast !e.internalDefines omEmpty
+      let internal = omKeys !e.internalDefines
+      let fast = fastDefines !e.symbols internal !e.coverage
+      let tuned = retuneRegistry fast !e.symbols
+      let tunedCalls = retuneCoverage (omFromNames fast omEmpty) !e.coverage
+      let unwrapped = unwrappedDefines tuned tunedCalls
+      let final = unwrapRegistry unwrapped tuned
+      let headers = retunedHeaders !e.symbols final (fast ++ unwrapped)
+      let lines = reverseL !e.buf ++ reverseL !e.lams
+      let (coverage, anchors) =
+        anchorCalls callsBack final internal lines tunedCalls
       let finish =
         if e.input.selfChecks then finishCheckedText else finishUncheckedText
       finish
         (RecordedGaps !e.excusedCalls)
-        (retuneRegistry fast !e.symbols)
-        (retuneCoverage fastSet !e.coverage)
+        (if anchors then declareSideEffect final else final)
+        coverage
         (joinNl
           (["; mdk-abi-version \{intToString abiVersion}"]
             ++ siteTrapDeclares e
-            ++ map (retuneHeader headers) (reverseL !e.buf ++ reverseL !e.lams)
+            ++ (if anchors then [declareLine sideEffectDecl] else [])
+            ++ map (retuneHeader headers) lines
             ++ siteFiles
             ++ siteTableLines e))
     defects => Err defects
 
--- The `define internal` line of each function in [names] as written, mapped to
--- the same line with fastcc in place of tailcc.
-fastHeaders : List String -> OrdMap Prototype -> OrdMap String -> OrdMap String
-fastHeaders [] _ acc = acc
-fastHeaders (name :: rest) protos acc = match omLookup name protos
-  Some (proto@(FuncProto TailCC ret ps attrs)) =>
-    fastHeaders
-      rest
-      protos
-      (omInsert
-        "define internal \{prototypeText name proto} {"
-        "define internal \{prototypeText name (FuncProto FastCC ret ps attrs)} {"
-        acc)
-  _ => fastHeaders rest protos acc
+declareSideEffect : SymbolRegistry -> SymbolRegistry
+declareSideEffect reg =
+  resultOr reg (declareRuntime moduleOrigin [sideEffectDecl] reg)
+
+-- The `define` line of each function in [names] as [written] has it, mapped to the
+-- line [final] has. A define is internal or it is not; both are listed.
+retunedHeaders : SymbolRegistry ->
+  SymbolRegistry ->
+  List String ->
+  OrdMap String
+retunedHeaders written final names = omFromPairs (flatMap header names) omEmpty
+  where
+    header name = match (
+      registeredPrototype written name,
+      registeredPrototype final name,
+    )
+      (Some old, Some new) =>
+        map
+          (head => (
+            "\{head} \{prototypeText name old} {",
+            "\{head} \{prototypeText name new} {",
+          ))
+          ["define internal", "define"]
+      _ => []
 
 -- A header line [headers] names, rewritten; any other line as it is. The final
 -- audit compares every header with the registry, so a header this misses is a
 -- defect rather than a silent mismatch.
 retuneHeader : OrdMap String -> String -> String
 retuneHeader headers line =
-  if startsWith "define internal tailcc " line then
+  if startsWith "define " line then
     optionOr line (omLookup line headers)
   else
     line
@@ -15149,16 +15497,11 @@ data EmitStateConfig = EmitStateConfig {
 -- Row #5/#6 (RUN-EMIT-002: one disposition, not two): when the caller routes the
 -- plan's dispatch-graph TMC groups (emitProgramMode), install them with their
 -- tables; otherwise (`None`) leave `gDispGroups` empty, matching
--- emitProgramGaps' plain per-bind census. `gDispDropMembers` over an empty
--- group list is identity, so routing floatFwSet through it unconditionally
--- reproduces emitProgramGaps' bare `collectFloatFw` while keeping ONE call site
--- for the whole disposition.
+-- emitProgramGaps' plain per-bind census.
 installDispatchState : Emit -> Option (List DispGroup) -> List CBind -> Unit
-installDispatchState e dispGroups fnBindsList =
-  let _ = match dispGroups
-    Some groups => installDispatchGroups e groups fnBindsList
-    None => e.gDispGroups := []
-  e.floatFwSet := gDispDropMembers e (collectFloatFw e fnBindsList)
+installDispatchState e (Some groups) fnBindsList =
+  installDispatchGroups e groups fnBindsList
+installDispatchState e None _ = e.gDispGroups := []
 
 -- (b′) dispatch-graph TMC: install the plan's groups (detected once, by
 -- `emit_plan.buildEmitPlan`) before any fn emit, so emitFn can route group
@@ -15269,7 +15612,6 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     staticCells = if recordsCells then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref omEmpty,
-    floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
     packageCallbacks = None,
@@ -15315,14 +15657,11 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   let ordinalEntries = indexImplGroupEntries implEntries 0 omEmpty
   e.implGroups := map (resolveImplGroup e ordinalEntries) cfg.implGroups
   e.implGroupAt := omFromPairs (numberGroups 0 !e.implGroups) omEmpty
-  -- a group member must never be ADVERTISED as having a float `__fw` worker (the
-  -- group path emits no `__fw` define, so a float-context caller would call a
-  -- nonexistent symbol).
   installDispatchState e cfg.dispGroups (fnBinds groups)
-  e.floatFwSet := !e.floatFwSet ++ foreignFloatWorkers foreign
   e.floatClosureFns :=
     collectFloatClosureFns e (fnBinds groups) ++ foreignFloatClosures foreign
   e.rawWorkers := withForeignRaw e (collectRawWorkers e (fnBinds groups))
+  collectFloatWorkers e (fnBinds groups)
   e
 
 emitProgramMode : GapMode ->
@@ -15622,6 +15961,7 @@ emitPrint e v LTStr = emit e (rtLine e "" "void" "mdk_print_str" (i64Ops [v]))
 -- LTUnknown reaches print only for the dominant String-builder case (a chained
 -- `++` whose value is a String); print it as a String, matching the old LTStr
 -- default.  A list-valued LTUnknown is never printed by the bootstrap fixtures.
+emitPrint e v LTFloatS = emitPrint e v LTFloat
 emitPrint e v LTUnknown =
   emit e (rtLine e "" "void" "mdk_print_str" (i64Ops [v]))
 emitPrint e _ LTUnit = emit e (rtLine e "" "void" "mdk_print_unit" [])

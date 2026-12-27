@@ -1,0 +1,33 @@
+-- spectral norm over lists of floats
+a : Int -> Int -> Float
+a i j = 1.0 / intToFloat ((i + j) * (i + j + 1) / 2 + i + 1)
+
+mulAv : Int -> List Float -> List Float
+mulAv n v = map (i => row i 0 v 0.0) [0..n]
+
+row : Int -> Int -> List Float -> Float -> Float
+row _ _ [] acc = acc
+row i j (x :: xs) acc = row i (j + 1) xs (acc + a i j * x)
+
+mulAtv : Int -> List Float -> List Float
+mulAtv n v = map (i => col i 0 v 0.0) [0..n]
+
+col : Int -> Int -> List Float -> Float -> Float
+col _ _ [] acc = acc
+col i j (x :: xs) acc = col i (j + 1) xs (acc + a j i * x)
+
+dot : List Float -> List Float -> Float -> Float
+dot (x :: xs) (y :: ys) acc = dot xs ys (acc + x * y)
+dot _ _ acc = acc
+
+loop : Int -> Int -> List Float -> List Float -> Float
+loop k n u v =
+  if k == 0 then
+    sqrt (dot u v 0.0 / dot v v 0.0)
+  else
+    let v2 = mulAtv n (mulAv n u)
+    let u2 = mulAtv n (mulAv n v2)
+    loop (k - 1) n u2 v2
+
+main : <Stdout> Unit
+main = println (loop 10 700 (map (_ => 1.0) [0..700]) (map (_ => 1.0) [0..700]))

@@ -1,0 +1,4 @@
+let rec inner n (a:float array) (b:float array) i j k acc = match k=n with true -> acc | false -> inner n a b i j (k+1) (acc +. a.(i*n+k) *. b.(k*n+j))
+let mul n a b = Array.init (n*n) (fun ix -> inner n a b (ix/n) (ix mod n) 0 0.0)
+let () = let n=200 in let a=Array.init (n*n) (fun i -> float_of_int (i mod 7)*.0.25) in let b=Array.init (n*n) (fun i -> float_of_int (i mod 11)-.3.5) in
+ let c = mul n a (mul n a b) in Printf.printf "%.17g\n" c.(777)

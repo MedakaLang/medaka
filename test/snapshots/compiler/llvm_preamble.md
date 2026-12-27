@@ -1,5 +1,5 @@
 # META
-source_lines=443
+source_lines=460
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime functions every LLVM module declares ahead of its own code: the C
@@ -22,6 +22,7 @@ import backend.llvm_symbols.{
   prototypeText,
 }
 import support.symbol_origin.{SymbolOrigin}
+import string.{startsWith}
 
 -- One runtime declaration: the attributes written before its return type (""
 -- or `noalias align 8 `), its return type, its name without the `@`, its
@@ -62,6 +63,22 @@ export
 declareLine : RuntimeDecl -> String
 declareLine (d@(RuntimeDecl retAttrs _ name _ _)) =
   "declare \{retAttrs}\{prototypeText name (runtimePrototype d)}"
+
+-- Whether the C function [name] may call a closure before it returns. The names
+-- are those of medaka_rt.c that reach `mdk_apply_loop`; a function that is not the
+-- runtime's is taken to.
+export
+callsBack : String -> Bool
+callsBack "mdk_apply_at" = True
+callsBack "mdk_apply_tail" = True
+callsBack "mdk_with_file_bound" = True
+callsBack name = not (startsWith "mdk_" name || startsWith "llvm." name)
+
+-- LLVM's marker of a side effect that generates no code. A module declares it when
+-- it has such a call (`anchorCalls` in backend/llvm_text_coverage.mdk).
+export
+sideEffectDecl : RuntimeDecl
+sideEffectDecl = fn "void" "llvm.sideeffect" []
 
 -- Register each row as written once, attributed to [origin].
 export
@@ -449,6 +466,7 @@ runtimeDecls = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareOnce" false) (mem "prototypeText" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DData Public "RuntimeDecl" () ((variant "RuntimeDecl" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "RuntimeDecl")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RuntimeDecl" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4")) (PCon "RuntimeDecl" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "RuntimeDecl")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RuntimeDecl" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RuntimeDecl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a4")))))))))
@@ -462,6 +480,13 @@ runtimeDecls = [
 (DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EApp (EApp (EVar "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))
 (DTypeSig true "declareLine" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "declareLine" ((PAs "d" (PCon "RuntimeDecl" (PVar "retAttrs") PWild (PVar "name") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare ")) (EApp (EVar "$core.display") (EVar "retAttrs"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "name")) (EApp (EVar "runtimePrototype") (EVar "d"))))) (ELit (LString ""))))
+(DTypeSig true "callsBack" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "callsBack" ((PLit (LString "mdk_apply_at"))) (EVar "True"))
+(DFunDef false "callsBack" ((PLit (LString "mdk_apply_tail"))) (EVar "True"))
+(DFunDef false "callsBack" ((PLit (LString "mdk_with_file_bound"))) (EVar "True"))
+(DFunDef false "callsBack" ((PVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EVar "name")) (EApp (EApp (EVar "startsWith") (ELit (LString "llvm."))) (EVar "name")))))
+(DTypeSig true "sideEffectDecl" (TyCon "RuntimeDecl"))
+(DFunDef false "sideEffectDecl" () (EApp (EApp (EApp (EVar "fn") (ELit (LString "void"))) (ELit (LString "llvm.sideeffect"))) (EListLit)))
 (DTypeSig true "declareRuntime" (TyFun (TyCon "SymbolOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RuntimeDecl")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
 (DFunDef false "declareRuntime" (PWild (PList) (PVar "reg")) (EApp (EVar "Ok") (EVar "reg")))
 (DFunDef false "declareRuntime" ((PVar "origin") (PCons (PVar "d") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EApp (EApp (EVar "declareOnce") (EApp (EVar "Foreign") (EApp (EVar "runtimeName") (EVar "d")))) (EApp (EVar "runtimePrototype") (EVar "d"))) (EVar "origin")) (EVar "reg")) (arm (PCon "Ok" (PVar "reg2")) () (EApp (EApp (EApp (EVar "declareRuntime") (EVar "origin")) (EVar "rest")) (EVar "reg2"))) (arm (PCon "Err" (PVar "defect")) () (EApp (EVar "Err") (EVar "defect")))))
@@ -479,6 +504,7 @@ runtimeDecls = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "CallConvention" true) (mem "LlvmParam" true) (mem "LlvmSymbol" true) (mem "Prototype" true) (mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "declareOnce" false) (mem "prototypeText" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DData Public "RuntimeDecl" () ((variant "RuntimeDecl" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "RuntimeDecl")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RuntimeDecl" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4")) (PCon "RuntimeDecl" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "RuntimeDecl")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RuntimeDecl" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RuntimeDecl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a3")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a4")))))))))
@@ -492,6 +518,13 @@ runtimeDecls = [
 (DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EApp (EApp (EMethodRef "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))
 (DTypeSig true "declareLine" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "declareLine" ((PAs "d" (PCon "RuntimeDecl" (PVar "retAttrs") PWild (PVar "name") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "declare ")) (EApp (EVar "$core.display") (EVar "retAttrs"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "prototypeText") (EVar "name")) (EApp (EVar "runtimePrototype") (EVar "d"))))) (ELit (LString ""))))
+(DTypeSig true "callsBack" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "callsBack" ((PLit (LString "mdk_apply_at"))) (EVar "True"))
+(DFunDef false "callsBack" ((PLit (LString "mdk_apply_tail"))) (EVar "True"))
+(DFunDef false "callsBack" ((PLit (LString "mdk_with_file_bound"))) (EVar "True"))
+(DFunDef false "callsBack" ((PVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EVar "name")) (EApp (EApp (EVar "startsWith") (ELit (LString "llvm."))) (EVar "name")))))
+(DTypeSig true "sideEffectDecl" (TyCon "RuntimeDecl"))
+(DFunDef false "sideEffectDecl" () (EApp (EApp (EApp (EVar "fn") (ELit (LString "void"))) (ELit (LString "llvm.sideeffect"))) (EListLit)))
 (DTypeSig true "declareRuntime" (TyFun (TyCon "SymbolOrigin") (TyFun (TyApp (TyCon "List") (TyCon "RuntimeDecl")) (TyFun (TyCon "SymbolRegistry") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyCon "SymbolRegistry"))))))
 (DFunDef false "declareRuntime" (PWild (PList) (PVar "reg")) (EApp (EVar "Ok") (EVar "reg")))
 (DFunDef false "declareRuntime" ((PVar "origin") (PCons (PVar "d") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EApp (EApp (EVar "declareOnce") (EApp (EVar "Foreign") (EApp (EVar "runtimeName") (EVar "d")))) (EApp (EVar "runtimePrototype") (EVar "d"))) (EVar "origin")) (EVar "reg")) (arm (PCon "Ok" (PVar "reg2")) () (EApp (EApp (EApp (EVar "declareRuntime") (EVar "origin")) (EVar "rest")) (EVar "reg2"))) (arm (PCon "Err" (PVar "defect")) () (EApp (EVar "Err") (EVar "defect")))))

@@ -1,0 +1,22 @@
+#!/bin/sh
+# cmp.sh GEN OLD NEW DIR SEED COUNT [panics]: COUNT generated programs, native by
+# OLD and by NEW and on NEW's VM; one line of verdict.  A file the old compiler
+# accepts and then fails to link is compared between NEW and the VM alone.
+gen=$1 old=$2 new=$3 dir=$4 s=$5 n=$6 mode=$7
+export MEDAKA_CODEGEN_JOBS=1
+p=$dir/s$s$mode; $new run "$gen" $s $n $mode > $p.mdk || { echo "$s$mode GENFAIL"; exit; }
+lim="nice systemd-run -q --scope -p MemoryMax=4G timeout 120"
+note=
+$lim $old build $p.mdk -o $p.old > $p.log 2>&1 || { grep -q "must precede a ret" $p.log || { echo "$s$mode ILLTYPED"; exit; }; note=oldcrash; }
+$lim $new build $p.mdk -o $p.new > $p.nlog 2>&1 || { grep -q "must precede a ret" $p.nlog && echo "$s$mode $n NEWCRASH-LLVM $note" || echo "$s$mode NEWBUILD-FAILS"; exit; }
+$lim $p.new > $p.o2 2> $p.e2; r2=$?
+$lim $new run $p.mdk > $p.o3 2> $p.e3; r3=$?
+v=same r1=-
+if [ -z "$note" ]; then
+  $lim $p.old > $p.o1 2> $p.e1; r1=$?
+  cmp -s $p.o1 $p.o2 && cmp -s $p.e1 $p.e2 && [ $r1 = $r2 ] || v="NEW-DIFFERS"
+fi
+cmp -s $p.o2 $p.o3 && [ $r2 = $r3 ] || v="$v VM-DIFFERS"
+echo "$s$mode $n $v $note rc $r1 $r2 $r3 $(wc -l < $p.o2)"
+[ "$v" = same ] && rm -f $p.*
+rm -f $p.old $p.new

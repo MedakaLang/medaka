@@ -2,9 +2,9 @@
 -- module calls, directly, whose musttail transfers keep one convention and one
 -- prototype on both sides (`fastDefines`, backend/llvm_text_coverage.mdk).
 
-import backend.llvm_emit_test_support_test.{llOf, funcBlock}
+import backend.llvm_emit_test_support_test.{llOf, llWithEvidence, funcBlock}
 import backend.llvm_symbol_names as LN
-import string.{contains, startsWith}
+import string.{contains, lines, startsWith}
 import test.{expectAll, expectTrue}
 
 header : String -> String -> String
@@ -65,3 +65,26 @@ main = twice (n => n + 1) 40
 test "a function that tail calls through a closure stays tailcc" =
   let ll = llOf twiceSrc
   expectTrue (startsWith "define internal tailcc " (header "twice" ll))
+
+halfSrc : String
+halfSrc =
+  """
+half : Float -> Float
+half x = x * 0.5
+
+pick : (Float -> Float) -> Float -> Float
+pick f x = if x > 1.0 then half x else f x
+
+main = pick half 4.0
+"""
+
+-- LLVM may turn a call marked `tail` into a jump and move what follows it before
+-- the function's other calls, which breaks a `musttail` call beside it.
+test "a call whose result is boxed before the return is not marked a tail call" =
+  let half = "@" ++ LN.llvmName (LN.LRawWorker "half") ++ "("
+  let isCall l = contains " call " l && contains half l
+  let calls = filter isCall (lines (llWithEvidence halfSrc))
+  expectAll [
+    expectTrue (not (isEmpty calls)),
+    expectTrue (all (contains "= notail call ") calls),
+  ]

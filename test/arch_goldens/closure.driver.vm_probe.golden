@@ -25,6 +25,7 @@ backend.emit_support
 backend.emit_target
 backend.extern_catalog
 backend.extern_requirements
+backend.float_reads
 backend.global_plan
 backend.impl_groups
 backend.let_group_uses

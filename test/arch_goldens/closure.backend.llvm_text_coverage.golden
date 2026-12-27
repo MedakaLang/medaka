@@ -3,5 +3,6 @@ support.diag_codes
 support.opcount
 support.ordmap
 support.path
+support.scc
 support.symbol_origin
 support.util

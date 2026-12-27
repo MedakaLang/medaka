@@ -24,6 +24,7 @@ import ir.core_ir.{
   UnfoldTarget(..),
   Unfolding(..),
   entryParts,
+  floatNumKey,
   instanceWord,
   intNumKey,
   leadingDictParams,
@@ -103,18 +104,23 @@ tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]
 tableHeadNames (Some (ForwardAtLeast _ _ _ head _)) = [headName head]
 tableHeadNames _ = []
 
--- An application of `Num Int`'s own arithmetic method as the operator the method
--- runs, at the application's location.
+-- An application of the arithmetic method of `Num Int` or `Num Float` as the
+-- operator the method runs, at the application's location.
 export
-intOperator : CExpr -> List CExpr -> CallSite -> Option CExpr
-intOperator (CMethod name ev) args (CallSite _ _ loc)
+numOperator : CExpr -> List CExpr -> CallSite -> Option CExpr
+numOperator (CMethod name ev) args (CallSite _ _ loc)
   | instanceWord ev.meDispatch == Some intNumKey = match args
     [a, b] => map (op => CBinPrim op a b "Int" loc) (operatorOf name)
     [a] if name == "negate" => Some (CBinPrim "-" (CLit (LInt 0)) a "Int" loc)
     _ => None
-intOperator _ _ _ = None
+  | instanceWord ev.meDispatch == Some floatNumKey = match args
+    [a, b] => map (op => CBinPrim op a b "Float" loc) (operatorOf name)
+    -- not `0.0 - a`, which has the other sign at `0.0`
+    [a] if name == "negate" => Some (CUnOp "-" a "Float" loc)
+    _ => None
+numOperator _ _ _ = None
 
--- The primitive operator a `Num` method is at `Int`.
+-- The primitive operator a `Num` method is at `Int` and at `Float`.
 export
 operatorOf : String -> Option String
 operatorOf "add" = Some "+"
@@ -125,9 +131,10 @@ operatorOf "rem" = Some "%"
 operatorOf _ = None
 
 -- Replace every call of a trivial definition by its unfolding, and every call of
--- `Num Int`'s arithmetic by its operator.  A dictionary made constant leaves
--- such calls where the source wrote an operator, and the method's own body
--- names no location an overflow could be reported at.  [noInline] names
+-- `Num Int`'s or `Num Float`'s arithmetic by its operator.  A dictionary made
+-- constant leaves such calls where the source wrote an operator; `Num Int`'s own
+-- body names no location an overflow could be reported at, and a call of `Num
+-- Float`'s passes and returns boxes.  [noInline] names
 -- the top-level functions a `@noinline` attribute marks; they keep their calls.
 export
 inlineTrivialCalls : List String -> CProgram -> CProgram
@@ -174,7 +181,7 @@ scalarLit _ = True
 
 unfoldSite : OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
 unfoldSite table scope (e@(CApp head args site)) =
-  match intOperator head args site
+  match numOperator head args site
     Some operator => operator
     None => optionOr e (do
       target <- siteTarget scope head

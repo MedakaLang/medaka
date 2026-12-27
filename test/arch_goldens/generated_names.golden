@@ -27,6 +27,7 @@ backend.llvm_emit valueRelName "gt" spellable	1
 backend.llvm_emit valueRelName "le" spellable	1
 backend.llvm_emit valueRelName "lt" spellable	1
 backend.llvm_symbol_names llvmName "mdk.ctor." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.floatbox" unspellable	1
 backend.llvm_symbol_names llvmName "mdk.global." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.init." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.prelude.abi." unspellable	1
@@ -38,7 +39,6 @@ backend.llvm_symbol_names llvmName "mdk.user." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.vectorcall." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.vectortail." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.vmbridge." unspellable	1
-backend.llvm_symbol_names llvmName "mdk.worker.float." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.worker.raw." unspellable	1
 backend.llvm_symbol_names llvmName "mdk_program_abi_" spellable	1
 backend.llvm_symbol_names llvmName "mdk_program_confine" spellable	1

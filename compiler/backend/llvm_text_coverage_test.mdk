@@ -1,8 +1,8 @@
 import backend.llvm_text_coverage.{
-  CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
+  anchorCalls, CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
   checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
   emptyCoverage, enterDefine, fastDefines, finishCheckedText,
-  finishUncheckedText, retuneCoverage
+  finishUncheckedText, retuneCoverage, unwrappedDefines
 }
 import backend.llvm_symbols.{
   CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
@@ -12,7 +12,7 @@ import backend.llvm_symbols.{
   retuneRegistry
 }
 import support.ordmap.{omEmpty, omFromNames}
-import list.{sort}
+import list.{lookup, sort}
 import support.diag_codes.{codeText}
 import support.symbol_origin.{SymbolOrigin(..)}
 import string.{replaceFirst, repeat, contains}
@@ -1188,3 +1188,147 @@ test "LLVM the unchecked finisher leaves a marker it cannot read to the audit" =
           ("token splice", "not" ++ fragment),
           ("stray end", "\u{1f}"),
         ]))
+
+-- ── shrink wrapping and pending work ────────────────────────────────────────
+
+-- A module of the functions [arities], with the calls [calls] in it: caller,
+-- modifier, callee.
+moduleOf : List (String, Int) ->
+  List (String, CallModifier, String) ->
+  Result SymbolDefect (SymbolRegistry, CallCoverage)
+moduleOf arities calls = do
+  reg <- defineWords arities (emptyRegistry WholeModule)
+  go calls (reg, emptyCoverage)
+  where
+    go [] state = Ok state
+    go ((caller, modifier, callee) :: rest) state =
+      let words = optionOr 0 (lookup callee arities)
+      andThen (callIn caller modifier callee words state) (go rest)
+
+test "LLVM shrink wrapping is off where a tail call or a parameter needs the stack" =
+  expectStep
+    ((reg, coverage) =>
+      expectEqual
+        ["nine", "own9", "tail8", "tail9"]
+        (sort (unwrappedDefines reg coverage)))
+    (moduleOf
+      [
+        ("call8", 1),
+        ("eight", 8),
+        ("nine", 9),
+        ("own8", 8),
+        ("own9", 9),
+        ("seven", 7),
+        ("tail7", 1),
+        ("tail8", 1),
+        ("tail9", 8),
+      ]
+      [
+        ("call8", NoTailCall, "eight"),
+        ("tail7", MustTailCall, "seven"),
+        ("tail8", MustTailCall, "eight"),
+        ("tail9", MustTailCall, "nine"),
+      ])
+
+-- Whether `anchorCalls` puts a side effect after a call of a module whose
+-- functions f, g, h and k each take one word.
+anchorsIn : List (String, CallModifier, String) ->
+  List String ->
+  Result SymbolDefect Bool
+anchorsIn calls lines =
+  map
+    ((reg, coverage) =>
+      snd (anchorCalls (_ => False) reg ["f", "g", "h", "k"] lines coverage))
+    (moduleOf [("f", 1), ("g", 1), ("h", 1), ("k", 1)] calls)
+
+test "LLVM a call that may lead back to a function with another tail call is anchored" =
+  let back = ("g", MustTailCall, "f")
+  let away = ("f", MustTailCall, "h")
+  let returned key = ["  %r = \u{1e}L\{key}:call\u{1f}", "  ret i64 %r"]
+  expectEach
+    (map
+      ((label, want, calls, lines) => (
+        label,
+        expectOkThen (expectEqual want) (messageOf (anchorsIn calls lines)),
+      ))
+      [
+        ("inlining g", True, [("f", NoTailCall, "g"), back, away], []),
+        (
+          "no tail call",
+          False,
+          [("f", NoTailCall, "g"), ("g", NoTailCall, "f")],
+          [],
+        ),
+        (
+          "a self-call that stays one",
+          False,
+          [("f", NoTailCall, "f"), away],
+          [],
+        ),
+        ("no way back", False, [("f", NoTailCall, "g"), away], []),
+        (
+          "a function a tail call leads to",
+          True,
+          [("f", MustTailCall, "k"), away, ("k", NoTailCall, "g"), back],
+          [],
+        ),
+        (
+          "a function whose return is not f's",
+          False,
+          [
+            ("f", NoTailCall, "k"),
+            ("k", NoTailCall, "g"),
+            ("g", NoTailCall, "k"),
+            away,
+          ],
+          [],
+        ),
+        (
+          "a tail call",
+          False,
+          [("f", TailCall, "g"), back, away],
+          returned "0",
+        ),
+        (
+          "one with work after it",
+          True,
+          [("f", TailCall, "g"), back, away],
+          ["  %r = \u{1e}L0:call\u{1f}", "  store i64 %r, ptr %p"],
+        ),
+      ])
+
+-- f calls through a pointer and has a tail call of h; [refer] may use f as a value.
+anchorsPointerCall : ModuleScope ->
+  List String ->
+  (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
+  Result SymbolDefect Bool
+anchorsPointerCall scope internal refer = do
+  reg <- defineWords [("f", 1), ("h", 1)] (emptyRegistry scope)
+  (reg2, coverage) <- callIn "f" MustTailCall "h" 1 (reg, emptyCoverage)
+  (coverage2, _) <- checkedNativeIndirectCall
+    NoTailCall
+    "%fn"
+    "i64"
+    [("i64", "%x")]
+    at
+    coverage
+  reg3 <- refer reg2
+  Ok (snd (anchorCalls (_ => False) reg3 internal [] coverage2))
+
+test "LLVM a call through a pointer may lead to what is used as a value or called from outside" =
+  let used = checkRef (Generated "f") at
+  expectEach
+    (map
+      ((label, want, result) => (
+        label,
+        expectOkThen (expectEqual want) (messageOf result),
+      ))
+      [
+        ("a value", True, anchorsPointerCall WholeModule ["f", "h"] used),
+        ("no value", False, anchorsPointerCall WholeModule ["f", "h"] Ok),
+        ("called from outside", True, anchorsPointerCall ModuleHalf ["h"] Ok),
+        ("internal", False, anchorsPointerCall ModuleHalf ["f", "h"] Ok),
+      ])
+
+messageOf : Result SymbolDefect a -> Result String a
+messageOf result = mapErr defectMessage result

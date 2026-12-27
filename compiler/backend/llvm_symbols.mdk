@@ -284,6 +284,31 @@ retuneRegistry (name :: rest) reg = match omLookup name reg.entries
     }
   _ => retuneRegistry rest reg
 
+-- The attribute that keeps LLVM from shrink-wrapping a function
+-- (`unwrappedDefines` in backend/llvm_text_coverage.mdk). Of the attributes that
+-- do, it is the one that generates the code of the function as before.
+unwrappedAttribute : String
+unwrappedAttribute = " sanitize_thread"
+
+-- The registry with `unwrappedAttribute` on each function in [names].
+export
+unwrapRegistry : List String -> SymbolRegistry -> SymbolRegistry
+unwrapRegistry names reg0 = fold unwrap reg0 names
+  where
+    unwrap reg name = match omLookup name reg.entries
+      Some (Entry binding sym (FuncProto convention ret ps attrs) at) =>
+        let proto = FuncProto convention ret ps (attrs ++ unwrappedAttribute)
+        { reg |
+          entries = omInsert name (Entry binding sym proto at) reg.entries,
+        }
+      _ => reg
+
+-- The prototype [name] is registered with.
+export
+registeredPrototype : SymbolRegistry -> String -> Option Prototype
+registeredPrototype reg name =
+  map ((Entry _ _ proto _) => proto) (omLookup name reg.entries)
+
 wait : String -> Waiting -> SymbolRegistry -> SymbolRegistry
 wait name w reg =
   let earlier = optionOr [] (omLookup name reg.waiting)

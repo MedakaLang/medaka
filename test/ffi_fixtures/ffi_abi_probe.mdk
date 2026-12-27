@@ -12,6 +12,7 @@
 --   10            ffiSumInts [|1, 2, 3, 4|] 4
 --   7             ffiNotesLen () after ffiNote "note ok" (7 bytes)
 --   5.5           ffiMix 2 0.5 "abc"  =  2 + 0.5 + 3
+--   11.390625     1.5 ^ 6, the first power of 1.5 that ffiAbove finds above 10.0
 --
 -- ⚠️ `ffiSumInts` is the one that would still EXIT 0 while printing a wrong
 -- number if the array crossed as the live Medaka cell (tagged elements, count in
@@ -36,6 +37,11 @@ extern ffiSumInts : Array Int -> Int -> <FFI "c"> Int
 extern ffiNote : String -> <FFI "c"> Unit
 extern ffiNotesLen : Unit -> <FFI "c"> Int
 extern ffiMix : Int -> Float -> String -> <FFI "c"> Float
+extern ffiAbove : Float -> Float -> <FFI "c"> Bool
+
+-- A loop on a `double` that a one-byte C `bool` ends.
+growPast : Float -> Float -> <FFI "c"> Float
+growPast limit x = if ffiAbove x limit then x else growPast limit (x * 1.5)
 
 main : <IO, FFI "c*"> Unit
 main =
@@ -48,4 +54,5 @@ main =
   let _ = println (ffiSumInts [|1, 2, 3, 4|] 4)
   let _ = ffiNote "note ok"
   let _ = println (ffiNotesLen ())
-  println (ffiMix 2 0.5 "abc")
+  let _ = println (ffiMix 2 0.5 "abc")
+  println (growPast 10.0 1.0)

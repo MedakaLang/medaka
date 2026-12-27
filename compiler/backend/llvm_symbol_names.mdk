@@ -18,6 +18,7 @@ public export data GeneratedFamily =
   | GenExternEta
   | GenU64
   | GenI64
+  | GenFloat
   | GenCString
 
 public export data LlvmName =
@@ -25,7 +26,7 @@ public export data LlvmName =
   | LUserGlobal String
   | LModuleInit String
   | LRawWorker String
-  | LFloatWorker String
+  | LFloatBox
   | LImplMethod String String
   | LDefaultMethod String String String
   | LSlotFunction String String
@@ -65,6 +66,7 @@ familyTag GenCtorEta = "ctoreta"
 familyTag GenExternEta = "externeta"
 familyTag GenU64 = "u64"
 familyTag GenI64 = "i64"
+familyTag GenFloat = "float"
 familyTag GenCString = "cstring"
 
 export
@@ -73,7 +75,7 @@ llvmName (LUserFunction name) = "mdk.user." ++ encodeComponent name
 llvmName (LUserGlobal name) = "mdk.global." ++ encodeComponent name
 llvmName (LModuleInit mid) = "mdk.init." ++ encodeComponent mid
 llvmName (LRawWorker name) = "mdk.worker.raw." ++ encodeComponent name
-llvmName (LFloatWorker name) = "mdk.worker.float." ++ encodeComponent name
+llvmName LFloatBox = "mdk.floatbox"
 llvmName (LImplMethod tag method) =
   "mdk.impl.\{encodeComponent tag}.\{encodeComponent method}"
 llvmName (LDefaultMethod iface method key) =

@@ -296,47 +296,41 @@ entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_5
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   notail call void @mdk_gc_barriers_emitted()
-  %t1 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t1
+  %t1 = inttoptr i64 ptrtoint (ptr @mdk.gen.float.70726f6772616d..0 to i64) to ptr
   %t2 = getelementptr i8, ptr %t1, i64 8
-  store double 1.0, ptr %t2
-  %t3 = ptrtoint ptr %t1 to i64
-  %t4 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t4
-  %t5 = getelementptr i8, ptr %t4, i64 8
-  store double 100.0, ptr %t5
-  %t6 = ptrtoint ptr %t4 to i64
-  %t7 = notail call fastcc i64 @mdk.user.66245f5f757365725f5f246d61696e2431246c62(i64 %t3, i64 %t6)
-  %t8 = inttoptr i64 %t7 to ptr
-  %t9 = getelementptr i8, ptr %t8, i64 8
-  %t10 = load double, ptr %t9
-  %t11 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t11
-  %t12 = getelementptr i8, ptr %t11, i64 8
-  store double 2.0, ptr %t12
-  %t13 = ptrtoint ptr %t11 to i64
-  %t14 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t14
-  %t15 = getelementptr i8, ptr %t14, i64 8
-  store double 100.0, ptr %t15
-  %t16 = ptrtoint ptr %t14 to i64
-  %t17 = notail call fastcc i64 @mdk.user.66245f5f757365725f5f246d61696e2431246c62(i64 %t13, i64 %t16)
+  %t3 = load double, ptr %t2
+  %t4 = notail call fastcc { double, i64 } @mdk.worker.raw.66245f5f757365725f5f246d61696e2431246c62(double 1.0, double %t3)
+  %t5 = extractvalue { double, i64 } %t4, 0
+  %t6 = extractvalue { double, i64 } %t4, 1
+  %t7 = inttoptr i64 ptrtoint (ptr @mdk.gen.float.70726f6772616d..0 to i64) to ptr
+  %t8 = getelementptr i8, ptr %t7, i64 8
+  %t9 = load double, ptr %t8
+  %t10 = notail call fastcc { double, i64 } @mdk.worker.raw.66245f5f757365725f5f246d61696e2431246c62(double 2.0, double %t9)
+  %t11 = extractvalue { double, i64 } %t10, 0
+  %t12 = extractvalue { double, i64 } %t10, 1
+  %t13 = notail call double @llvm.arithmetic.fence.f64(double %t5)
+  %t14 = fadd double %t13, %t11
+  %t15 = notail call ptr @mdk_alloc_atomic(i64 16)
+  store i64 2, ptr %t15
+  %t16 = getelementptr i8, ptr %t15, i64 8
+  store double %t14, ptr %t16
+  %t17 = ptrtoint ptr %t15 to i64
   %t18 = inttoptr i64 %t17 to ptr
   %t19 = getelementptr i8, ptr %t18, i64 8
   %t20 = load double, ptr %t19
-  %t21 = notail call double @llvm.arithmetic.fence.f64(double %t10)
-  %t22 = fadd double %t21, %t20
-  %t23 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t23
-  %t24 = getelementptr i8, ptr %t23, i64 8
-  store double %t22, ptr %t24
-  %t25 = ptrtoint ptr %t23 to i64
-  %t26 = inttoptr i64 %t25 to ptr
-  %t27 = getelementptr i8, ptr %t26, i64 8
-  %t28 = load double, ptr %t27
-  notail call void @mdk_print_float(double %t28)
+  notail call void @mdk_print_float(double %t20)
   ret i32 0
 }
+; mdk-module module.5f5f757365725f5f
+define internal fastcc { double, i64 } @mdk.worker.raw.66245f5f757365725f5f246d61696e2431246c62(double %arg0, double %arg1) "function-inline-threshold"="450" {
+entry:
+  %t0 = notail call double @llvm.arithmetic.fence.f64(double %arg0)
+  %t1 = fadd double %t0, %arg1
+  %t2 = insertvalue { double, i64 } undef, double %t1, 0
+  %t3 = insertvalue { double, i64 } %t2, i64 0, 1
+  ret { double, i64 } %t3
+}
+
 ; mdk-module module.5f5f757365725f5f
 define internal fastcc i64 @mdk.user.66245f5f757365725f5f246d61696e2431246c62(i64 %arg0, i64 %arg1) {
 entry:
@@ -346,14 +340,11 @@ entry:
   %t3 = inttoptr i64 %arg1 to ptr
   %t4 = getelementptr i8, ptr %t3, i64 8
   %t5 = load double, ptr %t4
-  %t6 = notail call double @llvm.arithmetic.fence.f64(double %t2)
-  %t7 = fadd double %t6, %t5
-  %t8 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t8
-  %t9 = getelementptr i8, ptr %t8, i64 8
-  store double %t7, ptr %t9
-  %t10 = ptrtoint ptr %t8 to i64
-  ret i64 %t10
+  %t6 = notail call fastcc { double, i64 } @mdk.worker.raw.66245f5f757365725f5f246d61696e2431246c62(double %t2, double %t5)
+  %t7 = extractvalue { double, i64 } %t6, 0
+  %t8 = extractvalue { double, i64 } %t6, 1
+  %t9 = notail call fastcc i64 @mdk.floatbox(double %t7, i64 %t8)
+  ret i64 %t9
 }
 
 ; mdk-module program
@@ -362,3 +353,20 @@ entry:
 @mdk_runtime_abi_5 = external constant i64
 ; mdk-module program
 @mdk_program_abi_5 = constant i64 5
+; mdk-module program
+@mdk.gen.float.70726f6772616d..0 = private unnamed_addr constant { i64, double } { i64 2, double 0x4059000000000000 }
+; mdk-module program
+define internal fastcc i64 @mdk.floatbox(double %d, i64 %box) alwaysinline {
+entry:
+  %none = icmp eq i64 %box, 0
+  br i1 %none, label %make, label %have
+have:
+  ret i64 %box
+make:
+  %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
+  store i64 2, ptr %t0
+  %t1 = getelementptr i8, ptr %t0, i64 8
+  store double %d, ptr %t1
+  %t2 = ptrtoint ptr %t0 to i64
+  ret i64 %t2
+}

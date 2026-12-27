@@ -1,0 +1,27 @@
+-- polynomial evaluation and a newton step, over an if/match valued float
+eval : List Float -> Float -> Float -> Float
+eval [] _ acc = acc
+eval (c :: cs) x acc = eval cs x (acc * x + c)
+
+deriv : List Float -> Int -> Float -> Float -> Float
+deriv cs n x acc = match cs
+  [] => acc
+  [_] => acc
+  c :: rest => deriv rest (n - 1) x (acc * x + c * intToFloat n)
+
+clampF : Float -> Float -> Float -> Float
+clampF lo hi x = if x < lo then lo else if x > hi then hi else x
+
+newton : Int -> List Float -> Float -> Float
+newton 0 _ x = x
+newton k cs x =
+  let f = eval cs x 0.0
+  let d = deriv cs 5 x 0.0
+  newton (k - 1) cs (clampF (-10.0) 10.0 (if d == 0.0 then x + 0.1 else x - f / d))
+
+loop : Int -> Float -> Float
+loop 0 acc = acc
+loop n acc = loop (n - 1) (acc + newton 8 [1.0, 0.0 - 3.0, 2.0, 0.5, 0.0 - 7.0, 1.0] (intToFloat (n % 17) * 0.3))
+
+main : <Stdout> Unit
+main = println (loop 200000 0.0)
