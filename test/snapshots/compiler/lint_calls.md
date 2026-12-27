@@ -1,5 +1,5 @@
 # META
-source_lines=333
+source_lines=329
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -17,9 +17,9 @@ stages=DESUGAR,MARK
 import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc(..), Pat(..), Ty(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
-import list.{last}
-import string.{endsWith, split, stripPrefix}
+import string.{endsWith, stripPrefix}
 import support.util.{joinWith}
+export import support.util.{lastSegment}
 import tools.printer.{ppTy}
 import tools.lint_core.{
   Ctx(..),
@@ -115,10 +115,6 @@ headName (TyCon { tyConName = n }) = lastSegment n
 headName (TyApp f _) = headName f
 headName (TyTuple []) = "Unit"
 headName _ = ""
-
-export
-lastSegment : String -> String
-lastSegment n = optionOr n (last (split "." n))
 
 -- The kind of block a node is, with its statements; `None` for any other node.
 export
@@ -340,9 +336,9 @@ resultAfter n t
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "split" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
+(DUse true (UseGroup ("support" "util") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
@@ -367,8 +363,6 @@ resultAfter n t
 (DFunDef false "headName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "headName") (EVar "f")))
 (DFunDef false "headName" ((PCon "TyTuple" (PList))) (ELit (LString "Unit")))
 (DFunDef false "headName" (PWild) (ELit (LString "")))
-(DTypeSig true "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n")))))
 (DTypeSig true "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))
@@ -433,9 +427,9 @@ resultAfter n t
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "split" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
+(DUse true (UseGroup ("support" "util") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
@@ -460,8 +454,6 @@ resultAfter n t
 (DFunDef false "headName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "headName") (EVar "f")))
 (DFunDef false "headName" ((PCon "TyTuple" (PList))) (ELit (LString "Unit")))
 (DFunDef false "headName" (PWild) (ELit (LString "")))
-(DTypeSig true "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n")))))
 (DTypeSig true "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))

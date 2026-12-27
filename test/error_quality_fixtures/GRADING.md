@@ -1115,7 +1115,7 @@ identical to the goldens in both text and JSON shape:
 | `wrong_arg_type_in_map` | C | 1 | **2** | reframed from raw-tyvar symptom to the real container-vs-scalar fact |
 | `wrong_arg_type_in_map` | R | 0 | **2** | now names exactly what's wrong (`map` expects a container) instead of an internal type variable |
 | `wrong_arg_type_in_map` | J | 1 | **2** | `a b` tyvar leak is gone; all surface vocabulary |
-| `wrong_arg_type_in_map` | F | 0 | **1** | help hint: two concrete directions (pass a container, or `string.toChars` first), no mechanical fix |
+| `wrong_arg_type_in_map` | F | 0 | **1** | help hint: two concrete directions (pass a container, or `string.chars` and back with `string.fromChars`), no mechanical fix |
 | `arg_order_swapped` | X | 1 | **2** | two call-site diagnostics collapse to one unified "arguments look swapped" message |
 | `arg_order_swapped` | F | 0 | **2** | real machine `fix` performing the swap — an applicable edit, not just a direction |
 

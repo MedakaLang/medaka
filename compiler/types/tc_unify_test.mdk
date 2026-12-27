@@ -380,7 +380,7 @@ test "applications headed by different constructors are one mismatch of the whol
   expectEqual
     [
       "type mismatch: Option (List Int) vs List Int\nhelp: one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
-      "type mismatch: Result String Int vs Option Int",
+      "type mismatch: Result String Int vs Option Int\nhelp: one side is an `Option`, `Some x` or `None`, and the other a `Result`, `Ok x` or `Err e`; `okOr e` makes a `Result` of an `Option`, and `toOption` an `Option` of a `Result`",
       "type mismatch: f Int vs g String",
       "type mismatch: f Int vs List String",
     ]

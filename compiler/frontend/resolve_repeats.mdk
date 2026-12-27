@@ -72,6 +72,9 @@ foldNames errs = merged unboundKey Repeated errs
 -- a name that stands for nothing has one mistake elsewhere, a misspelt or missing
 -- declaration or import, behind errors at several places.
 unboundKey : ResError -> Option String
+-- An abstract export withholds every constructor and field of the type: one mistake.
+unboundKey (AbstractCtorImport _ t m _) = Some "abstract \{t} \{m}"
+unboundKey (AbstractFieldUse _ t m _) = Some "abstract \{t} \{m}"
 unboundKey e =
   if namesNothing e then
     Some "\{ppResError e}\n\{optionOr "" (resErrorHelp e)}"

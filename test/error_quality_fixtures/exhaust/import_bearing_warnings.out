@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 0
 ---
-warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:6:11: non-exhaustive clauses of `name`: missing `Green`; add a `Green` clause
+warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:6:11: non-exhaustive clauses of `name`: missing `Green`; add a `name Green = ...` clause
   |
 6 | name Red = "red"
   |            ^

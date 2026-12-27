@@ -478,9 +478,9 @@ test "the nearest field is offered, and of two equally near the earlier in alpha
       (suggestionFor "nameab : Int, namex1 : Int" "namexx"),
   ]
 
-test "a field name nothing in the record is near is rejected without a suggestion" =
+test "a field name nothing in the record is near is rejected with the record's fields" =
   expectEqual
-    ["no field `zzzz` in `S`"]
+    ["no field `zzzz` in `S`\nhelp: `S` has the fields `name`, `count`"]
     (suggestionFor "name : Int, count : Int" "zzzz")
 
 -- ── the same record name declared by two modules ──────────────────────────

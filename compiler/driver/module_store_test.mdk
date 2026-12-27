@@ -9,7 +9,7 @@ import driver.module_store.{
   trimVersions
 }
 import support.ordmap.{omKeys}
-import list.{partition, sort, zip}
+import list.{partition, replicate, sort, zip}
 import fs.{removeTree}
 import string as S
 import int as Int
@@ -645,6 +645,157 @@ test "a check over a store checks an edited module again, and its importers when
         "  | Circle\n  | Square\n"
         "  | Square\n  | Circle\n"),
   ]
+
+-- A library whose binding `lazily` has the body [body], a module that only re-exports it
+-- and an entry that stores it in a value its own impl reads.
+stageStored : String -> String -> <IO> Result String Unit
+stageStored root body = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/lib.mdk" (storedLibSrc body)
+  _ <- writeFile "\{root}/mid.mdk" "export import lib.{Def, def, lazily}\n"
+  writeFile
+    "\{root}/main.mdk"
+    """
+    import mid.{Def, def, lazily}
+
+    data T = N | T (Unit -> T, Option T)
+
+    impl Def T where
+      def = total
+
+    total : T
+    total = T lazily
+
+    main = match total
+      T (f, _) => println (match f ()
+        T _ => 1
+        N => 2)
+      N => println 0
+    """
+
+storedLibSrc : String -> String
+storedLibSrc body =
+  """
+  export interface Def a where
+    def : a
+
+  export
+  lazily : Def a => (Unit -> a, Option a)
+  \{body}
+  """
+
+test "a served module's importers are judged by what its constrained bindings read" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let pair _ = do
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    let runs = do
+      _ <- stageStored root "lazily = (_ => def, None)"
+      _ <- pair ()
+      lazyRun <- pair ()
+      _ <- writeFile
+        "\{root}/lib.mdk"
+        (storedLibSrc "lazily = (_ => def, Some def)")
+      eager <- pair ()
+      eagerAgain <- pair ()
+      _ <- writeFile
+        "\{root}/lib.mdk"
+        (storedLibSrc "lazily = (_ => def, None)")
+      back <- pair ()
+      Ok (lazyRun, eager, eagerAgain, back)
+    match runs
+      Err e => fail e
+      Ok (lazyRun, eager, eagerAgain, back) =>
+        let exitOf (Checked code _ _ _, _) = code
+        expectAll [
+          expectEqual
+            [0, 1, 1, 0]
+            (map exitOf [lazyRun, eager, eagerAgain, back]),
+          uncurry (expectChecked 1 0) lazyRun,
+          uncurry (expectChecked 3 2) eager,
+          uncurry (expectChecked 1 0) eagerAgain,
+          uncurry (expectChecked 1 0) back,
+        ])
+
+-- An entry that imports the library of `formCodes` by [form] and stores [stored] in a field of
+-- type [field] of the value its own impl reads.
+formEntry : (String, String, String) -> String
+formEntry (form, field, stored) =
+  """
+  \{form}
+
+  data T = N | T (\{field})
+
+  impl Def T where
+    def = total
+
+  total : T
+  total = T \{stored}
+
+  main = println (match total
+    N => 0
+    T _ => 1)
+  """
+
+-- The exit codes of checks of `formEntry` for each of [forms], the imports read fresh and
+-- then served.
+formCodes : String ->
+  List (String, String, String) ->
+  <IO> Result String (List Int)
+formCodes dir forms =
+  let root = "\{dir}/p"
+  do
+    _ <- makeDir root
+    _ <- writeFile
+      "\{root}/lib.mdk"
+      """
+        export interface Def a where
+          def : a
+          pair : (a, a)
+          pair = (def, def)
+
+        export
+        both : Def a => (a, a)
+        both = (def, def)
+
+        export
+        apply : Def a => Int -> a
+        apply _ = def
+        """
+    _ <- writeFile
+      "\{root}/mid.mdk"
+      "export import lib.{Def, def, pair, both, apply}\n"
+    codes <- traverse
+      (form => do
+        _ <- writeFile "\{root}/main.mdk" (formEntry form)
+        (Checked fresh _ _ _) <- checkOver "" root
+        (Checked served _ _ _) <- checkOver "\{dir}/store" root
+        Ok [fresh, served])
+      forms
+    Ok (flatMap identity codes)
+
+test "a stored constrained binding is judged by its declaration under every form of import" =
+  let forms = [
+    ("import lib.{Def, def, NAME as x}", "x"),
+    ("import lib.{Def, def}\nimport mid.{NAME as x}", "x"),
+    ("import lib.{Def, def}\nimport mid as M", "M.NAME"),
+    ("import lib.*", "Lib.NAME"),
+    ("import mid.*", "NAME"),
+  ]
+  let spelled field name =
+    map
+      ((form, use) =>
+        (S.replaceAll "NAME" name form, field, S.replaceAll "NAME" name use))
+      forms
+  let refused = spelled "T, T" "both" ++ spelled "T, T" "pair"
+  let accepted = spelled "Int -> T" "apply"
+  withScratchDir (dir =>
+    expectEqual
+      (Ok (replicate 20 1 ++ replicate 10 0))
+      (formCodes dir (refused ++ accepted)))
 
 -- A program whose `link` is neither the first module a check of it reads nor its
 -- entry: `base` is below it and `over` between it and `main`.

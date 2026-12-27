@@ -1,0 +1,99 @@
+-- parse_failures: the errors of a source that does not parse, one for each
+-- declaration at fault.
+
+import char.{isAlphaAscii}
+import driver.diagnostic_value.{Diag}
+import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import frontend.ast.{Loc(..)}
+import frontend.parse_diagnostic.{
+  ParseDiagnostic(..), ParseDiagnosticKind(..), diagnosticLoc,
+  renderParseDiagnostic
+}
+import frontend.parse_recovery.{defaultRecoveryLimits, unsafeBoundaryMsg}
+import frontend.parse_result.{ParseError, parseErrorDiagnostic}
+import frontend.recovery_result.{
+  RecoveredSource, RecoveryCompleteness(..), RecoveryStop(..),
+  recoveredCompleteness, recoveredDiagnostics
+}
+import frontend.syntax_source.{publishSyntax, syntaxRecovered}
+import list.{drop, last, sortOn, span, splitAt, uniqueBy}
+import string.{contains, join, split, take, toChars}
+
+-- The errors of [src], which failed to parse with [e], in source order: one for
+-- each declaration that does not parse.  The declarations after the first bad one
+-- are judged by recovery, which can lose its place; when what it found does not
+-- hold [e] itself, [e] stands alone.  Recovery may read a declaration again, and
+-- then finds the one mistake twice.
+export
+parseFailureDiags : String -> String -> ParseError -> List Diag
+parseFailureDiags path src e =
+  let first = parseErrorDiagnostic e
+  let found = failuresFrom recoveryPasses src
+  let told = match find (sameFailure first) found
+    Some _ =>
+      found
+        |> filter (d => sameFailure first d || standsAlone d)
+        |> uniqueBy sameFailure
+    None => [first]
+  map (parseDiagnosticToDiag path) (sortOn (lineCol << diagnosticLoc) told)
+
+sameFailure : ParseDiagnostic -> ParseDiagnostic -> Bool
+sameFailure a b =
+  lineCol (diagnosticLoc a) == lineCol (diagnosticLoc b)
+    && renderParseDiagnostic a == renderParseDiagnostic b
+
+lineCol : Loc -> (Int, Int)
+lineCol (Loc _ line col _ _) = (line, col)
+
+-- Whether [d] is a mistake of its own, and not the rest of the declaration before
+-- it: a token that no declaration starts with says only that parsing went on there.
+standsAlone : ParseDiagnostic -> Bool
+standsAlone (ParseDiagnostic (GenericParse said) (Loc _ _ col _ _) _) =
+  col > 0 && said /= unsafeBoundaryMsg
+standsAlone _ = True
+
+-- How often recovery starts again after a token it cannot read past.
+recoveryPasses : Int
+recoveryPasses = 16
+
+-- What recovery finds in [src], and again from the first declaration after each
+-- place where it had to stop.
+failuresFrom : Int -> String -> List ParseDiagnostic
+failuresFrom passes src = match publishSyntax defaultRecoveryLimits src
+  Err _ => []
+  Ok source =>
+    let recovered = syntaxRecovered source
+    let found = recoveredDiagnostics recovered
+    let onwards = do
+      guard (passes > 1 && stoppedEarly recovered)
+      stop <- last found
+      blankedPast (fst (lineCol (diagnosticLoc stop))) src
+    found ++ option [] (failuresFrom (passes - 1)) onwards
+
+stoppedEarly : RecoveredSource -> Bool
+stoppedEarly recovered = match recoveredCompleteness recovered
+  Partial StoppedLexically => True
+  Partial StoppedDelimiter => True
+  Partial StoppedBoundary => True
+  _ => False
+
+-- [src] with its lines through the declaration that holds line [line] made empty, so
+-- that what follows keeps its position.  None when no declaration follows, or when a
+-- text or comment of several lines opens or closes on the way: its lines are not code.
+blankedPast : Int -> String -> Option String
+blankedPast line src =
+  let rows = split "\n" src
+  let (before, after) = splitAt line rows
+  let (skipped, rest) = span (not << opensDeclaration) after
+  let read = drop (line - 1) before ++ skipped
+  if isEmpty rest || any holdsBlockMark read then
+    None
+  else
+    Some (join "\n" (map (_ => "") (before ++ skipped) ++ rest))
+
+opensDeclaration : String -> Bool
+opensDeclaration row =
+  any (c => isAlphaAscii c || c == '_') (toChars (take 1 row))
+
+holdsBlockMark : String -> Bool
+holdsBlockMark row = any (mark => contains mark row) ["\"\"\"", "{-", "-}"]

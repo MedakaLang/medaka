@@ -1,5 +1,5 @@
 # META
-source_lines=2182
+source_lines=2202
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -2089,8 +2089,8 @@ goalWords depth (word :: rest) =
     word :: goalWords after rest
 
 -- What the index says of an entry after its link: a value's type, or the first
--- line of a type's declaration.  A search of the index for a name is then
--- answered with what the name is, with no page to open.
+-- line of a type's declaration with its constructors.  A search of the index for a
+-- name is then answered with what the name is, with no page to open.
 indexSignature : String -> String -> String
 indexSignature name sig = match splitNl sig
   [] => ""
@@ -2101,7 +2101,27 @@ indexSignature name sig = match splitNl sig
     else if startsWith own first then
       ": `\{dsub (dlen own) (dlen first) first}`"
     else
-      ": `\{first}`"
+      ": `\{first}\{indexConstructors sig}`"
+
+-- The constructors of a type's declaration on one line: with their fields when that
+-- line stays short, and else by name, a `…` after each that takes any.
+indexConstructors : String -> String
+indexConstructors sig =
+  let cases =
+    filter
+      (line => startsWith "  = " line || startsWith "  | " line)
+      (splitNl sig)
+  let whole = stringConcat (map (dsub 1 1000) cases)
+  if not (startsWith "data " sig) || dlen whole <= 80 then
+    whole
+  else
+    stringConcat (map shortCase cases)
+
+shortCase : String -> String
+shortCase line = match split " " (dsub 2 (dlen line) line)
+  bar :: name :: [] => " \{bar} \{name}"
+  bar :: name :: _ => " \{bar} \{name} …"
+  _ => ""
 
 -- The first sentence of a prose block: up to and including the first `.`
 -- that ends a word, or the first line when there is none.  Newlines inside
@@ -2710,7 +2730,11 @@ loadFailureText filename roots =
 (DFunDef false "goalWords" (PWild (PList)) (EListLit))
 (DFunDef false "goalWords" ((PVar "depth") (PCons (PVar "word") (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EBinOp "-" (EBinOp "+" (EVar "depth") (EApp (EApp (EVar "countWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "("))))) (EVar "word"))) (EApp (EApp (EVar "countWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar ")"))))) (EVar "word")))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "("))) (EVar "word")) (EBinOp "::" (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (EApp (EVar "dlen") (EVar "word"))) (EVar "word")) (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest"))) (EBinOp "::" (EVar "word") (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest"))))))))
 (DTypeSig false "indexSignature" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`"))))))))))
+(DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "indexConstructors") (EVar "sig")))) (ELit (LString "`"))))))))))
+(DTypeSig false "indexConstructors" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "indexConstructors" ((PVar "sig")) (EBlock (DoLet false false (PVar "cases") (EApp (EApp (EVar "filter") (ELam ((PVar "line")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "  = "))) (EVar "line")) (EApp (EApp (EVar "startsWith") (ELit (LString "  | "))) (EVar "line"))))) (EApp (EVar "splitNl") (EVar "sig")))) (DoLet false false (PVar "whole") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (ELit (LInt 1000)))) (EVar "cases")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "data "))) (EVar "sig"))) (EBinOp "<=" (EApp (EVar "dlen") (EVar "whole")) (ELit (LInt 80)))) (EVar "whole") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "shortCase")) (EVar "cases")))))))
+(DTypeSig false "shortCase" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shortCase" ((PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EApp (EVar "dlen") (EVar "line"))) (EVar "line"))) (arm (PCons (PVar "bar") (PCons (PVar "name") (PList))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "bar"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (arm (PCons (PVar "bar") (PCons (PVar "name") PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "bar"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " …")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "periodRe" (TyCon "Regex"))
 (DFunDef false "periodRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\."))))
 (DTypeSig false "newlineRe" (TyCon "Regex"))
@@ -3252,7 +3276,11 @@ loadFailureText filename roots =
 (DFunDef false "goalWords" (PWild (PList)) (EListLit))
 (DFunDef false "goalWords" ((PVar "depth") (PCons (PVar "word") (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EBinOp "-" (EBinOp "+" (EVar "depth") (EApp (EApp (EVar "countWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "("))))) (EVar "word"))) (EApp (EApp (EVar "countWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar ")"))))) (EVar "word")))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "("))) (EVar "word")) (EBinOp "::" (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (EApp (EVar "dlen") (EVar "word"))) (EVar "word")) (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest"))) (EBinOp "::" (EVar "word") (EApp (EApp (EVar "goalWords") (EVar "after")) (EVar "rest"))))))))
 (DTypeSig false "indexSignature" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`"))))))))))
+(DFunDef false "indexSignature" ((PVar "name") (PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "own") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : ")))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EIf (EApp (EApp (EVar "startsWith") (EVar "own")) (EVar "first")) (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "dsub") (EApp (EVar "dlen") (EVar "own"))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "indexConstructors") (EVar "sig")))) (ELit (LString "`"))))))))))
+(DTypeSig false "indexConstructors" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "indexConstructors" ((PVar "sig")) (EBlock (DoLet false false (PVar "cases") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "line")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "  = "))) (EVar "line")) (EApp (EApp (EVar "startsWith") (ELit (LString "  | "))) (EVar "line"))))) (EApp (EVar "splitNl") (EVar "sig")))) (DoLet false false (PVar "whole") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "dsub") (ELit (LInt 1))) (ELit (LInt 1000)))) (EVar "cases")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "data "))) (EVar "sig"))) (EBinOp "<=" (EApp (EVar "dlen") (EVar "whole")) (ELit (LInt 80)))) (EVar "whole") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "shortCase")) (EVar "cases")))))))
+(DTypeSig false "shortCase" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shortCase" ((PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 2))) (EApp (EVar "dlen") (EVar "line"))) (EVar "line"))) (arm (PCons (PVar "bar") (PCons (PVar "name") (PList))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "bar"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (arm (PCons (PVar "bar") (PCons (PVar "name") PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "bar"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " …")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "periodRe" (TyCon "Regex"))
 (DFunDef false "periodRe" () (EApp (EVar "compileOrPanic") (ELit (LString "\\."))))
 (DTypeSig false "newlineRe" (TyCon "Regex"))

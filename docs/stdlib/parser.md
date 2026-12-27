@@ -521,6 +521,25 @@ write a repetition with `many` or `sepBy`, which use constant stack.
 Ok "x"
 ```
 
+A grammar of several rules is a function of the parser being defined,
+and the rules that use it stand in its `where`:
+
+```medaka
+import parser.{Parser, between, char, choice, many, recursive, run}
+
+-- The number of `x` in a nested list, such as `[x[xx]]`.
+count : Parser Int
+count = recursive grammar
+
+grammar : Parser Int -> Parser Int
+grammar item = choice [leaf, items]
+  where
+    leaf = deferMap (_ => 1) (char 'x')
+    items = deferMap sum (between (char '[') (char ']') (many item))
+
+main = println (debug (run count "[x[xx]]"))
+```
+
 ## Instances
 
 ### `Display ParseError`

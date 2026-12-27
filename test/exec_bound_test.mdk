@@ -61,6 +61,8 @@ layOut dir = do
       "other/outside",
       "bin/tools/deep",
     ]
+  -- A file the system starts as no program: it has no interpreter line.
+  writeFileMode "\{dir}/bin/bare" 493 "echo bin/bare\n"
   -- `tobin/tools/deep` is a file under a directory of `PATH` whose path
   -- there begins with `to`, and no name.
   makeSymlink "bin" "\{dir}/tobin"
@@ -129,6 +131,8 @@ expectRunsIn name exec told = withScratchDir (dir =>
       ),
     ])
 
+-- The policy that grants the programs [exec], a list's elements, or every
+-- program when it is `true`.
 policy : String -> String
 policy exec = unlines [
   "[agent.capabilities]",
@@ -136,7 +140,7 @@ policy exec = unlines [
   "Clock = true",
   "FileRead = \"bin/solo\"",
   "FileWrite = \"late/solo\"",
-  "Exec = [\{exec}]",
+  if exec == "true" then "Exec = true" else "Exec = [\{exec}]",
 ]
 
 refused : String -> String -> String
@@ -166,6 +170,8 @@ bounds = unlines [
   "missing path outside: \{refused "./bin/../other/absent" "\"./bin/*\""}",
   "a program named as a directory: exit 127: \"\"",
   "a directory: exit 127: \"\"",
+  "a program named with a final dot: exit 127: \"\"",
+  "a file that is no program: exit 127: \"\"",
   "batch refused: \{refused "./bin/leak" "\"./bin/*\""}; \{refused "./bin/leak" "\"./bin/*\""}",
   "batch: bin/tool a; bin/tool b",
   "planted earlier in PATH: \{refused "solo" "\"solo\""}",
@@ -182,6 +188,20 @@ test "a call and the bounds around it admit the real file that would run" =
     "\"./bin/*\", \"solo\", \"./solo\", \"to*\", \"no-such-*\", \"sh\""
     bounds
     bounds
+
+-- The fixture hands each name to `runCommand` through a parameter under the
+-- whole `Exec`, so no bound is in force and the runtime looks the name up.
+test "a start with no bound hands the first file found to the system as it is" =
+  expectRuns "unbound" "true" unbound unbound
+
+unbound : String
+unbound = unlines [
+  "a name: bin/tool",
+  "a file that is no program, by name: exit 127: \"\": Exec format error",
+  "a file that is no program, by path: exit 127: \"\": Exec format error",
+  "a file with no interpreter, earlier in PATH: exit 127: \"\": No such file or directory",
+  "a path spelled as a directory: exit 127: \"\": Not a directory",
+]
 
 -- A `..` that the path's text leaves in place is refused with nothing looked
 -- up, so the answer does not tell what lies at the names it passes.

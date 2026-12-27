@@ -6863,6 +6863,51 @@ DEDENT
 NEWLINE
 IDENT "singleOp"
 IDENT "ctx"
+IDENT "src"
+IDENT "len"
+IDENT "pos"
+IDENT "_depth"
+IDENT "_id"
+CHAR "?"
+INDENT
+PIPE
+IDENT "pos"
+PLUS
+INT 1
+LT
+IDENT "len"
+AND
+IDENT "at"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "?"
+EQUAL
+INDENT
+IDENT "lexErrorTok"
+IDENT "ctx"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+LPAREN
+UPPER "HsOperator"
+STRING "??"
+STRING "optionOr default x"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "singleOp"
+IDENT "ctx"
 IDENT "_src"
 IDENT "_len"
 IDENT "pos"

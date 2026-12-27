@@ -1842,7 +1842,7 @@ test "a malformed file is refused" = match preludeInterface ()
       (
         "too few fields",
         expectEqual
-          (Some ("file/0/section.2", "interface: expected 20 field(s)"))
+          (Some ("file/0/section.2", "interface: expected 21 field(s)"))
           (failureOf (withSection "x")),
       ),
     ]
@@ -2020,7 +2020,7 @@ test "a missing or malformed owning declaration basis refuses the interface" =
         (
           "missing basis",
           expectEqual
-            (Some ("file/0/section.2", "interface: expected 20 field(s)"))
+            (Some ("file/0/section.2", "interface: expected 21 field(s)"))
             (failureOf (alter [])),
         ),
         (

@@ -32,6 +32,11 @@ export
 defaultRecoveryLimits : RecoveryLimits
 defaultRecoveryLimits = RecoveryLimits 8388608 500000 4096 32
 
+-- What recovery says of a declaration whose parse ended before the next one starts.
+export
+unsafeBoundaryMsg : String
+unsafeBoundaryMsg = "declaration did not end at a safe boundary"
+
 data DelimiterKind =
   | Paren
   | Bracket
@@ -262,11 +267,7 @@ recoverLoop run state =
                 reject
                   run
                   state
-                  (failureDiag
-                    ctx
-                    size
-                    q
-                    (GenericParse "declaration did not end at a safe boundary"))
+                  (failureDiag ctx size q (GenericParse unsafeBoundaryMsg))
         PErr f q =>
           let (said, at) = reportedFailure ctx f q
           rejectFailure said at

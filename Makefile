@@ -603,7 +603,7 @@ inlang-case-mapping-conformance-test:
 ## `readFile`, an extern `medaka test`'s interpreter engine does
 ## not bind.
 inlang-frontend-native-tests:
-	./medaka test --native compiler/frontend/exhaust_test.mdk compiler/frontend/resolve_test.mdk
+	./medaka test --native compiler/frontend/exhaust_test.mdk compiler/frontend/exhaust_search_test.mdk compiler/frontend/resolve_test.mdk
 
 ## analyzeToLines over the resolve/exhaust/check_match fixtures, called
 ## in-process (replaces the diagnostics_main probe row). A `*_test.mdk`
@@ -688,11 +688,12 @@ inlang-frontend-name-scope-test:
 inlang-frontend-name-scope-alloc-test:
 	./medaka test compiler/frontend/name_scope_alloc_test.mdk
 
-## compiler/driver/loader_test.mdk and cli_diagnostics_test.mdk are `*_test.mdk`
-## siblings, outside every entry's import closure ([W-MODULE-BLIND]): they pin the
-## test-sibling relation and what the verbs report about a program of several modules.
+## compiler/driver/loader_test.mdk, cli_diagnostics_test.mdk and
+## parse_failures_test.mdk are `*_test.mdk` siblings, outside every entry's import
+## closure ([W-MODULE-BLIND]): they pin the test-sibling relation, what the verbs report
+## about a program of several modules, and which parse errors a source has.
 inlang-driver-loader-test:
-	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk
+	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk
 
 ## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside
 ## every entry's import closure ([W-MODULE-BLIND]): it pins the dependency

@@ -2085,8 +2085,8 @@ goalWords depth (word :: rest) =
     word :: goalWords after rest
 
 -- What the index says of an entry after its link: a value's type, or the first
--- line of a type's declaration.  A search of the index for a name is then
--- answered with what the name is, with no page to open.
+-- line of a type's declaration with its constructors.  A search of the index for a
+-- name is then answered with what the name is, with no page to open.
 indexSignature : String -> String -> String
 indexSignature name sig = match splitNl sig
   [] => ""
@@ -2097,7 +2097,27 @@ indexSignature name sig = match splitNl sig
     else if startsWith own first then
       ": `\{dsub (dlen own) (dlen first) first}`"
     else
-      ": `\{first}`"
+      ": `\{first}\{indexConstructors sig}`"
+
+-- The constructors of a type's declaration on one line: with their fields when that
+-- line stays short, and else by name, a `…` after each that takes any.
+indexConstructors : String -> String
+indexConstructors sig =
+  let cases =
+    filter
+      (line => startsWith "  = " line || startsWith "  | " line)
+      (splitNl sig)
+  let whole = stringConcat (map (dsub 1 1000) cases)
+  if not (startsWith "data " sig) || dlen whole <= 80 then
+    whole
+  else
+    stringConcat (map shortCase cases)
+
+shortCase : String -> String
+shortCase line = match split " " (dsub 2 (dlen line) line)
+  bar :: name :: [] => " \{bar} \{name}"
+  bar :: name :: _ => " \{bar} \{name} …"
+  _ => ""
 
 -- The first sentence of a prose block: up to and including the first `.`
 -- that ends a word, or the first line when there is none.  Newlines inside

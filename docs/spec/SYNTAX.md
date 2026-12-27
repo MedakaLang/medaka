@@ -1642,7 +1642,8 @@ Rules, each a located error when broken:
   when its last argument is given. A row on an earlier arrow
   (`Int -> <FFI "c"> Int -> Int`) is `T-FFI-EARLY-ROW`.
 - Only the types in `compiler/FFI-ABI.md` §1 may cross: `Int`, `Float`, `Bool`,
-  `Char`, `String`, `Array Int`, `Unit`. Anything else is `T-FFI-NONCROSSABLE`.
+  `Char`, `String`, `Array Int`, `Unit`, and the fixed-width integers `U8`, `U16`,
+  `U32`, `U64`, `I32` and `I64`. Anything else is `T-FFI-NONCROSSABLE`.
   An `Array Int` crosses as an argument only: a reached extern that returns one is
   refused with the same code by `build` and `check --target`, since a foreign call
   returns one value and the array would come with no length.
