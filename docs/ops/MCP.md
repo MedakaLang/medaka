@@ -150,8 +150,12 @@ a tool error. The server continues handling subsequent requests.
   to write, and every file under the working directory whose imports write
   that name is checked as a changed file, with its own dependents: `The 2 files
   under the working directory whose imports name util are checked as changed
-  files.` A file that imports another module of that name is checked too. The
-  paths are:
+  files.` When a manifest above the working directory, inside the same git
+  repository, governs it, the files of that whole project are searched, those
+  above the working directory included, and the line names the project: `The
+  1 file in the project at ..
+  whose imports name util is checked as a changed file.` A file that imports
+  another module of that name is checked too. The paths are:
   - a `.mdk` file, a directory, a link or a submodule that was deleted or
     renamed (`src/util.mdk is gone.`);
   - a link that changed, or whose way to what it stands for meets a changed
@@ -170,6 +174,8 @@ a tool error. The server continues handling subsequent requests.
   - the directory of a `medaka.toml` that is new or gone. A new one takes the
     files under it out of the project above, and every file of that project is
     checked as well; the files under a gone one are checked as changed files.
+    When the manifest that is gone governed the working directory from above,
+    those are the files under the working directory.
 
   git is asked only for names: the paths that differ, and the paths it
   tracks, or neither tracks nor ignores. The files are read by the tool, and
@@ -262,8 +268,12 @@ a tool error. The server continues handling subsequent requests.
   module they share is checked once: a file that half of a large project imports is
   checked with its hundred tests in the time of two or three checks of one program.
   What a check finds in a module is the same in that load as in a check of each
-  entry. The project's member of the document says how many entries were loaded so
-  in `checkedTogether`.
+  entry. A verdict on a whole graph is not: two impls that overlap, or one C symbol
+  that two modules bind at two signatures, do so in the load of each program that
+  reads both, and the load of every entry together cannot say which those are. With
+  one of these two verdicts the load stands for no entry, and the
+  entries are checked one by one. The project's member of the document says how
+  many entries were loaded together in `checkedTogether`.
 - **Entries checked one by one.** An entry is left out of that load and checked alone
   when a file of its load imports another file beside it than below the project,
   when its path spells no module, when a file it reads cannot be parsed, and under a
@@ -277,7 +287,13 @@ a tool error. The server continues handling subsequent requests.
   first, which says how
   many more checks reach the rest and which bound stopped the call. A file of the
   project that does not parse is listed on such a line too, unless a check read it
-  and reported its error: whether it depends on the change is not known. A program
+  and reported its error: whether it depends on the change is not known. A project
+  is read by a walk of its directory that stops after 100000 entries, ignored
+  files and directories included. When it stops, an `INCOMPLETE:` line says that
+  some files of the project were not read, and the project's member of the document
+  has `fileLimitReached`: a file that was not read is no dependent of the change
+  here. A test file depends on the file it is the sibling of when it imports it, as
+  any file does. A program
   that was checked only as a module of another load, so that its `main` was not
   judged, is listed on a line of its own
   and in `asModulesOnly`. A server keeps what its checks found while no file
