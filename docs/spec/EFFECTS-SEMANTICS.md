@@ -2630,7 +2630,8 @@ declared variance (§6.4). Starting positive at the entry's type:
   type of its own and call the entry at that type. That instance is the host's own code, as a
   function value the host supplies is, so what it performs is not charged and the verdict stands.
   Both verbs say so in one line for each such goal: `manifest` as `# open`, and `check-policy`
-  under its verdict.
+  under its verdict. A goal that is one type variable, `Num a`, has no line: its instance chooses
+  no type, since the host names `a` where it calls the entry.
 
 `manifest` and `check-policy` share this summary
 (`compiler/types/effect_invocation.mdk`).

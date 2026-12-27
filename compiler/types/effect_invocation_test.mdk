@@ -208,6 +208,21 @@ test "a goal nothing answers is unanswered where the host could run its answer" 
       expectEqual (["Below e"], []) (open ["Below e"] runs),
     ]
 
+test "a goal that is one type variable is answered by the type the host names" =
+  let a = TVar (Ref (Unbound 3 1))
+  let answered args =
+    let context = ContextGoal {
+      cgGoal = "Mk",
+      cgArgs = args,
+      cgAnswered = [],
+      cgUnanswered = [],
+    }
+    (invocationSummary ops [context] (Forall [] [] [] [] pure a)).ivAnswered
+  expectAll [
+    expectEqual [] (answered [a]),
+    expectEqual ["Mk"] (answered [a, unit]),
+  ]
+
 test "each authority instantiation of a head is opened, and a growing type ends" = expectAll
   [
     expectEqual

@@ -486,6 +486,10 @@ test "manifest_emit: a method as the entry is charged with its instances" =
   expectEach [
     ("the interface's predicate", shows "make"),
     ("the method's own context", shows "remake"),
+    (
+      "goals of one variable, whose type the caller names",
+      golden "open_goal_plugin.mdk" "summed" "[package.capabilities]",
+    ),
   ]
 
 -- An instance answers a goal when its premises have answers that end.

@@ -60,4 +60,8 @@ pinged a = ping (Box a)
 ended : Deep (Box a) r => a -> r
 ended a = deep (Box a)
 
+-- the caller names the one type of each goal
+summed : (Num a, Mappable f) => f a -> f a
+summed = map (+ fromInt 1)
+
 main = println 1

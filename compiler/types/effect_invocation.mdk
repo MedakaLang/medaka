@@ -55,6 +55,8 @@ public export data ContextGoal = ContextGoal {
 -- imports the entry's can declare one, which may give a value that performs anything.
 -- [ivAnswered] are the goals that decide so and that the program does answer: a host that
 -- answers one by an instance of its own supplies that code, as it supplies a function value.
+-- A goal that is one type variable is none of them: its instance chooses no type, since the
+-- host that calls the entry names the variable's.
 public export data Invocation = Invocation {
   ivAtoms : List Atom,
   ivUnanswered : List String,
@@ -117,9 +119,18 @@ chargeContext ops context open reached =
             (reached.ivAnswered
               ++ filterMap
                 ((g, _) =>
-                  if isEmpty g.cgUnanswered then Some g.cgGoal else None)
+                  if isEmpty g.cgUnanswered && not (isOneVariable g.cgArgs) then
+                    Some g.cgGoal
+                  else
+                    None)
                 charged),
       }
+
+isOneVariable : List Mono -> Bool
+isOneVariable [t] = match normalize t
+  TVar _ => True
+  _ => False
+isOneVariable _ = False
 
 -- The variables of [types], each by the one number it has among types, rows and
 -- authorities.
