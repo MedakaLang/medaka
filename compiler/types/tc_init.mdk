@@ -297,39 +297,63 @@ rulesOver inputs g values reads reach =
           acc)
       omEmpty
       g.igraphNodes
+  let readers = option omEmpty (runReaders reads) reach
+  let evaluates = readsAtInit reads readers
   flatMap
-    (n => purityViolation inputs n ++ cycleViolation reach reads labels n)
+    (n => purityViolation inputs n ++ cycleViolation reach evaluates labels n)
     values
 
--- Whether a mention reads a node [admit] lets through while its own node initialises: it
--- evaluates one, it stores a value, or it stores a definition a use evaluates with no
--- argument, whose body reads one.
-readsAtInit : InitReads -> (String -> Bool) -> InitMention -> Bool
-readsAtInit reads admit m0 = go omEmpty [m0]
-  where
-    go _ [] = False
-    go seen (m :: rest) = match m.mentionPosition
-      AtDeref => admit m.mentionTarget || go seen rest
-      AtStore if omHasKey m.mentionTarget reads.irValues =>
-        admit m.mentionTarget || go seen rest
-      AtStore => match omLookup m.mentionTarget reads.irRuns
-        None => go seen rest
-        Some runs =>
-          let key = "\{m.mentionTarget} \{m.mentionDef}"
-          if omHasKey key seen then
-            go seen rest
-          else
-            go (omInsert key () seen) (runsNamed m.mentionDef runs ++ rest)
-      AtGuard => go seen rest
-      AtDelay => go seen rest
+-- Whether a mention reads its target while its own node initialises: it evaluates the
+-- target, it stores a value, or it stores a definition of [readers] (`runReaders`).
+readsAtInit : InitReads -> OrdMap Unit -> InitMention -> Bool
+readsAtInit reads readers m = match m.mentionPosition
+  AtDeref => True
+  AtStore =>
+    omHasKey m.mentionTarget reads.irValues
+      || omHasKey (runKey m.mentionTarget m.mentionDef) readers
+  AtGuard => False
+  AtDelay => False
 
--- What a use of the definition [def] of a node with [runs] evaluates.  A dictionary handed to
--- an imported binding names no method: the binding may read any that has no parameter.
-runsNamed : String -> OrdMap (List InitMention) -> List InitMention
-runsNamed def runs = match omLookup def runs
-  Some ms => ms
-  None if def == "" => flatMap snd (M.entries runs)
-  None => []
+runKey : String -> String -> String
+runKey node def = "\{node} \{def}"
+
+-- The definitions (`runKey`) whose evaluation reads a node of their own node's component,
+-- through the definitions it stores in turn.  A definition that leads back to a component
+-- is a member of it, so no other one can read it.
+runReaders : InitReads -> MayReach -> OrdMap Unit
+runReaders reads reach =
+  let inOwn node m =
+    omLookup m.mentionTarget reach.mrComp == omLookup node reach.mrComp
+  let runs = flatMap (runsOfNode inOwn) (M.entries reads.irRuns)
+  let direct = filter ((_, ms) => any (readsAtInit reads omEmpty) ms) runs
+  let storedBy =
+    fold
+      (acc (key, ms) =>
+        fold
+          (acc2 m =>
+            let used = runKey m.mentionTarget m.mentionDef
+            omInsert used (key :: optionOr [] (omLookup used acc2)) acc2)
+          acc
+          ms)
+      omEmpty
+      runs
+  reachSet storedBy (map fst direct)
+
+-- The definitions of one row of `irRuns` by `runKey`, each with the mentions [admit] lets
+-- through.  A dictionary handed to an imported binding names no method, and the binding may
+-- read any that has no parameter, so "" stands for them all where nothing is named "".
+runsOfNode : (String -> InitMention -> Bool) ->
+  (String, OrdMap (List InitMention)) ->
+  List (String, List InitMention)
+runsOfNode admit (node, defs) =
+  let named =
+    map
+      ((def, ms) => (runKey node def, filter (admit node) ms))
+      (M.entries defs)
+  if omHasKey "" defs then
+    named
+  else
+    (runKey node "", flatMap snd named) :: named
 
 -- The may-reach components I3 reads, or `None` when every value is alone in its own.  A
 -- value that reads no node at initialisation, or that no other node mentions, is alone in
@@ -337,10 +361,13 @@ runsNamed def runs = match omLookup def runs
 -- reads one.
 valueReach : InitGraph -> InitReads -> List InitNode -> Option MayReach
 valueReach g reads values =
+  let mayRead m =
+    readsAtInit reads omEmpty m
+      || m.mentionPosition == AtStore && omHasKey m.mentionTarget reads.irRuns
   let evaluating =
     fold
       (acc n =>
-        if any (readsAtInit reads (_ => True)) n.inodeMentions then
+        if any mayRead n.inodeMentions then
           omInsert n.inodeName () acc
         else
           acc)
@@ -372,14 +399,15 @@ purityViolation inputs n = match omLookup n.inodeName inputs.iiSchemes
 -- included, while it initialises: it evaluates the node (`AtDeref`), or it stores the node
 -- and the node is a value (`AtStore`), or what it stores is run then and reads the node
 -- (`inodeRuns`).  A stored function is not run, and an `AtGuard` or `AtDelay` mention is
--- not read until called.  The path is the shortest one back to the value whose first hop is such a read; a later hop is any mention inside the
--- component, since a function or impl node's body may run when called.
+-- not read until called.  [evaluates] tells such a read (`readsAtInit`).  The path is the
+-- shortest one back to the value whose first hop is such a read; a later hop is any
+-- mention inside the component, since a function or impl node's body may run when called.
 cycleViolation : Option MayReach ->
-  InitReads ->
+  (InitMention -> Bool) ->
   OrdMap String ->
   InitNode ->
   List InitViolation
-cycleViolation reach reads labels n =
+cycleViolation reach evaluates labels n =
   let c = do
     r <- reach
     omLookup n.inodeName r.mrComp
@@ -389,7 +417,7 @@ cycleViolation reach reads labels n =
   let starts =
     fold
       (acc m =>
-        if inGroup m.mentionTarget && readsAtInit reads inGroup m then
+        if inGroup m.mentionTarget && evaluates m then
           m.mentionTarget :: acc
         else
           acc)
