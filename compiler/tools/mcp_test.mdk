@@ -18,7 +18,7 @@ import tools.mcp.{
 }
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
-  checkWithDependents, importersAmong, placeOf, sourcesIn
+  checkWithDependents, importersAmong, sourcesIn
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
@@ -495,7 +495,7 @@ test "a reader is checked while the call has time, and is named when it has none
     let reader = "\{dir}/main.mdk"
     let files = [("util.mdk", shoutOf "String"), ("main.mdk", usesShout "util")]
     let outcome clock =
-      let alone = checkedPrograms (toolchain ()) startsProgram (_ => []) [util]
+      let alone = checkedPrograms (toolchain ()) startsProgram [util]
       match alone [reader, util] clock
         Ok made => (made.pcChecked, made.pcInside, made.pcLate)
         Err _ => ([], [], [])
@@ -1322,8 +1322,9 @@ test "a program that is a link into a directory with a dot is an importer too" =
     (dir found => expectEqual ["\{dir}/./main.mdk"] found.chImporters)
 
 -- A file a program reads from the program's own directory does not load from
--- the directory it is in, so a check of it alone would fail for no change.
-test "a file a program reads is checked as the program reads it, not alone" =
+-- the directory it is in: a check of it alone fails for no change, and that is
+-- told apart from the errors.  A file beside the program needs no check.
+test "an error a file has only alone is told apart when a program reads the file" =
   let result = withTempDir "medaka-alone-" (dir =>
     let files = [
       ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
@@ -1331,10 +1332,7 @@ test "a file a program reads is checked as the program reads it, not alone" =
       ("b.mdk", "export\nf : Int\nf = 2\n"),
     ]
     let at name = "\{dir}/\{name}"
-    let b = placeOf (at "b.mdk")
-    let readsOf file = if file == at "sub/a.mdk" then [b] else []
-    let alone =
-      checkedPrograms (toolchain ()) startsProgram readsOf [at "b.mdk"]
+    let alone = checkedPrograms (toolchain ()) startsProgram [at "b.mdk"]
     if all
       isOk
       (map
@@ -1342,7 +1340,13 @@ test "a file a program reads is checked as the program reads it, not alone" =
         files) then match alone [at "sub/a.mdk", at "main.mdk"] (_ => True)
       Ok made => expectAll [
         expectEqual [at "main.mdk"] made.pcChecked,
-        expectEqual [at "b.mdk", at "sub/a.mdk"] made.pcInside,
+        expectEqual [at "b.mdk"] made.pcInside,
+        expectEqual
+          [(at "sub/a.mdk", at "main.mdk")]
+          (map ((file, program, _) => (file, program)) made.pcApart),
+        expectTextContainsAll
+          ["unknown module: b"]
+          (unlines (map ((_, _, line) => line) made.pcApart)),
         expectFalse (contains "\"code\"" made.pcBody),
       ]
       Err _ => fail "the check was refused"
@@ -1390,9 +1394,7 @@ test "a project says which program it did not check as a link starts it" =
 -- The checks of the files of [found] that have no manifest above them.
 programsOf : Changed -> <IO> Option ProgramChecks
 programsOf found =
-  let readsOf file =
-    option [] snd (find (entry => fst entry == file) found.cdReads)
-  let alone = checkedPrograms (toolchain ()) startsProgram readsOf found.cdAlone
+  let alone = checkedPrograms (toolchain ()) startsProgram found.cdAlone
   toOption (alone found.cdReaders (_ => True))
 
 -- [file] of the repository was checked alone, and an error was found.
@@ -1426,9 +1428,21 @@ test "a file at a second place is checked there when no program read it there" =
     (dir => isOk (writeIn dir ("tools/util.mdk", stringOf "f")))
     (brokenAlone "tools/lib.mdk")
 
+-- [file] of the repository has an error only as a program of its own.
+brokenApart : String -> String -> Changed -> <IO> Expectation
+brokenApart file dir found = match programsOf found
+  Some made => expectAll [
+    expectEqual ["\{dir}/\{file}"] (map ((part, _, _) => part) made.pcApart),
+    expectTextContainsAll
+      ["type mismatch"]
+      (unlines (map ((_, _, line) => line) made.pcApart)),
+    expectFalse (contains "\"code\"" made.pcBody),
+  ]
+  None => fail "the check was refused"
+
 -- The program read `sub/a.mdk` with the `c` beside the program, not the
 -- changed one beside `sub/a.mdk`.
-test "a file a program read without the changed file it reads is checked alone" =
+test "a file that fails only alone, against a changed file its program does not read, is told apart" =
   afterEdit
     [
       ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
@@ -1438,7 +1452,74 @@ test "a file a program read without the changed file it reads is checked alone" 
     ]
     nothing
     (dir => isOk (writeIn dir ("sub/c.mdk", stringOf "f")))
-    (brokenAlone "sub/a.mdk")
+    (brokenApart "sub/a.mdk")
+
+-- The program reads both `c` files, and `sub/a.mdk` with the one beside the
+-- program: reading the changed one in the same check is not a check of
+-- `sub/a.mdk` against it.
+test "a file is not checked against a changed file its program reads for itself" =
+  afterEdit
+    [
+      (
+        "main.mdk",
+        "import sub.a.{g}\nimport sub.c.{f}\n\nmain = println (g + f)\n",
+      ),
+      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("c.mdk", intOf "f"),
+      ("sub/c.mdk", intOf "f"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("sub/c.mdk", "export\nf : Int\nf = 2\n")))
+    (dir found => match programsOf found
+      Some made => expectAll [
+        expectSatisfies
+          "has sub/a.mdk among the files checked alone"
+          (any (== "\{dir}/sub/a.mdk"))
+          made.pcChecked,
+        expectEqual [] made.pcInside,
+      ]
+      None => fail "the check was refused")
+
+-- The check of `sub/a.mdk` alone reads `sub/c.mdk`, and what it finds is
+-- told apart, since `main.mdk` reads `sub/a.mdk`: it has not checked
+-- `sub/c.mdk` for the answer.
+test "a check whose errors are told apart vouches for no file it read" =
+  afterEdit
+    [
+      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
+      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("c.mdk", intOf "f"),
+      ("sub/c.mdk", intOf "f"),
+    ]
+    nothing
+    (dir => all isOk [
+      writeIn dir (
+        "sub/a.mdk",
+        "-- a\nimport c.{f}\n\nexport\ng : Int\ng = f\n",
+      ),
+      writeIn dir ("sub/c.mdk", "export\nf : Int\nf = \"s\"\n"),
+    ])
+    (brokenAlone "sub/c.mdk")
+
+test "the manifests that depend on a package are changed with its edited manifest" =
+  changedUnder
+    "."
+    [
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+      ),
+      ("app/main.mdk", usesShout "dep.util"),
+      ("dep/medaka.toml", package "dep"),
+      ("dep/util.mdk", shoutOf "String"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("dep/medaka.toml", package "other")))
+    (_ found =>
+      expectSatisfies
+        "names the manifest of the app"
+        (any (endsWith "app/medaka.toml"))
+        found.chManifests)
 
 test "a manifest's dependency is read as the loader reads it, whatever else it quotes" =
   changedUnder

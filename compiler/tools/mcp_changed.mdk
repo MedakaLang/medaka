@@ -168,8 +168,10 @@ changedSince dir since =
       unique
         (sort (filterMap importName (filter (endsWith ".mdk") gone ++ places)))
     -- The manifests that name such a path as it was: a dependency by its
-    -- directory reads another package now, or none.
-    naming <- manifestsNaming dir held packages
+    -- directory reads another package now, or none.  A manifest that was
+    -- edited can be another package as well, under another name.
+    let edited = map dirAt (filter isManifest paths)
+    naming <- manifestsNaming dir held (unique (sort (packages ++ edited)))
     sources <- if isEmpty names then Ok None else map Some (sourcesIn dir)
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
@@ -401,15 +403,8 @@ importersAmong names sources =
 -- matched under each of its paths.  A reader is admitted once for each place it
 -- is read at (`placeOf`): through a link in another directory it is another
 -- program, which reads other imports.
---
--- With the readers comes, for each target and each reader, the places of the
--- others that its imports can read: a check that read a file has checked it as
--- a part of the change only if it read these with it.
 export
-readersOf : (String -> <IO> Bool) ->
-  Sources ->
-  List String ->
-  <IO> (List String, List (String, List String))
+readersOf : (String -> <IO> Bool) -> Sources -> List String -> <IO> List String
 readersOf keep sources targets =
   let here = canonicalOrSelf "."
   let lexical path =
@@ -466,13 +461,7 @@ readersOf keep sources targets =
             keep path && not (isEmpty (marksRead byStem path)) && admitted path)
           (sources.srHolding stems)
       found ++ go (unique (sort (flatMap marksOf found)))
-  let readers = go (unique (sort (flatMap marksOf targets)))
-  let all = targets ++ readers
-  let whole = byStemOf (unique (sort (flatMap marksOf all)))
-  let readOf path =
-    let own = placeOf path
-    unique (sort (filter (/= own) (map placeOf (marksRead whole path))))
-  (readers, map (path => (path, readOf path)) all)
+  go (unique (sort (flatMap marksOf targets)))
 
 -- Where the file at [path] is read: its directory as the system resolves it,
 -- and its own name, a link not followed.  A program that starts there reads
@@ -480,7 +469,13 @@ readersOf keep sources targets =
 -- directories are two programs.
 export
 placeOf : String -> <IO> String
-placeOf path = "\{canonicalOrSelf (dirAt path)}/\{baseOf path}"
+placeOf path = "\{homeOf path}/\{baseOf path}"
+
+-- The directory of the file at [path] as the system resolves it: where a
+-- program that starts at the file reads its imports from.
+export
+homeOf : String -> <IO> String
+homeOf path = canonicalOrSelf (dirAt path)
 
 -- The manifests under [dir] that write, in quotes, a path which read from the
 -- manifest's directory is one of [places] or is under one, or is one of
@@ -686,8 +681,7 @@ firstLine text = match split "\n" (trim text)
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
 -- programs of their own, which no check here read, and [cdReaders] those with no
 -- manifest above them that read one of them.  The caller checks both
--- (`tools.mcp.checkedPrograms`), the readers while it has time.  [cdReads]
--- gives, for each of these files, the places of the others it can read.
+-- (`tools.mcp.checkedPrograms`), the readers while it has time.
 public export data Changed = Changed {
   cdFiles : List Json,
   cdLines : List String,
@@ -695,7 +689,6 @@ public export data Changed = Changed {
   cdErrors : Int,
   cdAlone : List String,
   cdReaders : List String,
-  cdReads : List (String, List String),
 }
 
 mostNamed : Int
@@ -764,22 +757,18 @@ checkWithDependents session toolchain limit within dir change =
   -- manifest above it has no project to say so: its readers are found by
   -- their imports.
   let outsideProjects file = not (isProject stdlibDir (rootOf stdlibDir file))
-  let (readers, reads, unread) = match reverse !alone
-    [] => ([], [], [])
+  let (readers, unread) = match reverse !alone
+    [] => ([], [])
     standing => match sourcesIn dir
-      Ok sources =>
-        let (found, readBy) = readersOf outsideProjects sources standing
-        (
-          found,
-          readBy,
-          map
-            outsideLine
-            (filter
-              (link => not (any (== link) change.chOutside))
-              sources.srOutside),
-        )
+      Ok sources => (
+        readersOf outsideProjects sources standing,
+        map
+          outsideLine
+          (filter
+            (link => not (any (== link) change.chOutside))
+            sources.srOutside),
+      )
       Err why => (
-        [],
         [],
         [
           "INCOMPLETE: \{why}, so the files with no manifest above them that read a changed file were not looked for.",
@@ -916,7 +905,6 @@ checkWithDependents session toolchain limit within dir change =
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
     cdReaders = readers,
-    cdReads = reads,
   }
 
 -- [names] as an answer writes them: the first few, each in backticks.

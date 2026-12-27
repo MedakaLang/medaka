@@ -192,7 +192,8 @@ a tool error. The server continues handling subsequent requests.
 
   A manifest under the working directory with a dependency at such a
   directory, link or repository, or under one, is a changed manifest: its
-  dependency reads another package now. The dependencies are the ones the
+  dependency reads another package now. So is a manifest with a dependency whose own
+  manifest was edited, which can be another package under another name. The dependencies are the ones the
   loader reads from the manifest; any other quoted text of the manifest is
   taken as a path as well.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
@@ -216,12 +217,14 @@ a tool error. The server continues handling subsequent requests.
   Such a file reads its imports from the directory of the program that reached it. So
   the files among these that start a program, by declaring `main` or by being a test
   file, are checked first, each alone (`Checked alone, with no project manifest above
-  them:`), and a file one of those checks read was checked there, as that program
-  reads it (`Checked as those checks read them:`). That holds only when the check
-  read the file at the place it is at, and read with it each file of the change that
-  its imports can reach: a program that read `sub/a.mdk` with the `c.mdk` beside the
-  program has not checked it against a changed `sub/c.mdk`. Any other file is checked
-  alone as well. `medaka check --changed` makes every check; a `medaka_check` call
+  them:`). A check that starts in a file's own directory reads every import as a
+  check of that file alone does, so a file such a check read needs no check of its own
+  (`Checked by a check that started in their own directory:`). Any other file is
+  checked alone as well. A file that a program in another directory reads can have two
+  answers: `sub/a.mdk` read by `main.mdk` takes its `import c` from the directory of
+  `main.mdk`, and checked alone from `sub/`. The program's answer is the one counted.
+  An error the file has only alone is listed under `Not counted as errors.`, with the
+  program that reads it, and does not change the exit status. `medaka check --changed` makes every check; a `medaka_check` call
   always checks the changed files, checks their readers while its `seconds` last, and
   names the ones it did not reach under `INCOMPLETE:`. With several projects, each
   part starts `In <root>:`.

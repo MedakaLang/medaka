@@ -57,6 +57,7 @@ import json.{
 import hash_map as H
 import list.{head, partition, sortOn, unique}
 import string.{stripCR, stripPrefix, byteLength, endsWith}
+import string as Str
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, flushStores, newSession}
@@ -70,9 +71,9 @@ import tools.mcp_edits.{
 }
 import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
-import tools.mcp_summary.{counted, diagnosticsSummary}
+import tools.mcp_summary.{counted, diagnosticsSummary, fileLines}
 import tools.mcp_changed.{
-  Change(..), Changed(..), changeOf, changedSince, checkWithDependents,
+  Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
   inProject, nothingChanged, placeOf
 }
 import tools.mcp_navigation.{
@@ -1036,10 +1037,7 @@ checkChanged session toolchain args said change =
   let inTime () = monotonicSec () - started < intToFloat within
   let found =
     checkWithDependents session toolchain limit (Some within) "." change
-  let reads = H.new ()
-  each ((file, read) => H.insertInPlace file read reads) found.cdReads
-  let readsOf file = optionOr [] (H.get file reads)
-  let alone = checkedPrograms toolchain startsProgram readsOf found.cdAlone
+  let alone = checkedPrograms toolchain startsProgram found.cdAlone
   match alone found.cdReaders inTime
     Err reply => reply
     Ok made =>
@@ -1051,7 +1049,20 @@ checkChanged session toolchain args said change =
         "\{joinWith ", " (take 20 files)}\{if length files > 20 then " and \{intToString (length files - 20)} more" else ""}"
       let insideLines = match made.pcInside
         [] => []
-        inside => ["Checked as those checks read them: \{named inside}"]
+        inside => [
+          "Checked by a check that started in their own directory: \{named inside}",
+        ]
+      let apartLines = match made.pcApart
+        [] => []
+        apart =>
+          "Not counted as errors. Each file below has no error in the program that reads it, which starts in another directory and reads its imports from there. It has one only when checked as a program of its own:"
+            :: map
+                ((_, program, line) => "  \{line} (read by \{program})")
+                (take 20 apart)
+              ++ (if length apart > 20 then
+                ["  and \{intToString (length apart - 20)} more"]
+              else
+                [])
       let ownLines =
         if isEmpty made.pcChecked then
           []
@@ -1061,6 +1072,7 @@ checkChanged session toolchain args said change =
             ]
             ++ insideLines
             ++ [diagnosticsSummary own]
+            ++ apartLines
       -- A reader is a check of its own unless another check reads it: those
       -- the call's seconds did not reach are named, before what was found.
       let lateLines = match made.pcLate
@@ -1085,20 +1097,40 @@ checkChanged session toolchain args said change =
 -- Each of [paths] checked as a program of its own.
 checkedEach : Toolchain -> List String -> <IO> Result ToolReply ProgramChecks
 checkedEach toolchain paths =
-  checkedPrograms toolchain (_ => True) (_ => []) paths [] (_ => True)
+  checkedPrograms toolchain (_ => True) paths [] (_ => True)
 
 -- What the checks of files with no manifest above them made: [pcBody] is the
 -- `{"files": [...]}` document as text and [pcNotices] the notices of the
 -- checks.  [pcChecked] are the files checked as programs of their own,
--- [pcInside] those one of these checks read, which no check of their own was
--- made for, and [pcLate] those no check reached.
+-- [pcInside] those a check started in their own directory read, which no check
+-- of their own was made for, and [pcLate] those no check reached.  [pcApart]
+-- are the files with an error only as programs of their own: each with the
+-- program that read it from another directory, and the first thing its own
+-- check said.  [pcBody] holds nothing of them.
 public export data ProgramChecks = ProgramChecks {
   pcBody : String,
   pcNotices : List (String, Json),
   pcChecked : List String,
   pcInside : List String,
+  pcApart : List (String, String, String),
   pcLate : List String,
 }
+
+-- The first line a `{"files": [...]}` document as text says of a diagnostic.
+firstDiagnostic : String -> String
+firstDiagnostic document = match parse document
+  Err _ => ""
+  Ok doc =>
+    let files = option [] toList (andThen (get "files" doc) asArray)
+    let line = optionOr "" (head (flatMap fileLines files))
+    if Str.length line > longestLine then
+      "\{Str.take longestLine line}..."
+    else
+      line
+
+-- The most of a diagnostic's first line that is shown beside the errors.
+longestLine : Int
+longestLine = 200
 
 -- Whether the file at [path] is where a program starts: it declares `main`, or
 -- is a test file.  Any other file is a part of the programs that import it.
@@ -1107,24 +1139,33 @@ startsProgram path =
   endsWith "_test.mdk" path
     || option False declaresMain (toOption (readFile path))
 
+-- One check made: the file it started at, that file's directory as the system
+-- resolves it, whether the file starts a program, and the places it read.
+data Load = Load {
+  ldFile : String,
+  ldHome : String,
+  ldStarts : Bool,
+  ldRead : H.HashMap String Unit,
+}
+
 -- The files [needed], and the files [further] while [inTime] says so, checked
 -- each under its own project's profile.
 --
 -- A file with no manifest above it reads its imports from the directory of the
 -- program that reached it.  So the files [isProgram] admits are checked first,
--- each as a program of its own.  A file was checked there, as that program
--- reads it, when a check read it at the place it is at (`placeOf`) and, for
--- each file [readsOf] says it can read, read that file with it: a load that
--- read the file and another module of that name checked something else.  Any
--- other file is checked as a program of its own.
+-- each as a program of its own.  A check started in a file's own directory
+-- reads every import as a check of that file alone does: a file such a check
+-- read at the place it is at (`placeOf`) was checked there.  Any other file is
+-- checked as a program of its own.  When that finds an error in a file that a
+-- program read from another directory, the file has two answers.  The
+-- program's is the one counted, and the other is told beside it ([pcApart]).
 checkedPrograms : Toolchain ->
   (String -> <IO> Bool) ->
-  (String -> List String) ->
   List String ->
   List String ->
   (Unit -> <IO> Bool) ->
   <IO> Result ToolReply ProgramChecks
-checkedPrograms toolchain isProgram readsOf needed further inTime =
+checkedPrograms toolchain isProgram needed further inTime =
   let stdlibDir = toolchain.tcStdlibDir
   let notices = Ref []
   let note = msg => notices := msg :: !notices
@@ -1136,37 +1177,53 @@ checkedPrograms toolchain isProgram readsOf needed further inTime =
   let loads = Ref []
   let late = Ref []
   let inside = Ref []
-  let checkOne file =
-    let (json, _, paths) =
+  let apart = Ref []
+  let checkOne starts file =
+    let (json, hasErr, paths) =
       checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note file
     let read = H.new ()
     each (path => H.insertInPlace (placeOf path) () read) paths
-    loads := read :: !loads
-    Some (file, json)
-  let wasRead file =
-    let place = placeOf file
-    let both other read = isSome (H.get place read) && isSome (H.get other read)
-    any (read => isSome (H.get place read)) !loads
-      && all (other => any (both other) !loads) (readsOf file)
-  let unlessRead check file =
-    if wasRead file then
-      inside := file :: !inside
-      None
-    else
-      check file
-  let whileInTime file =
+    let load = Load {
+      ldFile = file,
+      ldHome = homeOf file,
+      ldStarts = starts,
+      ldRead = read,
+    }
+    loads := load :: !loads
+    Some (file, json, hasErr)
+  let whileInTime starts file =
     if inTime () then
-      checkOne file
+      checkOne starts file
     else
       late := file :: !late
       None
+  -- A file that starts no program, after the programs were checked.
+  let partOne check file =
+    let place = placeOf file
+    let home = homeOf file
+    let readIt load = isSome (H.get place load.ldRead)
+    let before = !loads
+    if any (load => load.ldHome == home && readIt load) before then
+      inside := file :: !inside
+      None
+    else
+      let made = check False file
+      match (made, find (load => load.ldStarts && readIt load) before)
+        (Some (_, json, True), Some load) =>
+          apart := (file, load.ldFile, firstDiagnostic json) :: !apart
+          -- What this check found is not counted, so it vouches for no
+          -- file it read.
+          loads := before
+          None
+        _ => made
   let (programs, parts) = partition isProgram must
   let (morePrograms, moreParts) = partition isProgram more
-  let first = filterMap checkOne programs
-  let second = filterMap whileInTime morePrograms
-  let third = filterMap (unlessRead checkOne) parts
-  let fourth = filterMap (unlessRead whileInTime) moreParts
-  let checked = first ++ second ++ third ++ fourth
+  let first = filterMap (checkOne True) programs
+  let second = filterMap (whileInTime True) morePrograms
+  let third = filterMap (partOne checkOne) parts
+  let fourth = filterMap (partOne whileInTime) moreParts
+  let checked =
+    map ((file, json, _) => (file, json)) (first ++ second ++ third ++ fourth)
   let body = match checked
     [] => "{\"files\":[]}"
     [(_, json)] => json
@@ -1176,6 +1233,7 @@ checkedPrograms toolchain isProgram readsOf needed further inTime =
     pcNotices = stale,
     pcChecked = map fst checked,
     pcInside = reverse !inside,
+    pcApart = reverse !apart,
     pcLate = reverse !late,
   }
   match reverse !notices |> unique
