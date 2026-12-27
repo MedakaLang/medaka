@@ -1,0 +1,63 @@
+compiler/frontend/resolve_test.mdk	whole	1	0	35.48	10.73	4.33	117/117 passed
+compiler/frontend/resolve_test.mdk	forecast	1	0	34.45	10.50	3.47	117/117 passed
+compiler/frontend/resolve_test.mdk	heads	1	0	31.06	9.32	2.78	117/117 passed
+compiler/frontend/resolve_test.mdk	whole	2	0	35.48	10.89	4.06	117/117 passed
+compiler/frontend/resolve_test.mdk	forecast	2	0	34.45	11.15	4.36	117/117 passed
+compiler/frontend/resolve_test.mdk	heads	2	0	31.05	10.13	2.93	117/117 passed
+compiler/frontend/resolve_test.mdk	whole	3	0	35.48	11.08	4.39	117/117 passed
+compiler/frontend/resolve_test.mdk	forecast	3	0	34.45	10.62	4.02	117/117 passed
+compiler/frontend/resolve_test.mdk	heads	3	0	31.05	9.98	3.09	117/117 passed
+compiler/types/tc_unify_test.mdk	whole	1	0	29.39	9.28	2.99	total 36/36 passed
+compiler/types/tc_unify_test.mdk	forecast	1	0	28.63	9.63	2.92	total 36/36 passed
+compiler/types/tc_unify_test.mdk	heads	1	0	25.97	9.34	2.72	total 36/36 passed
+compiler/types/tc_unify_test.mdk	whole	2	0	29.39	10.20	3.41	total 36/36 passed
+compiler/types/tc_unify_test.mdk	forecast	2	0	29.03	9.89	3.28	total 36/36 passed
+compiler/types/tc_unify_test.mdk	heads	2	0	25.96	8.98	2.37	total 36/36 passed
+compiler/types/tc_unify_test.mdk	whole	3	0	29.39	9.94	3.34	total 36/36 passed
+compiler/types/tc_unify_test.mdk	forecast	3	0	28.63	9.45	3.21	total 36/36 passed
+compiler/types/tc_unify_test.mdk	heads	3	0	25.96	9.07	2.32	total 36/36 passed
+compiler/types/tc_infer_test.mdk	whole	1	0	41.43	14.29	4.96	total 178/178 passed
+compiler/types/tc_infer_test.mdk	forecast	1	0	40.36	14.03	4.19	total 178/178 passed
+compiler/types/tc_infer_test.mdk	heads	1	0	35.36	11.62	2.67	total 178/178 passed
+compiler/types/tc_infer_test.mdk	whole	2	0	41.41	14.43	5.00	total 178/178 passed
+compiler/types/tc_infer_test.mdk	forecast	2	0	40.35	12.58	3.80	total 178/178 passed
+compiler/types/tc_infer_test.mdk	heads	2	0	35.36	11.92	2.59	total 178/178 passed
+compiler/types/tc_infer_test.mdk	whole	3	0	41.41	12.59	3.92	total 178/178 passed
+compiler/types/tc_infer_test.mdk	forecast	3	0	40.35	12.27	3.52	total 178/178 passed
+compiler/types/tc_infer_test.mdk	heads	3	0	35.36	11.58	2.55	total 178/178 passed
+compiler/ir/core_ir_lower_test.mdk	whole	1	0	28.35	7.58	2.91	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	forecast	1	0	27.52	7.26	2.44	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	heads	1	0	23.52	6.26	1.72	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	whole	2	0	28.35	8.01	2.99	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	forecast	2	0	27.52	7.68	2.32	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	heads	2	0	23.52	6.47	1.70	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	whole	3	0	28.35	8.15	2.78	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	forecast	3	0	27.51	7.75	2.37	30/30 passed
+compiler/ir/core_ir_lower_test.mdk	heads	3	0	23.52	6.76	1.63	30/30 passed
+compiler/backend/llvm_emit_test.mdk	whole	1	0	28.29	8.67	3.55	9/9 passed
+compiler/backend/llvm_emit_test.mdk	forecast	1	0	27.44	8.54	3.41	9/9 passed
+compiler/backend/llvm_emit_test.mdk	heads	1	0	23.66	7.02	2.05	9/9 passed
+compiler/backend/llvm_emit_test.mdk	whole	2	0	28.29	8.25	3.17	9/9 passed
+compiler/backend/llvm_emit_test.mdk	forecast	2	0	27.43	7.58	2.69	9/9 passed
+compiler/backend/llvm_emit_test.mdk	heads	2	0	23.62	6.70	2.01	9/9 passed
+compiler/backend/llvm_emit_test.mdk	whole	3	0	28.29	8.72	3.36	9/9 passed
+compiler/backend/llvm_emit_test.mdk	forecast	3	0	27.43	8.59	3.19	9/9 passed
+compiler/backend/llvm_emit_test.mdk	heads	3	0	23.66	7.39	2.24	9/9 passed
+compiler/support/util_test.mdk	whole	1	0	10.44	1.97	0.73	total 16/16 passed
+compiler/support/util_test.mdk	forecast	1	0	10.38	1.90	0.59	total 16/16 passed
+compiler/support/util_test.mdk	heads	1	0	9.73	1.75	0.47	total 16/16 passed
+compiler/support/util_test.mdk	whole	2	0	10.44	2.34	0.78	total 16/16 passed
+compiler/support/util_test.mdk	forecast	2	0	10.38	2.22	0.74	total 16/16 passed
+compiler/support/util_test.mdk	heads	2	0	9.72	2.07	0.57	total 16/16 passed
+compiler/support/util_test.mdk	whole	3	0	10.45	2.06	0.68	total 16/16 passed
+compiler/support/util_test.mdk	forecast	3	0	10.42	2.08	0.64	total 16/16 passed
+compiler/support/util_test.mdk	heads	3	0	9.73	1.93	0.55	total 16/16 passed
+compiler/support/ordmap_test.mdk	whole	1	0	3.74	1.09	0.53	total 11/11 passed
+compiler/support/ordmap_test.mdk	forecast	1	0	3.69	1.10	0.52	total 11/11 passed
+compiler/support/ordmap_test.mdk	heads	1	0	3.38	0.91	0.40	total 11/11 passed
+compiler/support/ordmap_test.mdk	whole	2	0	3.74	1.05	0.52	total 11/11 passed
+compiler/support/ordmap_test.mdk	forecast	2	0	3.69	0.90	0.42	total 11/11 passed
+compiler/support/ordmap_test.mdk	heads	2	0	3.38	0.87	0.38	total 11/11 passed
+compiler/support/ordmap_test.mdk	whole	3	0	3.74	0.90	0.42	total 11/11 passed
+compiler/support/ordmap_test.mdk	forecast	3	0	3.69	0.85	0.41	total 11/11 passed
+compiler/support/ordmap_test.mdk	heads	3	0	3.33	0.85	0.35	total 11/11 passed

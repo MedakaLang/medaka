@@ -45,7 +45,9 @@ import types.tc_types.{
 }
 export import types.tc_types.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
-import frontend.ast.{Decl, SiblingPair}
+import frontend.ast.{
+  Decl, ExternBind(..), ExternDecl, SiblingPair, externBindings, externDecls
+}
 import frontend.decl_heads.{hasHeadBody}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
@@ -296,11 +298,14 @@ serveChecked st mid prog prev next =
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
   -- The refusal of a C symbol another module owns names that module, which the key
   -- does not hold: it is neither served nor recorded.
-  let alone =
-    st.ssOps.soClaimSymbols prev.mcGraph mid prog || anyList hasHeadBody prog
+  -- A module handed on as its heads binds no symbol another module binds
+  -- (`symbolSharers`), so its claim holds.
+  let heads = anyList hasHeadBody prog
+  let alone = st.ssOps.soClaimSymbols prev.mcGraph mid prog
   match if alone then stepSource st prev mid else None
     Some source =>
-      let (key, hit) = lookupStep st prev mid source (dedup (useModuleIds prog))
+      let (key, hit) =
+        lookupStep st heads prev mid source (dedup (useModuleIds prog))
       match hit
         Some mi =>
           let ((_, (schemes, errs, warns)), own) =
@@ -309,7 +314,7 @@ serveChecked st mid prog prev next =
             own
             (if isSubject prev mid then privateBindingsOf mi else [])
             DiagsPayload {
-              dpMarked = servedTrees st prev mi,
+              dpMarked = servedTrees st prev prog mi,
               dpSchemes = schemes,
               dpErrs = errs,
               dpWarns = warns,
@@ -343,12 +348,13 @@ serveChecked st mid prog prev next =
 -- checks is recorded under the full graph key, including a subject or capture
 -- whose private bindings or invocation view a file cannot supply.
 lookupStep : ServeState ->
+  Bool ->
   ModuleCtx ->
   String ->
   String ->
   List String ->
   (ModuleKey, Option ModuleInterface)
-lookupStep st prev mid source imports =
+lookupStep st heads prev mid source imports =
   let lookup =
     policy =>
       let key = ModuleKey {
@@ -357,7 +363,7 @@ lookupStep st prev mid source imports =
         mkImports = importIdentities policy imports,
         mkGraph = graphPart policy prev mid,
       }
-      (key, servable st (moduleCacheHit key))
+      (key, servable st heads (moduleCacheHit key))
   match omLookup mid st.ssSeeded
     Some serial if fileEligible
       st
@@ -401,6 +407,44 @@ export
 fileServable : List SiblingPair -> OrdMap Unit -> String -> Bool
 fileServable sibling capture mid =
   not (isSubjectIn sibling mid || omHasKey mid capture)
+
+-- The modules of [mods] that bind a C symbol another of them binds.  When the
+-- other owns the symbol at another signature such a module is checked, for the
+-- refusal to be reported (`serveChecked`), so no door hands one on as its
+-- heads: a module's heads have nothing to check.
+export
+symbolSharers : List (String, List Decl) -> OrdMap Unit
+symbolSharers mods =
+  let bound =
+    filterMap
+      ((mid, decls) => match flatMap cSymbolsOf (externDecls decls)
+        [] => None
+        syms => Some (mid, dedup syms))
+      mods
+  let binders =
+    fold
+      (seen (_, syms) =>
+        fold
+          (acc sym => omInsert sym (1 + optionOr 0 (omLookup sym acc)) acc)
+          seen
+          syms)
+      omEmpty
+      bound
+  omFromNames
+    (filterMap
+      ((mid, syms) =>
+        if anyList (sym => optionOr 0 (omLookup sym binders) > 1) syms then
+          Some mid
+        else
+          None)
+      bound)
+    omEmpty
+
+cSymbolsOf : ExternDecl -> List String
+cSymbolsOf d =
+  filterMap
+    (b => if b.ebHost == "c" then Some b.ebSymbol else None)
+    (externBindings d)
 
 -- The modules of [order] (each module with the modules it imports, imports
 -- before importers, the entry last) the drive serves from their files, given
@@ -464,23 +508,39 @@ graphPart st prev mid
     else
       kept
 
--- A drive that replays a body needs its recording to carry the marked tree.
-servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
-servable st (Some mi)
-  | st.ssTrees && st.ssReplayTrees && isNone mi.miTrees = None
-servable _ hit = hit
+-- A drive that replays a body needs its recording to carry the marked tree,
+-- unless the module was handed on as its heads ([heads]): it has no body to
+-- replay.
+servable : ServeState ->
+  Bool ->
+  Option ModuleInterface ->
+  Option ModuleInterface
+servable st heads (Some mi)
+  | st.ssTrees && st.ssReplayTrees && isNone mi.miTrees && not heads = None
+servable _ _ hit = hit
 
 -- A linked dependency contributes no body to lower. Its binder ordinals can
 -- belong to another writer and must stay out of the new input's binder table.
+-- So do those of a module a drive over trees serves with no tree.
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 fileServed st mi
-  | st.ssTrees && not st.ssReplayTrees = { mi | miBinders = [] }
+  | st.ssTrees && (not st.ssReplayTrees || isNone mi.miTrees) =
+    { mi | miBinders = [] }
   | otherwise = mi
 
-servedTrees : ServeState -> ModuleCtx -> ModuleInterface -> List Decl
-servedTrees st prev mi = match mi.miTrees
+-- The tree a replaying drive hands on for a served module: the stored one, or
+-- for a module handed on as its heads with no stored tree those heads, [prog].
+-- A head holds what a later stage reads of a module it lowers no body of: its
+-- types, its interfaces and its names.
+servedTrees : ServeState ->
+  ModuleCtx ->
+  List Decl ->
+  ModuleInterface ->
+  List Decl
+servedTrees st prev prog mi = match mi.miTrees
   Some trees if st.ssTrees && st.ssReplayTrees =>
     applyModuleTrees prev.mcGraph trees
+  None if st.ssTrees && st.ssReplayTrees && anyList hasHeadBody prog => prog
   _ => []
 
 -- A served row extends the frozen prefix when every row before it is frozen.
