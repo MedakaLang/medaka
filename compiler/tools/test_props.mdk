@@ -29,8 +29,7 @@ import types.tc_diag_text.{tcDiagGoalKey}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{propRequestsFor}
 import tools.test_trees.{
-  EngineRows, ProgramTrees, WrittenProgram, elaboratedRootProps,
-  helperElabDiags, helperElaboration, perfRow
+  EngineRows, HelperDrive(..), ProgramTrees, elaboratedRootProps, perfRow
 }
 
 -- What came of elaborating the bridges custom `Arbitrary` parameters need, a
@@ -128,11 +127,8 @@ compiledPropRows options target pins engine leaf trees =
       match customPlansReachable planEnv plans
         [] => structural ()
         _ =>
-          validateHelperPlans
-              planEnv
-              (helperElabDiags trees.written)
-              trees.written
-              plans
+          perfRow "test-elab" "bridges" (_ =>
+              validateHelperPlans planEnv trees plans)
             |> bridgedPropRows engine leaf target requests
 
 -- The compiled property phase on the leaf the merged probe hands it: the path
@@ -170,33 +166,31 @@ prependPlans : List GenPlan -> List GenPlan -> List GenPlan
 prependPlans [] acc = acc
 prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
 
--- Elaborates [written] with the bridges [plans] need, dropping the plans of
--- each bridge the typechecker rejects until the rest elaborate.  Baseline
--- diagnostics are keyed by their complete typecheck goal.  A helper pass is
--- allowed to add only diagnostics located in a synthetic helper body.
--- [baseline] is the program's own elaboration diagnostics, as
--- `helperElabDiags` computes them.
+-- Elaborates the program of [trees] with the bridges [plans] need, dropping the
+-- plans of each bridge the typechecker rejects until the rest elaborate.  The
+-- program's own diagnostics are keyed by their complete typecheck goal.  A
+-- helper pass is allowed to add only diagnostics located in a synthetic helper
+-- body.  Both elaborations are those of [trees]'s own drive (`HelperDrive`),
+-- and a program left with no bridge keeps [trees].
 export
 validateHelperPlans : PlanEnv ->
-  List (String, TcDiag) ->
-  WrittenProgram ->
+  ProgramTrees ->
   List GenPlan ->
-  HelperValidation
-validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
+  <IO> HelperValidation
+validateHelperPlans planEnv trees plans0 = go (helperDiagIndex (trees.helperDrive.own ())) plans0 omEmpty
   where
-    known = helperDiagIndex baseline
     withoutHelpers rejected fault = HelperValidation {
-      trees = fst (helperElaboration written []),
+      trees = trees,
       helpers = [],
       rejected = rejected,
       fault = fault,
     }
-    go plans rejected =
+    go known plans rejected =
       let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
       match helpers
         [] => withoutHelpers rejected None
         _ =>
-          let (trees, diags) = helperElaboration written decls
+          let (bridged, diags) = trees.helperDrive.bridged decls
           let delta = helperDiagDelta known diags
           let helperFiles = helperFileIndex helpers 0 omEmpty
           let (bad, unexpected) =
@@ -209,14 +203,14 @@ validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
                   "property helper elaboration produced an unattributed diagnostic")
             else
               HelperValidation {
-                trees = trees,
+                trees = bridged,
                 helpers = helpers,
                 rejected = rejected,
                 fault = None,
               }
           else
             let merged = mergeHelperFailures rejected bad
-            go (filterHelperPlans planEnv merged plans) merged
+            go known (filterHelperPlans planEnv merged plans) merged
 
 helperDiagIndex : List (String, TcDiag) -> OrdMap Unit
 helperDiagIndex [] = omEmpty

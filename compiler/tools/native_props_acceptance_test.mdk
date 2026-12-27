@@ -2343,3 +2343,117 @@ test "a failing property prints its witness as debug prints the value on every e
                 gradeNegativeFloat report engine
                   :: map (gradeWitness report engine) witnessExpected)
               ["eval", "vm", "native"]))
+
+-- A program with imports elaborates its bridges over its entry alone, against
+-- the modules its gate recorded (`test_trees.gatedTrees`).  The three below
+-- are its cases: a generator an import declares, a bridge the typechecker
+-- refuses, and an entry that reads what its subject keeps.
+test "a custom Arbitrary an imported module declares is the one drawn on both engines" =
+  withFixtures
+    [
+      (
+        "wraps.mdk",
+        unlines [
+          "public export data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 500",
+          "  shrink (Wrap _) = [Wrap 0]",
+        ],
+      ),
+      (
+        "main.mdk",
+        unlines [
+          "import wraps.{Wrap(..)}",
+          "prop \"imported generator\" (w : Wrap) = match w",
+          "  Wrap n => n == 500",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
+      ),
+    ]
+    (target =>
+      gradeReport
+        0
+        [
+          ("eval", "imported generator", "pass"),
+          ("eval", "neighbor", "pass"),
+          ("native", "imported generator", "pass"),
+          ("native", "neighbor", "pass"),
+        ]
+        (runReport ["--engines", "eval,native"] target))
+
+test "a missing prerequisite of an imported generic generator is that property's error alone" =
+  withFixtures
+    [
+      (
+        "trees.mdk",
+        unlines [
+          "public export data Tree a = Leaf a | Node (Tree a)",
+          "impl Arbitrary (Tree a) requires Arbitrary a where",
+          "  arbitrary () = Node (Leaf (arbitrary ()))",
+          "  shrink (Node inner) = [inner]",
+          "  shrink (Leaf _) = []",
+        ],
+      ),
+      (
+        "main.mdk",
+        unlines [
+          "import trees.{Tree(..)}",
+          "data Token = Token",
+          "data Missing = Missing (Tree Token)",
+          "prop \"imported carrier\" (value : Tree Int) = match value",
+          "  Node _ => True",
+          "  Leaf _ => False",
+          "prop \"imported missing prerequisite\" (value : Missing) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
+      ),
+    ]
+    (target =>
+      gradeReport
+        1
+        [
+          ("eval", "imported carrier", "pass"),
+          ("eval", "imported missing prerequisite", "error"),
+          ("eval", "neighbor", "pass"),
+          ("native", "imported carrier", "pass"),
+          ("native", "imported missing prerequisite", "error"),
+          ("native", "neighbor", "pass"),
+        ]
+        (runReport ["--engines", "eval,native"] target))
+
+test "a sibling's property over a custom Arbitrary reads what its subject keeps on both engines" =
+  withFixtures
+    [
+      (
+        "wraps.mdk",
+        unlines [
+          "export data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 500",
+          "  shrink (Wrap _) = [Wrap 0]",
+          "inside : Wrap -> Int",
+          "inside (Wrap n) = n",
+        ],
+      ),
+      (
+        "wraps_test.mdk",
+        unlines [
+          "import wraps.{Wrap(..), inside}",
+          "prop \"kept reader\" (w : Wrap) = inside w == 500",
+          "prop \"kept constructor\" (w : Wrap) = match w",
+          "  Wrap n => n == 500",
+        ],
+      ),
+    ]
+    (target =>
+      gradeReport
+        0
+        [
+          ("eval", "kept reader", "pass"),
+          ("eval", "kept constructor", "pass"),
+          ("native", "kept reader", "pass"),
+          ("native", "kept constructor", "pass"),
+        ]
+        (runReport
+          ["--engines", "eval,native"]
+          (replaceAll "/main.mdk" "/wraps_test.mdk" target)))

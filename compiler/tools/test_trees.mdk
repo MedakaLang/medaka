@@ -55,6 +55,7 @@ import tools.native_test_decls.{testsHeldByGroup}
 import tools.test_record.{noteTestSources}
 import tools.native_probe.{NativeArmResults}
 import tools.probe_backend.{probeBackendOf}
+import tools.prop_plan.{declaresArbitrary}
 import tools.prop_runner.{hasProps}
 import tools.eval_props.{EvalWorkerRows}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
@@ -92,6 +93,17 @@ public export data ProgramTrees = ProgramTrees {
   core : List Decl,
   modules : List (String, List Decl),
   facts : ProgramFacts,
+  helperDrive : HelperDrive,
+}
+
+-- How a program is elaborated again for its property bridges: [own] is the
+-- diagnostics of the program as written, and [bridged] the trees and the
+-- diagnostics of the program as written with declarations appended to its last
+-- module.  Both are one configuration's, so a diagnostic of [bridged] that
+-- [own] lacks is a bridge's.  The trees [bridged] returns carry this drive.
+public export data HelperDrive = HelperDrive {
+  own : Unit -> <IO> List (String, TcDiag),
+  bridged : List Decl -> <IO> (ProgramTrees, List (String, TcDiag)),
 }
 
 -- The prelude a run is checked and evaluated against: its sources, and both
@@ -276,7 +288,8 @@ singlePairDrive prelude target resolved =
     modules = rawM,
     ownership = ownership,
   }
-  (ProgramTrees { written, core, modules, facts }, report, outputs)
+  let helperDrive = wholeHelperDrive written
+  (ProgramTrees { written, core, modules, facts, helperDrive }, report, outputs)
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it.
 public export data MultiRequest = MultiRequest {
@@ -655,8 +668,21 @@ elaborateFor request scope sources mods written synthDecls injectedProgram =
           injectedProgram)
     map (_ => injected) (gatedDrive request scope sources mods written verbatim)
   else
-    let drive = oneShotElab request scope mods
-    let trees = treesOfElab prelude scope rawModules
+    -- A bridge is of an `Arbitrary` impl, so the graph of a target with
+    -- properties is recorded for its bridges only when a module declares one.
+    let recorded =
+      hasProps request.target.decls
+        && any (m => declaresArbitrary (snd m)) rawModules
+    let drive =
+      if recorded then
+        recordingTestDrive
+          request
+          scope
+          mods
+          (valueMainCandidate prelude.coreDecls rawModules)
+      else
+        oneShotElab request scope mods
+    let trees = gatedTrees prelude scope drive rawModules written
     map
       (elaborated =>
         preparedPair (option unelaboratedTrees (e => Ok (trees e)) elaborated))
@@ -714,7 +740,38 @@ treesOfElab prelude scope rawModules elaborated =
   let (core, modules) =
     mangleCtorCollisionsPair sibling (elaborated.erCore, elaborated.erModules)
   let facts = withSibling sibling (factsOfElab elaborated)
-  ProgramTrees { written, core, modules, facts }
+  let helperDrive = wholeHelperDrive written
+  ProgramTrees { written, core, modules, facts, helperDrive }
+
+-- The trees of [elaborated], the gate's elaboration of [written] by [drive].
+-- Its bridges are elaborated by [drive] too, over the entry resolved again
+-- with them in it (`injectedResolved`), so under the walk and the inputs of
+-- the gate: a drive that recorded the modules before the entry serves them,
+-- and any other elaborates the graph again.
+gatedTrees : TestPrelude ->
+  GraphScope ->
+  (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
+  List (String, List Decl) ->
+  ResolvedProgram ->
+  ElabResult ->
+  ProgramTrees
+gatedTrees prelude scope drive rawModules written elaborated =
+  let trees = treesOfElab prelude scope rawModules elaborated
+  { trees | helperDrive = gated () }
+  where
+    gated _ = HelperDrive {
+      own = _ => elabErrors elaborated,
+      bridged =
+        decls =>
+          let (elab, _, _) = drive (injectedResolved scope.walk written decls)
+          let trees =
+            treesOfElab prelude scope (injectIntoLast decls rawModules) elab
+          ({ trees | helperDrive = gated () }, elabErrors elab),
+    }
+
+-- The errors of an elaboration, each under its module.
+elabErrors : ElabResult -> List (String, TcDiag)
+elabErrors elab = elab.erResidual ++ perModuleErrors elab.erPerModule []
 
 -- Stands in for the trees of a graph resolve rejected.  Its gate is an error, so
 -- no phase reads them.
@@ -846,12 +903,10 @@ unreadTrees =
 -- The single-file prop/`test "…"` arm's elaboration: the degenerate 1-module
 -- list over the whole prelude (`livePreludeOf`, so `medaka test
 -- stdlib/core.mdk` does not double-prepend it).  Built once and shared by the
--- two phases, rather than elaborated once in each.  Nothing is injected, so the
--- diagnostics beside it are the `helperElabDiags` of the program.
+-- two phases, rather than elaborated once in each.  Nothing is injected, so its
+-- diagnostics are the `helperElabDiags` of the program, and its drive holds them.
 export
-prepareSingle : TestPrelude ->
-  TestTarget ->
-  <IO> (ProgramTrees, List (String, TcDiag))
+prepareSingle : TestPrelude -> TestTarget -> <IO> ProgramTrees
 prepareSingle prelude target =
   let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
   let written = WrittenProgram {
@@ -860,7 +915,9 @@ prepareSingle prelude target =
     modules = [(rootId, target.decls)],
     ownership = singleOwnership prelude target,
   }
-  perfRow "test-elab" "single" (_ => helperElaboration written [])
+  let (trees, diags) =
+    perfRow "test-elab" "single" (_ => helperElaboration written [])
+  { trees | helperDrive = { trees.helperDrive | own = _ => diags } }
 
 -- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
 -- under `engines` reads it.  [held] is the gate's pair, or `None` when its
@@ -876,7 +933,7 @@ singlePhaseTrees engines prelude target held =
     unreadTrees
   else match held
     Some trees => Ok trees
-    None => Ok (fst (prepareSingle prelude target))
+    None => Ok (prepareSingle prelude target)
 
 -- The elaboration of [resolved] with constructors that collide across units
 -- renamed.
@@ -947,7 +1004,17 @@ helperElaboration program decls =
     elaborateModulesMangled
       written.ownership
       (resolveGraph (openWalk written.runtime written.core) written.modules)
-  (ProgramTrees { written, core, modules, facts }, diags)
+  let helperDrive = wholeHelperDrive program
+  (ProgramTrees { written, core, modules, facts, helperDrive }, diags)
+
+-- The drive of a program elaborated outside a gate of its graph, a single
+-- file's among them: each elaboration is of the whole program, resolved under
+-- the open walk (`helperElaboration`).
+wholeHelperDrive : WrittenProgram -> HelperDrive
+wholeHelperDrive program = HelperDrive {
+  own = _ => helperElabDiags program,
+  bridged = decls => helperElaboration program decls,
+}
 
 -- The program's own elaboration diagnostics: the baseline a helper pass is
 -- measured against.  A diagnostics-only drive, so it restores the evidence

@@ -416,6 +416,16 @@ ctorOfVariant (Variant c (ConNamed fs _)) = PlanCtor c c (map namedField fs)
 namedField : Field -> PlanField
 namedField (Field n t) = PlanField (Some n) t
 
+-- Whether [decls] hold an impl of an interface written `Arbitrary`, as a
+-- module's declarations read before resolve.  A program none of whose modules
+-- holds one has custom plans only of the impls its prelude declares.
+export
+declaresArbitrary : List Decl -> Bool
+declaresArbitrary [] = False
+declaresArbitrary ((DAttrib _ decl) :: rest) = declaresArbitrary (decl :: rest)
+declaresArbitrary ((DImpl { iface = "Arbitrary" }) :: _) = True
+declaresArbitrary (_ :: rest) = declaresArbitrary rest
+
 addArbitrary : Decl -> PlanEnv -> PlanEnv
 addArbitrary (DAttrib _ d) env = addArbitrary d env
 addArbitrary (DImpl { iface = "Arbitrary", implOrigin = (OriginModule "core"), tys = [carrier] }) env =
