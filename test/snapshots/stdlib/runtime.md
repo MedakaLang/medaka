@@ -1,5 +1,5 @@
 # META
-source_lines=1521
+source_lines=1527
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -738,6 +738,9 @@ extern sleepMs : Int -> <Clock> Unit
 -- that is not http or https, gives `Err <message>`. A URL outside a `Net`
 -- bound of the call is not fetched, and under a bound that leaves any URL out
 -- a redirect is not followed: both give an `Err` that begins `ENOTCAPABLE`.
+-- A URL whose path holds a `.` or `..` segment is judged by where the
+-- request would go as well: one that leads outside the bound, or that only
+-- its own text grants, gives the same `Err`.
 -- Available only on the `wasmgc/edge` target, under a host with JSPI; every
 -- other target refuses it at check time.
 extern fetchText : (url : String) -> <Net url> Result String String
@@ -1382,7 +1385,10 @@ extern stringToLower : String -> String
 
 -- # Child processes
 
--- | The primitive behind `process.submit`. The four integers choose what
+-- | The primitive behind `process.submit`, internal to the library: its
+-- third argument is the child's working directory as a path, and the launch
+-- says whether it could be entered, which `process` lets a program learn only
+-- of a directory it holds as a `process.WorkDir`. The four integers choose what
 -- standard input, output and error are connected to, and the process group.
 -- An error is a code for the kind of failure, the host's error number, and
 -- the name of the step that failed, which `process` decodes into a
