@@ -118,7 +118,8 @@ The operands and the message render both values in their `debug` form.
 When the two renderings are long, the message starts at the first
 character where they differ, counted in the renderings (a string's opening
 quote is its first character), with a little of each around it, and then
-gives both in full on lines of their own.
+gives both in full on lines of their own. Two values that differ and have
+one rendering, as two NaNs do, get a message that says so.
 
 ```medaka
 > expectEqual 42 42
