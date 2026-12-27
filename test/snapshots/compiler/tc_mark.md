@@ -1,5 +1,5 @@
 # META
-source_lines=1304
+source_lines=1307
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -1090,6 +1090,9 @@ rebuildGroupDecl : OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr)) ->
   Decl ->
   (Decl, OrdMap (List (List Pat, Expr)))
+-- Bound: top level, not a local `go`, so that `test/catch_all_census.ledger` lists its
+-- wildcard arm over `Decl`.
+-- lint-disable-next-line rule-threaded-invariant
 rebuildGroupDecl grouped pending (DFunDef pub n _ _ site bid) =
   let ((ps, e), pending2) = popMarkedClause grouped pending n
   (DFunDef pub n ps e site bid, pending2)
