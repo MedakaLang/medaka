@@ -7625,7 +7625,7 @@ static int mdk_place_open(const struct mdk_taken_place *taken, long long path, l
     flags = (flags & ~(O_CREAT | O_EXCL | O_TRUNC)) | O_DIRECTORY;
   }
   int fd = openat(place->dir, name, flags, mode);
-  if (fd < 0 && place->as_dir && errno == ENOTDIR) {
+  if (fd < 0 && (flags & O_DIRECTORY) && errno == ENOTDIR) {
     /* Linux says ENOTDIR of a link where a directory is asked for. */
     struct stat st;
     errno = fstatat(place->dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)

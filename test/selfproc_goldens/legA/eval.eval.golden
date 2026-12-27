@@ -521,7 +521,6 @@ pWriteFile : Value e -> Value e -> <FileWrite | e> Value e
 pWriteFileBytes : Value e -> Value e -> <FileWrite | e> Value e
 pWriteFileMode : Value e -> Value e -> Value e -> <FileWrite | e> Value e
 pastText : Int -> String
-pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 performedLog : Ref String

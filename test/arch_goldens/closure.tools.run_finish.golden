@@ -53,6 +53,7 @@ driver.package_graph
 driver.parse_diag_adapter
 driver.version
 eval.eval
+eval.file_place
 eval.u64_halves
 frontend.ast
 frontend.ast_codec

@@ -58,7 +58,9 @@ public export data Judged =
   | Refused (List String) Said
   | HostFailed String String
 
--- The longest path the runtime reads is one byte short of PATH_MAX.
+-- The longest path the runtime reads, and `mdk_canon_path` canonicalizes, is
+-- one byte short of PATH_MAX.
+export
 pathMax : Int
 pathMax = 4096
 

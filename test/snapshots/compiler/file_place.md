@@ -1,5 +1,5 @@
 # META
-source_lines=554
+source_lines=556
 stages=DESUGAR,MARK
 # SOURCE
 -- A file call's place, as the tree evaluator reads it.  `mdk_judge` and the
@@ -62,7 +62,9 @@ public export data Judged =
   | Refused (List String) Said
   | HostFailed String String
 
--- The longest path the runtime reads is one byte short of PATH_MAX.
+-- The longest path the runtime reads, and `mdk_canon_path` canonicalizes, is
+-- one byte short of PATH_MAX.
+export
 pathMax : Int
 pathMax = 4096
 
@@ -565,7 +567,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
 (DData Public "Judged" () ((variant "Admitted" (ConPos)) (variant "ByCanonical" (ConPos)) (variant "Refused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Said"))) (variant "HostFailed" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "pathMax" (TyCon "Int"))
+(DTypeSig true "pathMax" (TyCon "Int"))
 (DFunDef false "pathMax" () (ELit (LInt 4096)))
 (DTypeSig false "nameMax" (TyCon "Int"))
 (DFunDef false "nameMax" () (ELit (LInt 255)))
@@ -672,7 +674,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
 (DData Public "Judged" () ((variant "Admitted" (ConPos)) (variant "ByCanonical" (ConPos)) (variant "Refused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Said"))) (variant "HostFailed" (ConPos (TyCon "String") (TyCon "String")))) ())
-(DTypeSig false "pathMax" (TyCon "Int"))
+(DTypeSig true "pathMax" (TyCon "Int"))
 (DFunDef false "pathMax" () (ELit (LInt 4096)))
 (DTypeSig false "nameMax" (TyCon "Int"))
 (DFunDef false "nameMax" () (ELit (LInt 255)))

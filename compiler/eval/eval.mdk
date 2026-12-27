@@ -133,6 +133,7 @@ import eval.file_place.{
   judge,
   pathComponents,
   appendComponent,
+  pathMax,
 }
 import u64 as U64
 import support.opcount.{opBump}
@@ -3283,11 +3284,6 @@ namesEntry : String -> Bool
 namesEntry p = match reverseL (splitOnChar '/' p)
   leaf :: _ => leaf /= "" && leaf /= "."
   [] => False
-
--- The longest path `mdk_canon_path` (runtime/medaka_rt.c) canonicalizes is one
--- byte short of PATH_MAX.
-pathMax : Int
-pathMax = 4096
 
 -- The canonical form of a path, or None when it has none.  In entry mode the
 -- last component is appended to its directory's canonical form unresolved,
