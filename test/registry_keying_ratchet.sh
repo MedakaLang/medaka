@@ -1251,7 +1251,7 @@ importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s o
 indexDiscardsHeld W -- list of statements awaiting their container`s type; not keyed
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique
 invocationBasisRef W -- one InvocationBasis value; not a table
-liveMemberMonosRef W -- list of monos; not keyed
+liveMembersRef W -- one record of monos, cells and variable ids; no name key
 localBindRefs W -- list of this module`s local binders (name, location, mono, context); read back by position, per module
 localSchemesOut W -- assoc list of this module`s local binders, frozen at the module`s close; per module
 markingRef W -- one Option of the module`s marking; not a table

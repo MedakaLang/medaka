@@ -172,7 +172,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.implObls | windowed impl obligation channel | module | ModuleCtx | checkMethodBodyAgainst, inferUserImplBodies, pushExactReturnObl | freshModuleCtx | ModuleCtx | no | - | #841 |
 | ModuleCells.poisonedVars | type variables poisoned by a mismatch or standing for a refused written type, to suppress follow-on errors | module | ModuleCtx | poisonVars | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.deferrableVarIds | quantified variable ids of generalized schemes; undetermined goals on them defer into the scheme | module | ModuleCtx | registerSchemeObligations | freshModuleCtx | ModuleCtx | no | - | #838 |
-| ModuleCells.liveMemberMonosRef | types of closed top-level members that left a variable open | module | ModuleCtx | liveMemberIds | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.liveMembersRef | types of closed top-level members that left a variable open, with those variables | module | ModuleCtx | addLiveVars, dropLiveVars, liveMemberIds, noteLiveMembers | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.quiescentGoalsRef | goals on live-member variables with their boundary data | module | ModuleCtx | judgeQuiescentGoals, undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldLiveGoalsRef | goals a boundary held without a verdict | module | ModuleCtx | undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldWrittenGoalsRef | goals over a written context's variables that were open at its binder's close | module | ModuleCtx | checkWrittenGoal, settleWrittenGoals | freshModuleCtx | ModuleCtx | no | - | - |

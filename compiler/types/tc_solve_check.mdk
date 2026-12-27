@@ -93,7 +93,6 @@ import types.tc_mono.{
   containsI,
   declaredOblArgId,
   dedupI,
-  findTvarInMono,
   headTyconMono,
   isBareTyvarMono,
   matchTyMono,
@@ -295,7 +294,7 @@ import support.util.{
   lenKey,
   listLen,
 }
-import list.{findMap, indexed, reverse}
+import list.{indexed, reverse}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -1357,20 +1356,10 @@ groundOrWithhold dyn guard id m =
   else
     guard.agWithheld := m :: !guard.agWithheld
 
+-- Each variable of the numeric occurrences of [obls], with the span of the first goal
+-- that has it.  Grounding one variable leaves the entry of every other as it was; its
+-- own no longer names a free variable.
 export
-liveNumVarGo : Int -> List UObligation -> Option Mono
-liveNumVarGo id obls = map fst (liveNumGoalOn id obls)
-
--- The numeric occurrence of variable [id] in the first goal that has one, with that
--- goal's span.
-liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
-liveNumGoalOn id = findMap (o => do
-  occ <- numOccurrence o
-  m <- findTvarInMono occ id
-  Some (m, o.loc))
-
--- What `liveNumGoalOn` answers for each variable of [obls].  Grounding one variable
--- leaves the entry of every other as it was; its own no longer names a free variable.
 numGoalsByVar : List UObligation -> Map Int (Mono, Option Loc)
 numGoalsByVar obls =
   fold
@@ -2233,11 +2222,12 @@ defaultLiveNumRoots mctx =
       ngRigidIds = omEmpty,
       ngOuterBelow = None,
     }
+    let goals = numGoalsByVar g.liveNumGoals.value
     each
       (m => match normalize m
         TVar cell =>
           let id = tyvarId cell
-          let loc = andThen (liveNumGoalOn id g.liveNumGoals.value) snd
+          let loc = andThen (IdMap.get id goals) snd
           groundOrWithhold (dynAtIfSome loc (dynFor mctx)) guard id m
         _ => ())
       roots

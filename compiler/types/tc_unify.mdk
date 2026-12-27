@@ -235,7 +235,7 @@ import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
 import list.{head, drop, findMap, partition, replicate, somes, take}
-import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
+import support.ordmap.{omDelete, omHasKey, omInsert, omKeys, omLookup, omSize}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
 import types.effect_solver as EffectSolver
@@ -2179,6 +2179,18 @@ poisonVars : ModuleCtx -> List Int -> Unit
 poisonVars mctx ids =
   mctx.mcCells.poisonedVars :=
     fold (acc id => IdMap.insert id () acc) mctx.mcCells.poisonedVars.value ids
+  dropLiveVars mctx ids
+
+-- Takes [ids], variables an error now explains or a scheme now quantifies, out of the
+-- module's live ones (`LiveMembers`).
+export
+dropLiveVars : ModuleCtx -> List Int -> Unit
+dropLiveVars mctx ids =
+  let live = mctx.mcCells.liveMembersRef.value
+  if omSize live.lmIds > 0 then
+    mctx.mcCells.liveMembersRef := { live |
+      lmIds = fold (acc id => omDelete (intToString id) acc) live.lmIds ids,
+    }
 
 -- Follows a binding of a variable the enclosing method body must leave free
 -- (`dcPins`).

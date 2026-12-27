@@ -2337,6 +2337,21 @@ public export data ModuleCtx = ModuleCtx {
 public export data HeldFieldRead =
   HeldFieldRead Mono (List Mono) Bool (Unit -> Unit)
 
+-- The members of a module's closed groups that hold a variable no scheme quantifies.
+-- `lmMonos` holds their types, newest first.  `lmIds` holds the ids of their variables
+-- that no scheme quantifies and no error explains, and `lmCells` the variables
+-- themselves, as `liveMemberIds` last read them: a variable bound since is still in
+-- both, and what it was bound to is in neither.
+public export data LiveMembers = LiveMembers {
+  lmMonos : List Mono,
+  lmCells : List (Ref Tyvar),
+  lmIds : OrdMap Unit,
+}
+
+export
+noLiveMembers : LiveMembers
+noLiveMembers = LiveMembers { lmMonos = [], lmCells = [], lmIds = omEmpty }
+
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,
   -- #2705 / S2-DECL (d): method occurrences whose bare spelling has two or more
@@ -2421,7 +2436,7 @@ public export data ModuleCells = ModuleCells {
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
-  liveMemberMonosRef : Ref (List Mono),  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
+  liveMembersRef : Ref LiveMembers,  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoalsRef : Ref (List HeldWrittenGoal),  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
