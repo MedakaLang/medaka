@@ -1,0 +1,24 @@
+#!/bin/sh
+# Oracle builds whole and from units: the --for path, and a build after one module is edited.
+# Usage: sh ob_measure.sh TREE
+# /var/tmp/medaka-build-slots/run.sh is the measuring box's build queue, not part of the
+# repository: elsewhere run `make` without it.
+set -u
+T="$1"
+cd "$T" || exit 1
+PATS="diff_compiler_eval* diff_compiler_check* diff_compiler_parse* diff_compiler_lex* diff_compiler_typecheck* diff_compiler_resolve* diff_compiler_desugar*"
+t() { label="$1"; shift; /usr/bin/time -f "$label: %e s wall, %U user, %S sys" "$@" 2>&1 | tail -1; }
+t "for, whole" env ORACLE_FROM_UNITS=0 FORCE=1 sh test/build_oracles.sh --for $PATS
+t "for, units" env FORCE=1 sh test/build_oracles.sh --for $PATS
+t "for, units again" env FORCE=1 sh test/build_oracles.sh --for $PATS
+printf '\nobProbe9 : Int -> Int\nobProbe9 n = n + 53\n' >> compiler/types/tc_unify.mdk
+/var/tmp/medaka-build-slots/run.sh make -C "$T" medaka > /dev/null 2>&1; echo "build after the edit rc $?"
+t "edit, units, check_all_main" env FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one check_all_main
+t "edit, units again, check_all_main" env FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one check_all_main
+t "edit, units, diagnostics_project_main" env FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one diagnostics_project_main
+t "edit, whole, check_all_main" env ORACLE_FROM_UNITS=0 FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one check_all_main
+t "edit, whole, diagnostics_project_main" env ORACLE_FROM_UNITS=0 FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one diagnostics_project_main
+t "edit, units, multicall" env FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one oracle_multicall
+git checkout -q -- compiler/types/tc_unify.mdk
+/var/tmp/medaka-build-slots/run.sh make -C "$T" medaka > /dev/null 2>&1; echo "build after the revert rc $?"
+uptime

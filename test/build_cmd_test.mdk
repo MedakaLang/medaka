@@ -1637,6 +1637,124 @@ test "a probe its builder does not build is built by this compiler's own emitter
         expectEqual "no unit-obj line" (unitObjectLine said),
       ])
 
+-- `medaka build` of `proj/main.mdk` under the root at [root] to [out], with
+-- [flags] and with [sets] over an environment that chooses no emitter and no
+-- way to split a program.
+builtUnder : String ->
+  List String ->
+  List String ->
+  String ->
+  <Exec, IO> Result String String
+builtUnder root sets flags out =
+  let argv =
+    flatMap
+        (name => ["-u", name])
+        (unitKnobs
+          ++ [
+            "MEDAKA_EMITTER",
+            "MEDAKA_BUILD_UNITS",
+            "MEDAKA_BUILD_BUILDER",
+            "MEDAKA_NO_OBJ_CACHE",
+            "MEDAKA_PRELUDE_OBJ",
+          ])
+      ++ ["MEDAKA_ROOT=\{root}", "MEDAKA_PERF=1"]
+      ++ sets
+      ++ [medakaBin (), "build"]
+      ++ flags
+      ++ ["\{root}/proj/main.mdk", "-o", out]
+  match boundedInTree 600 "env" argv
+    Err e => Err "could not spawn the build under \{root}: \{e}"
+    Ok (0, stdout, stderr) => Ok "\{stdout}\{stderr}"
+    Ok (code, stdout, stderr) =>
+      Err
+        "the build under \{root} exited \{intToString code}: \{stdout}\{stderr}"
+
+-- What the program at [bin] does when it is started under a `MEDAKA_CONFINE`
+-- that is no setting: one baked with a profile reads the variable before its
+-- `main` and refuses to run, and one baked with none never reads it.
+startedUnderNoSetting : String -> <Exec, IO> Result String (Int, String)
+startedUnderNoSetting bin =
+  match boundedInTree 60 "env" ["MEDAKA_CONFINE=neither", bin]
+    Err e => Err "could not start \{bin}: \{e}"
+    Ok (code, stdout, stderr) => Ok (code, "\{stdout}\{stderr}")
+
+-- The build verb hands the builder a program when the build asks
+-- (`MEDAKA_BUILD_BUILDER=1`), as `test/build_oracles.sh` does for an oracle.
+-- A program built to hold itself and the same program built with no profile
+-- are the same units: the second build lowers and compiles none, and the
+-- store holds no more of them.  The profile is in the first alone.
+test "a tree with a builder has it build a program when the build asks, held or not, from the same units" = withScratchDir
+  (root =>
+    let asks = ["MEDAKA_BUILD_BUILDER=1"]
+    let ran = do
+      _ <- builderRoot (emitterBin ()) root
+      _ <- writeTree root [("proj/main.mdk", keepProgramSrc)]
+      held <- builtUnder root asks [] "\{root}/held"
+      stored <- moduleUnits "\{root}/store"
+      free <- builtUnder root asks ["--no-confine"] "\{root}/free"
+      after <- moduleUnits "\{root}/store"
+      unasked <- builtUnder root [] [] "\{root}/unasked"
+      heldRan <- startedUnderNoSetting "\{root}/held"
+      freeRan <- startedUnderNoSetting "\{root}/free"
+      unaskedRan <- startedUnderNoSetting "\{root}/unasked"
+      Ok (
+        (held, free, unasked),
+        (stored, after),
+        (heldRan, freeRan, unaskedRan),
+      )
+    match ran
+      Err e => fail e
+      Ok ((held, free, unasked), (stored, after), (heldRan, freeRan, unaskedRan)) => expectAll
+        [
+          labelFail "from units" (expectAtLeast 1 stored),
+          labelFail
+            "the first build compiles every unit"
+            (expectTextContainsAll
+              [" compiled, 0 reused"]
+              (unitObjectLine held)),
+          labelFail
+            "the build with no profile compiles none"
+            (expectTextContainsAll ["0 compiled, "] (unitObjectLine free)),
+          labelFail "and stores none" (expectEqual stored after),
+          labelFail
+            "a build that does not ask is built whole"
+            (expectEqual "no unit-obj line" (unitObjectLine unasked)),
+          labelFail
+            "the program built to hold itself has its profile"
+            (expectAll [
+              expectEqual 1 (fst heldRan),
+              expectTextContainsAll
+                ["MEDAKA_CONFINE is `neither`"]
+                (snd heldRan),
+            ]),
+          labelFail
+            "as the one built whole has"
+            (expectEqual heldRan unaskedRan),
+          labelFail
+            "and the one built with none runs"
+            (expectEqual (0, "820\n") freeRan),
+        ])
+
+test "a program its builder does not build is built by this compiler's own emitter" = withScratchDir
+  (root =>
+    let ran = do
+      _ <- builderRoot "/bin/false" root
+      _ <- writeTree root [("proj/main.mdk", keepProgramSrc)]
+      said <- builtUnder
+        root
+        ["MEDAKA_BUILD_BUILDER=1"]
+        ["--no-confine"]
+        "\{root}/out"
+      started <- startedUnderNoSetting "\{root}/out"
+      Ok (said, started)
+    match ran
+      Err e => fail e
+      Ok (said, started) => expectAll [
+        expectTextContainsAll ["this compiler's own emitter builds it"] said,
+        expectEqual "no unit-obj line" (unitObjectLine said),
+        expectEqual (0, "820\n") started,
+      ])
+
 -- A program that reads what the sibling's probe reads: `keep` and the test
 -- library.
 keepProgramSrc : String

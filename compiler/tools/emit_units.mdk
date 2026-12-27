@@ -501,7 +501,7 @@ weakKey run state mid decls = match run.runStore
               ([
                   "mdk-unit-12",
                   store.storeCompiler,
-                  run.runKeyConfig,
+                  run.runKeyConfig.kcUnit,
                   mid,
                   source,
                 ]
@@ -1073,6 +1073,27 @@ identityRowsBut left identity files mid decls =
       Some file => [numbered identity.files file]
       None => [])
 
+-- What a run's configuration says to a key.  A unit is keyed by what its IR
+-- depends on, and the record of a program by that and by whether the entry is
+-- baked with the program's profile: the entry's unit alone holds a profile,
+-- and the store keeps no entry.  So a program built to hold itself reads the
+-- units a program built without a profile left, and its record is another.
+data KeyConfig = KeyConfig { kcUnit : String, kcProgram : String }
+
+-- The configuration of a run whose units are keyed by [unit] and whose entry
+-- is emitted under the profile request [confine].
+keyConfigOf : String -> String -> KeyConfig
+keyConfigOf unit confine =
+  KeyConfig { kcUnit = unit, kcProgram = joinNl [unit, confine] }
+
+-- [keyConfig] for a run of the same units that bakes no profile.
+unconfined : KeyConfig -> KeyConfig
+unconfined keyConfig = keyConfigOf keyConfig.kcUnit ""
+
+configOf : PassConfig -> <IO> KeyConfig
+configOf config =
+  keyConfigOf (configText config) (optionOr "" (getEnv confineEmitEnv))
+
 -- What of a run's configuration a unit's IR depends on, as text.  The entry's
 -- path is not in it: the emitter names it in its own errors alone, and a key
 -- with a path in it would be one tree's.
@@ -1090,7 +1111,6 @@ configText config = joinNl [
   optionOr "" (getEnv "MEDAKA_EMISSION_DESTINATION"),
   optionOr "" (getEnv "MEDAKA_MANIFEST_MATRIX_DIR"),
   optionOr "" (getEnv "MEDAKA_MANIFEST_VICTIM"),
-  optionOr "" (getEnv confineEmitEnv),
 ]
 
 -- The files of the unit keyed [key]: its IR, its rows, its emitter facts and
@@ -1251,7 +1271,7 @@ data UnitRun = UnitRun {
   -- after everything it imports.
   runSorted : List (String, List Decl),
   runStore : Option UnitStore,
-  runKeyConfig : String,
+  runKeyConfig : KeyConfig,
   runFiles : OrdMap String,
   runBodyLimit : Option Int,
   -- What `runIdentity` was planned over: the program's type names, and each
@@ -1367,7 +1387,7 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
     (mid, _) :: _ => mid
     [] => ""
   let typeNames = map snd (buildCtorToType (flatMap snd units))
-  let keyConfig = configText config
+  let keyConfig = configOf config
   let bodyLimit = bodyLimitOfEnv ()
   match planNamedIdentity typeNames (map snd files)
     None => refuse "units: the program has more types or files than ids"
@@ -2638,7 +2658,7 @@ recordMagic = "mdk-prog-7"
 -- emitter was handed as [srcName] and whose modules' trap sites carry [files].
 -- One program has one record: the latest emission's.
 recordFiles : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   List (String, String) ->
   List String ->
@@ -2647,7 +2667,7 @@ recordFiles store keyConfig srcName files mids =
   let id =
     sha256Hex
       (joinNl
-        ([recordMagic, store.storeCompiler, keyConfig, srcName]
+        ([recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName]
           ++ map ((mid, file) => "\{mid}=\{file}") files
           ++ mids))
   ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
@@ -2655,10 +2675,11 @@ recordFiles store keyConfig srcName files mids =
 -- The file that names the modules, in order, of the last emission of the
 -- entry [srcName] under [keyConfig], whatever they were: what a run whose
 -- modules have no record says of them is read from it.
-lastPath : UnitStore -> String -> String -> String
+lastPath : UnitStore -> KeyConfig -> String -> String
 lastPath store keyConfig srcName =
   let id =
-    sha256Hex (joinNl [recordMagic, store.storeCompiler, keyConfig, srcName])
+    sha256Hex
+      (joinNl [recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName])
   "\{store.storeDir}/prog-last-\{id}.mids"
 
 -- A record is filed under the path of its entry, so the first emission of a
@@ -2674,7 +2695,7 @@ lastPath store keyConfig srcName =
 -- The record file and the entry's IR file of such a pair in [dir].
 baseFiles : String ->
   UnitStore ->
-  String ->
+  KeyConfig ->
   List (String, String) ->
   List String ->
   (String, String)
@@ -2682,7 +2703,7 @@ baseFiles dir store keyConfig files mids =
   let id =
     sha256Hex
       (joinNl
-        ([recordMagic, "base", store.storeCompiler, keyConfig]
+        ([recordMagic, "base", store.storeCompiler, keyConfig.kcProgram]
           ++ map ((mid, file) => "\{mid}=\{file}") files
           ++ mids))
   ("\{dir}/base-\{id}.rec", "\{dir}/base-\{id}.ll")
@@ -2697,7 +2718,7 @@ recordMids record =
 -- emission.
 writeBase : String ->
   UnitStore ->
-  String ->
+  KeyConfig ->
   ProgramRecord ->
   String ->
   <IO> Unit
@@ -2724,7 +2745,7 @@ recordAt (recPath, llPath) files = match (
 -- The pair the tree was handed for the modules [mids], when it holds one whose
 -- entry IR is the text the record says: the two files were copied one by one.
 baseRecord : UnitStore ->
-  String ->
+  KeyConfig ->
   List (String, String) ->
   List String ->
   <IO> Option (ProgramRecord, String)
@@ -2743,17 +2764,25 @@ baseRecord store keyConfig files mids =
     _ => None
 
 -- The record the tree was handed (`MEDAKA_UNIT_BASE`), whatever its modules
--- are, when this compiler left it under [keyConfig]: its name says both.  A
--- program with no record of its own is forecast from it (`bodiesWanted`): the
--- scratch program of a `medaka test` run is mostly the modules of the program
--- the tree's build emitted.
-handedRecord : UnitStore -> String -> <IO> Option ProgramRecord
+-- are, when this compiler left it for units keyed as [keyConfig] keys them and
+-- an entry with no profile, as a tree's build emits its own: its name says
+-- so.  A program with no record of its own is forecast from it
+-- (`bodiesWanted`): the scratch program of a `medaka test` run is mostly the
+-- modules of the program the tree's build emitted, and so is another program
+-- of the tree's project.  Only the units of the record are read, which a
+-- profile is no part of.
+handedRecord : UnitStore -> KeyConfig -> <IO> Option ProgramRecord
 handedRecord store keyConfig =
   let dir = optionOr "" (getEnv "MEDAKA_UNIT_BASE")
   let named name = do
     record <- andThen (readSealed "\{dir}/\{name}") decodeRecord
     let (recPath, _) =
-      baseFiles dir store keyConfig record.prFiles (recordMids record)
+      baseFiles
+        dir
+        store
+        (unconfined keyConfig)
+        record.prFiles
+        (recordMids record)
     if recPath == "\{dir}/\{name}" then Some record else None
   if dir == "" then
     None
@@ -3003,7 +3032,7 @@ unitRecordOf run store state known parsed sees (mid, decls) = match (
 -- Write [record], with the entry's IR when it is [entryIr] and not the file
 -- already there.
 writeRecord : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   ProgramRecord ->
   Option String ->
@@ -3031,10 +3060,11 @@ writeRecord store keyConfig srcName record entryIr =
 -- [keyConfig], whatever its modules were: an emission of other modules has no
 -- record of its own, and reads which units the store holds from this one
 -- (`bodiesWanted`).
-lastRecordPath : UnitStore -> String -> String -> String
+lastRecordPath : UnitStore -> KeyConfig -> String -> String
 lastRecordPath store keyConfig srcName =
   let id =
-    sha256Hex (joinNl [recordMagic, store.storeCompiler, keyConfig, srcName])
+    sha256Hex
+      (joinNl [recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName])
   "\{store.storeDir}/prog-last-\{id}.units"
 
 -- `lastRecordPath` for a tree that has emitted nothing yet: the record of the
@@ -3042,17 +3072,23 @@ lastRecordPath store keyConfig srcName =
 -- What is read from either is a forecast, or is taken for a module whose source
 -- digest is the recorded one, so a record of another program costs time and
 -- nothing else.
-sharedRecordPath : UnitStore -> String -> String -> String
+sharedRecordPath : UnitStore -> KeyConfig -> String -> String
 sharedRecordPath store keyConfig entry =
   let id =
     sha256Hex
-      (joinNl [recordMagic, "any tree", store.storeCompiler, keyConfig, entry])
+      (joinNl [
+        recordMagic,
+        "any tree",
+        store.storeCompiler,
+        keyConfig.kcProgram,
+        entry,
+      ])
   "\{store.storeDir}/prog-last-\{id}.units"
 
 -- The record of the last emission of the entry [srcName], the module [entry]:
 -- this tree's, or else any tree's.
 lastRecordOf : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   String ->
   <IO> Option ProgramRecord
@@ -3074,7 +3110,7 @@ lastSurfaces store run =
 -- The record `bodiesWanted` reads which units the store holds from: that of
 -- the last emission of the entry, or else the one the tree was handed.
 forecastRecord : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   String ->
   <IO> Option ProgramRecord
@@ -3128,7 +3164,7 @@ bodiesWanted config prelude srcName files mods =
     let entry = match reverse mods
       (mid, _, _) :: _ => mid
       [] => ""
-    let keyConfig = configText config
+    let keyConfig = configOf config
     record <- forecastRecord store keyConfig srcName entry
     bodiesAgainst
       store
@@ -3191,7 +3227,7 @@ export data PartPlan = PartPlan {
   ppStore : UnitStore,
   ppRecord : ProgramRecord,
   ppEntryText : String,
-  ppKeyConfig : String,
+  ppKeyConfig : KeyConfig,
   ppSource : String,
   ppChanged : List String,
   -- When a changed module imports other modules than recorded, each changed
@@ -3302,11 +3338,11 @@ partPlanOf config prelude srcName files mods =
     None
   else do
     store <- unitStoreOfEnv prelude mods
-    planIn store (configText config) srcName files mods
+    planIn store (configOf config) srcName files mods
 
 -- `partPlanOf` over the store [store], for the configuration text [keyConfig].
 planIn : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   List (String, String) ->
   List (String, String, List Decl) ->
@@ -3343,7 +3379,7 @@ otherModules last now =
     "its modules are not those of the last emission; new: \{someOf new}; gone: \{someOf gone}"
 
 planAgainst : UnitStore ->
-  String ->
+  KeyConfig ->
   String ->
   List (String, String, List Decl) ->
   List String ->

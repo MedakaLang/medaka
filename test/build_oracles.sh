@@ -59,6 +59,9 @@
 #                                              # build only the SINGLE oracles the
 #                                              # pattern needs; the multicall names must
 #                                              # already be linked (fails if not)
+#          ORACLE_FROM_UNITS=0 sh test/build_oracles.sh …  # build every oracle whole
+#                                              # with the tree's own emitter, as CI
+#                                              # does (see _from_units)
 #
 # NOTE: gate REGISTRATION (which gates exist, their shard) now lives in
 # test/gates.toml, the registry of record — read/verify/explain it with
@@ -161,6 +164,24 @@ _partitioned() {
   [ "$1" = oracle_multicall ] && [ "${ORACLE_OPT:--O0}" != "-O0" ] && [ "$EMITTER" = "$ROOT/medaka_emitter" ]
 }
 
+# An oracle is a program over the compiler's own modules, so in a development tree the
+# builder emits it from the units the tree's build stored (MEDAKA_BUILD_BUILDER,
+# `builderOf` in compiler/driver/build_cmd.mdk;
+# docs/design/SEPARATE-COMPILATION-DESIGN.md §7.3): the entry and the modules edited
+# since the build are lowered and compiled where a whole build lowers and compiles
+# the program. A tree holds the builder's environment (.medaka/builder/probe.env)
+# only while its code generator and runtime are the builder's, and CI holds none: a
+# tree that edits either, and CI, build every oracle whole with the tree's own
+# emitter, as ORACLE_FROM_UNITS=0 does anywhere. The symbol profilers are linked
+# without LTO over a runtime object of their own (see --build-one) and are built
+# whole.
+_from_units() {
+  [ "${ORACLE_FROM_UNITS:-1}" != 0 ] && [ -z "${CI:-}" ] \
+    && [ -f "$ROOT/.medaka/builder/probe.env" ] || return 1
+  case "$1" in profile_main | profile_modules_main | profile_eval_main) return 1 ;; esac
+  return 0
+}
+
 # ── Parallel worker mode ───────────────────────────────────────────────────────
 # The script re-invokes itself as `sh "$0" --build-one <entry>` under an xargs -P
 # pool (see the main loop). Each build is collision-free: the emitter reads shared
@@ -199,6 +220,13 @@ if [ "${1:-}" = "--build-one" ]; then
       echo "FAIL: could not native-compile $e:" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1
     fi
     tail -1 "$BINDIR/$e.buildlog"
+  elif _from_units "$e"; then
+    # No emitter and no prelude object are named: either is a way to build the
+    # program whole, and the build would take it.
+    if ! ( cd "$ROOT" && unset MEDAKA_EMITTER MEDAKA_PRELUDE_OBJ \
+           && MEDAKA_ROOT="$ROOT" MEDAKA_BUILD_BUILDER=1 MEDAKA_CLANG_OPT="${ORACLE_OPT:--O0}" "$MEDAKA" build --allow-internal "$src" -o "$out" ) >"$BINDIR/$e.buildlog" 2>&1; then
+      echo "FAIL: could not native-compile $e:" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1
+    fi
   elif ! ( cd "$ROOT" && env "$@" MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER" MEDAKA_CLANG_OPT="${ORACLE_OPT:--O0}" "$MEDAKA" build --allow-internal "$src" -o "$out" ) >"$BINDIR/$e.buildlog" 2>&1; then
     echo "FAIL: could not native-compile $e:" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1
   fi
@@ -797,7 +825,7 @@ fi
 # with the same value here). Two link paths, identically-behaving programs — proven
 # by test/diff_compiler_prelude_obj.sh. Best-effort, exactly as above.
 _plain_work=0
-for e in $worklist; do _partitioned "$e" || _plain_work=1; done
+for e in $worklist; do _partitioned "$e" || _from_units "$e" || _plain_work=1; done
 if [ "$_plain_work" = 1 ]; then
   _rtobjdir="$(mktemp -d)"
   trap 'rm -rf "$_rtobjdir"' EXIT
