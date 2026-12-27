@@ -1124,6 +1124,9 @@ public export data DriveArgs = DriveArgs {
 -- drive served from recorded interfaces instead of checking, newest first.  `doInitOrders` is
 -- `CrossRun.initOrdersRef` in drive order, the prelude's row first; a module a
 -- diagnostics drive served has no row, and an absent row is not an empty one.
+-- `doCarried` holds, for a module the drive's caller seeded from a file, the
+-- raw-tree rows that file carries (`driver.diagnostics.rawPassRows`); no drive
+-- of this directory fills it.
 public export data DriveOutputs = DriveOutputs {
   doManifestRequests : List ManifestRequest,
   doManifests : List CapabilityManifest,
@@ -1140,6 +1143,7 @@ public export data DriveOutputs = DriveOutputs {
   doEffvarNext : Int,
   doServed : List String,
   doInitOrders : List (String, List String),
+  doCarried : OrdMap (List TcDiag),
 }
 
 -- The outputs of a program no drive checked.
@@ -1161,6 +1165,7 @@ emptyDriveOutputs _ = DriveOutputs {
   doEffvarNext = 0,
   doServed = [],
   doInitOrders = [],
+  doCarried = omEmpty,
 }
 
 export

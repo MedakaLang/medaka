@@ -1637,6 +1637,73 @@ test "a probe its builder does not build is built by this compiler's own emitter
         expectEqual "no unit-obj line" (unitObjectLine said),
       ])
 
+-- A program that reads what the sibling's probe reads: `keep` and the test
+-- library.
+keepProgramSrc : String
+keepProgramSrc =
+  """
+import keep.{shown}
+import test.{expectEqual}
+
+main : <IO> Unit
+main = println (intToString (shown 0))
+"""
+
+-- A probe's scratch program leaves no record, so the builder forecasts it from
+-- the record its tree was handed (`MEDAKA_UNIT_BASE`): here that of a program
+-- over the same modules, emitted from the same root into the store the probe
+-- reads.  The modules the store holds are then handed on without their
+-- bodies, and the tests pass as they do when every body is held.  The subject
+-- is one of them until it is edited, and then holds its bodies again.
+test "a probe the builder emits is forecast from the record its tree was handed" = withScratchDir
+  (root =>
+    let store = "\{root}/store"
+    let ran = do
+      _ <- builderRoot (emitterBin ()) root
+      _ <- writeTree root [
+        (
+          ".medaka/builder/probe.env",
+          "MEDAKA_UNIT_STORE=\{store}\nMEDAKA_MODULE_STORE=\{store}.ms\nMEDAKA_UNIT_BASE=\{store}.base\nMEDAKA_EMITTER_MODE=1\n",
+        ),
+        ("proj/main.mdk", keepProgramSrc),
+      ]
+      _ <- mapErr display (makeDirAll "\{store}.ms")
+      _ <- emitWith
+        "\{root}/stdlib"
+        "\{root}/stdlib/runtime.mdk"
+        "\{root}/proj"
+        store
+        "base"
+        ["MEDAKA_MODULE_STORE=\{store}.ms"]
+      forecast <- testedUnder root []
+      whole <- testedUnder root ["MEDAKA_UNIT_HEADS=0"]
+      _ <- writeTree root [
+        ("proj/keep.mdk", keepMovedSrc),
+        ("proj/keep_test.mdk", keepTestedMovedSrc),
+      ]
+      moved <- testedUnder root []
+      Ok (forecast, whole, moved)
+    match ran
+      Err e => fail e
+      Ok (forecast, whole, moved) => expectAll [
+        labelFail
+          "forecast from the handed record"
+          (expectTextContainsAll
+            ["2 passed", "modules are handed on without their bodies"]
+            forecast),
+        labelFail
+          "with every body held"
+          (expectAll [
+            expectTextContainsAll ["2 passed"] whole,
+            expectEqual False (contains "without their bodies" whole),
+          ]),
+        labelFail
+          "a body the subject keeps is read as it now stands"
+          (expectTextContainsAll
+            ["2 passed", "modules are handed on without their bodies"]
+            moved),
+      ])
+
 -- An impl that omits a method is given the interface's default, and the unit
 -- that holds the impl lowers that default: it calls `fallback`, which `sized`
 -- does not export.
@@ -1714,7 +1781,20 @@ emitUnder : String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> Result String Emitted
-emitUnder runtime work store tag sets = do
+emitUnder runtime work store tag sets =
+  emitWith (underRoot "stdlib") runtime work store tag sets
+
+-- `emitUnder` with the standard library at [stdlib].  A trap site is named by
+-- the path its module was read at, so two emissions share a stdlib unit only
+-- when they read it at one path.
+emitWith : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+emitWith stdlib runtime work store tag sets = do
   let dir = "\{store}.\{tag}"
   _ <- mapErr display (makeDirAll store)
   _ <- mapErr display (makeDirAll dir)
@@ -1725,6 +1805,9 @@ emitUnder runtime work store tag sets = do
           ++ [
             "MEDAKA_UNIT_PART",
             "MEDAKA_MODULE_STORE",
+            "MEDAKA_STORE_CUTOFF",
+            "MEDAKA_HEADS_FIRST",
+            "MEDAKA_STAGE_COUNTS",
             "MEDAKA_UNIT_BASE",
             "MEDAKA_EMIT_WARNED",
           ])
@@ -1738,10 +1821,10 @@ emitUnder runtime work store tag sets = do
       ++ [
         emitterBin (),
         runtime,
-        underRoot "stdlib/core.mdk",
+        "\{stdlib}/core.mdk",
         "\{work}/main.mdk",
         work,
-        underRoot "stdlib",
+        stdlib,
       ]
   (code, out, err) <- boundedInTree 600 "env" argv
   let listed = match readFile "\{dir}/manifest"
@@ -3385,6 +3468,222 @@ test "unit emit: a unit handed on without its bodies and not in the store starts
       (map
         (jobs => ("\{jobs} lowering process(es)", lostRow work jobs))
         ["1", "3"]))
+
+-- `addedOver` over a module store that names a module by what its importers
+-- read of it, as a build's does, the second emission counting its stages.
+-- The first keeps the digest of what importers read of each module, and with
+-- it the second hands a module on as its heads before it desugars anything.
+cutOver : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+cutOver work store spoil sets = do
+  _ <- writeTree work (fewSources ++ [("nums.mdk", guardedNums)])
+  _ <- emitSeeded work store "base" ["MEDAKA_STORE_CUTOFF=1"]
+  _ <- shDone spoil
+  _ <- writeTree work fewAdded
+  emitSeeded
+    work
+    store
+    "added"
+    ("MEDAKA_STORE_CUTOFF=1" :: "MEDAKA_STAGE_COUNTS=1" :: sets)
+
+-- `nums` of `fewSources` with a function whose guards do not cover every
+-- `Int`: an emission of it warns of them.
+guardedNums : String
+guardedNums =
+  """
+export
+total : Num a => List a -> a
+total xs = fold (acc x => acc + x) (fromInt 0) xs
+
+export
+twice : Int -> Int
+twice n = total [n, n]
+
+export
+sign : Int -> Int
+sign n
+  | n > 0 = 1
+  | n < 0 = 0 - 1
+"""
+
+-- [err] without the lines that count stages and those that speak of units.
+saidOf : String -> String
+saidOf err =
+  join
+    "\n"
+    (filter
+      (line => not (startsWith "[stage]" line))
+      (split "\n" (diagnosticsOf err)))
+
+-- Of the four modules the second emission holds no bodies of, `boxes`, `files`
+-- and `nums` are handed on as their heads: no stage reads a body of them, and
+-- each is seeded from its facts file alone.  `mid` imports `named`, which
+-- keeps its bodies for the interface it declares, so `mid` is read whole and
+-- seeded from its tree.  What the emission leaves is what one that reads every
+-- body leaves, byte for byte, and it says what that one says: the warning of
+-- `nums`, whose guards it does not read, is the one the facts file carries.
+test "unit emit: an emission that reads the heads of the modules the store holds leaves what one that reads every body leaves" = withScratchDir
+  (work =>
+    let heads = "\{work}/heads"
+    let whole = "\{work}/whole"
+    match (do
+      a <- cutOver "\{work}/a" heads "true" []
+      b <- cutOver "\{work}/a" whole "true" ["MEDAKA_HEADS_FIRST=0"]
+      Ok (a, b))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted allCode allOut allErr allListed) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+          labelFail
+            "the modules read as their heads"
+            (expectEqual
+              (True, False)
+              (
+                contains "[stage]\temit.heads\t3\n" err,
+                contains "emit.heads" allErr,
+              )),
+          labelFail
+            "neither is emitted again"
+            (expectEqual
+              (False, False)
+              (
+                contains "emitted again" err,
+                contains "emitted again" allErr,
+              )),
+          labelFail "the entry's IR" (expectEqual allOut out),
+          labelFail "the manifest" (expectEqual allListed listed),
+          labelFail
+            "the diagnostics"
+            (expectEqual (saidOf allErr) (saidOf err)),
+          labelFail
+            "the warning of a module read as its heads"
+            (expectEqual
+              True
+              (contains "nums.mdk:12:12: guards may not be exhaustive" err)),
+          labelFail "the units" (sameUnits heads whole listed),
+        ])
+
+-- The digest kept of what importers read of a module says where its facts
+-- file is, not that the file is there.  Here the module store lost the facts
+-- of `boxes` after the first emission, so the drive would have to check a
+-- module it holds no body of: before it starts, the emission is run again with
+-- every body, and leaves what an emission over a whole store leaves.
+test "unit emit: a module read as its heads that the module store does not serve starts the emission again" = withScratchDir
+  (work =>
+    let lost = "\{work}/lost"
+    let whole = "\{work}/whole"
+    match (do
+      a <- cutOver
+        "\{work}/a"
+        lost
+        "find \{lost}.ms -name 'boxes.mdki' -delete"
+        []
+      b <- cutOver "\{work}/a" whole "true" ["MEDAKA_HEADS_FIRST=0"]
+      Ok (a, b))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+          labelFail
+            "emitted again"
+            (expectEqual
+              True
+              (contains
+                "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
+                err)),
+          labelFail "the entry's IR" (expectEqual allOut out),
+          labelFail "the manifest" (expectEqual allListed listed),
+          labelFail "the units" (sameUnits lost whole listed),
+        ])
+
+-- `absolute` binds the C symbol `abs`, and the store holds its unit.  `clash`,
+-- which the second emission adds, binds the symbol at another signature and is
+-- loaded first, so the refusal is `absolute`'s to report.  A module that binds
+-- a symbol another module binds is read whole whatever the store holds of it
+-- (`serve_policy.symbolSharers`): its heads would leave nothing to check.
+symbolBase : List (String, String)
+symbolBase = [
+  (
+    "absolute.mdk",
+    """
+extern abs : Int -> <FFI "c"> Int
+
+export
+magnitude : Int -> <FFI "c"> Int
+magnitude n = abs n
+""",
+  ),
+  (
+    "main.mdk",
+    """
+import absolute.{magnitude}
+
+main = println (magnitude 3)
+""",
+  ),
+]
+
+symbolAdded : List (String, String)
+symbolAdded = [
+  (
+    "clash.mdk",
+    """
+extern abs : Int -> Int -> <FFI "c"> Int
+
+export
+between : Int -> <FFI "c"> Int
+between n = abs n n
+""",
+  ),
+  (
+    "main.mdk",
+    """
+import clash.{between}
+import absolute.{magnitude}
+
+main = println (magnitude 3 + between 1)
+""",
+  ),
+]
+
+symbolOver : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+symbolOver work store sets = do
+  _ <- writeTree work symbolBase
+  _ <- emitSeeded work store "base" ["MEDAKA_STORE_CUTOFF=1"]
+  _ <- writeTree work symbolAdded
+  emitSeeded
+    work
+    store
+    "added"
+    ("MEDAKA_STORE_CUTOFF=1" :: "MEDAKA_STAGE_COUNTS=1" :: sets)
+
+test "unit emit: a stored module that comes to share a C symbol is read whole, and its refusal is reported" = withScratchDir
+  (work => match (do
+    a <- symbolOver "\{work}/a" "\{work}/heads" []
+    b <- symbolOver "\{work}/a" "\{work}/whole" ["MEDAKA_HEADS_FIRST=0"]
+    Ok (a, b))
+    Err e => fail e
+    Ok (Emitted code out err _, Emitted allCode allOut allErr _) => expectAll [
+      labelFail
+        "the exit statuses"
+        (expectEqual (allCode, True) (code, code /= 0)),
+      labelFail
+        "the refusal"
+        (expectEqual
+          True
+          (contains "binds the C symbol `abs` as `Int -> Int`" err)),
+      labelFail
+        "no module is read as its heads"
+        (expectEqual False (contains "emit.heads" err)),
+      labelFail "the entry's IR" (expectEqual allOut out),
+      labelFail "the diagnostics" (expectEqual (saidOf allErr) (saidOf err)),
+    ])
 
 -- The emission of `fewSources` with `fewAdded` by the tree [two] over [store],
 -- its first, after one of `fewSources` alone by the tree [one].  Each tree

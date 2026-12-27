@@ -406,7 +406,8 @@ test "a recording drive keys by the whole graph, a read-only drive by the IO joi
 -- A read-only tree drive (`run --engine vm`'s) serves interfaces read from files,
 -- which carry no trees, and applies no binder row of one: a file's binder
 -- ordinals are its writer's. A recording tree drive serves only an interface with
--- trees, and a diagnostics drive applies every row.
+-- trees, unless the module was handed on as its heads, which have no body for a
+-- tree to replace; a diagnostics drive applies every row.
 test "a read-only tree drive serves a tree-less interface without its binder rows" =
   let _ = driveOver 7871 "fs-a" Recording defaultDriveInputs (chainOf "fs")
   let gctx = graphOfDrive ()
@@ -426,7 +427,9 @@ test "a read-only tree drive serves a tree-less interface without its binder row
         (
           "read-only tree drive: served",
           expectSome
-            (map (_ => ()) (servable (stateOf (ReadOnly []) True) (Some mi))),
+            (map
+              (_ => ())
+              (servable (stateOf (ReadOnly []) True) False (Some mi))),
         ),
         (
           "read-only tree drive: no binder row",
@@ -436,7 +439,20 @@ test "a read-only tree drive serves a tree-less interface without its binder row
           "recording tree drive: not served without trees",
           expectEqual
             None
-            (map (_ => ()) (servable (stateOf (Recording []) True) (Some mi))),
+            (map
+              (_ => ())
+              (servable (stateOf (Recording []) True) False (Some mi))),
+        ),
+        (
+          "recording tree drive: a module handed on as its heads is served",
+          expectSome
+            (map
+              (_ => ())
+              (servable (stateOf (Recording []) True) True (Some mi))),
+        ),
+        (
+          "recording tree drive: no binder row of an interface without trees",
+          expectEqual 0 (binders (stateOf (Recording []) True)),
         ),
         (
           "read-only diagnostics drive: every binder row",

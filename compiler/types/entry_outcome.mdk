@@ -1,5 +1,6 @@
 import types.invocation_basis.{frozenInvocationView, invocationViewOf}
 import support.util.{reverseL}
+import support.ordmap.{omEmpty}
 -- The checked main-shape facts published at the end of a typecheck drive.
 
 import frontend.ast.{
@@ -128,6 +129,7 @@ driveOutputsNow mctx outcome = DriveOutputs {
   doOrdIndex = mctx.mcGraph.declEnvsRef.value.deOrdIndex,
   doEffvarNext = mctx.mcGraph.graphRun.effvarCounter.value,
   doInitOrders = reverseL mctx.mcGraph.crossRun.initOrdersRef.value,
+  doCarried = omEmpty,
 }
 
 -- The interface of `println`'s one-predicate context (`Display a => …`).
