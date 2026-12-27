@@ -178,9 +178,9 @@ a tool error. The server continues handling subsequent requests.
   what depends on it, so its readers are found by their imports: a file under the
   working directory with no manifest above it, whose line `import a.b` names the
   changed file from the file's own directory or one above it, is checked alone as
-  well, and so is what reads that file, eight imports far (`The 2 files with no
-  manifest above them that read a changed file through their imports are checked
-  alone as well.`). With several projects, each part starts `In <root>:`.
+  well, and so is what reads that file, and so on (`The 2 files with no manifest
+  above them that read a changed file through their imports are checked alone as
+  well.`). With several projects, each part starts `In <root>:`.
 - **A project that reads a changed one is checked too.** When a changed file is in a
   dependency of the project at the working directory, or of the project its own project
   lies inside, the files of that project that import a package the change reaches

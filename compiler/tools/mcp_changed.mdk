@@ -229,17 +229,14 @@ readersOf dir keep targets =
       hmSet real () seen
       True
   let admit file = keep file && fresh file
-  let go steps from =
-    if steps == 0 || isEmpty from then
+  -- Each file is admitted once, so the search ends.
+  let go from =
+    if isEmpty from then
       []
     else
       let found = filter admit (importing dir from)
-      found ++ go (steps - 1) found
-  go readerSteps targets
-
--- How many imports a search for readers follows from a changed file.
-readerSteps : Int
-readerSteps = 8
+      found ++ go found
+  go targets
 
 -- The files under [dir] with an import that reads one of [targets].
 importing : String -> List String -> <IO> List String
@@ -281,7 +278,8 @@ reads file text target =
 spelled : String -> List (List String)
 spelled text =
   let rest = trim (optionOr "" (stripPrefix "import" (trim text)))
-  let token = optionOr "" (head (split " " (replaceAll "{" " " rest)))
+  let spaced = replaceAll "\t" " " (replaceAll "{" " " rest)
+  let token = optionOr "" (head (split " " spaced))
   match filter (/= "") (split "." token)
     [] => []
     [one] => [[one]]
