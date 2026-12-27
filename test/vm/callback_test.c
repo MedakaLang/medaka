@@ -166,12 +166,31 @@ static int leaf_equals_execution(mdk_vm_program *program, uint32_t callback, lon
       if (kind == 1) limits.frames = n;
       if (kind == 2) limits.steps = n;
       outcome leaf = run(program, callback, x, limits);
+      program->functions[callback].leaf_misses = 0;
       program->functions[callback].leaf_words = 0;
       outcome ordinary = run(program, callback, x, limits);
       program->functions[callback].leaf_words = words;
       ok = same(leaf, ordinary);
       if (!ok) fprintf(stderr, "callback %u at %lld, limit %zu of kind %zu\n", callback, x, n, kind);
     }
+  return ok;
+}
+
+/* A function whose tries give up is left to executions; one that finishes them
+   is tried however often it is called. The answers never depend on it. */
+static int misses_test(mdk_vm_program *program) {
+  const mdk_vm_limits enough = {1000, 200, 0};
+  mdk_vm_function *countdown = program->functions + COUNTDOWN, *branching = program->functions + BRANCHING;
+  countdown->leaf_misses = branching->leaf_misses = 0;
+  int ok = 1;
+  for (int i = 0; ok && i < 100; ++i)
+    ok = run(program, COUNTDOWN, 50, enough).value == tagged(0) &&
+      run(program, BRANCHING, 8, enough).value == tagged(27);
+  unsigned stopped = countdown->leaf_misses;
+  ok = ok && stopped && !branching->leaf_misses;
+  /* No element finishes as a leaf now, though each of these could. */
+  ok = ok && run(program, COUNTDOWN, 0, enough).value == tagged(-3) && countdown->leaf_misses == stopped;
+  countdown->leaf_misses = 0;
   return ok;
 }
 
@@ -224,7 +243,7 @@ int vm_callback_tests(void) {
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   if (!program) { fprintf(stderr, "callback object: %s\n", fault.reason); return 1; }
   if (!mdk_vm_initialize(program, (mdk_vm_limits){100, 20, 100}, &fault)) FAIL();
-  if (program->functions[ENTRY].leaf_words || program->functions[COUNTDOWN].leaf_words) FAIL();
+  if (program->functions[ENTRY].leaf_words || !program->functions[COUNTDOWN].leaf_words) FAIL();
   const mdk_vm_limits enough = {1000, 200, 0};
   /* 8 - 3, 7 - 3, 6 * 3 */
   if (run(program, BRANCHING, 8, enough).value != tagged(27)) FAIL();
@@ -236,7 +255,9 @@ int vm_callback_tests(void) {
              "runtime error [E-STACK-OVERFLOW]: VM stack limit reached (recursion too deep)")) FAIL();
   if (mdk_vm_budget_checkpoint()) FAIL();
   if (!leaf_equals_execution(program, BRANCHING, 8) || !leaf_equals_execution(program, DIVIDING, 8) ||
-      !leaf_equals_execution(program, DIVIDING, 6)) FAIL();
+      !leaf_equals_execution(program, DIVIDING, 6) || !leaf_equals_execution(program, COUNTDOWN, 0) ||
+      !leaf_equals_execution(program, COUNTDOWN, 3)) FAIL();
+  if (!misses_test(program)) FAIL();
   if (!interrupt_test(program)) FAIL();
   if (!borrow_test()) FAIL();
   mdk_vm_program_destroy(program);

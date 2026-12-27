@@ -1,5 +1,5 @@
 # META
-source_lines=604
+source_lines=605
 stages=DESUGAR,MARK
 # SOURCE
 {- | Manipulation of `/`-separated paths as text.
@@ -169,11 +169,12 @@ join a b =
 -- > join "//" "a"
 -- "/a"
 
+-- `dropWhileEnd` reads the whole string, and most segments end in no slash.
 stripTrailingSlashes : String -> String
-stripTrailingSlashes s = dropWhileEnd (== '/') s
+stripTrailingSlashes s = if endsWith "/" s then dropWhileEnd (== '/') s else s
 
 stripLeadingSlashes : String -> String
-stripLeadingSlashes s = dropWhile (== '/') s
+stripLeadingSlashes s = if startsWith "/" s then dropWhile (== '/') s else s
 
 {- | The segments joined in order with `join`.
 
@@ -627,9 +628,9 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig true "join" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "join" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlashes") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlashes") (EVar "b")))) (ELit (LString ""))))))
 (DTypeSig false "stripTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stripTrailingSlashes" ((PVar "s")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")))
+(DFunDef false "stripTrailingSlashes" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")) (EVar "s")))
 (DTypeSig false "stripLeadingSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stripLeadingSlashes" ((PVar "s")) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")))
+(DFunDef false "stripLeadingSlashes" ((PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")) (EVar "s")))
 (DTypeSig true "joinAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinAll" ((PList)) (ELit (LString "")))
 (DFunDef false "joinAll" ((PCons (PVar "s") (PVar "rest"))) (EIf (EApp (EApp (EVar "atMost") (EVar "joinFoldCap")) (EVar "rest")) (EApp (EApp (EVar "joinAllFold") (EVar "s")) (EVar "rest")) (EApp (EApp (EVar "joinAllPieces") (EVar "s")) (EVar "rest"))))
@@ -751,9 +752,9 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig true "join" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "join" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (ELit (LString ""))) (EVar "b") (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EVar "a") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stripTrailingSlashes") (EVar "a")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "stripLeadingSlashes") (EVar "b")))) (ELit (LString ""))))))
 (DTypeSig false "stripTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stripTrailingSlashes" ((PVar "s")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")))
+(DFunDef false "stripTrailingSlashes" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")) (EVar "s")))
 (DTypeSig false "stripLeadingSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stripLeadingSlashes" ((PVar "s")) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")))
+(DFunDef false "stripLeadingSlashes" ((PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "s")) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "s")) (EVar "s")))
 (DTypeSig true "joinAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinAll" ((PList)) (ELit (LString "")))
 (DFunDef false "joinAll" ((PCons (PVar "s") (PVar "rest"))) (EIf (EApp (EApp (EVar "atMost") (EVar "joinFoldCap")) (EVar "rest")) (EApp (EApp (EVar "joinAllFold") (EVar "s")) (EVar "rest")) (EApp (EApp (EVar "joinAllPieces") (EVar "s")) (EVar "rest"))))

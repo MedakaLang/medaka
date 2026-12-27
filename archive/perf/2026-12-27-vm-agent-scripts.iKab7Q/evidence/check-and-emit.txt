@@ -1,0 +1,16 @@
+medaka check compiler/driver/medaka_cli.mdk, check store off, each binary with its own MEDAKA_ROOT
+(M instructions, user ms)
+base 51606.6 17913.7
+new 50851.2 18568.3
+base 51608.8 17851.6
+new 50853.4 17906.1
+base 51619.8 17363.2
+new 50832.7 16983.1
+
+medaka_emitter over the base tree's medaka_cli.mdk (M instructions, user ms, bytes of IR)
+base 143672 54754.7 151384957
+new 141893 58308.7 151384957
+base 143660 57626.4 151384957
+new 141936 57533.1 151384957
+base 143754 56409.7 151384957
+new 142330 57324.2 151384957

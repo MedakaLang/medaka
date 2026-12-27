@@ -10,6 +10,7 @@
 
 extern long long mdk_nil(void);
 extern long long mdk_string_eq(long long, long long);
+extern long long mdk_string_append(long long, long long);
 extern long long mdk_string_compare_raw(long long, long long);
 
 int mdk_vm_leaf_instruction(const mdk_vm_program *program, const unsigned char *code) {
@@ -23,7 +24,11 @@ int mdk_vm_leaf_instruction(const mdk_vm_program *program, const unsigned char *
     case MDK_BC_TEST_UNIT: case MDK_BC_NOT: case MDK_BC_RETURN:
     /* The run gives up here, and the trap is raised by an execution. */
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
+    case MDK_BC_APPEND: case MDK_BC_APPEND_SEQUENCE: case MDK_BC_CHAR_CODE:
+    case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
+    case MDK_BC_ARRAY_LENGTH: case MDK_BC_ARRAY_GET_UNSAFE: case MDK_BC_ARRAY_INDEX:
       return 1;
+    case MDK_BC_EXTERN_CALL: return program->references[mdk_vm_u32(code + 1)].external->total;
     case MDK_BC_TEST_LITERAL: {
       mdk_vm_word literal = program->constants[mdk_vm_u32(code + 1)].value;
       return (literal & 1) || mdk_vm_string(literal);
@@ -71,11 +76,17 @@ static int typed_binary(unsigned opcode, unsigned kind, mdk_vm_word left, mdk_vm
     *result = mdk_vm_compare(opcode, mdk_string_compare_raw(left, right), 0);
     return 1;
   }
+  if (kind == MDK_BC_KIND_U64 || opcode == MDK_BC_DIV || opcode == MDK_BC_DIV_CHECKED ||
+      opcode == MDK_BC_REM || opcode == MDK_BC_REM_CHECKED) return 0;
   if (kind <= MDK_BC_KIND_I64) return mdk_vm_number_binary(opcode, kind, left, right, result);
   return int_binary(opcode, left, right, result);
 }
 
-int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *function, mdk_vm_word closure,
+/* A try that gives up costs less than an execution's start does, and one that
+   finishes saves about three times what it costs. */
+enum { MISS = 4, MISSED = 256 };
+
+static int leaf_run(const mdk_vm_program *program, const mdk_vm_function *function, mdk_vm_word closure,
                     const mdk_vm_word *arguments, mdk_vm_word *result) {
   mdk_vm_budget *caller = mdk_vm_budget_checkpoint();
   if (!caller) return 0;
@@ -89,7 +100,7 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
   mdk_vm_move_down(words, arguments, count);
   for (uint32_t i = count; i < slots; ++i) words[i] = 0;
   mdk_vm_word *top = words + slots, *peak = top;
-  const unsigned char *pc = function->code;
+  const unsigned char *pc = function->code, *next;
   /* The application itself is a step. */
   uint64_t steps = 1;
   mdk_vm_word value;
@@ -118,20 +129,29 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
       case MDK_BC_DUP: value = top[-1]; pc += 1; break;
       case MDK_BC_STORE_SLOT: words[OPERAND()] = *--top; pc += 5; continue;
       case MDK_BC_DROP: --top; pc += 1; continue;
-      case MDK_BC_JUMP: pc = function->code + OPERAND(); continue;
+      /* A jump back is a loop, whose steps have no bound here. */
+      case MDK_BC_JUMP:
+        next = function->code + OPERAND();
+        if (next <= pc) return 0;
+        pc = next;
+        continue;
       case MDK_BC_BRANCH_FALSE:
         value = *--top;
         if (value != 1 && value != 3) return 0;
-        pc = value == 1 ? function->code + OPERAND() : pc + 5;
+        next = value == 1 ? function->code + OPERAND() : pc + 5;
+        if (next <= pc) return 0;
+        pc = next;
         continue;
       case MDK_BC_SWITCH_HEADER:
-        pc = function->code + mdk_vm_switch_target(program->constants[OPERAND()].table, *--top);
+        next = function->code + mdk_vm_switch_target(program->constants[OPERAND()].table, *--top);
+        if (next <= pc) return 0;
+        pc = next;
         continue;
       case MDK_BC_NOT:
         if (top[-1] != 1 && top[-1] != 3) return 0;
         top[-1] ^= 2; pc += 1; continue;
       case MDK_BC_NEGATE: case MDK_BC_NEGATE_CHECKED:
-        if (!(top[-1] & 1) || top[-1] >> 1 == MDK_VM_INT_LOW) return 0;
+        if (OPERAND() != MDK_BC_KIND_INT || !(top[-1] & 1) || top[-1] >> 1 == MDK_VM_INT_LOW) return 0;
         top[-1] = mdk_vm_tag(-(top[-1] >> 1));
         pc += opcode == MDK_BC_NEGATE ? 5 : 9;
         continue;
@@ -147,6 +167,7 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
       case MDK_BC_TEST_LITERAL: {
         mdk_vm_word literal = program->constants[OPERAND()].value;
         if (literal & 1) top[-1] = top[-1] == literal ? 3 : 1;
+        else if (!mdk_vm_string(literal)) return 0;
         else top[-1] = mdk_vm_string(top[-1]) ? mdk_string_eq(top[-1], literal) : 1;
         pc += 5;
         continue;
@@ -168,6 +189,52 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
         if (!mdk_vm_some_payload(top[-1], &value)) return 0;
         top[-1] = value; pc += 1;
         continue;
+      case MDK_BC_EXTERN_CALL: {
+        const mdk_vm_extern *external = program->references[OPERAND()].external;
+        uint32_t taken = mdk_vm_u32(pc + 5);
+        if (!external->total || !external->invoke(top - taken, &value, NULL)) return 0;
+        top -= taken; pc += 13;
+        break;
+      }
+      case MDK_BC_APPEND: case MDK_BC_APPEND_SEQUENCE: {
+        mdk_vm_word left = top[-2], right = top[-1];
+        if (!mdk_vm_string(left) || !mdk_vm_string(right) ||
+            ((const mdk_vm_word *)(uintptr_t)left)[1] >
+              MDK_VM_INT_HIGH - ((const mdk_vm_word *)(uintptr_t)right)[1]) return 0;
+        *--top = 0;
+        top[-1] = mdk_string_append(left, right);
+        pc += opcode == MDK_BC_APPEND ? 5 : 1;
+        continue;
+      }
+      case MDK_BC_CHAR_CODE: {
+        long long code = top[-1] >> 1;
+        if (!(top[-1] & 1) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return 0;
+        pc += 1;
+        continue;
+      }
+      case MDK_BC_STRING_LENGTH: case MDK_BC_STRING_BYTE_LENGTH:
+        if (!mdk_vm_string(top[-1])) return 0;
+        top[-1] = mdk_vm_tag(((const mdk_vm_word *)(uintptr_t)top[-1])[opcode == MDK_BC_STRING_LENGTH ? 2 : 1]);
+        pc += 1;
+        continue;
+      case MDK_BC_ARRAY_LENGTH: {
+        size_t length;
+        if (!mdk_vm_array(top[-1], &length)) return 0;
+        top[-1] = mdk_vm_tag((long long)length);
+        pc += 1;
+        continue;
+      }
+      case MDK_BC_ARRAY_GET_UNSAFE: case MDK_BC_ARRAY_INDEX: {
+        mdk_vm_word array = top[opcode == MDK_BC_ARRAY_INDEX ? -2 : -1];
+        mdk_vm_word index = top[opcode == MDK_BC_ARRAY_INDEX ? -1 : -2];
+        size_t length;
+        if (!mdk_vm_array(array, &length) || !(index & 1) || index < 0 ||
+            (uint64_t)(index >> 1) >= length) return 0;
+        *--top = 0;
+        top[-1] = ((const mdk_vm_word *)(uintptr_t)array)[(size_t)(index >> 1) + 1];
+        pc += opcode == MDK_BC_ARRAY_INDEX ? 5 : 1;
+        continue;
+      }
       case MDK_BC_CONS:
         value = mdk_vm_make_cell(MDK_TAG_CONS, 2, top - 2);
         if (!value) return 0;
@@ -215,4 +282,14 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
     if (top > peak) peak = top;
   }
 #undef OPERAND
+}
+
+int mdk_vm_leaf_run(const mdk_vm_program *program, mdk_vm_function *function, mdk_vm_word closure,
+                    const mdk_vm_word *arguments, mdk_vm_word *result) {
+  unsigned misses = __atomic_load_n(&function->leaf_misses, __ATOMIC_RELAXED);
+  if (misses >= MISSED) return 0;
+  int finished = leaf_run(program, function, closure, arguments, result);
+  if (!finished) __atomic_store_n(&function->leaf_misses, (uint16_t)(misses + MISS), __ATOMIC_RELAXED);
+  else if (misses) __atomic_store_n(&function->leaf_misses, (uint16_t)(misses - 1), __ATOMIC_RELAXED);
+  return finished;
 }

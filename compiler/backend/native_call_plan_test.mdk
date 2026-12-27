@@ -47,7 +47,7 @@ rejects reason specs rows prototypes shapes =
     Ok _ => fail ("accepted invalid native call plan: " ++ reason)
 
 test "native call catalog preserves concrete conversion semantics" =
-  match nativeCalls
+  match nativeCalls ()
     Err fault => fail (display fault)
     Ok calls => expectAll [
       expectTrue (length calls > 20),

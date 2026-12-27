@@ -8,6 +8,7 @@ import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.extern_requirements.{
   ExternRequirements, ExternRequirement, RequirementBinding(..)
 }
+import backend.extern_catalog.{totalCalls}
 import map as M
 import support.util.{fallthroughName}
 
@@ -46,14 +47,13 @@ wrapperCode _ key arity (VmOpcode opcode) = do
       (argumentLoads arity
         ++ [Emit opcode (map Immediate operands), Emit 35 []])
 wrapperCode state key arity (VmCSymbol _) =
-  let index = reference state (RuntimeExtern key)
-  Ok
-    (argumentLoads arity
-      ++ [
-        Emit 36 [Immediate index, Immediate arity, Immediate 0],
-        Emit 35 [],
-      ])
+  let (opcode, operands) = externCall state key arity
+  Ok (argumentLoads arity ++ [Emit opcode (map Immediate operands), Emit 35 []])
 wrapperCode _ key _ (VmUnavailable reason) = Err (EmitFault key reason)
+
+externCall : EmitState -> String -> Int -> (Int, List Int)
+externCall state key arity =
+  (36, [reference state (RuntimeExtern key), arity, 0])
 
 makeWrapper : EmitState -> String -> Int -> VmLowering -> Result EmitFault Int
 makeWrapper state key arity lowering = do
@@ -71,13 +71,17 @@ makeWrapper state key arity lowering = do
         !state.functions
   let target = reference state (BytecodeFunction index)
   -- An opcode with no operands consumes only its arguments and needs no caller
-  -- site, so a saturated call runs it in place. The wrapper still serves
-  -- first-class function values and partial applications.
+  -- site, and neither does a call that cannot stop the program, so a saturated
+  -- call runs either in place. The wrapper still serves first-class function
+  -- values and partial applications.
   let _ = match lowering
     VmOpcode opcode => match inlineShape key opcode arity
       Ok (row, []) if row.flow == Next =>
-        state.inlineOpcodes := M.insert target opcode !state.inlineOpcodes
+        state.inlineOpcodes := M.insert target (opcode, []) !state.inlineOpcodes
       _ => ()
+    VmCSymbol _ if elem key totalCalls =>
+      state.inlineOpcodes :=
+        M.insert target (externCall state key arity) !state.inlineOpcodes
     _ => ()
   Ok target
 

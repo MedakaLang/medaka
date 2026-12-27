@@ -7,8 +7,9 @@ import backend.bc_object.{FunctionCode}
 import backend.bc_isa.{Instruction(..), decodeInstructions, inlineAliases}
 import backend.bc_isa_test_support_test.{op}
 import backend.extern_requirements.{planExterns}
+import backend.native_call_plan.{nativeCall}
 import backend.emit_target.{Backend(..)}
-import backend.extern_catalog.{RuntimeExternDomain(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..), totalCalls}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
@@ -17,6 +18,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.extern_types.{ExternDeclFact}
 import map as M
 import test.{Expectation, expectAll, expectEqual, expectErrContains, fail}
+import list.{drop, unique}
 
 withRuntime : String -> (EmitState -> Expectation) -> Expectation
 withRuntime key check =
@@ -64,6 +66,32 @@ test "rename wrappers retain both ordered grant arguments" = withRuntime
         (decodeInstructions (code : FunctionCode).code),
     ]
     _ => fail "expected one rename wrapper")
+
+-- The opcode and what follows its reference operand.
+inlineShapes : EmitState -> List (Int, List Int)
+inlineShapes state =
+  map
+    ((opcode, operands) => (opcode, drop 1 operands))
+    (M.values !state.inlineOpcodes)
+
+test "a saturated call of a total extern runs in place, of another through its wrapper" = expectAll
+  [
+    withRuntime "stringCompare" (state =>
+      expectEqual [(36, [2, 0])] (inlineShapes state)),
+    withRuntime "readFile" (state => expectEqual [] (inlineShapes state)),
+    withRuntime "panic" (state => expectEqual [] (inlineShapes state)),
+  ]
+
+test "every total call has a native plan and is named once" = expectAll [
+  expectEqual
+    []
+    (filter
+      (key => match nativeCall key
+        Ok (Some _) => False
+        _ => True)
+      totalCalls),
+  expectEqual totalCalls (unique totalCalls),
+]
 
 test "runtime aliases share one wrapper but retain both bindings" =
   let cp =

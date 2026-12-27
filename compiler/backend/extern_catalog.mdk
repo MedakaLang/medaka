@@ -23,6 +23,7 @@ export
 runtimeDomain : List ExternDecl -> RuntimeExternDomain
 runtimeDomain = LoadedRuntimeExterns
 
+import support.memo.{Memo, memoGet, memoNew}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 
 -- Why a backend does not lower an extern.  Each kind carries its category name
@@ -203,7 +204,7 @@ gapKindName GapUnported = "WASM-GAP"
 -- The row for an extern name, or `None` for a name that is not a runtime extern.
 export
 catalogRow : String -> Option ExternRow
-catalogRow name = omLookup name catalogIndex
+catalogRow name = omLookup name (memoGet catalogIndex)
 
 -- The llvm emitter path for an extern name, or `None` for a name that is not a
 -- runtime extern or has no llvm lowering.
@@ -245,7 +246,7 @@ isWasmExternFamily _ = True
 -- name with none, including a name that is not a runtime extern.
 export
 wasmUses : String -> List WasmUse
-wasmUses name = match omLookup name wasmUseIndex
+wasmUses name = match omLookup name (memoGet wasmUseIndex)
   Some us => us
   None => []
 
@@ -255,22 +256,42 @@ wasmUses name = match omLookup name wasmUseIndex
 -- helpers call (`wasmHelperKeyRows`).
 export
 wasmHostKeys : String -> List String
-wasmHostKeys name = match omLookup name wasmHostKeyIndex
+wasmHostKeys name = match omLookup name (memoGet wasmHostKeyIndex)
   Some ks => ks
   None => []
 
-catalogIndex : OrdMap ExternRow
-catalogIndex = omFromPairs (map (r => (rowName r, r)) catalogRows) omEmpty
+-- Calls that give a result for every argument of their type and do nothing
+-- else: none stops the program, calls back into it, or reads or writes anything
+-- but its arguments and the cell it returns. The VM may run one with no call
+-- site of its own, and may run one again.
+export
+totalCalls : List String
+totalCalls = [
+  "stringCompare", "stringToInt", "stringToFloat", "intToString",
+  "floatToString", "stringSlice", "stringIndexOf", "stringLastIndexOf",
+  "stringStartsWith", "stringEndsWith", "stringCountOccurrences",
+  "stringToChars", "stringFromChars", "stringToUpper", "stringToLower",
+  "stringReverse", "stringConcat", "stringJoin", "charToStr", "charFromCode",
+  "charIsAlpha", "charIsSpace", "charIsUpper", "charIsLower", "charIsPunct",
+  "charToUpper", "charToLower", "hashInt", "hashChar", "hashBool", "hashFloat",
+  "hashString", "bitAnd", "bitOr", "bitXor", "bitNot"
+]
 
-wasmUseIndex : OrdMap (List WasmUse)
-wasmUseIndex = omFromPairs wasmUseRows omEmpty
+-- The indexes are built on first use: most verbs read none of them.
+catalogIndex : Memo (OrdMap ExternRow)
+catalogIndex =
+  memoNew (_ => omFromPairs (map (r => (rowName r, r)) catalogRows) omEmpty)
 
-wasmHostKeyIndex : OrdMap (List String)
-wasmHostKeyIndex = omFromPairs (flatMap rowHostKeyPair catalogRows) omEmpty
+wasmUseIndex : Memo (OrdMap (List WasmUse))
+wasmUseIndex = memoNew (_ => omFromPairs wasmUseRows omEmpty)
+
+wasmHostKeyIndex : Memo (OrdMap (List String))
+wasmHostKeyIndex =
+  memoNew (_ => omFromPairs (flatMap rowHostKeyPair catalogRows) omEmpty)
 
 rowHostKeyPair : ExternRow -> List (String, List String)
 rowHostKeyPair r =
-  let helperKeys = match omLookup (rowName r) wasmHelperKeyIndex
+  let helperKeys = match omLookup (rowName r) (memoGet wasmHelperKeyIndex)
     Some ks => ks
     None => []
   match envImportKeys (rowWasm r) ++ helperKeys
@@ -281,8 +302,8 @@ envImportKeys : Disposition WasmFamily -> List String
 envImportKeys (EnvImport _ key) = [key]
 envImportKeys _ = []
 
-wasmHelperKeyIndex : OrdMap (List String)
-wasmHelperKeyIndex = omFromPairs wasmHelperKeyRows omEmpty
+wasmHelperKeyIndex : Memo (OrdMap (List String))
+wasmHelperKeyIndex = memoNew (_ => omFromPairs wasmHelperKeyRows omEmpty)
 
 -- The host imports that only a host running the program as a process installs:
 -- its argument list and its exit status.  They stand for no effect, so no label

@@ -11,6 +11,7 @@ import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..), Diag(..)}
 import driver.diagnostic_value as DV
 import support.util.{listLen, filterList, lookupAssoc, anyList}
+export import support.memo.{Memo, memoGet, memoMap, memoNew, memoReady}
 import tools.lint_index.{
   IndexRow(..),
   RowKind(..),
@@ -79,35 +80,6 @@ fixToDiagFix fx =
   DV.FixEdits
     (applicabilityText fx.fixApplicability)
     (map (e => (e.feSpan, e.feText)) fx.fixEdits)
-
--- A write-once cell holding a derived value, forced on first demand.  Rules run
--- under a pure `check`. A cell follows its input's lifetime: one file's facts
--- or visitor state, or a process's immutable hint rows. Readers share one
--- computation without any table keyed by source text.
-export data Memo a = Memo (Ref (Option a)) (Unit -> a)
-
-export
-memoNew : (Unit -> a) -> Memo a
-memoNew f = Memo (Ref None) f
-
-export
-memoGet : Memo a -> a
-memoGet (Memo cell f) = match !cell
-  Some v => v
-  None =>
-    let v = f ()
-    cell := Some v
-    v
-
--- A cell already holding `v`.
-export
-memoReady : a -> Memo a
-memoReady v = Memo (Ref (Some v)) (_ => v)
-
--- A cell holding `f` of what `m` holds, forcing `m` only when it is forced.
-export
-memoMap : (a -> b) -> Memo a -> Memo b
-memoMap f m = memoNew (_ => f (memoGet m))
 
 -- The fix of a finding that has none.
 export
