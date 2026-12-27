@@ -1,5 +1,5 @@
 # META
-source_lines=111
+source_lines=115
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/rename_check.mdk — a rename the index plans (`tools/agent_rename.mdk`)
@@ -9,7 +9,9 @@ stages=DESUGAR,MARK
 import driver.diagnostics.{diagIsError}
 import frontend.ast.{Loc}
 import list.{lookup}
-import tools.agent_rename.{Refusal, Rename(..), planRename, readersOf}
+import tools.agent_rename.{
+  DerivedNames, Refusal, Rename(..), planRename, readersOf
+}
 import tools.agent_symbols.{Site, Snapshot, Target}
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
@@ -20,17 +22,19 @@ import tools.text_edits.{FileEdit(..), renamedLocs}
    of the comments that name it, and the check of the project so renamed.  The checks
    load about [limit] files. -}
 export
-checkedRename : Toolchain ->
+checkedRename : DerivedNames ->
+  Toolchain ->
   Snapshot ->
   Int ->
   (Rename -> Rename) ->
   Target ->
   String ->
   <IO> Result Refusal (Rename, ChangeCheck)
-checkedRename toolchain snap limit prose target new =
+checkedRename derived toolchain snap limit prose target new =
   let check = renameCheck toolchain snap limit (Ref None)
   do
     found <- planRename
+      derived
       (fieldCheck << check)
       toolchain.tcStdlibDir
       snap
@@ -118,14 +122,14 @@ fieldCheck check =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "diagIsError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
-(DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" false) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
+(DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" false) (mem "Refusal" false) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Site" false) (mem "Snapshot" false) (mem "Target" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true) (mem "checkAfterFirst" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true) (mem "mistakes" false))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "FileEdit" true) (mem "renamedLocs" false))))
-(DTypeSig true "checkedRename" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Rename") (TyCon "Rename")) (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "Refusal")) (TyTuple (TyCon "Rename") (TyCon "ChangeCheck")))))))))))
-(DFunDef false "checkedRename" ((PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "prose") (PVar "target") (PVar "new")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new"))) (ELam ((PVar "found")) (ELet false (PVar "plan") (EApp (EVar "prose") (EVar "found")) (EApp (EVar "Ok") (ETuple (EVar "plan") (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))
+(DTypeSig true "checkedRename" (TyFun (TyCon "DerivedNames") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Rename") (TyCon "Rename")) (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "Refusal")) (TyTuple (TyCon "Rename") (TyCon "ChangeCheck"))))))))))))
+(DFunDef false "checkedRename" ((PVar "derived") (PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "prose") (PVar "target") (PVar "new")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EVar "derived")) (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new"))) (ELam ((PVar "found")) (ELet false (PVar "plan") (EApp (EVar "prose") (EVar "found")) (EApp (EVar "Ok") (ETuple (EVar "plan") (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))
 (DTypeSig true "errorsAfter" (TyFun (TyCon "ChangeCheck") (TyApp (TyCon "List") (TyCon "Finding"))))
 (DFunDef false "errorsAfter" ((PVar "check")) (EApp (EVar "errorsAmong") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "check") "ccDelta") "dlNew") (EApp (EApp (EVar "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucAfter"))) (EFieldAccess (EFieldAccess (EVar "check") "ccDelta") "dlUnclear")))))
 (DTypeSig true "fieldReaders" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyCon "Target") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site")))))))))
@@ -143,14 +147,14 @@ fieldCheck check =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "diagIsError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
-(DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" false) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
+(DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" false) (mem "Refusal" false) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Site" false) (mem "Snapshot" false) (mem "Target" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true) (mem "checkAfterFirst" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true) (mem "mistakes" false))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "FileEdit" true) (mem "renamedLocs" false))))
-(DTypeSig true "checkedRename" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Rename") (TyCon "Rename")) (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "Refusal")) (TyTuple (TyCon "Rename") (TyCon "ChangeCheck")))))))))))
-(DFunDef false "checkedRename" ((PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "prose") (PVar "target") (PVar "new")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new"))) (ELam ((PVar "found")) (ELet false (PVar "plan") (EApp (EVar "prose") (EVar "found")) (EApp (EVar "Ok") (ETuple (EVar "plan") (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))
+(DTypeSig true "checkedRename" (TyFun (TyCon "DerivedNames") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Rename") (TyCon "Rename")) (TyFun (TyCon "Target") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "Refusal")) (TyTuple (TyCon "Rename") (TyCon "ChangeCheck"))))))))))))
+(DFunDef false "checkedRename" ((PVar "derived") (PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "prose") (PVar "target") (PVar "new")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EVar "derived")) (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new"))) (ELam ((PVar "found")) (ELet false (PVar "plan") (EApp (EVar "prose") (EVar "found")) (EApp (EVar "Ok") (ETuple (EVar "plan") (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))
 (DTypeSig true "errorsAfter" (TyFun (TyCon "ChangeCheck") (TyApp (TyCon "List") (TyCon "Finding"))))
 (DFunDef false "errorsAfter" ((PVar "check")) (EApp (EVar "errorsAmong") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "check") "ccDelta") "dlNew") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucAfter"))) (EFieldAccess (EFieldAccess (EVar "check") "ccDelta") "dlUnclear")))))
 (DTypeSig true "fieldReaders" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyCon "Target") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site")))))))))

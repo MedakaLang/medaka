@@ -1,5 +1,5 @@
 # META
-source_lines=630
+source_lines=639
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_edits.mdk — the MCP tool that changes sources, medaka_rename: its
@@ -21,7 +21,9 @@ import support.path.{hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.source_index.{SourceIndex, indexSource}
-import tools.agent_rename.{Refusal(..), Rename(..), otherMentions, withProse}
+import tools.agent_rename.{
+  DerivedNames(..), Refusal(..), Rename(..), otherMentions, withProse
+}
 import tools.agent_symbols.{
   Coverage(..), Session, Snapshot, coverageOf, isCurrent, snapshotRoot,
   sourceText
@@ -453,7 +455,14 @@ renameReply session toolchain args =
         Some (JBool False) => identity
         Some (JBool True) => withProse True
         _ => withProse False
-      match checkedRename toolchain snap (limitOf args) prose target new
+      match (checkedRename
+        DerivedFixed
+        toolchain
+        snap
+        (limitOf args)
+        prose
+        target
+        new)
         Err r =>
           refused
             r.rfCode
@@ -644,7 +653,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
-(DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "withProse" false))))
+(DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" true) (mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Snapshot" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true) (mem "mistakes" false))))
@@ -718,7 +727,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig false "limitOf" (TyFun (TyCon "Json") (TyCon "Int")))
 (DFunDef false "limitOf" ((PVar "args")) (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (EVar "defaultLimit")) (EApp (EApp (EVar "intField") (ELit (LString "limit"))) (EVar "args")))))
 (DTypeSig true "renameReply" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
-(DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "prose") (EMatch (EApp (EApp (EVar "get") (ELit (LString "mentions"))) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PCon "False"))) () (EVar "identity")) (arm (PCon "Some" (PCon "JBool" (PCon "True"))) () (EApp (EVar "withProse") (EVar "True"))) (arm PWild () (EApp (EVar "withProse") (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EVar "prose")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EVar "stdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EVar "check")))))))))))
+(DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "prose") (EMatch (EApp (EApp (EVar "get") (ELit (LString "mentions"))) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PCon "False"))) () (EVar "identity")) (arm (PCon "Some" (PCon "JBool" (PCon "True"))) () (EApp (EVar "withProse") (EVar "True"))) (arm PWild () (EApp (EVar "withProse") (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "DerivedFixed")) (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EVar "prose")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EVar "stdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EVar "check")))))))))))
 (DTypeSig false "written" (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "written" ((PVar "edits")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EApp (EVar "rewriteSource") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feBefore")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
 (DTypeSig false "formattedText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -745,7 +754,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
-(DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "withProse" false))))
+(DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" true) (mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Snapshot" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true) (mem "mistakes" false))))
@@ -819,7 +828,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig false "limitOf" (TyFun (TyCon "Json") (TyCon "Int")))
 (DFunDef false "limitOf" ((PVar "args")) (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (EVar "defaultLimit")) (EApp (EApp (EVar "intField") (ELit (LString "limit"))) (EVar "args")))))
 (DTypeSig true "renameReply" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
-(DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "prose") (EMatch (EApp (EApp (EVar "get") (ELit (LString "mentions"))) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PCon "False"))) () (EVar "identity")) (arm (PCon "Some" (PCon "JBool" (PCon "True"))) () (EApp (EVar "withProse") (EVar "True"))) (arm PWild () (EApp (EVar "withProse") (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EVar "prose")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EVar "stdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EVar "check")))))))))))
+(DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "prose") (EMatch (EApp (EApp (EVar "get") (ELit (LString "mentions"))) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PCon "False"))) () (EVar "identity")) (arm (PCon "Some" (PCon "JBool" (PCon "True"))) () (EApp (EVar "withProse") (EVar "True"))) (arm PWild () (EApp (EVar "withProse") (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "DerivedFixed")) (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EVar "prose")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EVar "stdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EVar "check")))))))))))
 (DTypeSig false "written" (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "written" ((PVar "edits")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EApp (EVar "rewriteSource") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feBefore")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
 (DTypeSig false "formattedText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
