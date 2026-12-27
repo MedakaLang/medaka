@@ -15,18 +15,18 @@
    To park on a token directly, put `wait` in the list given to
    `async.awaitAny`. -}
 
-import async.{Async, Wait, liftIO, waitAnyFlag}
+import async.{
+  Async, Event, Wait, childEvent, isEventSet, liftIO, newEvent, setEventInPlace,
+  waitAnyFlag, waitEvent
+}
 
 {- | A flag that asks operations to stop.
 
    One token can be shared by any number of operations, and cancelling it
    stops them all. A cancelled token stays cancelled. -}
-export data CancelToken = CancelToken (List (Ref Bool))
+export data CancelToken = CancelToken (Option Event)
 
--- The list is the token's own flag first, then the flag of each ancestor. A
--- token holds its ancestors rather than a parent holding its children, so a
--- token that lives as long as the program does not grow with each child made
--- from it.
+-- The event is set when the token is cancelled; `never` has none.
 
 -- `new` takes a `Unit` because a value built by a function call is not
 -- generalised over its effect row: without the argument, every use in a
@@ -40,7 +40,7 @@ export data CancelToken = CancelToken (List (Ref Bool))
    False -}
 export
 new : Unit -> Async e CancelToken
-new _ = liftIO (_ => CancelToken [Ref False])
+new _ = liftIO (_ => CancelToken (Some (newEvent ())))
 
 {- | The token that is not cancelled. Cancelling it does nothing.
 
@@ -50,7 +50,7 @@ new _ = liftIO (_ => CancelToken [Ref False])
    False -}
 export
 never : CancelToken
-never = CancelToken []
+never = CancelToken None
 
 {- | A new token that is cancelled when `parent` is cancelled, or on its own.
    Cancelling the child leaves the parent as it was.
@@ -61,10 +61,11 @@ never = CancelToken []
    False -}
 export
 child : CancelToken -> Async e CancelToken
-child parent = liftIO (_ => CancelToken (Ref False :: flagsOf parent))
+child parent = liftIO (_ => CancelToken (Some (eventBelow parent)))
 
-flagsOf : CancelToken -> List (Ref Bool)
-flagsOf (CancelToken flags) = flags
+eventBelow : CancelToken -> Event
+eventBelow (CancelToken None) = newEvent ()
+eventBelow (CancelToken (Some event)) = childEvent event
 
 {- | Cancels the token. Every operation holding it or a child of it stops,
    and tasks parked on it wake.
@@ -73,11 +74,11 @@ flagsOf (CancelToken flags) = flags
    True -}
 export
 cancel : CancelToken -> Async e Unit
-cancel token = liftIO (_ => setOwnFlag token)
+cancel token = liftIO (_ => setOwnEvent token)
 
-setOwnFlag : CancelToken -> Unit
-setOwnFlag (CancelToken []) = ()
-setOwnFlag (CancelToken (own :: _)) = own := True
+setOwnEvent : CancelToken -> Unit
+setOwnEvent (CancelToken None) = ()
+setOwnEvent (CancelToken (Some event)) = setEventInPlace event
 
 {- | Whether the token has been cancelled, read as a step of a task. -}
 export
@@ -91,10 +92,12 @@ isCancelled token = liftIO (_ => isCancelledNow token)
    `isCancelled`, or park on the token with `wait`. -}
 export
 isCancelledNow : CancelToken -> Bool
-isCancelledNow (CancelToken flags) = any (flag => !flag) flags
+isCancelledNow (CancelToken None) = False
+isCancelledNow (CancelToken (Some event)) = isEventSet event
 
 {- | A wait that is satisfied once the token is cancelled, for
    `async.awaitAny`. The wait of `never` is not satisfied. -}
 export
 wait : CancelToken -> Wait e
-wait (CancelToken flags) = waitAnyFlag flags
+wait (CancelToken None) = waitAnyFlag []
+wait (CancelToken (Some event)) = waitEvent event

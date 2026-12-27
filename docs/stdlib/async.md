@@ -38,12 +38,27 @@ data Wait (e : Effect)  -- abstract: the constructors are not exported
 ```
 
 Something a parked task waits for: a descriptor becoming readable or
-writable, a moment passing, or a flag being set.
+writable, a moment passing, or an event or a flag being set.
 
-Build one with `waitRead`, `waitWrite`, `waitAt`, `waitFlag` or
-`waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
+Build one with `waitRead`, `waitWrite`, `waitAt`, `waitEvent`, `waitFlag`
+or `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
 holds the effects the wait itself needs, which is `Clock` for a
-descriptor or a moment and nothing for a flag.
+descriptor or a moment and nothing for an event or a flag.
+
+## `Event`
+
+```
+data Event  -- abstract: the constructors are not exported
+```
+
+A flag that is set once, for tasks to park on with `waitEvent`.
+
+An event starts unset, and once `setEventInPlace` has set it, it stays
+set. The scheduler looks at a `waitFlag` in every round, whether or not
+the flag has changed. It does not look at an event again until the event
+is set, so any number of tasks can park on events while others run.
+
+`childEvent` makes an event that is also set when its parent is.
 
 ## `Async`
 
@@ -170,7 +185,9 @@ waitFlag flag
 A wait for `flag` to become `True`, for `awaitAny`.
 
 Another task sets the flag by writing to it. The wait performs no effect
-of its own, so it fits any row.
+of its own, so it fits any row. The scheduler reads the flag in every
+round until the task wakes: with many tasks parked, wait for an `Event`
+instead.
 
 ## `waitAnyFlag`
 
@@ -183,7 +200,76 @@ A wait for any one of `flags` to become `True`, for `awaitAny`.
 
 With no flags the wait is never satisfied.
 
-## `waitAt`
+## Events
+
+### `newEvent`
+
+```
+newEvent : Unit -> Event
+```
+
+A new event, not set.
+
+```medaka
+> isEventSet (newEvent ())
+False
+```
+
+### `childEvent`
+
+```
+childEvent : Event -> Event
+childEvent parent
+```
+
+A new event that is set when `parent` is set, or on its own.
+
+Setting the child leaves the parent as it was.
+
+```medaka
+> let parent = newEvent () in let child = childEvent parent in let _ = setEventInPlace child in (isEventSet parent, isEventSet child)
+(False, True)
+> let parent = newEvent () in let child = childEvent parent in let _ = setEventInPlace parent in (isEventSet parent, isEventSet child)
+(True, True)
+```
+
+### `isEventSet`
+
+```
+isEventSet : Event -> Bool
+```
+
+Whether the event has been set, as of when the call is evaluated.
+
+### `setEventInPlace`
+
+```
+setEventInPlace : Event -> Unit
+setEventInPlace event
+```
+
+Sets the event, and with it every child made from it.
+
+Every task parked on one of them wakes. Setting an event that is set
+does nothing.
+
+### `waitEvent`
+
+```
+waitEvent : Event -> Wait e
+waitEvent event
+```
+
+A wait for `event` to be set, for `awaitAny`.
+
+The wait performs no effect of its own, so it fits any row.
+
+```medaka
+> let event = newEvent () in run (deferThen (spawn (liftIO (_ => setEventInPlace event))) (_ => deferThen (awaitAny [waitEvent event]) (_ => liftIO (_ => isEventSet event))))
+True
+```
+
+### `waitAt`
 
 ```
 waitAt : Instant -> Wait <Clock | e>
@@ -195,7 +281,7 @@ A wait for the clock to reach `instant`, for `awaitAny`.
 It reads the clock, so its row includes `Clock`. A moment that has
 already passed is satisfied at once.
 
-## `await`
+### `await`
 
 ```
 await : Task a -> Async e a
@@ -206,7 +292,7 @@ The value of a spawned task, parking until the task has finished.
 
 Awaiting a task that has already finished continues at once.
 
-## `waitTask`
+### `waitTask`
 
 ```
 waitTask : Task a -> Wait e
@@ -218,7 +304,7 @@ A wait for a spawned task to finish, for `awaitAny`.
 Use it to wait for a task together with something else, and read the
 value afterwards with `finished`.
 
-## `finished`
+### `finished`
 
 ```
 finished : Task a -> Option a
@@ -227,7 +313,7 @@ finished : Task a -> Option a
 The value of a spawned task that has finished, or `None` while it is
 still running. It does not park.
 
-## `concurrent`
+### `concurrent`
 
 ```
 concurrent : List (Async e a) -> Async e (List a)
@@ -239,7 +325,7 @@ Runs every task in the list and collects their values in input order.
 The tasks take turns with each other, and the result arrives once all of
 them have finished.
 
-## `concurrentAtMost`
+### `concurrentAtMost`
 
 ```
 concurrentAtMost : Int -> List (Async e a) -> Async e (List a)
@@ -260,7 +346,7 @@ starting anything.
 A task here holds its place from its start until it finishes, so tasks
 that wait for one another need a `Semaphore` instead.
 
-## `Semaphore`
+### `Semaphore`
 
 ```
 data Semaphore  -- abstract: the constructors are not exported
@@ -271,7 +357,7 @@ A count of permits that tasks take with `withPermit`.
 Build one with `newSemaphore`. The type is abstract: a semaphore is only
 made, shared among tasks, and passed to `withPermit`.
 
-## `newSemaphore`
+### `newSemaphore`
 
 ```
 newSemaphore : Int -> Async e Semaphore
@@ -288,7 +374,7 @@ semaphore each time, so two runs do not share permits.
 "in"
 ```
 
-## `withPermit`
+### `withPermit`
 
 ```
 withPermit : Semaphore -> Async e a -> Async e a
@@ -321,7 +407,7 @@ share two permits and never more than two are inside at once:
 2
 ```
 
-## `run`
+### `run`
 
 ```
 run : Async e a -> <e> a
@@ -340,7 +426,7 @@ earliest deadline or the next descriptor event.
 
 Panics when the tasks that remain can never be woken.
 
-## `runMain`
+### `runMain`
 
 ```
 runMain : Async e Unit -> <e> Unit
