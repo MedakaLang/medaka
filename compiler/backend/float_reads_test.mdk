@@ -2,7 +2,9 @@
 -- answer is counted by hand: whether some read of `x` is unboxed, and the most
 -- reads of it as a word on one path.
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
-import ir.core_ir.{CExpr(..), CStmt(..), mkApp}
+import ir.core_ir.{
+  CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CStmt(..), mkApp
+}
 import test.{Expectation, expectAtLeast, expectEach, expectEqual}
 import backend.float_reads.{FloatReads(..), floatReads}
 
@@ -59,6 +61,49 @@ test "a new name for it is read as it is, and a binder hides it" = expectReads [
   ("hidden by a let", CLet False (param "x") yes (times x x), (False, 0)),
   ("hidden by a lambda", CLam [param "x"] (times x x), (False, 0)),
 ]
+
+-- [raw] bound as a local reads its arguments as words.
+test "a local named like a function that reads a double is that local" = expectReads
+  [
+    ("a lambda's", CLam [param "raw"] (call "raw" [x]), (False, 1)),
+    ("a let's", CLet False (param "raw") yes (call "raw" [x]), (False, 1)),
+    (
+      "a statement's",
+      CBlock [CSLet False (param "raw") yes, CSExpr (call "raw" [x])],
+      (False, 1),
+    ),
+    (
+      "a recursive let's own",
+      CLet True (param "raw") (call "raw" [x]) yes,
+      (False, 1),
+    ),
+    ("not yet bound", CLet False (param "raw") (call "raw" [x]) yes, (True, 0)),
+    (
+      "an arm's",
+      CMatch yes [CArm (param "raw") [] (call "raw" [x])],
+      (False, 1),
+    ),
+    (
+      "the other arm",
+      CMatch yes [
+        CArm (param "raw") [] yes,
+        CArm PWild [] (call "raw" [x]),
+      ],
+      (True, 0),
+    ),
+    (
+      "a guard's",
+      CMatch yes [CArm PWild [CGBind (param "raw") yes] (call "raw" [x])],
+      (False, 1),
+    ),
+    (
+      "a group's",
+      CLetGroup
+        [CBind "raw" [CClause [] yes] noDeclLoc noBinderId]
+        (call "raw" [x]),
+      (False, 1),
+    ),
+  ]
 
 test "a closure holds the box, however its body reads it" = expectReads [
   ("computes", CLam [param "y"] (times x (var "y")), (False, 1)),

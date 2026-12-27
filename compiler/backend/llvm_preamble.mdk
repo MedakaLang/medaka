@@ -18,6 +18,7 @@ import backend.llvm_symbols.{
   prototypeText,
 }
 import support.symbol_origin.{SymbolOrigin}
+import string.{startsWith}
 
 -- One runtime declaration: the attributes written before its return type (""
 -- or `noalias align 8 `), its return type, its name without the `@`, its
@@ -58,6 +59,22 @@ export
 declareLine : RuntimeDecl -> String
 declareLine (d@(RuntimeDecl retAttrs _ name _ _)) =
   "declare \{retAttrs}\{prototypeText name (runtimePrototype d)}"
+
+-- Whether the C function [name] may call a closure before it returns. The names
+-- are those of medaka_rt.c that reach `mdk_apply_loop`; a function that is not the
+-- runtime's is taken to.
+export
+callsBack : String -> Bool
+callsBack "mdk_apply_at" = True
+callsBack "mdk_apply_tail" = True
+callsBack "mdk_with_file_bound" = True
+callsBack name = not (startsWith "mdk_" name || startsWith "llvm." name)
+
+-- LLVM's marker of a side effect that generates no code. A module declares it when
+-- it has such a call (`anchorCalls` in backend/llvm_text_coverage.mdk).
+export
+sideEffectDecl : RuntimeDecl
+sideEffectDecl = fn "void" "llvm.sideeffect" []
 
 -- Register each row as written once, attributed to [origin].
 export

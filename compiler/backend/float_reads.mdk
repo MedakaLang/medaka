@@ -2,9 +2,22 @@
 -- locals: as a `double`, or as a word, which needs the Float's heap box.
 --
 -- The native emitter holds a Float local as a `double` where that saves its box
--- (`llvm_emit`, "Raw workers").  Both answers steer the choice of a
--- representation and never its correctness: a read this analysis takes for the
--- other kind is still emitted right.
+-- (`llvm_emit`, "Raw workers").  How many reads there are of each kind steers the
+-- choice of a representation and never its correctness: a read this analysis
+-- counts as the other kind is still emitted right.
+--
+-- That there is a `double` read is more than that.  `readsAsDouble` in `llvm_emit`
+-- takes it as the proof that a parameter whose stamp names no type is a `Float`,
+-- and a word taken for a `Float` by mistake is a wrong value or a wild load.  So
+-- `asDouble` holds only on a fact about the type of the very variable read:
+--
+--   * it is an operand of an operation typecheck stamped `Float`, or
+--   * it stands in an argument position a function takes as a `double`, where the
+--     head of the call is that function and no local of the same name.
+--
+-- A `let` to a variable and the arms of a branch pass the type on.  The walk keeps
+-- every name bound around a node, since only a name bound nowhere there is the
+-- program's.
 
 import frontend.ast.{Pat(..)}
 import ir.core_ir.{
@@ -17,15 +30,16 @@ import ir.core_ir.{
   CStmt(..),
 }
 import ir.core_walk.{patBinders}
-import support.ordmap.{OrdMap, omDelete, omEmpty, omHasKey, omInsert, omSize}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 
 -- Whether some read takes the local as a `double`, and the most reads of it as a
 -- word that one run of the body makes.
 public export data FloatReads = FloatReads { asDouble : Bool, asWord : Int }
 
--- The reads of [name] in [body].  [argReads] says, of a call of a function by
--- name with so many arguments, which of them it reads as a `double`; an argument
--- past the end of its answer is read as a word.  At most [budget] nodes are
+-- The reads of [name] in [body].  [argReads] says, of a call by name with so many
+-- arguments, which of them the function reads as a `double`; an argument past the
+-- end of its answer is read as a word.  It is asked of no name that [body] binds
+-- around the call, and answers `[]` for one bound around [body].  At most [budget] nodes are
 -- visited, and a longer body is one that reads the local often as a word.
 export
 floatReads : (String -> Int -> List Bool) ->
@@ -36,7 +50,7 @@ floatReads : (String -> Int -> List Bool) ->
 floatReads argReads budget name body =
   let walk =
     Walk { argReads = argReads, left = Ref budget, seenDouble = Ref False }
-  let words = wordReads walk (omInsert name () omEmpty) False body
+  let words = wordReads walk (omInsert name True omEmpty) False body
   FloatReads { asDouble = !walk.seenDouble, asWord = words }
 
 data Walk = Walk {
@@ -45,18 +59,22 @@ data Walk = Walk {
   seenDouble : Ref Bool,
 }
 
--- The word reads of the locals [names], which all hold the one Float, in [ex].
--- [double] says whether the value of [ex] is itself read as a `double`.
-wordReads : Walk -> OrdMap Unit -> Bool -> CExpr -> Int
+-- The locals bound so far: `True` for one that holds the Float.
+type Locals = OrdMap Bool
+
+holdsFloat : Locals -> String -> Bool
+holdsFloat names x = omLookup x names == Some True
+
+-- The word reads in [ex] of the locals that hold the Float.  [double] says
+-- whether the value of [ex] is itself read as a `double`.
+wordReads : Walk -> Locals -> Bool -> CExpr -> Int
 wordReads walk names double ex =
   walk.left := !walk.left - 1
-  if omSize names == 0 then
-    0
-  else if !walk.left < 0 then
+  if !walk.left < 0 then
     2
   else match ex
     CVar x _ =>
-      if not (omHasKey x names) then
+      if not (holdsFloat names x) then
         0
       else if double then
         walk.seenDouble := True
@@ -73,19 +91,19 @@ wordReads walk names double ex =
       let yes = wordReads walk names double t
       let no = wordReads walk names double f
       cond + max yes no
-    CLet _ pat rhs rest =>
-      let (n, inner) = letReads walk names pat rhs
+    CLet recursive pat rhs rest =>
+      let (n, inner) = letReads walk names recursive pat rhs
       n + wordReads walk inner double rest
     CLetGroup binds rest =>
-      let inner = fold (acc (CBind b _ _ _) => omDelete b acc) names binds
+      let inner = fold (acc (CBind b _ _ _) => omInsert b False acc) names binds
       sumOf (bindReads walk inner) binds + wordReads walk inner double rest
     CBlock stmts => blockReads walk names double stmts
     CDecision scrut arms _ =>
       wordReads walk names False scrut + armReads walk names double arms
     CMatch scrut arms =>
       wordReads walk names False scrut + armReads walk names double arms
-    CLam pats body => captureReads walk (without pats names) body
-    CApp (CVar f _) args _ =>
+    CLam pats body => captureReads walk (bindAll pats names) body
+    CApp (CVar f _) args _ if not (omHasKey f names) =>
       argumentReads walk names (walk.argReads f (length args)) args
     CApp head args _ =>
       wordReads walk names False head + argumentReads walk names [] args
@@ -103,16 +121,17 @@ wordReads walk names double ex =
 sumOf : (a -> Int) -> List a -> Int
 sumOf f xs = fold (n x => n + f x) 0 xs
 
-without : List Pat -> OrdMap Unit -> OrdMap Unit
-without pats names =
-  fold (acc x => omDelete x acc) names (flatMap patBinders pats)
+-- [names] with what [pats] bind, none of which holds the Float.
+bindAll : List Pat -> Locals -> Locals
+bindAll pats names =
+  fold (acc x => omInsert x False acc) names (flatMap patBinders pats)
 
-fieldReads : Walk -> OrdMap Unit -> CField -> Int
+fieldReads : Walk -> Locals -> CField -> Int
 fieldReads walk names (CField _ _ x) = wordReads walk names False x
 
 -- the answers and the arguments step together, so nothing is left to close over
 -- lint-disable-next-line rule-threaded-invariant
-argumentReads : Walk -> OrdMap Unit -> List Bool -> List CExpr -> Int
+argumentReads : Walk -> Locals -> List Bool -> List CExpr -> Int
 argumentReads _ _ _ [] = 0
 argumentReads walk names (double :: doubles) (x :: xs) =
   wordReads walk names double x + argumentReads walk names doubles xs
@@ -120,7 +139,7 @@ argumentReads walk names [] (x :: xs) =
   wordReads walk names False x + argumentReads walk names [] xs
 
 -- A closure holds the box of what it captures, however its body reads it.
-captureReads : Walk -> OrdMap Unit -> CExpr -> Int
+captureReads : Walk -> Locals -> CExpr -> Int
 captureReads walk names body =
   let outside = !walk.seenDouble
   walk.seenDouble := False
@@ -129,24 +148,28 @@ captureReads walk names body =
   walk.seenDouble := outside
   if captured then 1 else 0
 
-bindReads : Walk -> OrdMap Unit -> CBind -> Int
+bindReads : Walk -> Locals -> CBind -> Int
 bindReads walk names (CBind _ clauses _ _) = match clauses
   [CClause [] rhs] => wordReads walk names False rhs
   _ =>
     min
       1
       (sumOf
-        ((CClause pats body) => captureReads walk (without pats names) body)
+        ((CClause pats body) => captureReads walk (bindAll pats names) body)
         clauses)
 
 -- A `let` of one of [names] to a variable names the Float once more.
-letReads : Walk -> OrdMap Unit -> Pat -> CExpr -> (Int, OrdMap Unit)
-letReads walk names pat rhs = match (pat, rhs)
-  (PVar x _ _, CVar y _) if omHasKey y names => (0, omInsert x () names)
-  _ => (wordReads walk names False rhs, without [pat] names)
+-- A [recursive] one binds its names in its own right-hand side too.
+letReads : Walk -> Locals -> Bool -> Pat -> CExpr -> (Int, Locals)
+letReads walk names recursive pat rhs = match (pat, rhs)
+  (PVar x _ _, CVar y _) if not recursive && holdsFloat names y =>
+    (0, omInsert x True names)
+  _ =>
+    let inner = bindAll [pat] names
+    (wordReads walk (if recursive then inner else names) False rhs, inner)
 
 -- The budget ends the walk of a long block too, which is searched from each `let`.
-blockReads : Walk -> OrdMap Unit -> Bool -> List CStmt -> Int
+blockReads : Walk -> Locals -> Bool -> List CStmt -> Int
 blockReads walk names0 double = go names0
   where
     go _ [] = 0
@@ -156,24 +179,24 @@ blockReads walk names0 double = go names0
         2
       else match stmt
         CSExpr x => wordReads walk names False x + go names rest
-        CSLet _ pat rhs =>
-          let (n, inner) = letReads walk names pat rhs
+        CSLet recursive pat rhs =>
+          let (n, inner) = letReads walk names recursive pat rhs
           n + go inner rest
         CSAssign x rhs =>
-          wordReads walk names False rhs + go (omDelete x names) rest
+          wordReads walk names False rhs + go (omInsert x False names) rest
 
-armReads : Walk -> OrdMap Unit -> Bool -> List CArm -> Int
+armReads : Walk -> Locals -> Bool -> List CArm -> Int
 armReads walk names double arms =
   fold (most arm => max most (oneArmReads walk names double arm)) 0 arms
 
-oneArmReads : Walk -> OrdMap Unit -> Bool -> CArm -> Int
+oneArmReads : Walk -> Locals -> Bool -> CArm -> Int
 oneArmReads walk names double (CArm pat guards body) =
-  let (n, inner) = guardReads walk (without [pat] names) guards
+  let (n, inner) = guardReads walk (bindAll [pat] names) guards
   n + wordReads walk inner double body
 oneArmReads walk names _ (CArmAlt pat guards _) =
-  fst (guardReads walk (without [pat] names) guards)
+  fst (guardReads walk (bindAll [pat] names) guards)
 
-guardReads : Walk -> OrdMap Unit -> List CGuard -> (Int, OrdMap Unit)
+guardReads : Walk -> Locals -> List CGuard -> (Int, Locals)
 guardReads _ names [] = (0, names)
 guardReads walk names ((CGBool x) :: rest) =
   let n = wordReads walk names False x
@@ -181,5 +204,5 @@ guardReads walk names ((CGBool x) :: rest) =
   (n + m, inner)
 guardReads walk names ((CGBind pat x) :: rest) =
   let n = wordReads walk names False x
-  let (m, inner) = guardReads walk (without [pat] names) rest
+  let (m, inner) = guardReads walk (bindAll [pat] names) rest
   (n + m, inner)

@@ -1,7 +1,7 @@
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
-import backend.float_reads.{floatReads}
+import backend.float_reads.{FloatReads, floatReads}
 import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
@@ -23,7 +23,9 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import ir.core_locs.{mapEntryLocs}
 import support.symbol_encoding.{encodeComponent, encodePair, hashName}
-import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
+import ir.core_walk.{
+  fieldExpr, foldExpr, foldExprScoped, guardBinders, patBinders
+}
 import ir.match_decision.{sharedArms}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
@@ -235,8 +237,8 @@ import backend.llvm_vm_bridge.{
   tailsToExport
 }
 import backend.llvm_preamble.{
-  RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
-  runtimeDecls, runtimePrototype, siteTrapDecl
+  RuntimeDecl(..), callsBack, declareLine, declareRuntime, ffiRuntimeDecls,
+  preambleLines, runtimeDecls, runtimePrototype, sideEffectDecl, siteTrapDecl
 }
 import backend.llvm_symbols.{
   CallConvention(..),
@@ -254,14 +256,17 @@ import backend.llvm_symbols.{
   emptyRegistry,
   excuseSymbol,
   prototypeText,
+  registeredPrototype,
   retuneRegistry,
   unresolved,
+  unwrapRegistry,
   waitingNames,
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
   checkedNativeIndirectCall, currentDefine, emptyCoverage, enterDefine,
-  fastDefines, finishCheckedText, finishUncheckedText, retuneCoverage
+  anchorCalls, fastDefines, finishCheckedText, finishUncheckedText,
+  retuneCoverage, unwrappedDefines
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -1310,7 +1315,8 @@ checkedDirectCall e modifier convention sym ret ops =
 
 -- Preserve explicit musttail transfers. Non-tail source applications use
 -- notail so LLVM's accumulator-recursion pass cannot move work after another
--- musttail exit, including when inlining first exposes the recursive edge.
+-- musttail exit. A recursive edge that only inlining exposes is `anchorCalls`' to
+-- close (backend/llvm_text_coverage.mdk).
 effectiveNativeModifier : Emit -> CallModifier -> CallModifier
 effectiveNativeModifier e OrdinaryCall = !e.nativeCallModifier
 effectiveNativeModifier _ modifier = modifier
@@ -3037,7 +3043,7 @@ bindFloat : Emit ->
   CExpr ->
   (String, LTy)
 bindFloat e env x ex scope =
-  let reads = floatReads (argDoubles e) floatLetBudget x scope
+  let reads = floatReads (argDoubles e env) floatLetBudget x scope
   if reads.asWord == 0 then
     (emitFloatD e env ex, LTFloatU)
   else
@@ -4511,20 +4517,24 @@ floatComputes e env0 ex0 = go env0 ex0
         body
     goArm _ (CArmAlt _ _ _) = False
 
--- which arguments of a call of `f` are read as a double: the Float positions of a
--- raw worker that keeps no box, and the Float operands of the C runtime.
-argDoubles : Emit -> String -> Int -> List Bool
-argDoubles e f n = match rawWorkerCall e f n
-  Some (_, RawWorker _ kinds _) => map (sameRawKind RawF64) kinds
-  None =>
-    let name = runtimeName e f
-    if not (isAnyExtern e f) then
-      []
-    else if name == "floatToInt" then
-      [True]
-    else match emitterCall name
-      Ok (Some plan) => map (== UnboxFloat) plan.arguments
-      _ => []
+-- which arguments of a call of `f` under the locals [env] are read as a double: the
+-- Float positions of a raw worker that keeps no box, and the Float operands of the
+-- C runtime.  A local function reads each as a word.
+argDoubles : Emit -> OrdMap (String, LTy) -> String -> Int -> List Bool
+argDoubles e env f n =
+  if isLocal env f then
+    []
+  else match rawWorkerCall e f n
+    Some (_, RawWorker _ kinds _) => map (sameRawKind RawF64) kinds
+    None =>
+      let name = runtimeName e f
+      if not (isAnyExtern e f) then
+        []
+      else if name == "floatToInt" then
+        [True]
+      else match emitterCall name
+        Ok (Some plan) => map (== UnboxFloat) plan.arguments
+        _ => []
 
 -- the register of a local held as a `double`.
 floatVarReg : OrdMap (String, LTy) -> CExpr -> Option String
@@ -6000,8 +6010,6 @@ emitAppBody e env app =
             _ => runtimeLTy RTValue
           (r, resultTy)
         _ => panic "llvm: file bound takes a grant and a thunk"
-      else if isRefCellName e fname then
-        emitRefCellExtern e env (runtimeName e fname) args
       else if fname == siteSentinelName then
         emitSiteLiteral e args
       else if fname == intNumTestName then
@@ -6018,6 +6026,8 @@ emitAppBody e env app =
         -- correct (eval treats the param as the local it is).  Mirrors emitVar's
         -- isLocal-first priority for the same name in VALUE position.
         emitIndirect e env hd args mode (packageCallSite e app)
+      else if isRefCellName e fname then
+        emitRefCellExtern e env (runtimeName e fname) args
       else if isAnyExtern e fname && hasArgs args then
         emitExternApplied (appSourceLoc app) e env fname args
       else if isFfiExtern e fname && hasArgs args then
@@ -13090,10 +13100,10 @@ transfers e env leaf = match appParts leaf
 
 -- Whether some leaf of [fn] that is not its own call computes a `double`.
 computesResult : Emit -> FloatFn -> Bool
-computesResult e fn = not (allFloatLeaves e (env leaf => isSelfCall leaf || not (floatComputes e env leaf)) fn)
+computesResult e fn = not (allFloatLeaves e (env leaf => isSelfCall env leaf || not (floatComputes e env leaf)) fn)
   where
-    isSelfCall leaf = match appParts leaf
-      (CVar f _, _, _) => canonFnName e f == fn.ffnName
+    isSelfCall env leaf = match appParts leaf
+      (CVar f _, _, _) => not (isLocal env f) && canonFnName e f == fn.ffnName
       _ => False
 
 allFloatLeaves : Emit ->
@@ -13146,25 +13156,27 @@ readsAsDouble _ _ NotFloat _ = False
 readsAsDouble e fn stamp i =
   any
       ((pats, body) => match nthPat pats i
-        Some (PVar x _ _) =>
-          (floatReads (argDoubles e) wholeBody x body).asDouble
+        Some (PVar x _ _) => (paramReads e pats body x).asDouble
         _ => False)
       fn.ffnClauses
     || isStampedFloat stamp
-      && any ((_, body) => recomputes e fn i body) fn.ffnClauses
+      && any ((pats, body) => recomputes e fn i pats body) fn.ffnClauses
 
--- whether a self-call in [body] passes a Float it computes at position [i].
-recomputes : Emit -> FloatFn -> Int -> CExpr -> Bool
-recomputes e fn i body =
-  foldExpr
-    (found node =>
+-- whether a self-call in the clause of [pats] and [body] passes a Float it
+-- computes at position [i].
+recomputes : Emit -> FloatFn -> Int -> List Pat -> CExpr -> Bool
+recomputes e fn i pats body =
+  foldExprScoped
+    (locals found node =>
       found
         || (match appParts node
           (CVar f _, args, _) =>
-            canonFnName e f == fn.ffnName
+            not (omHasKey f locals)
+              && canonFnName e f == fn.ffnName
               && lengthS args == fn.ffnArity
               && floatComputes e omEmpty (nthArg args i)
           _ => False))
+    (omFromNames (flatMap patBinders pats) omEmpty)
     False
     body
 
@@ -13177,10 +13189,14 @@ readsAsWord : Emit -> FloatFn -> FloatStamp -> Int -> Bool
 readsAsWord e fn _ i =
   any
     ((pats, body) => match nthPat pats i
-      Some (PVar x _ _) =>
-        (floatReads (argDoubles e) wholeBody x body).asWord > 0
+      Some (PVar x _ _) => (paramReads e pats body x).asWord > 0
       _ => False)
     fn.ffnClauses
+
+-- the reads of the parameter [x] in the clause of [pats] and [body].
+paramReads : Emit -> List Pat -> CExpr -> String -> FloatReads
+paramReads e pats body x =
+  floatReads (argDoubles e (patsLocals pats omEmpty)) wholeBody x body
 
 wholeBody : Int
 wholeBody = intMaxBound
@@ -14088,7 +14104,8 @@ typeOf e env app =
         callRetTy e fname
       else
         typeOf e env hd
-    CDict fname _ => callRetTy e fname
+    CDict fname _ =>
+      if isLocal env fname then runtimeLTy RTValue else callRetTy e fname
     CMethod fname _ => callRetTy e fname
     _ => runtimeLTy RTValue
 
@@ -15012,44 +15029,62 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   let siteFiles = siteFileTable e
   match symbolDefectsL e True
     [] =>
-      let fast = fastDefines !e.symbols (omKeys !e.internalDefines) !e.coverage
-      let fastSet = omFromNames fast omEmpty
-      let headers = fastHeaders fast !e.internalDefines omEmpty
+      let internal = omKeys !e.internalDefines
+      let fast = fastDefines !e.symbols internal !e.coverage
+      let tuned = retuneRegistry fast !e.symbols
+      let tunedCalls = retuneCoverage (omFromNames fast omEmpty) !e.coverage
+      let unwrapped = unwrappedDefines tuned tunedCalls
+      let final = unwrapRegistry unwrapped tuned
+      let headers = retunedHeaders !e.symbols final (fast ++ unwrapped)
+      let lines = reverseL !e.buf ++ reverseL !e.lams
+      let (coverage, anchors) =
+        anchorCalls callsBack final internal lines tunedCalls
       let finish =
         if e.input.selfChecks then finishCheckedText else finishUncheckedText
       finish
         (RecordedGaps !e.excusedCalls)
-        (retuneRegistry fast !e.symbols)
-        (retuneCoverage fastSet !e.coverage)
+        (if anchors then declareSideEffect final else final)
+        coverage
         (joinNl
           (["; mdk-abi-version \{intToString abiVersion}"]
             ++ siteTrapDeclares e
-            ++ map (retuneHeader headers) (reverseL !e.buf ++ reverseL !e.lams)
+            ++ (if anchors then [declareLine sideEffectDecl] else [])
+            ++ map (retuneHeader headers) lines
             ++ siteFiles
             ++ siteTableLines e))
     defects => Err defects
 
--- The `define internal` line of each function in [names] as written, mapped to
--- the same line with fastcc in place of tailcc.
-fastHeaders : List String -> OrdMap Prototype -> OrdMap String -> OrdMap String
-fastHeaders [] _ acc = acc
-fastHeaders (name :: rest) protos acc = match omLookup name protos
-  Some (proto@(FuncProto TailCC ret ps attrs)) =>
-    fastHeaders
-      rest
-      protos
-      (omInsert
-        "define internal \{prototypeText name proto} {"
-        "define internal \{prototypeText name (FuncProto FastCC ret ps attrs)} {"
-        acc)
-  _ => fastHeaders rest protos acc
+declareSideEffect : SymbolRegistry -> SymbolRegistry
+declareSideEffect reg =
+  resultOr reg (declareRuntime moduleOrigin [sideEffectDecl] reg)
+
+-- The `define` line of each function in [names] as [written] has it, mapped to the
+-- line [final] has. A define is internal or it is not; both are listed.
+retunedHeaders : SymbolRegistry ->
+  SymbolRegistry ->
+  List String ->
+  OrdMap String
+retunedHeaders written final names = omFromPairs (flatMap header names) omEmpty
+  where
+    header name = match (
+      registeredPrototype written name,
+      registeredPrototype final name,
+    )
+      (Some old, Some new) =>
+        map
+          (head => (
+            "\{head} \{prototypeText name old} {",
+            "\{head} \{prototypeText name new} {",
+          ))
+          ["define internal", "define"]
+      _ => []
 
 -- A header line [headers] names, rewritten; any other line as it is. The final
 -- audit compares every header with the registry, so a header this misses is a
 -- defect rather than a silent mismatch.
 retuneHeader : OrdMap String -> String -> String
 retuneHeader headers line =
-  if startsWith "define internal tailcc " line then
+  if startsWith "define " line then
     optionOr line (omLookup line headers)
   else
     line

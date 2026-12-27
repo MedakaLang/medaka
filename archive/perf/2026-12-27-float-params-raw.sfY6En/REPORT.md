@@ -108,7 +108,8 @@ Wasm is unchanged but for the `Num Float` operators.
   precede a ret". [llvm_musttail_repro.mdk](llvm_musttail_repro.mdk.txt) has no Float and fails
   with both compilers. It hits about one generated file of thirty programs in forty. The
   old float workers had a second cause of the same message, a call marked `tail` whose result
-  was then unboxed; that one is gone.
+  was then unboxed; that one is gone. Closed since by `anchorCalls` in
+  `compiler/backend/llvm_text_coverage.mdk`.
 - `max` and `min` of two NaNs whose sign differs can differ between the VM and native code,
   since `compareNaN` reads the sign and `clang` may fold an operation to the other NaN. The
   generator avoids them. Both compilers behave the same.

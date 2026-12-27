@@ -234,3 +234,41 @@ test "a worker's function is still a value, partial, or a method's argument" = e
 
 keepWith : Float -> Float -> Float
 keepWith best x = keepLarger best [x]
+
+-- ── locals that spell a function of the prelude ─────────────────────────────
+-- Each reads its argument as a word, and the prelude's function a double.
+
+asParam : (a -> b) -> a -> Float -> (b, Float)
+asParam floatSignBit x y = (floatSignBit x, y * 2.0)
+
+asPattern : Option (a -> a) -> a -> Float -> (a, Float)
+asPattern (Some floatSignBit) x y = (floatSignBit x, y * 2.0)
+asPattern None x y = (x, y)
+
+asLet : a -> Bool -> Float -> (a, Float)
+asLet x known y =
+  let floatSignBit v = if known then v else x
+  (floatSignBit x, y * 2.0)
+
+asWhere : a -> Int -> Float -> (a, Float)
+asWhere x n y = (go n, y * 2.0)
+  where
+    go 0 = floatSignBit x
+    go k = go (k - 1)
+    floatSignBit v = if n > 100 then x else v
+
+asLambda : a -> Float -> (a, Float)
+asLambda x y = (floatSignBit => (floatSignBit x, y * 2.0)) (v => v)
+
+asCell : (a -> Int -> Int) -> a -> Int
+asCell setRef x = setRef x 4
+
+test "a local named like a prelude function takes its argument as a word" = expectAll
+  [
+    expectEqual (True, 3.0) (asParam (== Some 1) (Some 1) 1.5),
+    expectEqual ("q!", 3.0) (asPattern (Some (++ "!")) "q" 1.5),
+    expectEqual ("q", 3.0) (asLet "q" True 1.5),
+    expectEqual ("q", 3.0) (asWhere "q" 2 1.5),
+    expectEqual ("q", 3.0) (asLambda "q" 1.5),
+    expectEqual 5 (asCell (s n => stringLength s + n) "q"),
+  ]

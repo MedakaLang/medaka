@@ -23,10 +23,12 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys, omFromNames,
   omFromPairs, omMapValues
 }
-import map.{values}
+import list.{indexed}
+import map.{foldWithKey, values}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{joinWith, reverseL}
-import string.{startsWith}
+import support.scc.{tarjanSCCs}
+import string.{splitOnce, startsWith}
 
 public export data CallModifier =
   | OrdinaryCall
@@ -1342,3 +1344,224 @@ retuneReceipt fast r = match (r.sym, r.shape)
       shape = CallShape FastCC ret operands,
     }
   _ => r
+
+-- ── functions LLVM may not shrink-wrap ──────────────────────────────────────
+
+-- LLVM may move a function's prologue off the exits that need no frame ("shrink
+-- wrapping"). Two backends then adjust the stack wrongly under `tailcc`:
+--
+--   * X86ExpandPseudo adds the function's `TCReturnAddrDelta` to the stack pointer
+--     at every tail call, whether or not the prologue subtracted it there. The
+--     delta is not zero when some tail call passes more stack words than the
+--     function was given.
+--   * AArch64FrameLowering pops the function's own stack arguments in its epilogue
+--     only, so an exit without one leaves them.
+--
+-- The names of the `tailcc` functions defined here that either may reach. They
+-- take `unwrappedAttribute`, which turns shrink wrapping off and, with no
+-- ThreadSanitizer pass, does nothing else to the code. LLVM never inlines a
+-- function that has it into one that does not, so a function left out of this
+-- list gains no such tail call by inlining. `fastcc` functions pop nothing and
+-- make no tail call that needs more stack than they were given.
+export
+unwrappedDefines : SymbolRegistry -> CallCoverage -> List String
+unwrappedDefines reg (CallCoverage _ entries _) =
+  let wide =
+    omFromNames
+      (map (r => r.caller) (filter isWideTail (values entries)))
+      omEmpty
+  flatMap (unwrapped wide) (declarations reg)
+  where
+    unwrapped wide (SymbolDeclaration (Generated name) (FuncProto TailCC _ ps _) SymbolDefined _) =
+      if omHasKey name wide
+        || stackWords 8 (map ((LlvmParam t _) => t) ps) > 0 then
+        [name]
+      else
+        []
+    unwrapped _ _ = []
+
+-- Whether LLVM may make [r] a tail call that passes arguments on the stack. One
+-- word takes the padding every `tailcc` callee pops on x86-64, so only a second
+-- one makes the area larger.
+isWideTail : Receipt -> Bool
+isWideTail r = match r.shape
+  CallShape TailCC _ operands =>
+    r.modifier /= NoTailCall
+      && (stackWords 6 operands > 1 || stackWords 8 operands > 0)
+  _ => False
+
+-- The arguments of these LLVM types past [words] integer registers and the eight
+-- floating-point ones, which x86-64 and AArch64 both have.
+stackWords : Int -> List String -> Int
+stackWords words operands =
+  let doubles = count (== "double") operands
+  max 0 (doubles - 8) + max 0 (length operands - doubles - words)
+
+-- ── self-calls LLVM may not turn into a loop ────────────────────────────────
+
+-- LLVM's tail recursion elimination turns `r = f(…); ret (r + x)` in `f` into a
+-- loop and then inserts the pending `+` before every `ret` of `f`, also before one
+-- that must follow a `musttail` call, which its verifier refuses. The emitter's
+-- own self-calls outside tail position are `notail` and are left alone. A
+-- `musttail` one becomes an ordinary call when the function it is in is inlined,
+-- so after inlining `f` may hold one with work after it.
+--
+-- `llvm.sideeffect` generates no code, and the pass moves nothing across it. It
+-- goes after each call that is no `musttail` one and:
+--
+--   * may lead back to its caller, on a cycle of this module's call graph with a
+--     function that has a `musttail` call of another, and
+--   * is in a function that a call which is not `notail` leads to on that cycle. A
+--     `notail` call stays one when it is inlined, so `f` has no such self-call if
+--     every call of it there is `notail`. Nor does `f` get the `ret` of a function
+--     it does not itself reach by tail calls.
+--
+-- In the graph every indirect call, every call that leaves the module and every
+-- runtime function [callsBack] picks leads to the one node `anywhere`, and that
+-- leads to each function whose address is used or that another module may call.
+-- [internal] names the functions no other module calls. A call that is directly
+-- followed by its `ret` in [lines] stays a tail call: nothing is pending there.
+--
+-- The coverage with those calls written so, and whether there was one.
+export
+anchorCalls : (String -> Bool) ->
+  SymbolRegistry ->
+  List String ->
+  List String ->
+  CallCoverage ->
+  (CallCoverage, Bool)
+anchorCalls callsBack reg internal lines (CallCoverage next entries caller) =
+  let defined = omFromNames (flatMap definedName (declarations reg)) omEmpty
+  let calls = graphCalls callsBack defined entries
+  let graph = callGraph reg internal defined calls
+  let candidates =
+    filterMap
+      (call =>
+        if onCycle graph call then Some (call.key, call.receipt) else None)
+      calls
+  let strict =
+    if any ((_, r) => r.modifier /= NoTailCall) candidates then
+      returnedReceipts lines omEmpty
+    else
+      omEmpty
+  let chosen =
+    filter
+      ((key, r) => r.modifier == NoTailCall || not (omHasKey key strict))
+      candidates
+  (
+    CallCoverage
+      next
+      (fold (acc (key, r) => omInsert key (anchored r) acc) entries chosen)
+      caller,
+    not (isEmpty chosen),
+  )
+
+anchored : Receipt -> Receipt
+anchored r = { r | output = "\{r.output}\n  \{anchorText}" }
+
+anchorText : String
+anchorText = "call void @llvm.sideeffect()"
+
+-- What `anchorCalls` reads: the functions defined here, the cycle each node of
+-- the graph is on, the cycles with a function that has a `musttail` call of
+-- another, and the functions that a call which is not `notail` leads to on their own
+-- cycle.
+data CallGraph = CallGraph {
+  cycles : OrdMap String,
+  transferring : OrdMap Unit,
+  tailCalled : OrdMap Unit,
+}
+
+anywhere : String
+anywhere = "*"
+
+-- The receipt at `key`, whose call leads to the node `to`.
+data GraphCall = GraphCall { key : String, receipt : Receipt, to : String }
+
+-- The calls that lead to a node; one of a runtime function that calls nothing
+-- back does not.
+graphCalls : (String -> Bool) -> OrdMap Unit -> OrdMap Receipt -> List GraphCall
+graphCalls callsBack defined entries = foldWithKey add [] entries
+  where
+    add acc key r = match r.sym
+      Some (Foreign name) if not (callsBack name) => acc
+      Some (Generated name) if omHasKey name defined =>
+        GraphCall { key = key, receipt = r, to = name } :: acc
+      _ => GraphCall { key = key, receipt = r, to = anywhere } :: acc
+
+callGraph : SymbolRegistry ->
+  List String ->
+  OrdMap Unit ->
+  List GraphCall ->
+  CallGraph
+callGraph reg internal defined calls =
+  let private = omFromNames internal omEmpty
+  let half = registryScope reg == ModuleHalf
+  let open =
+    filter
+      (name => isReferenced name reg || half && not (omHasKey name private))
+      (omKeys defined)
+  let edges =
+    fold
+      (acc call => linkTo call.receipt.caller call.to acc)
+      (omInsert anywhere open omEmpty)
+      calls
+  let cycles =
+    fold
+      (acc (i, names) =>
+        fold (seen name => omInsert name (intToString i) seen) acc names)
+      omEmpty
+      (indexed (tarjanSCCs (anywhere :: omKeys defined) edges))
+  let transfers =
+    filter
+      (call =>
+        call.receipt.modifier == MustTailCall && call.to /= call.receipt.caller)
+      calls
+  let outside = if half then [anywhere] else []
+  let tails =
+    filter
+      (call =>
+        call.receipt.modifier /= NoTailCall
+          && omLookup call.receipt.caller cycles == omLookup call.to cycles)
+      calls
+  CallGraph {
+    cycles = cycles,
+    transferring =
+      omFromNames
+        (filterMap
+          (name => omLookup name cycles)
+          (outside ++ map (call => call.receipt.caller) transfers))
+        omEmpty,
+    tailCalled = omFromNames (open ++ map (call => call.to) tails) omEmpty,
+  }
+
+definedName : SymbolDeclaration -> List String
+definedName (SymbolDeclaration (Generated name) (FuncProto _ _ _ _) SymbolDefined _) =
+  [name]
+definedName _ = []
+
+-- Whether `anchorCalls` puts a side effect after this call, but for its `ret`.
+onCycle : CallGraph -> GraphCall -> Bool
+onCycle graph call =
+  let r = call.receipt
+  r.modifier /= MustTailCall
+    && omHasKey r.caller graph.tailCalled
+    && (match (omLookup r.caller graph.cycles, omLookup call.to graph.cycles)
+      (Some from, Some to) => from == to && omHasKey from graph.transferring
+      _ => False)
+
+-- The keys of the receipts whose line in [lines] is directly followed by a `ret`.
+returnedReceipts : List String -> OrdMap Unit -> OrdMap Unit
+returnedReceipts (line :: rest) acc = match rest
+  after :: _ if startsWith "  ret " after => match receiptKey line
+    Some key => returnedReceipts rest (omInsert key () acc)
+    None => returnedReceipts rest acc
+  _ => returnedReceipts rest acc
+returnedReceipts [] acc = acc
+
+-- The key of the receipt whose marker is in [line].
+receiptKey : String -> Option String
+receiptKey line = do
+  (_, marked) <- splitOnce "\u{1e}L" line
+  (key, _) <- splitOnce ":" marked
+  Some key
