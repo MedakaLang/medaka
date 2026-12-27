@@ -905,6 +905,14 @@ test "ownDir is the directory the program is in" = match currentDir ()
   Err e => fail "currentDir failed: \{e}"
   Ok dir => expectEqual dir (workDirPath (ownDir ()))
 
+test "a launch in ownDir starts the child in the directory the program is in" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok dir =>
+      expectEqual
+        (Ok (ended 0 "\{dir}\n" ""))
+        (run "/bin/pwd" { runOptions | workDir = ownDir () })
+
 test "run replaces bytes that are not UTF-8 and runBytes keeps them" =
   let raw = B.fromArrayAssumeByteDomain [|255, 97|]
   expectAll [

@@ -100,6 +100,11 @@ fixture dir name modes =
 test "a held child enters the directory its parent opened, not what its path leads to later" =
   withScratchDir (dir => fixture dir "workdir_held" [None])
 
+-- The path of this process's directory is not text, and the text it reads as
+-- names another directory.
+test "a child started in the caller's own directory is in that directory, whatever its path reads as" =
+  withScratchDir (dir => fixture dir "workdir_own" [None])
+
 test "real process owner and launch tickets retain resources through failures" = withScratchDir
   (dir => expectAll [
     fixture dir "owner_smoke" [

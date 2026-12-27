@@ -324,7 +324,8 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   enters the directory at that path with no link followed: a link put on the
   path since fails the launch, so a program that can replace the directory
   with a link learns nothing of the link's target from it. A real directory
-  moved to that same path in between is the one entered. Granting
+  moved to that same path in between is the one entered. A child started in
+  the program's own directory enters that directory itself, by no path. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same

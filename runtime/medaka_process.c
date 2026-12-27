@@ -243,7 +243,7 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
     if (!search || strchr(s->program, '/')) return refused_program;
     s->named = 1;
   }
-  if (s->cwd[0] != '/') return refused_cwd;
+  if (s->cwd[0] != '/' && strcmp(s->cwd, ".")) return refused_cwd;
   size_t n = list_length(argv), m = list_length(env);
   if (n > SIZE_MAX / sizeof(char *) - 2 || m > SIZE_MAX / sizeof(char *) - 1) return refused_count;
   s->argv = calloc(n + 2, sizeof(char *)); s->env = calloc(m + 1, sizeof(char *));
@@ -540,7 +540,11 @@ static void *construct_native(void *arg) {
   if (make_pipe(ep) || nonblock(ep[0])) goto fail;
   /* A directory that cannot be opened is the child's failure to enter it,
      reported by the child as every step of its own is. */
-  cwd = mdk_open_plain_dir(s->cwd);
+  /* `.` is this process's own directory, opened as the directory it is: its
+     path, which may not be text and may name another directory by now, is
+     not read. */
+  cwd = strcmp(s->cwd, ".") ? mdk_open_plain_dir(s->cwd)
+                            : open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
   if (cwd < 0) cwd_error = errno;
   else if ((cwd = move_fd(cwd)) < 0) goto fail;
   struct clone_args args = {0};
@@ -645,13 +649,22 @@ static const char *checked_string(long long word, const char *absolute) {
 }
 /* NULL when the options are within bounds, with *size filled; otherwise why
    they are refused. */
+/* As checked_string, for a working directory: an absolute path, or `.`, which
+   is the caller's own directory. */
+static const char *checked_cwd(long long word) {
+  const long long *cell = (const long long *)word;
+  size_t length = (size_t)cell[MDK_STRING_BYTE_LENGTH_SLOT];
+  const char *bytes = (const char *)cell + MDK_STRING_BYTES_OFFSET;
+  if (length == 1 && bytes[0] == '.') return NULL;
+  return checked_string(word, refused_cwd);
+}
 static const char *bounded_inputs(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, InputSize *size) {
   if (!stream_choice_ok(in, 0) || !stream_choice_ok(out, 1) || !stream_choice_ok(err, 2)) return refused_stream;
   const char *why;
   if ((why = measure_inputs(program, argv, cwd, env, size))) return why;
   if ((why = checked_string(program, refused_program))) return why;
-  if ((why = checked_string(cwd, refused_cwd))) return why;
+  if ((why = checked_cwd(cwd))) return why;
   for (; !(argv & 1); argv = ((const long long *)argv)[2])
     if ((why = checked_string(((const long long *)argv)[1], NULL))) return why;
   for (; !(env & 1); env = ((const long long *)env)[2]) {
