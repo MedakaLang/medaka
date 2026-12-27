@@ -593,7 +593,10 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
   shorter or absent in the text and whole in the object.
 - **An older revision, no `protocolVersion`, or no `initialize`:** the text block holds
   the JSON document as a string, and there is no `structuredContent` except the parse
-  metadata of a `medaka_find` outline.
+  metadata of a `medaka_find` outline. The document of a `medaka_check` with no file
+  holds what the lines say was not checked or is not counted: `incomplete`, the
+  `INCOMPLETE:` lines, and `notCounted`, the errors a file has only alone. Each is
+  absent when it is empty.
 
 **`isError` says that the call could not be done**: a bad argument, an unreadable
 file, a refusal, a compiler that did not answer, a manifest fault that left the project

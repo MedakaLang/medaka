@@ -494,7 +494,7 @@ manifestsNaming dir places packages =
   -- a link before the `..` after it.
   let spellings path =
     let written = under here path
-    [normalize written, canonicalOrSelf written]
+    [normalize written, resolvedPath written]
   let within = flatMap spellings places
   let exactly = flatMap spellings packages
   let names path =
@@ -520,6 +520,18 @@ manifestsNaming dir places packages =
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
       "medaka.toml", "*/medaka.toml"
     ])
+
+-- [path] as the system resolves it, as far as it exists: a directory that is
+-- gone is still under the directory its path led to, with every link before
+-- it followed.
+resolvedPath : String -> <IO> String
+resolvedPath path =
+  if fileExists path || isDirectory path then
+    canonicalOrSelf path
+  else match (dirOf path, baseOf path)
+    ("", _) => path
+    (above, name) if above /= path => normalize "\{resolvedPath above}/\{name}"
+    _ => path
 
 -- The texts between double quotes in [text].
 quotedTexts : String -> List String

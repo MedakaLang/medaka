@@ -1518,6 +1518,48 @@ test "an error the program has as well is counted, and not told apart" =
       ]
       None => fail "the check was refused")
 
+test "a dependency that is gone is the same directory under a path through a link" =
+  changedUnder
+    "."
+    [
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../x/../dep\"\n",
+      ),
+      ("app/main.mdk", "main = println 1\n"),
+      ("far/dep/medaka.toml", package "dep"),
+      ("far/dep/util.mdk", shoutOf "String"),
+      ("far/inner/keep.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "far/inner" "\{dir}/x"))
+    (dir =>
+      unlinked dir "far/dep/medaka.toml" && unlinked dir "far/dep/util.mdk")
+    (_ found =>
+      expectSatisfies
+        "names the manifest of the app"
+        (any (endsWith "app/medaka.toml"))
+        found.chManifests)
+
+-- The check of `sub/a.mdk` alone fails on the error of `sub/c.mdk`, which is
+-- counted where `sub/c.mdk` is checked: nothing is left to tell apart.
+test "an error counted in its own file is not told apart for a file that reads it" =
+  afterEdit
+    [
+      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
+      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("sub/z.mdk", "import c.{f}\n\nexport\nh : Int\nh = f\n"),
+      ("c.mdk", intOf "f"),
+      ("sub/c.mdk", intOf "f"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("sub/c.mdk", "export\nf : Int\nf = \"s\"\n")))
+    (dir found => match programsOf found
+      Some made => expectAll [
+        expectEqual [] made.pcApart,
+        expectTextContainsAll ["type mismatch"] made.pcBody,
+      ]
+      None => fail "the check was refused")
+
 test "a dependency is the same directory under a path through a link" =
   changedUnder
     "."

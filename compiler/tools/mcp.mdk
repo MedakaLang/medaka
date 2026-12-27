@@ -1052,13 +1052,13 @@ checkChanged session toolchain args said change =
         inside => [
           "Checked by a check that started in their own directory: \{named inside}",
         ]
+      let apartLine (file, program, line) =
+        "\{file}, read by \{program}: \{line}"
       let apartLines = match made.pcApart
         [] => []
         apart =>
           "Not counted as errors. Each file below has no error in the program that reads it, which starts in another directory and reads its imports from there. It has one only when checked as a program of its own:"
-            :: map
-                ((_, program, line) => "  \{line} (read by \{program})")
-                (take 20 apart)
+            :: map (entry => "  \{apartLine entry}") (take 20 apart)
               ++ (if length apart > 20 then
                 ["  and \{intToString (length apart - 20)} more"]
               else
@@ -1082,14 +1082,25 @@ checkChanged session toolchain args said change =
         ]
       let files =
         found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
+      -- The document is all an older client is given, so what the lines say
+      -- was not checked, or is not counted, is in it as well.
+      let listed key lines =
+        if isEmpty lines then [] else [(key, jArray (map JString lines))]
+      let incomplete =
+        filter
+          (Str.startsWith "INCOMPLETE:")
+          (said ++ lateLines ++ found.cdLines)
       ToolReply {
         body =
           Worded
             (joinWith "\n" (said ++ lateLines ++ found.cdLines ++ ownLines))
-            (jObject [
-              ("files", jArray files),
-              ("projects", jArray found.cdProjects),
-            ]),
+            (jObject
+              ([
+                  ("files", jArray files),
+                  ("projects", jArray found.cdProjects),
+                ]
+                ++ listed "incomplete" incomplete
+                ++ listed "notCounted" (map apartLine made.pcApart))),
         isError = manifestFaultAmong files,
         notices = notices,
       }
@@ -1105,8 +1116,9 @@ checkedEach toolchain paths =
 -- [pcInside] those a check started in their own directory read, which no check
 -- of their own was made for, and [pcLate] those no check reached.  [pcApart]
 -- are the files with an error only as programs of their own: each with the
--- program that read it from another directory, and the first thing its own
--- check said.  [pcBody] holds nothing of them.
+-- program that read it from another directory, and the first error of its own
+-- check that no counted check has, one in the file itself before one in a file
+-- it reads.  [pcBody] holds nothing of them.
 public export data ProgramChecks = ProgramChecks {
   pcBody : String,
   pcNotices : List (String, Json),
@@ -1116,17 +1128,36 @@ public export data ProgramChecks = ProgramChecks {
   pcLate : List String,
 }
 
--- The first line a `{"files": [...]}` document as text says of a diagnostic.
-firstDiagnostic : String -> String
-firstDiagnostic document = match parse document
-  Err _ => ""
+-- Each error of the `{"files": [...]}` document as text [document]: the place
+-- of its file (`placeOf`), the file's name there, and the diagnostic.
+placedErrors : String -> <IO> List (String, String, Json)
+placedErrors document = match parse document
+  Err _ => []
   Ok doc =>
-    let files = option [] toList (andThen (get "files" doc) asArray)
-    let line = optionOr "" (head (flatMap fileLines files))
-    if Str.length line > longestLine then
-      "\{Str.take longestLine line}..."
-    else
-      line
+    flatMap
+      (entry =>
+        let name = optionOr "" (andThen (get "file" entry) asString)
+        let place = placeOf name
+        map
+          (d => (place, name, d))
+          (filter
+            (d => andThen (get "severity" d) asInt == Some 1)
+            (option [] toList (andThen (get "diagnostics" entry) asArray))))
+      (option [] toList (andThen (get "files" doc) asArray))
+
+-- What marks one diagnostic at one place among others.
+errorMark : String -> Json -> String
+errorMark place d = "\{place}\t\{render d}"
+
+-- The first line of the diagnostic [d] of the file named [name].
+firstLine : String -> Json -> String
+firstLine name d =
+  let entry = jObject [("file", JString name), ("diagnostics", jArray [d])]
+  let line = optionOr "" (head (fileLines entry))
+  if Str.length line > longestLine then
+    "\{Str.take longestLine line}..."
+  else
+    line
 
 -- The most of a diagnostic's first line that is shown beside the errors.
 longestLine : Int
@@ -1215,7 +1246,7 @@ checkedPrograms toolchain isProgram needed further inTime =
       let passes load = load.ldStarts && load.ldClean && readIt load
       match (made, find passes before)
         (Some (_, json, True), Some load) =>
-          apart := (file, load.ldFile, firstDiagnostic json) :: !apart
+          apart := (file, load.ldFile, json) :: !apart
           -- What this check found is not counted, so it vouches for no
           -- file it read.
           loads := before
@@ -1233,12 +1264,31 @@ checkedPrograms toolchain isProgram needed further inTime =
     [] => "{\"files\":[]}"
     [(_, json)] => json
     _ => mergedFiles (map snd checked)
+  -- An error a counted check has as well is counted, so it is not told
+  -- apart: a file whose check alone failed on nothing else has nothing to tell.
+  let counted = H.new ()
+  each
+    ((_, json) =>
+      each
+        ((place, _, d) => H.insertInPlace (errorMark place d) () counted)
+        (placedErrors json))
+    checked
+  let told (file, program, json) =
+    let own = placeOf file
+    let left =
+      filter
+        ((place, _, d) => isNone (H.get (errorMark place d) counted))
+        (placedErrors json)
+    let (inFile, elsewhere) = partition ((place, _, _) => place == own) left
+    match inFile ++ elsewhere
+      [] => None
+      (_, name, d) :: _ => Some (file, program, firstLine name d)
   let made stale = ProgramChecks {
     pcBody = body,
     pcNotices = stale,
     pcChecked = map fst checked,
     pcInside = reverse !inside,
-    pcApart = reverse !apart,
+    pcApart = filterMap told (reverse !apart),
     pcLate = reverse !late,
   }
   match reverse !notices |> unique
