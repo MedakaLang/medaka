@@ -525,8 +525,12 @@ beta = "../beta"
 x = "y"
 """)
 
-test "a form feed after a key leaves the line unread, as `toml.parse` refuses it" =
-  expectEqual [] (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
+test "a form feed after a key is refused, as `toml.parse` refuses it" =
+  expectEqual
+    [("dep", BadSource (NotAString None))]
+    (map
+      (l => (l.dlName, l.dlSource))
+      (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n"))
 
 -- ── the project above a directory ────────────────────────────────────────────
 
