@@ -1,0 +1,14 @@
+-- No instance has the types of the goal `Rx (R String)`, so the constraint that
+-- has them is its evidence: the qualifier that `q` reaches `rx` at is the
+-- body's to choose, and it takes the constraint's (DICT-SEMANTICS §3, `assum`).
+interface Rx a where
+  rx : a -> Int
+
+data R a = R a
+
+viaConstraint : Rx (R (String @FileRead "cfg/*")) =>
+  R (String @FileRead "cfg/a") ->
+  Int
+viaConstraint q = rx q
+
+main = println "checked"
