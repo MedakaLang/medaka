@@ -49,7 +49,6 @@ deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 deferJoin : ModuleCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> List (Option Loc, Mono) -> Option Mono
 distinctVariables : List (Option Loc, Mono) -> Bool
 dropLiveVars : ModuleCtx -> List Int -> Unit
-eachIndexPair : (EffRow -> EffRow -> Unit) -> (Authority -> Authority -> Unit) -> Mono -> Mono -> Unit
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit

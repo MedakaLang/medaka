@@ -1,6 +1,7 @@
 assignName : Ref TypeNames -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
+eachIndexPair : (EffRow -> EffRow -> Unit) -> (Authority -> Authority -> Unit) -> Mono -> Mono -> Unit
 effStr : List Atom -> String
 effectNameOf : Ref TypeNames -> Int -> String
 effvarNameKey : Int -> Int

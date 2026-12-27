@@ -1,5 +1,5 @@
 # META
-source_lines=926
+source_lines=953
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -354,6 +354,33 @@ normalizeLink cell t = match t
       cell := Link r
       r
   _ => t
+
+-- [onRows] and [onAuthorities] of the rows and authorities that stand at one place in two
+-- types of one shape, a value's qualifier among them where both types have one.
+export
+eachIndexPair : (EffRow -> EffRow -> Unit) ->
+  (Authority -> Authority -> Unit) ->
+  Mono ->
+  Mono ->
+  Unit
+eachIndexPair onRows onAuthorities a b = go a b
+  where
+    go s t = match (normalize s, normalize t)
+      (TQual x p, TQual y q) =>
+        onAuthorities p q
+        go x y
+      (TQual x _, y) => go x y
+      (x, TQual y _) => go x y
+      (TApp f x, TApp g y) =>
+        go f g
+        go x y
+      (TFun x r y, TFun z q w) =>
+        go x z
+        onRows r q
+        go y w
+      (TEff r, TEff q) => onRows r q
+      (TAuth p, TAuth q) => onAuthorities p q
+      _ => ()
 
 -- ── rendering ─────────────────────────────────────────────────────────────
 export
@@ -953,6 +980,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
+(DTypeSig true "eachIndexPair" (TyFun (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "eachIndexPair" ((PVar "onRows") (PVar "onAuthorities") (PVar "a") (PVar "b")) (ELetGroup ((lgb "go" (clause ((PVar "s") (PVar "t")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "s")) (EApp (EVar "normalize") (EVar "t"))) (arm (PTuple (PCon "TQual" (PVar "x") (PVar "p")) (PCon "TQual" (PVar "y") (PVar "q"))) () (EBlock (DoExpr (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TQual" (PVar "x") PWild) (PVar "y")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PVar "x") (PCon "TQual" (PVar "y") PWild)) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "q") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "q"))) () (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))))) (EApp (EApp (EVar "go") (EVar "a")) (EVar "b"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
 (DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
 (DTypeSig false "openResiduals" (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
@@ -1120,6 +1149,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
+(DTypeSig true "eachIndexPair" (TyFun (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "eachIndexPair" ((PVar "onRows") (PVar "onAuthorities") (PVar "a") (PVar "b")) (ELetGroup ((lgb "go" (clause ((PVar "s") (PVar "t")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "s")) (EApp (EVar "normalize") (EVar "t"))) (arm (PTuple (PCon "TQual" (PVar "x") (PVar "p")) (PCon "TQual" (PVar "y") (PVar "q"))) () (EBlock (DoExpr (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TQual" (PVar "x") PWild) (PVar "y")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PVar "x") (PCon "TQual" (PVar "y") PWild)) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "q") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "q"))) () (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))))) (EApp (EApp (EVar "go") (EVar "a")) (EVar "b"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
 (DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
 (DTypeSig false "openResiduals" (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
