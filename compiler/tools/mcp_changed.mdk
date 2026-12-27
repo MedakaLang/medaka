@@ -487,12 +487,21 @@ manifestsNaming : String ->
 manifestsNaming _ [] [] = Ok []
 manifestsNaming dir places packages =
   let here = canonicalOrSelf "."
-  let from base path =
-    normalize (if startsWith "/" path then path else "\{base}/\{path}")
-  let within = map (from here) places
-  let exactly = map (from here) packages
+  let under base path = if startsWith "/" path then path else "\{base}/\{path}"
+  let from base path = normalize (under base path)
+  -- A directory is the same one under each of its spellings, so a path is
+  -- compared as it is written and as the system resolves it, which follows
+  -- a link before the `..` after it.
+  let spellings path =
+    let written = under here path
+    [normalize written, canonicalOrSelf written]
+  let within = flatMap spellings places
+  let exactly = flatMap spellings packages
   let names path =
-    any (== path) exactly || any (mark => isUnder mark path) within
+    any
+      (spelled =>
+        any (== spelled) exactly || any (mark => isUnder mark spelled) within)
+      (spellings path)
   -- The dependencies are the ones the loader reads from the manifest.  Any
   -- other quoted text of it is taken as a path as well, which only adds.
   let writes manifest =
@@ -500,8 +509,8 @@ manifestsNaming dir places packages =
     let quoted = match readFile manifest
       Ok text => filter (/= "") (quotedTexts text)
       Err _ => []
-    any (dep => names (from here (snd dep))) (readDeps (dirAt manifest))
-      || any (text => names (from home text)) quoted
+    any (dep => names (snd dep)) (readDeps (dirAt manifest))
+      || any (text => names (under home text)) quoted
   map
     (manifests =>
       filter

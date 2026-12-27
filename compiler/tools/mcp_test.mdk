@@ -1501,6 +1501,44 @@ test "a check whose errors are told apart vouches for no file it read" =
     ])
     (brokenAlone "sub/c.mdk")
 
+-- The program has the error of `sub/a.mdk` itself, so it is counted once and
+-- nothing is told apart.
+test "an error the program has as well is counted, and not told apart" =
+  afterEdit
+    [
+      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
+      ("sub/a.mdk", intOf "g"),
+    ]
+    nothing
+    (dir => isOk (writeIn dir ("sub/a.mdk", "export\ng : Int\ng = \"s\"\n")))
+    (dir found => match programsOf found
+      Some made => expectAll [
+        expectEqual [] made.pcApart,
+        expectTextContainsAll ["type mismatch"] made.pcBody,
+      ]
+      None => fail "the check was refused")
+
+test "a dependency is the same directory under a path through a link" =
+  changedUnder
+    "."
+    [
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../x/../dep\"\n",
+      ),
+      ("app/main.mdk", usesShout "dep.util"),
+      ("far/dep/medaka.toml", package "dep"),
+      ("far/dep/util.mdk", shoutOf "String"),
+      ("far/inner/keep.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "far/inner" "\{dir}/x"))
+    (dir => isOk (writeIn dir ("far/dep/medaka.toml", package "other")))
+    (_ found =>
+      expectSatisfies
+        "names the manifest of the app"
+        (any (endsWith "app/medaka.toml"))
+        found.chManifests)
+
 test "the manifests that depend on a package are changed with its edited manifest" =
   changedUnder
     "."

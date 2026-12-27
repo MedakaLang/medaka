@@ -223,8 +223,10 @@ a tool error. The server continues handling subsequent requests.
   checked alone as well. A file that a program in another directory reads can have two
   answers: `sub/a.mdk` read by `main.mdk` takes its `import c` from the directory of
   `main.mdk`, and checked alone from `sub/`. The program's answer is the one counted.
-  An error the file has only alone is listed under `Not counted as errors.`, with the
-  program that reads it, and does not change the exit status. `medaka check --changed` makes every check; a `medaka_check` call
+  An error the file has only alone, while a program that reads it has none, is listed
+  under `Not counted as errors.`, with that program, and does not change the exit
+  status. When a call's `seconds` end before the programs are checked, such an error
+  counts. `medaka check --changed` makes every check; a `medaka_check` call
   always checks the changed files, checks their readers while its `seconds` last, and
   names the ones it did not reach under `INCOMPLETE:`. With several projects, each
   part starts `In <root>:`.

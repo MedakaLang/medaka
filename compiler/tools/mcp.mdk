@@ -1140,11 +1140,13 @@ startsProgram path =
     || option False declaresMain (toOption (readFile path))
 
 -- One check made: the file it started at, that file's directory as the system
--- resolves it, whether the file starts a program, and the places it read.
+-- resolves it, whether the file starts a program, whether the check found no
+-- error, and the places it read.
 data Load = Load {
   ldFile : String,
   ldHome : String,
   ldStarts : Bool,
+  ldClean : Bool,
   ldRead : H.HashMap String Unit,
 }
 
@@ -1157,8 +1159,9 @@ data Load = Load {
 -- reads every import as a check of that file alone does: a file such a check
 -- read at the place it is at (`placeOf`) was checked there.  Any other file is
 -- checked as a program of its own.  When that finds an error in a file that a
--- program read from another directory, the file has two answers.  The
--- program's is the one counted, and the other is told beside it ([pcApart]).
+-- program read from another directory with no error, the file has two answers.
+-- The program's is the one counted, and the other is told beside it
+-- ([pcApart]).
 checkedPrograms : Toolchain ->
   (String -> <IO> Bool) ->
   List String ->
@@ -1187,6 +1190,7 @@ checkedPrograms toolchain isProgram needed further inTime =
       ldFile = file,
       ldHome = homeOf file,
       ldStarts = starts,
+      ldClean = not hasErr,
       ldRead = read,
     }
     loads := load :: !loads
@@ -1208,7 +1212,8 @@ checkedPrograms toolchain isProgram needed further inTime =
       None
     else
       let made = check False file
-      match (made, find (load => load.ldStarts && readIt load) before)
+      let passes load = load.ldStarts && load.ldClean && readIt load
+      match (made, find passes before)
         (Some (_, json, True), Some load) =>
           apart := (file, load.ldFile, firstDiagnostic json) :: !apart
           -- What this check found is not counted, so it vouches for no
