@@ -361,16 +361,16 @@ through is never seen by a later run. Pinned by the wasm arm of
 `confine_case` in `test/native_fixtures/run.sh` (`lossy_names` for the bytes) and
 `playground/medaka_host_test.mjs` probes (k) and (q).
 
-**Not an import: `ioPoll`.** No host binds descriptor readiness, and `ioPoll`
-declares no `env.*` import. The emitter lowers it inline (`emitLeafExternRef`
-in `compiler/backend/wasm_emit.mdk`): the three arguments are evaluated left
+**Not imports: `ioPoll`, `ioWatch` and `ioWatchEnd`.** No host binds descriptor
+readiness, and these declare no `env.*` import. The emitter lowers them inline (`emitLeafExternRef`
+in `compiler/backend/wasm_emit.mdk`): the arguments are evaluated left
 to right, as native evaluates them, and the call then stops with
 `runtime error [E-WASM-NO-BINDING]: ioPoll: descriptor readiness has no wasm
 binding …` and exit 1 on every host (the `Net` and `Stdin` bindings are #3666).
 The stop is at run time, not at build time, because the async scheduler names
-`ioPoll` and a clock-only async program must still build. Pinned by the
+`ioWatch` and a clock-only async program must still build. Pinned by the
 `wasm_poll_order` and `wasm_poll_stdin` fixtures of `test/diff_async_test.mdk`;
-ledgered as the wasm `ioPoll` `TrapStub` row of `compiler/backend/extern_catalog.mdk`.
+ledgered as the wasm `TrapStub` rows of the three in `compiler/backend/extern_catalog.mdk`.
 
 ### 3.1 The `jsffi` import module: user `js` bindings
 

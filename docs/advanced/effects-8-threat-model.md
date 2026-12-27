@@ -677,9 +677,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   file the host hard-linked into a bound, or a directory it mounted there, has
   a real path inside the bound and is admitted by it. No Medaka operation
   makes either; a child process can, and running one takes `Exec`.
-- **A timed wait on a descriptor.** `ioPoll` carries `Clock` alone, and its
-  answer tells a program whether standard input has data waiting, without the
-  `Stdin` label. It reads nothing.
+- **A timed wait on a descriptor.** `ioPoll` and `ioWatch` carry `Clock` alone, and
+  their answer tells a program whether standard input has data waiting, without the
+  `Stdin` label. They read nothing.
 
 ## What is not covered
 

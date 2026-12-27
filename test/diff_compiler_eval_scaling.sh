@@ -22,6 +22,7 @@
 # of startup and typechecking. It fails at a 3.0 ratio and rejects missing symbols
 # or insufficient signal. EVAL_LISTMATCH_ONLY=1 runs just that arm;
 # EVAL_LISTMATCH_PROFILE selects a paired no-LTO oracle for a baseline comparison.
+# EVAL_ASYNC_ONLY=1 runs just the native async scheduler shapes.
 # Missing measurement tools and stale local oracles fail the arm.
 # Wall time remains ungraded because shared-host stalls and GC are noisy.
 # The remaining arms grade these signals through profile_eval_main:
@@ -278,16 +279,131 @@ vm_scaling() (
   echo "PASS: VM scaling checked 3 shapes at 3 sizes with Ir and stack metrics"
 )
 
+# The scheduler of stdlib/async.mdk must not look at the tasks that wait when
+# nothing woke them, and a bind must not cost what it is nested in.  Each shape is
+# run natively with N of the thing it names and with none; whole-process Ir, with
+# a heap no collection grows, is stable to about a hundred instructions.
+async_scaling() (
+  set -eu
+  command -v valgrind >/dev/null || { echo "FAIL: async scaling requires valgrind"; exit 1; }
+  work_async="$(mktemp -d "${TMPDIR:-/tmp}/medaka-async-scaling.XXXXXX")"
+  trap 'rm -rf "$work_async"' EXIT HUP INT TERM
+  cat > "$work_async/shapes.mdk" <<'MDK'
+import async.{Async, Wait, awaitAny, run, spawn, waitAt, waitRead, yield}
+import async.cancel_token.{CancelToken}
+import async.channel.{Channel}
+import time.duration.{hours}
+import time.instant.{Instant}
+
+turns : Int -> Async e Unit
+turns n = if n <= 0 then deferPure () else deferThen yield (_ => turns (n - 1))
+
+children : Int -> (Int -> Async e Unit) -> Async e Unit
+children n child =
+  if n <= 0 then
+    deferPure ()
+  else
+    deferThen (spawn (child n)) (_ => children (n - 1) child)
+
+nestLeft : Int -> Async e Int -> Async e Int
+nestLeft n task =
+  if n <= 0 then
+    task
+  else
+    nestLeft (n - 1) (deferThen task (x => deferPure (x + 1)))
+
+below : Int -> CancelToken -> Async e CancelToken
+below n token =
+  if n <= 0 then
+    deferPure token
+  else
+    deferThen (CancelToken.child token) (below (n - 1))
+
+shape : String -> Int -> Ref Int -> <IO> Async <IO> Unit
+shape "chain" n count = deferMap (x => count := x) (nestLeft n (deferPure 0))
+shape "alarms" n count =
+  let far = Instant.shift (hours 9) (Instant.now ())
+  waiters n count (token => [CancelToken.wait token, waitAt far])
+shape "descriptors" n count =
+  let server = resultOrPanic "listen" (netTcpListen "127.0.0.1" 0)
+  waiters n count (token => [
+    CancelToken.wait token,
+    waitRead (listenSocketFd server),
+  ])
+shape "tokens" n count = defer
+  root <- CancelToken.new ()
+  leaf <- below n root
+  _ <- spawn
+    (deferThen (awaitAny [CancelToken.wait leaf]) (_ => deferPure (count := n)))
+  _ <- turns n
+  CancelToken.cancel root
+shape "receivers" n count = defer
+  channel <- Channel.new 1
+  _ <- children n (_ =>
+    deferMap (_ => count := !count + 1) (Channel.recv channel))
+  _ <- turns n
+  children n (k => deferMap (_ => ()) (Channel.send channel k))
+shape _ _ _ = deferPure ()
+
+waiters : Int -> Ref Int -> (CancelToken -> List (Wait <IO>)) -> Async <IO> Unit
+waiters n count waits = defer
+  token <- CancelToken.new ()
+  _ <- children n (_ =>
+    deferMap (_ => count := !count + 1) (awaitAny (waits token)))
+  _ <- turns n
+  CancelToken.cancel token
+
+main : <IO> Unit
+main = match args ()
+  [name, n] =>
+    let count = Ref 0
+    run (shape name (optionOr 0 (stringToInt n)) count)
+    println !count
+  _ => println 0
+MDK
+  "$ROOT/medaka" build "$work_async/shapes.mdk" -o "$work_async/shapes" \
+    > "$work_async/build.log" 2>&1 || { cat "$work_async/build.log"; exit 1; }
+  # A shape, and the Ir allowed for each of its 1000 elements: about twice what
+  # it takes.  At 250 elements each may take no less than two thirds of that at 1000.
+  for row in "chain 1400" "alarms 15000" "descriptors 17000" "tokens 6500" "receivers 24000"; do
+    set -- $row
+    for n_async in 0 250 1000; do
+      GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=1073741824 perl -e 'alarm shift; exec @ARGV or die $!' 120 \
+        valgrind --tool=callgrind --log-file="$work_async/log" \
+        --callgrind-out-file="$work_async/$n_async.cg" \
+        "$work_async/shapes" "$1" "$n_async" > "$work_async/out" || {
+          cat "$work_async/log"; exit 1
+        }
+      [ "$(cat "$work_async/out")" = "$n_async" ] || {
+        echo "FAIL: async $1 at $n_async printed $(cat "$work_async/out")"; exit 1
+      }
+      ir=$(awk '$1 == "totals:" && NF == 2 {print $2}' "$work_async/$n_async.cg")
+      [ "${ir:-0}" -gt 0 ] || { echo "FAIL: missing Ir for async $1 at $n_async"; exit 1; }
+      case "$n_async" in 0) none=$ir ;; 250) few=$(( (ir - none) / 250 )) ;; 1000) many=$(( (ir - none) / 1000 )) ;; esac
+    done
+    if [ "$many" -le 0 ] || [ "$many" -gt "$2" ] || [ $((2 * many)) -gt $((3 * few)) ]; then
+      echo "FAIL: async $1 takes $few Ir an element at 250 and $many at 1000, budget $2"; exit 1
+    fi
+    echo "PASS: async $1 takes $few Ir an element at 250 and $many at 1000"
+  done
+)
+
 if [ "${EVAL_VM_ONLY:-0}" = 1 ] && [ "${EVAL_LISTMATCH_ONLY:-0}" = 1 ]; then
   echo "FAIL: choose only one scaling subset"
   exit 1
 fi
-if [ "${EVAL_LISTMATCH_ONLY:-0}" != 1 ]; then
+if [ "${EVAL_LISTMATCH_ONLY:-0}" != 1 ] && [ "${EVAL_ASYNC_ONLY:-0}" != 1 ]; then
   vm_scaling
   vm_status=$?
   [ "$vm_status" -eq 0 ] || exit "$vm_status"
 fi
 [ "${EVAL_VM_ONLY:-0}" = 1 ] && exit 0
+if [ "${EVAL_LISTMATCH_ONLY:-0}" != 1 ] && [ "${EVAL_VM_ONLY:-0}" != 1 ]; then
+  async_scaling
+  async_status=$?
+  [ "$async_status" -eq 0 ] || exit "$async_status"
+fi
+[ "${EVAL_ASYNC_ONLY:-0}" = 1 ] && exit 0
 
 # Empty-list clauses occur on every tail of ordinary list traversals. Allocation
 # and lookup counters cannot see a redundant length scan here; count instructions

@@ -34,23 +34,26 @@
    `Deadline` of the `async.deadline` module or a `CancelToken` of the
    `async.cancel_token` module. -}
 
-import async.{Async, Wait, awaitAny, liftIO, waitFlag}
+import async.{
+  Async, Event, Wait, awaitAny, isEventSet, liftIO, newEvent, setEventInPlace,
+  waitEvent
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import deque as D
 
 -- # Channels
 
--- A task parked on one side of a channel.  The flag is set when the task is
+-- A task parked on one side of a channel.  The event is set when the task is
 -- served, when the channel closes, or when the task gives up, so a parked
--- task whose flag is set is no longer waiting.  The slot of a receiver starts
+-- task whose event is set is no longer waiting.  The slot of a receiver starts
 -- empty and is filled by the sender that serves it; the slot of a sender
 -- holds its value until a receiver moves it into the queue.
-data Parked a = Parked (Ref Bool) (Ref (Option a))
+data Parked a = Parked Event (Ref (Option a))
 
 -- The tasks parked on one side, oldest first, and how many of them have
 -- given up but are still in the line.  A task that gives up only sets its
--- flag; the line is rebuilt without those tasks once they are half of it, so
+-- event; the line is rebuilt without those tasks once they are half of it, so
 -- giving up costs constant time on average and the line does not grow with
 -- tasks that timed out.
 data Line a = Line (Ref (D.Deque (Parked a))) (Ref Int)
@@ -231,26 +234,26 @@ sendNow stop extra (Channel cap queue closed senders receivers) x =
   else match stop ()
     Some given => deferPure given
     None =>
-      let flag = Ref False
+      let turn = newEvent ()
       let slot = Ref (Some x)
-      join senders (Parked flag slot)
-      parkUntil flag extra (_ =>
-        sendSettled stop (Channel cap queue closed senders receivers) flag slot)
+      join senders (Parked turn slot)
+      parkUntil turn extra (_ =>
+        sendSettled stop (Channel cap queue closed senders receivers) turn slot)
 
 -- What a parked sender answers once it wakes, or `None` to park again.
 sendSettled : (Unit -> <e> Option SendResult) ->
   Channel a ->
-  Ref Bool ->
+  Event ->
   Ref (Option a) ->
   <e> Option SendResult
-sendSettled stop (Channel _ _ closed senders _) flag slot = match !slot
+sendSettled stop (Channel _ _ closed senders _) turn slot = match !slot
   None => Some Sent
   Some _ =>
     if !closed then
       Some SendClosed
     else do
       given <- stop ()
-      let _ = leave senders flag
+      let _ = leave senders turn
       pure given
 
 -- `recv` with `stop` saying when to give up and `extra` the waits that wake
@@ -275,39 +278,39 @@ recvNow stop extra (Channel cap queue closed senders receivers) =
       else match stop ()
         Some given => deferPure given
         None =>
-          let flag = Ref False
+          let turn = newEvent ()
           let slot = Ref None
-          join receivers (Parked flag slot)
-          parkUntil flag extra (_ =>
+          join receivers (Parked turn slot)
+          parkUntil turn extra (_ =>
             recvSettled
               stop
               (Channel cap queue closed senders receivers)
-              flag
+              turn
               slot)
 
 -- What a parked receiver answers once it wakes, or `None` to park again.
 recvSettled : (Unit -> <e> Option (RecvResult a)) ->
   Channel a ->
-  Ref Bool ->
+  Event ->
   Ref (Option a) ->
   <e> Option (RecvResult a)
-recvSettled stop (Channel _ _ closed _ receivers) flag slot = match !slot
+recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
   Some x => Some (Received x)
   None =>
     if !closed then
       Some RecvClosed
     else do
       given <- stop ()
-      let _ = leave receivers flag
+      let _ = leave receivers turn
       pure given
 
--- Parks on `flag` and `extra` until `settle` has an answer.  The task keeps
+-- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
 -- its place in its line while it parks again.
-parkUntil : Ref Bool -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
-parkUntil flag extra settle = go ()
+parkUntil : Event -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
+parkUntil turn extra settle = go ()
   where
     go _ = deferThen (awaitAny
-      (waitFlag flag :: extra)) (_ => deferThen (liftIO (_ =>
+      (waitEvent turn :: extra)) (_ => deferThen (liftIO (_ =>
       settle ())) (seen => match seen
       Some r => deferPure r
       None => go ()))
@@ -316,9 +319,9 @@ parkUntil flag extra settle = go ()
 -- `False` when the channel is full.
 offer : Int -> Ref (D.Deque a) -> Line a -> a -> Bool
 offer cap queue receivers x = match nextWaiting receivers
-  Some (Parked flag slot) =>
+  Some (Parked turn slot) =>
     slot := Some x
-    flag := True
+    setEventInPlace turn
     True
   None =>
     if D.size !queue < cap then
@@ -338,10 +341,10 @@ takeOldest queue senders = do
 -- `rest` with the value of the first waiting sender pushed on its back.
 moveSenderIn : Line a -> D.Deque a -> D.Deque a
 moveSenderIn senders rest = match nextWaiting senders
-  Some (Parked flag slot) =>
+  Some (Parked turn slot) =>
     let held = !slot
     slot := None
-    flag := True
+    setEventInPlace turn
     pushSome held rest
   None => rest
 
@@ -353,29 +356,29 @@ pushSome None q = q
 nextWaiting : Line a -> Option (Parked a)
 nextWaiting (Line waiting gaveUp) = match D.popFront !waiting
   None => None
-  Some (Parked flag slot, rest) =>
+  Some (Parked turn slot, rest) =>
     waiting := rest
-    if !flag then
+    if isEventSet turn then
       gaveUp := !gaveUp - 1
       nextWaiting (Line waiting gaveUp)
     else
-      Some (Parked flag slot)
+      Some (Parked turn slot)
 
 join : Line a -> Parked a -> Unit
 join (Line waiting _) p = waiting := D.pushBack p !waiting
 
--- Marks the task with `flag` as no longer waiting, and rebuilds the line once
+-- Marks the task with `turn` as no longer waiting, and rebuilds the line once
 -- half of it has given up.
-leave : Line a -> Ref Bool -> Unit
-leave (Line waiting gaveUp) flag =
-  flag := True
+leave : Line a -> Event -> Unit
+leave (Line waiting gaveUp) turn =
+  setEventInPlace turn
   gaveUp := !gaveUp + 1
   if !gaveUp * 2 > D.size !waiting then
     waiting := D.fromList (filter stillWaiting (toList !waiting))
     gaveUp := 0
 
 stillWaiting : Parked a -> Bool
-stillWaiting (Parked flag _) = not !flag
+stillWaiting (Parked turn _) = not (isEventSet turn)
 
 wakeAll : Line a -> Unit
 wakeAll (Line waiting gaveUp) =
@@ -385,6 +388,6 @@ wakeAll (Line waiting gaveUp) =
 
 wakeEach : List (Parked a) -> Unit
 wakeEach [] = ()
-wakeEach ((Parked flag _) :: rest) =
-  flag := True
+wakeEach ((Parked turn _) :: rest) =
+  setEventInPlace turn
   wakeEach rest

@@ -622,6 +622,23 @@ extern ioPoll : Array Int ->
   Int ->
   <Clock> Result String (Array Int)
 
+-- The two primitives under the wait of `async.run`. The runtime keeps a set of
+-- waits from one call to the next, so that a call costs what is ready and not
+-- what waits. Internal, because a set is named by a number that a later set can
+-- have once this one has ended.
+
+-- | One wait on the descriptors of a set, where `0` makes a new set, for the
+-- timeout in milliseconds that `ioPoll` takes. The array holds three numbers for each change to the set, in
+-- order: a slot the caller chose, a descriptor and an interest, as `ioPoll` has
+-- them, or an interest of `0` to end the waits of the slot. The answer is the
+-- number of the set, then each slot with a wait that is satisfied, whose waits
+-- have then ended. A call can answer before its timeout with no slot. It is a
+-- timed wait, charged as the clock.
+extern ioWatch : Int -> Array Int -> Int -> <Clock> Result String (Array Int)
+
+-- | Ends a set of waits and gives back what the runtime holds for it.
+extern ioWatchEnd : Int -> <Clock> Unit
+
 -- | Switches a connection's non-blocking mode on or off.
 extern netSetNonblock : Socket h -> Bool -> <Net h> Result String Unit
 

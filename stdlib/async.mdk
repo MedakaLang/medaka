@@ -54,7 +54,8 @@
 
 import array.{fromList}
 import deque as D
-import list.{partition, replicate, reverse, splitAt}
+import heap as H
+import list.{replicate, reverse, sortBy}
 import time.duration.{Duration, hours, millis, toMillis}
 import time.instant.{Instant}
 
@@ -62,10 +63,11 @@ import time.instant.{Instant}
 -- the row of the code that built the deadline.
 data Timer (e : Effect) = Timer (Unit -> <e> Instant) (Int -> <e> Unit)
 
--- Waiting for readiness over a set of descriptors, performed in the row of the
--- code that built the descriptor wait.
+-- Waiting for readiness over a set of descriptors that the runtime holds, and
+-- ending such a set, both performed in the row of the code that built the
+-- descriptor wait.  `ioWatch` in `stdlib/runtime.mdk` describes the first.
 data Poller (e : Effect) =
-  Poller (Array Int -> Array Int -> Int -> <e> Result String (Array Int))
+  Poller (Int -> Array Int -> Int -> <e> Result String (Array Int)) (Int -> <e> Unit)
 
 -- A descriptor or deadline wait carries the capability its builder already
 -- performs.  That is what keeps the driver's row down to the program's own:
@@ -73,17 +75,45 @@ data Poller (e : Effect) =
 -- never through an extern the scheduler names itself.
 
 {- | Something a parked task waits for: a descriptor becoming readable or
-   writable, a moment passing, or a flag being set.
+   writable, a moment passing, or an event or a flag being set.
 
-   Build one with `waitRead`, `waitWrite`, `waitAt`, `waitFlag` or
-   `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
+   Build one with `waitRead`, `waitWrite`, `waitAt`, `waitEvent`, `waitFlag`
+   or `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
    holds the effects the wait itself needs, which is `Clock` for a
-   descriptor or a moment and nothing for a flag. -}
+   descriptor or a moment and nothing for an event or a flag. -}
 export data Wait (e : Effect) =
   | WaitRead Int (Poller e)
   | WaitWrite Int (Poller e)
   | WaitUntil Instant (Timer e)
   | WaitFlags (List (Ref Bool))
+  | WaitEvent Event
+
+{- | A flag that is set once, for tasks to park on with `waitEvent`.
+
+   An event starts unset, and once `setEventInPlace` has set it, it stays
+   set. The scheduler looks at a `waitFlag` in every round, whether or not
+   the flag has changed. It does not look at an event again until the event
+   is set, so any number of tasks can park on events while others run.
+
+   `childEvent` makes an event that is also set when its parent is. -}
+export data Event = Event (Ref Bool) (Ref Watching) Lineage
+
+-- What hears of an event: a parked task, with whether it is still parked and
+-- what to do when the event is set, or a child event.
+data Watcher = WatchTask (Ref Bool) (Unit -> Unit) | WatchChild Event
+
+-- The watchers of an event, and how many more may join before those that wait
+-- no longer are dropped.  A task that wakes for another reason is not taken off
+-- the list at once, so a long-lived event would otherwise gather every task
+-- that ever parked on it.
+data Watching = Watching Int (List Watcher)
+
+-- A child holds its parent, and whether the parent's watchers name it.  They do
+-- only while a task waits on the child or a descendant of it, so an event that
+-- lives as long as the program does not grow with each child made from it.  A
+-- parent whose watchers name a child is itself named by its own parent, so an
+-- event that is named needs no look at its ancestors.
+data Lineage = Root | ChildOf Event (Ref Bool)
 
 {- | A task: work that produces an `a` and performs `<e>` when it is run.
 
@@ -94,32 +124,47 @@ export data Async (e : Effect) a =
   | Suspend (Unit -> <e> Async e a)
   | Await (List (Wait e)) (Unit -> <e> Async e a)
   | Spawn (Async e Unit) (Unit -> <e> Async e a)
+  | Then ((a -> Step e) -> Step e)
+
+-- What a task does next, together with everything after it.  A `Next` is one
+-- step, and other tasks run between two of them.
+data Step (e : Effect) =
+  | Stop
+  | Next (Unit -> <e> Step e)
+  | Park (List (Wait e)) (Unit -> <e> Step e)
+  | Fork (Step e) (Unit -> <e> Step e)
+
+-- The steps of `task`, continued by `next` on its value.  A `Then` is given its
+-- continuation instead of being wrapped in it, so a step costs the same however
+-- many binds surround it.  `next` performs nothing: it answers the step that
+-- will.
+steps : Async e a -> (a -> Step e) -> Step e
+steps (Done a) next = next a
+steps (Then task) next = task next
+steps (Suspend t) next = Next (u => steps (t u) next)
+steps (Await ws t) next = Park ws (u => steps (t u) next)
+steps (Spawn c t) next = Fork (steps c (_ => Stop)) (u => steps (t u) next)
 
 -- | A handle to a task started with `spawnTask`. `await` reads its value.
-export data Task a = Task (Ref Bool) (Ref (Option a))
+export data Task a = Task Event (Ref (Option a))
 
 -- The interface instances are the DEFERRED family (core.mdk `Deferred*`):
 -- the instance head is the bare constructor `Async : Effect -> Type -> Type`,
 -- and the effect of a callback rides the INDEX, not the method's arrow.  Every
 -- arm STORES its callback under a thunk — an eager `Done (f a)` would perform
 -- the callback's row at construction, from a call typed pure, and is rejected
--- (`T-EFFECT-INDEX-EAGER`).  Cost accepted with that ruling: a map/bind on an
--- already-`Done` value allocates one `Suspend` and pays one extra step.
+-- (`T-EFFECT-INDEX-EAGER`).  So a map or a bind is a step of its own, even on a
+-- value that is `Done`, and the order in which tasks interleave rests on that.
 export impl DeferredMappable Async where
-  deferMap f (Done a) = Suspend (u => Done (f a))
-  deferMap f (Suspend t) = Suspend (u => deferMap f (t u))
-  deferMap f (Await ws t) = Await ws (u => deferMap f (t u))
-  deferMap f (Spawn c t) = Spawn c (u => deferMap f (t u))
+  deferMap f task = Then (next => steps task (a => Next (u => next (f a))))
 
 export impl DeferredApplicative Async where
   deferPure a = Done a
   deferAp mf ma = deferThen mf (f => deferMap f ma)
 
 export impl DeferredThenable Async where
-  deferThen (Done a) k = Suspend (u => k a)
-  deferThen (Suspend t) k = Suspend (u => deferThen (t u) k)
-  deferThen (Await ws t) k = Await ws (u => deferThen (t u) k)
-  deferThen (Spawn c t) k = Spawn c (u => deferThen (t u) k)
+  deferThen task k =
+    Then (next => steps task (a => Next (u => steps (k a) next)))
 
 {- | A task that calls `act` and finishes with its result.
 
@@ -159,17 +204,17 @@ spawn child = Spawn child (u => Done ())
    Pass the handle to `await` to read the value once the task finishes. -}
 export
 spawnTask : Async e a -> Async e (Task a)
-spawnTask act = Suspend (u => spawnWith (Ref False) (Ref None) act)
+spawnTask act = Suspend (u => spawnWith (newEvent ()) (Ref None) act)
 
-spawnWith : Ref Bool -> Ref (Option a) -> Async e a -> Async e (Task a)
+spawnWith : Event -> Ref (Option a) -> Async e a -> Async e (Task a)
 spawnWith done cell act = Spawn (deferThen act (a => Suspend (u =>
   finish done cell a))) (u =>
   Done (Task done cell))
 
-finish : Ref Bool -> Ref (Option a) -> a -> Async e Unit
+finish : Event -> Ref (Option a) -> a -> Async e Unit
 finish done cell a =
   cell := Some a
-  done := True
+  setEventInPlace done
   Done ()
 
 {- | Parks the task until any one of `waits` is satisfied.
@@ -199,12 +244,17 @@ waitWrite : Int -> Wait <Clock | e>
 waitWrite fd = WaitWrite fd systemPoller
 
 systemPoller : Poller <Clock | e>
-systemPoller = Poller (fds interests timeout => ioPoll fds interests timeout)
+systemPoller =
+  Poller
+    (set changes timeout => ioWatch set changes timeout)
+    (set => ioWatchEnd set)
 
 {- | A wait for `flag` to become `True`, for `awaitAny`.
 
    Another task sets the flag by writing to it. The wait performs no effect
-   of its own, so it fits any row. -}
+   of its own, so it fits any row. The scheduler reads the flag in every
+   round until the task wakes: with many tasks parked, wait for an `Event`
+   instead. -}
 export
 waitFlag : Ref Bool -> Wait e
 waitFlag flag = WaitFlags [flag]
@@ -215,6 +265,137 @@ waitFlag flag = WaitFlags [flag]
 export
 waitAnyFlag : List (Ref Bool) -> Wait e
 waitAnyFlag flags = WaitFlags flags
+
+-- # Events
+
+{- | A new event, not set.
+
+   > isEventSet (newEvent ())
+   False -}
+export
+newEvent : Unit -> Event
+newEvent _ = Event (Ref False) (Ref (Watching watchersKept [])) Root
+
+{- | A new event that is set when `parent` is set, or on its own.
+
+   Setting the child leaves the parent as it was.
+
+   > let parent = newEvent () in let child = childEvent parent in let _ = setEventInPlace child in (isEventSet parent, isEventSet child)
+   (False, True)
+   > let parent = newEvent () in let child = childEvent parent in let _ = setEventInPlace parent in (isEventSet parent, isEventSet child)
+   (True, True) -}
+export
+childEvent : Event -> Event
+childEvent parent =
+  Event
+    (Ref False)
+    (Ref (Watching watchersKept []))
+    (ChildOf parent (Ref False))
+
+{- | Whether the event has been set, as of when the call is evaluated. -}
+export
+isEventSet : Event -> Bool
+isEventSet (Event set _ Root) = !set
+isEventSet (Event set _ (ChildOf parent named)) =
+  !set || not !named && isEventSet parent
+
+{- | Sets the event, and with it every child made from it.
+
+   Every task parked on one of them wakes. Setting an event that is set
+   does nothing. -}
+export
+setEventInPlace : Event -> Unit
+setEventInPlace event = setEach [event]
+
+-- Sets the events of the list and those below them.  The children still to set
+-- are a list and not a recursion, since a chain of them can be long.
+setEach : List Event -> Unit
+setEach [] = ()
+setEach ((Event set watching _) :: rest) =
+  if !set then
+    setEach rest
+  else
+    let (Watching _ watchers) = !watching
+    set := True
+    watching := Watching watchersKept []
+    setEach (tell rest watchers)
+
+-- Tells the parked tasks of a list of watchers, and puts the child events in
+-- front of `events`.
+tell : List Event -> List Watcher -> List Event
+tell events [] = events
+tell events ((WatchTask live wake) :: rest) =
+  let _ = if !live then wake ()
+  tell events rest
+tell events ((WatchChild child) :: rest) = tell (child :: events) rest
+
+{- | A wait for `event` to be set, for `awaitAny`.
+
+   The wait performs no effect of its own, so it fits any row.
+
+   > let event = newEvent () in run (deferThen (spawn (liftIO (_ => setEventInPlace event))) (_ => deferThen (awaitAny [waitEvent event]) (_ => liftIO (_ => isEventSet event))))
+   True -}
+export
+waitEvent : Event -> Wait e
+waitEvent event = WaitEvent event
+
+-- The least number of watchers an event keeps without looking for those that
+-- wait no longer.
+watchersKept : Int
+watchersKept = 8
+
+-- Adds a watcher to an event that is not set, naming the event to its parent
+-- when no other watcher had.
+watch : Event -> Watcher -> Unit
+watch (Event set watching lineage) watcher =
+  watching := joined !watching watcher
+  match lineage
+    ChildOf parent named if not !named =>
+      named := True
+      watch parent (WatchChild (Event set watching lineage))
+    _ => ()
+
+joined : Watching -> Watcher -> Watching
+joined (Watching room watchers) watcher =
+  if room > 0 then
+    Watching (room - 1) (watcher :: watchers)
+  else
+    let kept = filter stillWaits watchers
+    Watching (max watchersKept (length kept)) (watcher :: kept)
+
+stillWaits : Watcher -> Bool
+stillWaits (WatchTask live _) = !live
+stillWaits (WatchChild child) = anyWaits [child]
+
+-- Whether a task waits on the first event of `path` or below it.  The rest of
+-- the path leads from there up to the event asked about, each the first watcher
+-- of the next.  An event found to have no such task is taken off its parent's
+-- watchers, so that a list is walked once for each watcher that joined it.
+anyWaits : List Event -> Bool
+anyWaits [] = False
+anyWaits (path@((Event _ watching lineage) :: above)) = match !watching
+  Watching _ [] =>
+    forget lineage
+    dropFirst above
+    anyWaits above
+  Watching room (first :: rest) => match first
+    WatchChild child => anyWaits (child :: path)
+    WatchTask live _ =>
+      if !live then
+        True
+      else
+        watching := Watching room rest
+        anyWaits path
+
+forget : Lineage -> Unit
+forget Root = ()
+forget (ChildOf _ named) = named := False
+
+dropFirst : List Event -> Unit
+dropFirst [] = ()
+dropFirst ((Event _ watching _) :: _) = match !watching
+  Watching _ [] => ()
+  Watching room (_ :: rest) => watching := Watching room rest
 
 {- | A wait for the clock to reach `instant`, for `awaitAny`.
 
@@ -230,9 +411,9 @@ waitAt instant =
    Awaiting a task that has already finished continues at once. -}
 export
 await : Task a -> Async e a
-await t = Await [waitFlag (taskDone t)] (u => awaitResume t)
+await t = Await [waitTask t] (u => awaitResume t)
 
-taskDone : Task a -> Ref Bool
+taskDone : Task a -> Event
 taskDone (Task done _) = done
 
 {- | A wait for a spawned task to finish, for `awaitAny`.
@@ -241,7 +422,7 @@ taskDone (Task done _) = done
    value afterwards with `finished`. -}
 export
 waitTask : Task a -> Wait e
-waitTask t = waitFlag (taskDone t)
+waitTask t = waitEvent (taskDone t)
 
 {- | The value of a spawned task that has finished, or `None` while it is
    still running. It does not park. -}
@@ -344,7 +525,7 @@ storeAndContinue queue cell a =
 
    Build one with `newSemaphore`. The type is abstract: a semaphore is only
    made, shared among tasks, and passed to `withPermit`. -}
-export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque (Ref Bool)))
+export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque Event))
 
 {- | A semaphore with `n` permits, made when the program runs.
 
@@ -389,8 +570,8 @@ withPermit sem task = deferThen (acquirePermit
 acquirePermit : Semaphore -> Async e Unit
 acquirePermit sem = Suspend (u => takePermit sem)
 
--- With a permit free the task takes it and goes on.  Otherwise it queues a
--- flag of its own and parks on it; `releasePermit` sets the flag of the first
+-- With a permit free the task takes it and goes on.  Otherwise it queues an
+-- event of its own and parks on it; `releasePermit` sets the event of the first
 -- queued task and does not bump the count, so the permit passes to that task
 -- and a newcomer finds the count still at zero.
 takePermit : Semaphore -> Async e Unit
@@ -399,22 +580,18 @@ takePermit (Semaphore free waiting) =
     free := !free - 1
     Done ()
   else
-    let flag = Ref False
-    waiting := D.pushBack flag !waiting
-    awaitFlag flag
-
-awaitFlag : Ref Bool -> Async e Unit
-awaitFlag flag =
-  Await [waitFlag flag] (u => if !flag then Done () else awaitFlag flag)
+    let turn = newEvent ()
+    waiting := D.pushBack turn !waiting
+    Await [waitEvent turn] (u => Done ())
 
 releasePermit : Semaphore -> a -> Async e a
 releasePermit (Semaphore free waiting) a = match D.popFront !waiting
   None =>
     free := !free + 1
     Done a
-  Some (flag, rest) =>
+  Some (turn, rest) =>
     waiting := rest
-    flag := True
+    setEventInPlace turn
     Done a
 
 {- | Runs a task and every task it spawns, and returns its value. It
@@ -432,10 +609,11 @@ export
 run : Async e a -> <e> a
 run prog =
   let cell = Ref None
-  let front = Ref [deferThen prog (a => Suspend (u => storeResult cell a))]
-  let back = Ref []
-  let parked = Ref []
-  schedule front back parked 1
+  let main =
+    steps (deferThen prog (a => Suspend (u => storeResult cell a))) (_ => Stop)
+  let sched = newScheduler main
+  drive sched 1
+  endWatching sched
   optionOrPanic "async: the program finished without producing a value" !cell
 
 {- | `run` for a program whose value is `Unit`.
@@ -451,131 +629,357 @@ storeResult cell a =
   cell := Some a
   Done ()
 
--- The run queue is two lists: tasks are popped from `front` and pushed onto
--- `back` (newest first); when `front` runs dry, `back` is reversed into it.
-popTask : Ref (List (Async e Unit)) ->
-  Ref (List (Async e Unit)) ->
-  Option (Async e Unit)
-popTask front back = match !front
+-- A parked task: its place in the order tasks parked, whether it still is
+-- parked, the user flags it waits for, the earliest moment it waits for, its
+-- place among the tasks waiting on descriptors, or -1, and how it goes on.
+data Parked (e : Effect) = {
+  order : Int,
+  live : Ref Bool,
+  flags : List (Ref Bool),
+  due : Option (Due e),
+  slot : Ref Int,
+  resume : Unit -> <e> Step e,
+}
+
+-- A moment some wait names, and the clock that wait carries.
+data Due (e : Effect) = Due Instant (Timer e)
+
+-- An entry of the timer heap.
+data Alarm (e : Effect) = Alarm Instant (Timer e) (Parked e)
+
+{- The state of one `run`.
+
+   - `front`, `back` and `queued`: the run queue.  Tasks are popped from `front`
+     and pushed onto `back`, newest first; when `front` runs dry, `back` is
+     reversed into it.  `queued` is the length of both.
+   - `parkings` counts every parking so far, and `parked` the tasks parked now.
+   - `woken`: the tasks an event has woken since the last look, in any order.
+   - `alarms`: the tasks that wait for a moment, soonest first.  A task woken by
+     something else stays there until it is on top or `stale`, the number of
+     those, is half of the heap.
+   - `polled`: the tasks that wait on a `Ref`, newest first.  Nothing tells the
+     scheduler that a `Ref` was written, so each round reads these.
+   - `slots`, `spare` and `watching`: the tasks that wait on a descriptor, each
+     in a slot whose number names it to the runtime, the free slots, and the
+     number of taken ones.
+   - `watchSet`, `poller` and `changes`: the runtime's set of watched
+     descriptors, 0 before there is one, how to ask it, and the waits to add to
+     it or take from it with the next question, newest first. -}
+data Scheduler (e : Effect) = {
+  front : Ref (List (Step e)),
+  back : Ref (List (Step e)),
+  queued : Ref Int,
+  parkings : Ref Int,
+  parked : Ref Int,
+  woken : Ref (List (Parked e)),
+  alarms : Ref (H.Heap (Alarm e)),
+  stale : Ref Int,
+  polled : Ref (List (Parked e)),
+  slots : Ref (Array (Option (Parked e))),
+  spare : Ref (List Int),
+  watching : Ref Int,
+  watchSet : Ref Int,
+  poller : Ref (Option (Poller e)),
+  changes : Ref (List Change),
+}
+
+-- A wait on a descriptor to add for a slot, or that the slot's waits are over.
+data Change = Watch Int Int Int | Unwatch Int
+
+newScheduler : Step e -> Scheduler e
+newScheduler main = Scheduler {
+  front = Ref [main],
+  back = Ref [],
+  queued = Ref 1,
+  parkings = Ref 0,
+  parked = Ref 0,
+  woken = Ref [],
+  alarms = Ref (H.emptyBy soonerAlarm),
+  stale = Ref 0,
+  polled = Ref [],
+  slots = Ref (fromList []),
+  spare = Ref [],
+  watching = Ref 0,
+  watchSet = Ref 0,
+  poller = Ref None,
+  changes = Ref [],
+}
+
+soonerAlarm : Alarm e -> Alarm e -> Ordering
+soonerAlarm (Alarm a _ _) (Alarm b _ _) = compare a b
+
+popTask : Scheduler e -> Option (Step e)
+popTask sched = match !sched.front
   t :: rest =>
-    front := rest
+    sched.front := rest
+    sched.queued := !sched.queued - 1
     Some t
-  [] => match reverse !back
+  [] => match !sched.back
     [] => None
-    t :: rest =>
-      front := rest
-      back := []
-      Some t
+    tasks =>
+      sched.front := reverse tasks
+      sched.back := []
+      popTask sched
 
-pushBack : Ref (List (Async e Unit)) -> Async e Unit -> Unit
-pushBack back t = back := t :: !back
+pushTask : Scheduler e -> Step e -> Unit
+pushTask sched t =
+  sched.back := t :: !sched.back
+  sched.queued := !sched.queued + 1
 
-queueLength : Ref (List (Async e Unit)) -> Ref (List (Async e Unit)) -> Int
-queueLength front back = length !front + length !back
+-- One scheduler step after another, with `budget` tasks left in the current
+-- round.  A round is one pass over the queue as it stood when the round began;
+-- at the end of each round every parked task gets a non-blocking chance to
+-- wake, which is what keeps a task that never parks from starving the rest.
+drive : Scheduler e -> Int -> <e> Unit
+drive sched budget =
+  if budget <= 0 && !sched.queued > 0 then
+    wake sched False
+    drive sched !sched.queued
+  else match popTask sched
+    Some t =>
+      dispatch sched (stepTask t)
+      drive sched (budget - 1)
+    None =>
+      if !sched.parked == 0 && isEmpty !sched.woken then
+        ()
+      else
+        wake sched True
+        drive sched !sched.queued
 
--- One scheduler step, with `budget` tasks left in the current round.  A round
--- is one pass over the queue as it stood when the round began; at the end of
--- each round every parked task gets a non-blocking chance to wake, which is
--- what keeps a task that never parks from starving the rest.
-schedule : Ref (List (Async e Unit)) ->
-  Ref (List (Async e Unit)) ->
-  Ref (List (List (Wait e), Unit -> <e> Async e Unit)) ->
-  Int ->
-  <e> Unit
-schedule front back parked budget0 = go budget0
-  where
-    go budget =
-      if budget <= 0 then
-        wakeParked back parked False
-        go (max 1 (queueLength front back))
-      else match popTask front back
-        Some t =>
-          dispatch back parked (stepTask t)
-          go (budget - 1)
-        None => match !parked
-          [] => ()
-          _ =>
-            wakeParked back parked True
-            go (max 1 (queueLength front back))
-
-stepTask : Async e Unit -> <e> Async e Unit
-stepTask (Suspend k) = k ()
+stepTask : Step e -> <e> Step e
+stepTask (Next k) = k ()
 stepTask other = other
 
-dispatch : Ref (List (Async e Unit)) ->
-  Ref (List (List (Wait e), Unit -> <e> Async e Unit)) ->
-  Async e Unit ->
-  Unit
-dispatch _ _ (Done _) = ()
-dispatch back _ (Suspend k) = pushBack back (Suspend k)
-dispatch _ parked (Await ws k) = parked := (ws, k) :: !parked
-dispatch back _ (Spawn child k) =
-  pushBack back child
-  pushBack back (Suspend k)
+dispatch : Scheduler e -> Step e -> Unit
+dispatch _ Stop = ()
+dispatch sched (Next k) = pushTask sched (Next k)
+dispatch sched (Park ws k) = park sched ws k
+dispatch sched (Fork child k) =
+  pushTask sched child
+  pushTask sched (Next k)
 
--- Move every parked task whose wait is satisfied back to the queue, oldest
+-- Parks a task under every wait of `ws`.  One that waits on an event already
+-- set wakes with the next look, whatever else it waits for.
+park : Scheduler e -> List (Wait e) -> (Unit -> <e> Step e) -> Unit
+park sched ws k =
+  let ready = any eventIsSet ws
+  let task = Parked {
+    order = !sched.parkings,
+    live = Ref (not ready),
+    flags = flatMap flagsOf ws,
+    due = earliest ws,
+    slot = Ref (-1),
+    resume = k,
+  }
+  sched.parkings := !sched.parkings + 1
+  if ready then
+    sched.woken := task :: !sched.woken
+  else
+    sched.parked := !sched.parked + 1
+    enrol sched task ws
+
+eventIsSet : Wait e -> Bool
+eventIsSet (WaitEvent event) = isEventSet event
+eventIsSet _ = False
+
+flagsOf : Wait e -> List (Ref Bool)
+flagsOf (WaitFlags flags) = flags
+flagsOf _ = []
+
+earliest : List (Wait e) -> Option (Due e)
+earliest [] = None
+earliest ((WaitUntil t timer) :: rest) = match earliest rest
+  Some (Due other clock) if other < t => Some (Due other clock)
+  _ => Some (Due t timer)
+earliest (_ :: rest) = earliest rest
+
+-- Puts a parked task wherever something can wake it.
+enrol : Scheduler e -> Parked e -> List (Wait e) -> Unit
+enrol sched task ws =
+  let _ = match task.due
+    Some (Due t timer) =>
+      sched.alarms := H.push (Alarm t timer task) !sched.alarms
+    None => ()
+  let _ =
+    if isEmpty task.flags then () else sched.polled := task :: !sched.polled
+  each (enrolWait sched task) ws
+
+enrolWait : Scheduler e -> Parked e -> Wait e -> Unit
+enrolWait sched task (WaitEvent event) =
+  watch event (WatchTask task.live (_ => wakeNow sched task))
+enrolWait sched task (WaitRead fd poller) =
+  watchDescriptor sched task fd 1 poller
+enrolWait sched task (WaitWrite fd poller) =
+  watchDescriptor sched task fd 2 poller
+enrolWait _ _ _ = ()
+
+-- Wakes a parked task whose event is set.
+wakeNow : Scheduler e -> Parked e -> Unit
+wakeNow sched task =
+  unpark sched task
+  sched.woken := task :: !sched.woken
+
+-- The waits of a task on descriptors share one slot.
+watchDescriptor : Scheduler e -> Parked e -> Int -> Int -> Poller e -> Unit
+watchDescriptor sched task fd interest poller =
+  let _ = if !task.slot < 0 then task.slot := takeSlot sched task
+  sched.poller := Some poller
+  sched.changes := Watch !task.slot fd interest :: !sched.changes
+
+takeSlot : Scheduler e -> Parked e -> Int
+takeSlot sched task =
+  let (slot, rest) = match !sched.spare
+    slot :: rest => (slot, rest)
+    [] => growSlots sched
+  sched.spare := rest
+  sched.watching := !sched.watching + 1
+  arraySetUnsafe slot (Some task) !sched.slots
+  slot
+
+-- Doubles the slots, and answers the first new one and the others.
+growSlots : Scheduler e -> (Int, List Int)
+growSlots sched =
+  let old = !sched.slots
+  let size = arrayLength old
+  let grown = arrayMake (max 8 (size * 2)) None
+  arrayBlit old 0 grown 0 size
+  sched.slots := grown
+  (size, [size + 1..=arrayLength grown - 1])
+
+freeSlot : Scheduler e -> Int -> Unit
+freeSlot sched slot =
+  arraySetUnsafe slot None !sched.slots
+  sched.spare := slot :: !sched.spare
+  sched.watching := !sched.watching - 1
+
+-- Marks a task as parked no longer.  An alarm of it that is still in the heap
+-- is stale from here on.
+settle : Scheduler e -> Parked e -> Unit
+settle sched task =
+  task.live := False
+  sched.parked := !sched.parked - 1
+  match task.due
+    Some _ => sched.stale := !sched.stale + 1
+    None => ()
+
+-- `settle` for a task the runtime did not report, which is told that the waits
+-- of its slot are over.
+unpark : Scheduler e -> Parked e -> Unit
+unpark sched task =
+  settle sched task
+  if !task.slot >= 0 then
+    sched.changes := Unwatch !task.slot :: !sched.changes
+    freeSlot sched !task.slot
+
+-- Moves every parked task whose wait is satisfied back to the queue, oldest
 -- first.  When `block` is set nothing is runnable: sleep through the earliest
 -- deadline or wait in the poller, and report a deadlock if neither can wake
--- anything.  When it is clear, or a deadline or a flag wakes a task, only a
--- zero-timeout poll is made.  The descriptors are asked about in every case: a
--- program whose timers or flags are ready each round would otherwise never
--- hear from one.
+-- anything.  When it is clear, or a deadline, a flag or an event wakes a task,
+-- the poller is asked with a zero timeout.  It is asked in every case: a program
+-- whose timers or flags are ready each round would otherwise never hear from a
+-- descriptor.
 --
 -- "Now" is read, and the poller called, only through a wait that is parked
--- right now: a park table holding nothing but task flags — or nothing at all —
--- costs no clock read and no poll, which is why driving a program that never
+-- right now: a scheduler whose parked tasks wait for events and flags alone
+-- reads no clock and makes no poll, which is why driving a program that never
 -- sleeps performs nothing the program does not perform itself.
-wakeParked : Ref (List (Async e Unit)) ->
-  Ref (List (List (Wait e), Unit -> <e> Async e Unit)) ->
-  Bool ->
-  <e> Unit
-wakeParked back parked block =
-  let soonest = earliestDeadline !parked
+wake : Scheduler e -> Bool -> <e> Unit
+wake sched block =
+  let soonest = nextAlarm sched
   let now = readNow soonest
-  let idle = block && not (any (p => isReady now p) !parked)
-  match fdWaitsOf !parked
-    None =>
-      let (ready, waiting) = partition (p => isReady now p) !parked
-      parked := waiting
-      requeue back ready
-      if idle then sleepThrough now soonest
-    Some (Poller poll, fdWaits) =>
-      match (poll
-        (fromList (map pollFd fdWaits))
-        (fromList (map pollInterest fdWaits))
-        (pollTimeout idle now soonest))
-        Err e => panic ("async: poll failed: " ++ e)
-        Ok readiness =>
-          let (woke, still) = splitWoken now [] [] !parked (toList readiness)
-          parked := still
-          requeue back woke
-
--- The parked tasks to wake after a poll and those to leave, each in the order of
--- the table.  `readiness` holds a word for each descriptor wait of the table, in
--- order, so every task takes as many words as it has such waits.
-splitWoken : Option Instant ->
-  List (List (Wait e), Unit -> <e> Async e Unit) ->
-  List (List (Wait e), Unit -> <e> Async e Unit) ->
-  List (List (Wait e), Unit -> <e> Async e Unit) ->
-  List Int ->
-  (List (List (Wait e), Unit -> <e> Async e Unit), List (List (Wait e), Unit -> <e> Async e Unit))
-splitWoken _ woke still [] _ = (reverse woke, reverse still)
-splitWoken now woke still (p :: rest) readiness =
-  let (own, others) = splitAt (count isFdWait (fst p)) readiness
-  if isReady now p || any (/= 0) own then
-    splitWoken now (p :: woke) still rest others
+  let fired = !sched.woken
+  sched.woken := []
+  let ready = takePolled sched (takeDue sched now fired)
+  let idle = block && isEmpty ready
+  if !sched.watching > 0 then
+    let limit = pollTimeout idle now soonest
+    let alsoReady = askPoller sched limit ready
+    requeue sched alsoReady
+  else if idle then
+    sleepThrough now soonest
   else
-    splitWoken now woke (p :: still) rest others
+    requeue sched ready
+
+-- The earliest alarm of a task that is still parked.
+nextAlarm : Scheduler e -> Option (Due e)
+nextAlarm sched = match H.peek !sched.alarms
+  None => None
+  Some (Alarm t timer task) =>
+    if !task.live then
+      dropStale sched
+      Some (Due t timer)
+    else
+      sched.stale := !sched.stale - 1
+      sched.alarms := restOf !sched.alarms
+      nextAlarm sched
+
+restOf : H.Heap a -> H.Heap a
+restOf heap = match H.pop heap
+  Some (_, rest) => rest
+  None => heap
+
+-- Rebuilds the heap of alarms without the stale ones once they are half of it,
+-- so a task that parks with a far deadline and wakes early, over and over, does
+-- not fill the heap.
+dropStale : Scheduler e -> Unit
+dropStale sched =
+  if !sched.stale > 32 && !sched.stale * 2 > H.size !sched.alarms then
+    sched.alarms :=
+      H.fromListBy soonerAlarm (filter alarmIsLive (toList !sched.alarms))
+    sched.stale := 0
+
+alarmIsLive : Alarm e -> Bool
+alarmIsLive (Alarm _ _ task) = !task.live
+
+-- `ready` with every task whose alarm is due put in front.
+takeDue : Scheduler e -> Option Instant -> List (Parked e) -> List (Parked e)
+takeDue _ None ready = ready
+takeDue sched (Some now) ready = go ready
+  where
+    go taken = match H.peek !sched.alarms
+      Some (Alarm t _ task) if t <= now || not !task.live =>
+        let wasLive = !task.live
+        sched.alarms := restOf !sched.alarms
+        let _ = if wasLive then unpark sched task
+        sched.stale := !sched.stale - 1
+        go (if wasLive then task :: taken else taken)
+      _ => taken
+
+-- `ready` with every task whose flag is set put in front.
+takePolled : Scheduler e -> List (Parked e) -> List (Parked e)
+takePolled sched ready = match !sched.polled
+  tasks if any flagStirs tasks => splitPolled sched ready [] tasks
+  _ => ready
+
+-- Whether `splitPolled` has anything to do with a task: most rounds change
+-- nothing, and then the list is read and not rebuilt.
+flagStirs : Parked e -> Bool
+flagStirs task = not !task.live || any (flag => !flag) task.flags
+
+splitPolled : Scheduler e ->
+  List (Parked e) ->
+  List (Parked e) ->
+  List (Parked e) ->
+  List (Parked e)
+splitPolled sched ready kept [] =
+  sched.polled := reverse kept
+  ready
+splitPolled sched ready kept (task :: rest)
+  | not !task.live = splitPolled sched ready kept rest
+  | any (flag => !flag) task.flags =
+    unpark sched task
+    splitPolled sched (task :: ready) kept rest
+  | otherwise = splitPolled sched ready (task :: kept) rest
 
 -- The clock a parked deadline carries is the scheduler's only source of "now".
-readNow : Option (Instant, Timer e) -> <e> Option Instant
+readNow : Option (Due e) -> <e> Option Instant
 readNow None = None
-readNow (Some (_, Timer now _)) = Some (now ())
+readNow (Some (Due _ (Timer now _))) = Some (now ())
 
 -- Nothing is runnable and no descriptor is being watched: sleep through the
 -- nearest deadline, or report the deadlock when there is no deadline either.
-sleepThrough : Option Instant -> Option (Instant, Timer e) -> <e> Unit
-sleepThrough (Some now) (Some (t, Timer _ sleepFor)) =
+sleepThrough : Option Instant -> Option (Due e) -> <e> Unit
+sleepThrough (Some now) (Some (Due t (Timer _ sleepFor))) =
   sleepFor (millisUntil now t)
 sleepThrough _ _ =
   panic
@@ -583,9 +987,9 @@ sleepThrough _ _ =
 
 -- A zero timeout while something is still runnable; otherwise wait for the
 -- nearest deadline, or indefinitely when nothing parked is waiting on time.
-pollTimeout : Bool -> Option Instant -> Option (Instant, Timer e) -> Int
+pollTimeout : Bool -> Option Instant -> Option (Due e) -> Int
 pollTimeout False _ _ = 0
-pollTimeout True (Some now) (Some (t, _)) = millisUntil now t
+pollTimeout True (Some now) (Some (Due t _)) = millisUntil now t
 pollTimeout True _ _ = -1
 
 -- A wait is cut to a day, and the scheduler looks at the clock again: a deadline
@@ -594,85 +998,66 @@ millisUntil : Instant -> Instant -> Int
 millisUntil now t =
   max 0 (toMillis (min (hours 24) (Instant.durationBetween now t)) + 1)
 
--- `parked` holds newest first; requeue oldest first so waking is FIFO.
-requeue : Ref (List (Async e Unit)) ->
-  List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Unit
-requeue back ready = requeueOldestFirst back (reverse ready)
+-- `ready` with every task whose descriptor the runtime reports put in front.
+-- One poller serves all of them, because `waitRead` and `waitWrite` are the only
+-- builders of a descriptor wait and both carry `systemPoller`.
+askPoller : Scheduler e -> Int -> List (Parked e) -> <e> List (Parked e)
+askPoller sched limit ready = match !sched.poller
+  None => ready
+  Some (Poller ask _) =>
+    let changes = fromList (changeWords [] !sched.changes)
+    sched.changes := []
+    match ask !sched.watchSet changes limit
+      Err e => panic ("async: poll failed: " ++ e)
+      Ok answer =>
+        sched.watchSet := arrayGetUnsafe 0 answer
+        takeReported sched answer 1 ready
 
-requeueOldestFirst : Ref (List (Async e Unit)) ->
-  List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Unit
-requeueOldestFirst _ [] = ()
-requeueOldestFirst back ((_, k) :: rest) =
-  pushBack back (Suspend k)
-  requeueOldestFirst back rest
+-- Three words for each change, oldest first: the slot, the descriptor and the
+-- interest, which is 0 for a slot whose waits are over.
+changeWords : List Int -> List Change -> List Int
+changeWords words [] = words
+changeWords words ((Watch slot fd interest) :: rest) =
+  changeWords (slot :: fd :: interest :: words) rest
+changeWords words ((Unwatch slot) :: rest) =
+  changeWords (slot :: 0 :: 0 :: words) rest
 
-isReady : Option Instant -> (List (Wait e), Unit -> <e> Async e Unit) -> Bool
-isReady now (ws, _) = any (w => waitReady now w) ws
+-- The runtime has dropped the waits of each slot it reports.
+takeReported : Scheduler e ->
+  Array Int ->
+  Int ->
+  List (Parked e) ->
+  List (Parked e)
+takeReported sched answer first ready = go first ready
+  where
+    go i taken =
+      if i >= arrayLength answer then
+        taken
+      else
+        let slot = arrayGetUnsafe i answer
+        match arrayGetUnsafe slot !sched.slots
+          None => go (i + 1) taken
+          Some task =>
+            settle sched task
+            freeSlot sched slot
+            go (i + 1) (task :: taken)
 
-waitReady : Option Instant -> Wait e -> Bool
-waitReady (Some now) (WaitUntil t _) = t <= now
-waitReady _ (WaitFlags flags) = any (flag => !flag) flags
-waitReady _ _ = False
+-- Puts woken tasks back in the queue in the order in which they parked.
+requeue : Scheduler e -> List (Parked e) -> Unit
+requeue sched tasks =
+  pushEach sched (sortBy (a b => compare a.order b.order) tasks)
 
-isFdWait : Wait e -> Bool
-isFdWait (WaitRead _ _) = True
-isFdWait (WaitWrite _ _) = True
-isFdWait _ = False
+pushEach : Scheduler e -> List (Parked e) -> Unit
+pushEach _ [] = ()
+pushEach sched (task :: rest) =
+  pushTask sched (Next task.resume)
+  pushEach sched rest
 
--- The nearest deadline across the park table, with the clock that very wait
--- carries — so the reader of "now" is a capability the program already has.
-earliestDeadline : List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Option (Instant, Timer e)
-earliestDeadline [] = None
-earliestDeadline ((ws, _) :: rest) =
-  minDeadline (deadlinesOf ws) (earliestDeadline rest)
-
-deadlinesOf : List (Wait e) -> Option (Instant, Timer e)
-deadlinesOf [] = None
-deadlinesOf ((WaitUntil t c) :: rest) =
-  minDeadline (Some (t, c)) (deadlinesOf rest)
-deadlinesOf (_ :: rest) = deadlinesOf rest
-
-minDeadline : Option (Instant, Timer e) ->
-  Option (Instant, Timer e) ->
-  Option (Instant, Timer e)
-minDeadline None b = b
-minDeadline a None = a
-minDeadline (Some (x, cx)) (Some (y, cy)) =
-  if x <= y then Some (x, cx) else Some (y, cy)
-
--- Every descriptor wait across the park table, one poll entry each, under a
--- single poller; `None` when nothing is waiting on a descriptor at all. One
--- poller serves the whole set because `waitRead` and `waitWrite` are the only
--- builders of a descriptor wait and both carry `systemPoller`, so the first
--- one's poller is every one's.
-fdWaitsOf : List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Option (Poller e, List (Wait e))
-fdWaitsOf ps =
-  let ws = fdWaitsIn ps
-  map (p => (p, ws)) (pollerOf ws)
-
-fdWaitsIn : List (List (Wait e), Unit -> <e> Async e Unit) -> List (Wait e)
-fdWaitsIn [] = []
-fdWaitsIn ((ws, _) :: rest) = filter isFdWait ws ++ fdWaitsIn rest
-
-pollerOf : List (Wait e) -> Option (Poller e)
-pollerOf [] = None
-pollerOf ((WaitRead _ p) :: _) = Some p
-pollerOf ((WaitWrite _ p) :: _) = Some p
-pollerOf (_ :: rest) = pollerOf rest
-
-pollFd : Wait e -> Int
-pollFd (WaitRead fd _) = fd
-pollFd (WaitWrite fd _) = fd
-pollFd _ = -1
-
-pollInterest : Wait e -> Int
-pollInterest (WaitRead _ _) = 1
-pollInterest (WaitWrite _ _) = 2
-pollInterest _ = 0
+-- Gives the runtime's set of watched descriptors back once the program is over.
+endWatching : Scheduler e -> <e> Unit
+endWatching sched = match !sched.poller
+  Some (Poller _ end) if !sched.watchSet /= 0 => end !sched.watchSet
+  _ => ()
 
 {- Doctests.
 

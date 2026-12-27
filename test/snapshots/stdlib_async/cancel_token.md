@@ -1,5 +1,5 @@
 # META
-source_lines=100
+source_lines=103
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cancellation for tasks: a `CancelToken` is a flag that asks operations
@@ -19,18 +19,18 @@ stages=DESUGAR,MARK
    To park on a token directly, put `wait` in the list given to
    `async.awaitAny`. -}
 
-import async.{Async, Wait, liftIO, waitAnyFlag}
+import async.{
+  Async, Event, Wait, childEvent, isEventSet, liftIO, newEvent, setEventInPlace,
+  waitAnyFlag, waitEvent
+}
 
 {- | A flag that asks operations to stop.
 
    One token can be shared by any number of operations, and cancelling it
    stops them all. A cancelled token stays cancelled. -}
-export data CancelToken = CancelToken (List (Ref Bool))
+export data CancelToken = CancelToken (Option Event)
 
--- The list is the token's own flag first, then the flag of each ancestor. A
--- token holds its ancestors rather than a parent holding its children, so a
--- token that lives as long as the program does not grow with each child made
--- from it.
+-- The event is set when the token is cancelled; `never` has none.
 
 -- `new` takes a `Unit` because a value built by a function call is not
 -- generalised over its effect row: without the argument, every use in a
@@ -44,7 +44,7 @@ export data CancelToken = CancelToken (List (Ref Bool))
    False -}
 export
 new : Unit -> Async e CancelToken
-new _ = liftIO (_ => CancelToken [Ref False])
+new _ = liftIO (_ => CancelToken (Some (newEvent ())))
 
 {- | The token that is not cancelled. Cancelling it does nothing.
 
@@ -54,7 +54,7 @@ new _ = liftIO (_ => CancelToken [Ref False])
    False -}
 export
 never : CancelToken
-never = CancelToken []
+never = CancelToken None
 
 {- | A new token that is cancelled when `parent` is cancelled, or on its own.
    Cancelling the child leaves the parent as it was.
@@ -65,10 +65,11 @@ never = CancelToken []
    False -}
 export
 child : CancelToken -> Async e CancelToken
-child parent = liftIO (_ => CancelToken (Ref False :: flagsOf parent))
+child parent = liftIO (_ => CancelToken (Some (eventBelow parent)))
 
-flagsOf : CancelToken -> List (Ref Bool)
-flagsOf (CancelToken flags) = flags
+eventBelow : CancelToken -> Event
+eventBelow (CancelToken None) = newEvent ()
+eventBelow (CancelToken (Some event)) = childEvent event
 
 {- | Cancels the token. Every operation holding it or a child of it stops,
    and tasks parked on it wake.
@@ -77,11 +78,11 @@ flagsOf (CancelToken flags) = flags
    True -}
 export
 cancel : CancelToken -> Async e Unit
-cancel token = liftIO (_ => setOwnFlag token)
+cancel token = liftIO (_ => setOwnEvent token)
 
-setOwnFlag : CancelToken -> Unit
-setOwnFlag (CancelToken []) = ()
-setOwnFlag (CancelToken (own :: _)) = own := True
+setOwnEvent : CancelToken -> Unit
+setOwnEvent (CancelToken None) = ()
+setOwnEvent (CancelToken (Some event)) = setEventInPlace event
 
 {- | Whether the token has been cancelled, read as a step of a task. -}
 export
@@ -95,54 +96,62 @@ isCancelled token = liftIO (_ => isCancelledNow token)
    `isCancelled`, or park on the token with `wait`. -}
 export
 isCancelledNow : CancelToken -> Bool
-isCancelledNow (CancelToken flags) = any (flag => !flag) flags
+isCancelledNow (CancelToken None) = False
+isCancelledNow (CancelToken (Some event)) = isEventSet event
 
 {- | A wait that is satisfied once the token is cancelled, for
    `async.awaitAny`. The wait of `never` is not satisfied. -}
 export
 wait : CancelToken -> Wait e
-wait (CancelToken flags) = waitAnyFlag flags
+wait (CancelToken None) = waitAnyFlag []
+wait (CancelToken (Some event)) = waitEvent event
 # DESUGAR
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "waitAnyFlag" false))))
-(DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "childEvent" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "setEventInPlace" false) (mem "waitAnyFlag" false) (mem "waitEvent" false))))
+(DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "Option") (TyCon "Event"))))) ())
 (DTypeSig true "new" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "CancelToken"))))
-(DFunDef false "new" (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EListLit (EApp (EVar "Ref") (EVar "False")))))))
+(DFunDef false "new" (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Some") (EApp (EVar "newEvent") (ELit LUnit)))))))
 (DTypeSig true "never" (TyCon "CancelToken"))
-(DFunDef false "never" () (EApp (EVar "CancelToken") (EListLit)))
+(DFunDef false "never" () (EApp (EVar "CancelToken") (EVar "None")))
 (DTypeSig true "child" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "CancelToken"))))
-(DFunDef false "child" ((PVar "parent")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EBinOp "::" (EApp (EVar "Ref") (EVar "False")) (EApp (EVar "flagsOf") (EVar "parent")))))))
-(DTypeSig false "flagsOf" (TyFun (TyCon "CancelToken") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))
-(DFunDef false "flagsOf" ((PCon "CancelToken" (PVar "flags"))) (EVar "flags"))
+(DFunDef false "child" ((PVar "parent")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Some") (EApp (EVar "eventBelow") (EVar "parent")))))))
+(DTypeSig false "eventBelow" (TyFun (TyCon "CancelToken") (TyCon "Event")))
+(DFunDef false "eventBelow" ((PCon "CancelToken" (PCon "None"))) (EApp (EVar "newEvent") (ELit LUnit)))
+(DFunDef false "eventBelow" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "childEvent") (EVar "event")))
 (DTypeSig true "cancel" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "cancel" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setOwnFlag") (EVar "token")))))
-(DTypeSig false "setOwnFlag" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
-(DFunDef false "setOwnFlag" ((PCon "CancelToken" (PList))) (ELit LUnit))
-(DFunDef false "setOwnFlag" ((PCon "CancelToken" (PCons (PVar "own") PWild))) (EApp (EApp (EVar "$setRef") (EVar "own")) (EVar "True")))
+(DFunDef false "cancel" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setOwnEvent") (EVar "token")))))
+(DTypeSig false "setOwnEvent" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
+(DFunDef false "setOwnEvent" ((PCon "CancelToken" (PCon "None"))) (ELit LUnit))
+(DFunDef false "setOwnEvent" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "setEventInPlace") (EVar "event")))
 (DTypeSig true "isCancelled" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Bool"))))
 (DFunDef false "isCancelled" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "isCancelledNow") (EVar "token")))))
 (DTypeSig true "isCancelledNow" (TyFun (TyCon "CancelToken") (TyCon "Bool")))
-(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PVar "flags"))) (EApp (EApp (EVar "any") (ELam ((PVar "flag")) (EUnOp "!" (EVar "flag")))) (EVar "flags")))
+(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PCon "None"))) (EVar "False"))
+(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "isEventSet") (EVar "event")))
 (DTypeSig true "wait" (TyFun (TyCon "CancelToken") (TyApp (TyCon "Wait") (TyVar "e"))))
-(DFunDef false "wait" ((PCon "CancelToken" (PVar "flags"))) (EApp (EVar "waitAnyFlag") (EVar "flags")))
+(DFunDef false "wait" ((PCon "CancelToken" (PCon "None"))) (EApp (EVar "waitAnyFlag") (EListLit)))
+(DFunDef false "wait" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "waitEvent") (EVar "event")))
 # MARK
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "waitAnyFlag" false))))
-(DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "childEvent" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "setEventInPlace" false) (mem "waitAnyFlag" false) (mem "waitEvent" false))))
+(DData Abstract "CancelToken" () ((variant "CancelToken" (ConPos (TyApp (TyCon "Option") (TyCon "Event"))))) ())
 (DTypeSig true "new" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "CancelToken"))))
-(DFunDef false "new" (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EListLit (EApp (EVar "Ref") (EVar "False")))))))
+(DFunDef false "new" (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Some") (EApp (EVar "newEvent") (ELit LUnit)))))))
 (DTypeSig true "never" (TyCon "CancelToken"))
-(DFunDef false "never" () (EApp (EVar "CancelToken") (EListLit)))
+(DFunDef false "never" () (EApp (EVar "CancelToken") (EVar "None")))
 (DTypeSig true "child" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "CancelToken"))))
-(DFunDef false "child" ((PVar "parent")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EBinOp "::" (EApp (EVar "Ref") (EVar "False")) (EApp (EVar "flagsOf") (EVar "parent")))))))
-(DTypeSig false "flagsOf" (TyFun (TyCon "CancelToken") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))
-(DFunDef false "flagsOf" ((PCon "CancelToken" (PVar "flags"))) (EVar "flags"))
+(DFunDef false "child" ((PVar "parent")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "CancelToken") (EApp (EVar "Some") (EApp (EVar "eventBelow") (EVar "parent")))))))
+(DTypeSig false "eventBelow" (TyFun (TyCon "CancelToken") (TyCon "Event")))
+(DFunDef false "eventBelow" ((PCon "CancelToken" (PCon "None"))) (EApp (EVar "newEvent") (ELit LUnit)))
+(DFunDef false "eventBelow" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "childEvent") (EVar "event")))
 (DTypeSig true "cancel" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "cancel" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setOwnFlag") (EVar "token")))))
-(DTypeSig false "setOwnFlag" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
-(DFunDef false "setOwnFlag" ((PCon "CancelToken" (PList))) (ELit LUnit))
-(DFunDef false "setOwnFlag" ((PCon "CancelToken" (PCons (PVar "own") PWild))) (EApp (EApp (EVar "$setRef") (EVar "own")) (EVar "True")))
+(DFunDef false "cancel" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setOwnEvent") (EVar "token")))))
+(DTypeSig false "setOwnEvent" (TyFun (TyCon "CancelToken") (TyCon "Unit")))
+(DFunDef false "setOwnEvent" ((PCon "CancelToken" (PCon "None"))) (ELit LUnit))
+(DFunDef false "setOwnEvent" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "setEventInPlace") (EVar "event")))
 (DTypeSig true "isCancelled" (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Bool"))))
 (DFunDef false "isCancelled" ((PVar "token")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "isCancelledNow") (EVar "token")))))
 (DTypeSig true "isCancelledNow" (TyFun (TyCon "CancelToken") (TyCon "Bool")))
-(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PVar "flags"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "flag")) (EUnOp "!" (EVar "flag")))) (EVar "flags")))
+(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PCon "None"))) (EVar "False"))
+(DFunDef false "isCancelledNow" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "isEventSet") (EVar "event")))
 (DTypeSig true "wait" (TyFun (TyCon "CancelToken") (TyApp (TyCon "Wait") (TyVar "e"))))
-(DFunDef false "wait" ((PCon "CancelToken" (PVar "flags"))) (EApp (EVar "waitAnyFlag") (EVar "flags")))
+(DFunDef false "wait" ((PCon "CancelToken" (PCon "None"))) (EApp (EVar "waitAnyFlag") (EListLit)))
+(DFunDef false "wait" ((PCon "CancelToken" (PCon "Some" (PVar "event")))) (EApp (EVar "waitEvent") (EVar "event")))

@@ -665,6 +665,28 @@ both bits on an error, a hangup or a closed socket so a retry surfaces the error
 reaches no endpoint: it reads and writes nothing on any descriptor it
 watches, so it is a timed wait, charged as the clock.
 
+### `ioWatch`
+
+```
+ioWatch : Int -> Array Int -> Int -> <Clock> Result String (Array Int)
+```
+
+One wait on the descriptors of a set, where `0` makes a new set, for the
+timeout in milliseconds that `ioPoll` takes. The array holds three numbers for each change to the set, in
+order: a slot the caller chose, a descriptor and an interest, as `ioPoll` has
+them, or an interest of `0` to end the waits of the slot. The answer is the
+number of the set, then each slot with a wait that is satisfied, whose waits
+have then ended. A call can answer before its timeout with no slot. It is a
+timed wait, charged as the clock.
+
+### `ioWatchEnd`
+
+```
+ioWatchEnd : Int -> <Clock> Unit
+```
+
+Ends a set of waits and gives back what the runtime holds for it.
+
 ### `netSetNonblock`
 
 ```
