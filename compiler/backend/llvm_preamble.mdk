@@ -111,6 +111,7 @@ export
 ffiRuntimeDecls : List RuntimeDecl
 ffiRuntimeDecls = [
   fn "ptr" "mdk_ffi_array_int_out" ["i64"],
+  fn "ptr" "mdk_ffi_array_int_shared" ["i64", "ptr"],
   fn "void" "mdk_ffi_array_int_in" ["i64", "ptr"],
   fn "i64" "mdk_ffi_str_in" ["ptr"],
 ]

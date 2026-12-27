@@ -58,6 +58,10 @@ function decodeArgs(params, wire, bytes) {
     if (p === 'String') {
       args.push(new TextDecoder().decode(bytes.subarray(at, at + w)));
       at += w;
+    } else if (p === 'Array' && w < 0) {
+      const a = arrays[-1 - w];
+      args.push(a);
+      arrays.push(a);
     } else if (p === 'Array') {
       const a = new BigInt64Array(w);
       const dv = new DataView(bytes.buffer, bytes.byteOffset + at, w * 8);
@@ -128,6 +132,7 @@ function jsffiImports(module, host, bindings) {
     }
     out[imp.name] = (...wire) => {
       const { args, arrays } = decodeArgs(params, wire, Uint8Array.from(host.pathBuf));
+      const lengths = arrays.map((a) => a.length);
       host.pathBuf = [];
       let v;
       let thenable;
@@ -143,7 +148,10 @@ function jsffiImports(module, host, bindings) {
           `js binding \`${name}\` returned a thenable (a promise, or a value with a \`then\` method), not ${result}: `
           + 'a js binding must answer synchronously');
       const r = encodeResult(name, result, v);
-      const back = arrays.map((a) => {
+      const back = arrays.map((a, k) => {
+        if (a.length !== lengths[k])
+          throw new JsBindingError(name,
+            `js binding \`${name}\` detached the buffer of an Array Int argument, whose elements are copied back after the call: transfer a copy of it`);
         const b = new Uint8Array(a.length * 8);
         const dv = new DataView(b.buffer);
         for (let i = 0; i < a.length; i++) dv.setBigInt64(i * 8, a[i], true);

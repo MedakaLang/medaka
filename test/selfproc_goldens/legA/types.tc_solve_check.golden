@@ -80,6 +80,7 @@ joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
+literalImportHint : ModuleCtx -> List Mono -> Option String
 liveCallObls : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
 liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
 liveNumVarGo : Int -> List UObligation -> Option Mono

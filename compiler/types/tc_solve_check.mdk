@@ -80,6 +80,7 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
+  headTyconNameMono,
   locSpanKey,
   headsUnifier,
   isUnboundTvar,
@@ -150,6 +151,7 @@ import types.tc_env.{
 }
 import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import types.tc_diag.{
+  unimportedImplHint,
   pushTypeErrorOncePerExpr,
   recordOncePerHelp,
   recordOncePerSite,
@@ -3131,15 +3133,23 @@ numlitMismatchMsg mctx loc args0 =
     Some JoinCons => "`::` head is Int but the list holds \{ppMonosShared args}"
     _ => "type mismatch: Int literal vs \{ppMonosShared args}"
 
--- Help for `numlitMismatchMsg`.  Only the else-less `if` has a remedy
--- the message itself does not already state; the if/list/cons joins name both
--- types, so a "make them the same" hint would only repeat the fault.
+-- Help for `numlitMismatchMsg`.  A literal is any numeric type its place gives
+-- it, so one refused at a fixed-width integer lacks only the module that makes
+-- the type a `Num`.  Else only the else-less `if` has a remedy the message itself
+-- does not already state; the if/list/cons joins name both types, so a "make them
+-- the same" hint would only repeat the fault.
 numlitMismatchHint : ModuleCtx -> Option Loc -> List Mono -> String
 numlitMismatchHint mctx loc args = match numlitCtxKind mctx loc
   Some JoinElselessIf => elselessIfHelp
   Some JoinAppend if any (appendsNumber (tconBuiltin "Int")) args =>
     interpolateHelp
-  _ => ""
+  _ => optionOr "" (literalImportHint mctx args)
+
+-- The import that makes the type a literal is wanted at a `Num`.
+literalImportHint : ModuleCtx -> List Mono -> Option String
+literalImportHint mctx [wanted] =
+  andThen (headTyconNameMono wanted) (unimportedImplHint mctx "Num")
+literalImportHint _ _ = None
 
 numlitCtxKind : ModuleCtx -> Option Loc -> Option JoinContext
 numlitCtxKind mctx (Some l) =

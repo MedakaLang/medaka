@@ -39,6 +39,19 @@ double stub_mix(long long i, double f, const char *s) {
   return (double)i + f + (double)strlen(s);
 }
 
+/* Arrays that may be one array. */
+void stub_add_to(long long *d, const long long *s, long long n) {
+  for (long long i = 0; i < n; i++) d[i] += s[i];
+}
+
+long long stub_three(long long *a, const char *q, long long *b, long long *c) {
+  if (q[0] != 'q') return -1;
+  a[0] += 1;
+  b[0] += 10;
+  c[0] += 100;
+  return a[0];
+}
+
 /* same_name/ and method_names.mdk */
 long long stub_a_helper(long long x) { return x + 100; }
 long long stub_b_helper(long long x) { return x + 200; }

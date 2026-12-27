@@ -564,6 +564,7 @@ noImplHintNamed mctx iface arg = do
 
 -- The import that brings a builtin type's impl of [iface] into the scope of the
 -- module being checked, when that is all the goal lacks.
+export
 unimportedImplHint : ModuleCtx -> String -> String -> Option String
 unimportedImplHint mctx iface n = do
   home <- builtinImplHome iface n

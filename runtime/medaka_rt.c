@@ -3596,6 +3596,12 @@ void *mdk_ffi_array_int_out(long long arr) {
   return (void *)buf;
 }
 
+/* The buffer of an array argument after the first.  `shared` is the buffer of an
+ * earlier argument that is this same array, or NULL when none is. */
+void *mdk_ffi_array_int_shared(long long arr, void *shared) {
+  return shared != NULL ? shared : mdk_ffi_array_int_out(arr);
+}
+
 /* §2.4, C → Medaka: the COPY-BACK (#2164).  The mirror of mdk_ffi_array_int_out
  * above, emitted unconditionally after the call for every `Array` parameter.
  *
