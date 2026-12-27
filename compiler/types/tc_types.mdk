@@ -2448,6 +2448,7 @@ public export data ModuleCells = ModuleCells {
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
   numlitVarLocs : Ref (Map (List Int) Unit),  -- the span of every literal (`locSpanKey`), for `numlitReframeLoc`
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
+  patLitOpen : Ref (List Mono),  -- the types of `patLitDeferred` that were variables when `openPatLits` last read them
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   wholeLabelReads : Ref (List String, OrdMap WholeLabelRead),  -- each place a text authority still open was read as a whole path or program label, by where it is (`locKey`), and the places whose scope has not closed (`keepWholeLabelRead`)

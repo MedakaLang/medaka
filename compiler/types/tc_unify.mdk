@@ -66,6 +66,7 @@ import types.tc_mono.{
   effvarLevel,
   hasHeadTycon,
   headTyconMono,
+  isBareTyvarMono,
   isUnshaped,
   joinCellOf,
   litLocList,
@@ -2900,10 +2901,19 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 -- that is about to become a scheme variable is `Int` instead, so a literal pattern
 -- never makes a binding polymorphic.
 defaultDeferredPatLitsIn : DynCtx -> Int -> Mono -> Unit
-defaultDeferredPatLitsIn dyn lvl t =
-  match dyn.dcModule.mcCells.patLitDeferred.value
-    [] => ()
-    deferred => defaultPatLitVarsIn dyn (freeGenVars lvl t) deferred
+defaultDeferredPatLitsIn dyn lvl t = match openPatLits dyn.dcModule
+  [] => ()
+  lits => defaultPatLitVarsIn dyn (freeGenVars lvl t) lits
+
+-- The types of the deferred literal patterns that are still variables, newest first.
+-- PERF: every generalization asks, so a type bound since is dropped for good.
+openPatLits : ModuleCtx -> List Mono
+openPatLits mctx = match mctx.mcCells.patLitOpen.value
+  [] => []
+  lits =>
+    let open = filterList isBareTyvarMono lits
+    mctx.mcCells.patLitOpen := open
+    open
 
 -- Called where a body meets its written type, before the check that the body leaves the
 -- type's variables to the caller: a deferred literal pattern over one of them is `Int`,
@@ -2911,7 +2921,9 @@ defaultDeferredPatLitsIn dyn lvl t =
 -- [declared] are the types that hold the variables.
 export
 settlePatLitsDeclared : DynCtx -> List Mono -> Unit
-settlePatLitsDeclared dyn declared = settlePatLitsSince dyn 0 declared
+settlePatLitsDeclared dyn declared = match openPatLits dyn.dcModule
+  [] => ()
+  lits => defaultPatLitVarsIn dyn (flatMap monoUnboundIds declared) lits
 
 -- [settlePatLitsDeclared] for an annotated expression: only the patterns deferred since
 -- [before] of them were are its own.  One deferred earlier matched a variable of the
@@ -2925,13 +2937,13 @@ settlePatLitsSince dyn before declared =
       defaultPatLitVarsIn
         dyn
         (flatMap monoUnboundIds declared)
-        (take (listLen deferred - before) deferred)
+        (map ((a, _, _) => a) (take (listLen deferred - before) deferred))
 
-defaultPatLitVarsIn : DynCtx -> List Int -> List (Mono, Int, Option Loc) -> Unit
+defaultPatLitVarsIn : DynCtx -> List Int -> List Mono -> Unit
 defaultPatLitVarsIn dyn quantified xs0 = go xs0
   where
     go [] = ()
-    go ((a, _, _) :: rest) =
+    go (a :: rest) =
       match normalize a
         TVar cell =>
           if containsI (tyvarId cell) quantified then

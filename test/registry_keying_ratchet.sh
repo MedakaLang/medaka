@@ -1284,6 +1284,7 @@ openedExistentialsRef W -- list of cells; not keyed
 openedExistentialsStackRef W -- stack of lists of cells; not keyed
 ownPopsRef W -- this module`s own constructor and record population rows, written once at its end; keyed by declaration identity, the key of the universe populations they replay into
 patLitDeferred W -- list; not keyed
+patLitOpen W -- list; not keyed
 patLitPending W -- list; not keyed
 pendingJoinRoots W -- Map keyed by the root variable id of an unshaped join result; a type-variable id is minted once per process, so no two modules share one
 pendingJoinsRef W -- list of undecided joins; not keyed

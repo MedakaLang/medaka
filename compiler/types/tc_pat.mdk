@@ -665,6 +665,8 @@ settlePatLitsGo dyn final xs0 = go xs0
           else
             dyn.dcModule.mcCells.patLitDeferred :=
               (a, n, loc) :: dyn.dcModule.mcCells.patLitDeferred.value
+            dyn.dcModule.mcCells.patLitOpen :=
+              a :: dyn.dcModule.mcCells.patLitOpen.value
         _ => unifyIn (here loc) (tconBuiltin "Int") a
       go rest
 
@@ -675,6 +677,7 @@ settleDeferredPatLits : ModuleCtx -> Unit -> Unit
 settleDeferredPatLits mctx _ =
   let deferred = mctx.mcCells.patLitDeferred.value
   mctx.mcCells.patLitDeferred := []
+  mctx.mcCells.patLitOpen := []
   settlePatLitsGo (dynFor mctx) True deferred
 
 -- A `U64` or `I64` is a boxed cell, and no engine's pattern matcher compares one

@@ -991,6 +991,7 @@ freshModuleCells seed mid = ModuleCells {
   wideLitRanges = Ref [],
   patLitPending = Ref [],
   patLitDeferred = Ref [],
+  patLitOpen = Ref [],
   matchChecksDeferred = Ref [],
   wholeLabelReads = Ref ([], omEmpty),
   bindersWarned = Ref omEmpty,
