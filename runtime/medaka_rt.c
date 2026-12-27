@@ -7031,7 +7031,15 @@ static int mdk_place_unread(long long path, struct mdk_place *place) {
   return 1;
 }
 
-/* Why the system starts nothing by a name that ends in a `/`: it names a
+/* Whether a program's name is spelled as a directory: its last name is empty
+ * or `.`. */
+static int mdk_spelled_as_directory(const char *name) {
+  size_t length = strlen(name);
+  if (length > 0 && name[length - 1] == '/') return 1;
+  return length > 1 && name[length - 1] == '.' && name[length - 2] == '/';
+}
+
+/* Why the system starts nothing by a name spelled as a directory: it names a
  * directory, or a file that is none. */
 static int mdk_slashed_program_error(const char *name) {
   struct stat st;
@@ -7107,9 +7115,10 @@ static int mdk_program_text_own(long long grant, const char *cwd, const char *na
 /* A program is judged by the real file that would run, as a path is by its
  * canonical form: a name with a `/` is a path, and one without is the file PATH
  * gives for it.  The caller executes `file`, not the name, so that a second
- * lookup cannot find another.  A name that ends in a `/` is judged as the path
- * it is and then starts nothing, as it starts nothing where no bound is in
- * force: its canonical form has lost the `/` and would name a program.
+ * lookup cannot find another.  A name that ends in a `/` or in `/.` is judged
+ * as the path it is and then starts nothing, as it starts nothing where no
+ * bound is in force: its canonical form has lost that ending and would name a
+ * program.
  *
  * A path that climbs is refused before its canonical form is asked for, by
  * the first authority that does not leave it to that form, so the answer is
@@ -7155,8 +7164,7 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
     *refusal = mdk_refusal(program, refused, resolved);
     return MDK_PROGRAM_REFUSED;
   }
-  size_t length = strlen(name);
-  if (!missing && length > 0 && name[length - 1] == '/') {
+  if (!missing && mdk_spelled_as_directory(name)) {
     missing = 1;
     *error = mdk_slashed_program_error(name);
   }
@@ -9393,8 +9401,8 @@ static void mdk_cmd_keep_standard(void) {
 #endif
 }
 
-/* Starts prog as posix_spawnp does, with its stdout and stderr on the two
- * descriptors: the child borrows this process's address space until it execs,
+/* Starts the file `prog` with its stdout and stderr on the two descriptors:
+ * the child borrows this process's address space until it execs,
  * so a start costs the same from a large heap as from a small one, where fork
  * copies the page tables.  Returns the pid, or -1 when the child could not be
  * made this way, whatever the reason; the caller then forks, so an exec
@@ -9422,7 +9430,7 @@ static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd
             && !posix_spawn_file_actions_addclose(&actions, err_fd)
             && !posix_spawnattr_setsigdefault(&attr, &dfl)
             && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
-  if (!set_up || posix_spawnp(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
+  if (!set_up || posix_spawn(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
   posix_spawnattr_destroy(&attr);
   posix_spawn_file_actions_destroy(&actions);
   return pid;
@@ -9483,8 +9491,22 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     return -1;
   }
 
+  /* A name is looked up once, here, and the file found is handed to the
+   * system as it is.  A search made by the system (posix_spawnp, execvp)
+   * starts /bin/sh on a file that is no program, and no element names that
+   * shell. */
+  char found[PATH_MAX];
+  const char *run = prog;
+  int unfound = 0;
+  if (!strchr(prog, '/') && !mdk_find_program(prog, found)) {
+    run = NULL;
+    unfound = errno;
+  } else if (!strchr(prog, '/')) {
+    run = found;
+  }
+
   mdk_cmd_keep_standard();
-  pid_t pid = mdk_cmd_spawn(prog, argv, out_fd, err_fd);
+  pid_t pid = run ? mdk_cmd_spawn(run, argv, out_fd, err_fd) : -1;
   if (pid < 0) pid = fork();
   if (pid < 0) {
     int saved_errno = errno;
@@ -9499,7 +9521,8 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
     signal(SIGPIPE, SIG_DFL);
-    execvp(prog, argv);
+    if (run) execv(run, argv);
+    else errno = unfound;
     const char *msg = strerror(errno);
     write(STDERR_FILENO, msg, strlen(msg));
     _exit(127);

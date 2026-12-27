@@ -497,11 +497,18 @@ bounds in force, as it holds a file operation, by the real file that would run:
   under a pattern a link is judged by the file it leads to, which must itself
   be one the pattern admits.
 - What is executed is the file that was judged, by its canonical path, with
-  `argv[0]` as the call wrote it. The name is not looked up again.
-- A program written with a trailing `/` is judged as the path it is and then
-  starts nothing, as it starts nothing under no bound: the system takes such
-  a name for a directory, and the canonical form, which has lost the `/`,
-  would name a program.
+  `argv[0]` as the call wrote it. The name is not looked up again. With a
+  bound or with none, a name is looked up once, by the runtime: the first
+  regular file in `PATH` that this process may execute is the program, and
+  the search does not go on to a later one when that file cannot be started.
+  The file is handed to the system as it is: one the system runs as no
+  program (a text with no interpreter line) is not given to a shell, and the
+  call has the result of a program that could not be started
+  (`Ok (127, "", "Exec format error")` from `runCommand`).
+- A program written with a trailing `/` or `/.` is judged as the path it is
+  and then starts nothing, as it starts nothing under no bound: the system
+  takes such a name for a directory, and the canonical form, which has lost
+  that ending, would name a program.
 - A name that `PATH` gives no program for has no file to judge. It is judged by
   its text: an exact name admits itself, a name pattern the names it begins, and
   `*` every name. When every authority admits it the call has the result it has

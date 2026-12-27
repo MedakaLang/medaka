@@ -1,0 +1,32 @@
+import string.{trim}
+
+-- Starts programs of the tree `test/exec_bound_test.mdk` lays out, from its
+-- directory, with `PATH` set to `late:bin:` and the system's directories, and
+-- with no bound on the programs: the row is the whole `Exec`.
+
+said : Result String (Int, String, String) -> String
+said (Err e) = "Err \{e}"
+said (Ok (0, out, _)) = trim out
+said (Ok (code, out, err)) =
+  "exit \{intToString code}: \{debug out}: \{trim err}"
+
+-- `late` comes before `bin` in `PATH`: the file there is the one found, and
+-- the system starts nothing by it.
+shadowed : Unit -> <Exec, FileWrite "late/solo"> String
+shadowed () = match writeFileMode "late/solo" 493 "#!/no/such/interpreter\n"
+  Err e => e
+  Ok _ =>
+    let result = said (runCommand "solo" [])
+    match removeFile "late/solo"
+      Err e => e
+      Ok _ => result
+
+main : <Exec, FileWrite "late/solo", Stdout> Unit
+main =
+  println "a name: \{said (runCommand "tool" [])}"
+  println "a file that is no program, by name: \{said (runCommand "bare" [])}"
+  println
+    "a file that is no program, by path: \{said (runCommand "./bin/bare" [])}"
+  println "a file with no interpreter, earlier in PATH: \{shadowed ()}"
+  println
+    "a path spelled as a directory: \{said (runCommand "./bin/tool/." [])}"
