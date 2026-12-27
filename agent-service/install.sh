@@ -120,8 +120,20 @@ what=$(MEDAKA_NO_RUN_CACHE=1 "$compiler" run "$work/agent-service/describe.mdk" 
 # closing it cancels a call.
 mkfifo "$work/in"
 : > "$work/out" # The shell in the background may make it only after it is read below.
+# A signal that arrives after the supervisor is started and before its process
+# is recorded would end this script with the supervisor left running, waiting
+# on its input with this script's output still open. One that arrives there is
+# kept, and acted on once the process is recorded.
+stop=
+trap 'stop=130' INT
+trap 'stop=143' TERM
+trap 'stop=129' HUP
 CLAUDE_PROJECT_DIR=/ "$new/supervisor" < "$work/in" > "$work/out" 2> "$work/log" &
 pid=$!
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+[ -z "$stop" ] || exit "$stop"
 exec 3> "$work/in"
 (printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
