@@ -688,6 +688,11 @@ test "target_fixtures: a run under a policy starts what it grants and refuses th
       []
       "data_only.toml"
       "reads_outside.mdk",
+    policyCase
+      "policy_refuses_only_what_is_outside"
+      []
+      "data_tree.toml"
+      "reads_in_and_out.mdk",
     policyCase "policy_nothing_refuses_stdout" [] "nothing.toml" "pure.mdk",
     policyCase "policy_empty_list_is_named" [] "empty_exec.toml" "honest.mdk",
     policyCase
