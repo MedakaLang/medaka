@@ -307,6 +307,8 @@ namesConstructor binding =
     startsUpper
     (andThen (stripPrefix globalMark binding) (last << split "."))
 
+-- The key of a local binder in a table of them.
+export
 localBinding : BinderId -> String
 localBinding (BinderId m i) = "\{m}#\{intToString i}"
 

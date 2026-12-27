@@ -2,8 +2,9 @@
 -- their project that depends on them, in one answer.
 --
 -- A file under a project's manifest, or of the library, is checked with its dependents
--- (`tools.change_check`).  A file with no manifest above it is a program of its own, in
--- a directory whose other files say nothing about it: the caller checks it alone.
+-- (`tools.change_check`).  A file with no manifest above it is a program of its own:
+-- the caller checks it alone, and with it the files with no manifest above them that
+-- read it through their imports.
 --
 -- The checks the files asked for need are always made.  Each further one, which reaches
 -- more of their dependents, is started only within the caller's seconds, and the answer
@@ -15,21 +16,25 @@
 -- as it was.
 
 import driver.diagnostics.{diagIsError}
+import driver.loader.{importSpellings, readDeps}
+import frontend.parser.{parseLocatedResult}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import json.{Json(..), jArray, jObject}
-import list.{head, reverse, sort, take, unique}
+import list.{drop, head, last, reverse, sort, take, unique}
+import path.{normalize}
 import string.{
-  contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
+  contains, endsWith, join, split, splitOnce, startsWith, stripPrefix,
+  stripSuffix, trim
 }
-import support.cli_targets.{collectMdkFiles}
-import support.path.{canonicalOrSelf, dirOf}
+import support.path.{baseOf, canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
   Coverage(..), Session, Source(..), coverageOf, isCurrent, openSnapshot,
-  pathInSnapshot, projectSources, rootOf, snapshotRoot, sourceText
+  pathInSnapshot, projectSources, rootOf, secondPaths, snapshotRoot, sourceText
 }
 import tools.change_check.{
-  ScopeCheck(..), Toolchain(..), checkScope, packageReaders, reachingPackages
+  ScopeCheck(..), Toolchain(..), checkScope, declaresMain, packageReaders,
+  reachingPackages
 }
 import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.import_hints.{withImportHints}
@@ -40,31 +45,600 @@ import tools.mcp_summary.{counted, fileLines, items}
 -- that git does not track and does not ignore.  A file that was deleted is not one.
 export
 changedFiles : String -> String -> <IO> Result String (List String)
-changedFiles dir since = map fst (changedSince dir since)
+changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 
--- The same, and beside them the manifests (`medaka.toml`) that differ, are new,
--- or are gone: those under [dir], and the one above it that governs it.  A
--- manifest decides the target and the dependencies of every file of its project,
--- so a change to one is a change to them all, and with it gone the files it held
--- are another project's or programs of their own.
+-- What differs from a commit.  [chFiles] are the `.mdk` files that differ or are
+-- new.  [chManifests] are the manifests (`medaka.toml`) that differ, are new or
+-- are gone: a manifest decides the target and the dependencies of every file of
+-- its project, so a change to one is a change to them all, and with it gone the
+-- files it held are another project's or programs of their own.  [chAdded] are
+-- the manifests among them that are new: one takes the files under it out of
+-- the project above.  [chFreed] are the files under the directory of one that
+-- is gone.
+--
+-- The other fields are the paths that no longer stand for what they did, so
+-- that an import which read a module through one reads another now, or none.
+-- [chGone] are those that are gone: a file, a directory, a link.  [chLinks] are
+-- the links that changed and those with a changed path on the way to what they
+-- stand for.  [chOutside] are the links that lead out of the repository, which
+-- are not entered: those among them, and those the search for importers met.
+-- [chRepos] are the git repositories of their
+-- own, a submodule or one nested and untracked, that differ: git says no more
+-- of one than that, so every `.mdk` file it lists is among [chFiles].
+-- [chAbsent] are the submodules that are not checked out, and [chTurned] the
+-- directories where something else was.  [chNames] are the names an import of
+-- a module behind one of these paths has to write, and [chImporters] the files
+-- under the directory whose imports write one.
+public export data Change = Change {
+  chFiles : List String,
+  chManifests : List String,
+  chAdded : List String,
+  chFreed : List String,
+  chGone : List String,
+  chLinks : List String,
+  chOutside : List String,
+  chRepos : List String,
+  chAbsent : List String,
+  chTurned : List String,
+  chNames : List String,
+  chImporters : List String,
+} deriving (Eq, Debug)
+
+-- Whether [change] holds nothing.  A submodule that is not checked out is no
+-- change by itself, but the files that import through it are checked: git does
+-- not say when it was last there.
 export
-changedSince : String -> String -> <IO> Result String (List String, List String)
+nothingChanged : Change -> Bool
+nothingChanged change = all isEmpty [
+  change.chFiles,
+  change.chManifests,
+  change.chGone,
+  change.chLinks,
+  change.chRepos,
+  change.chTurned,
+  change.chImporters,
+]
+
+-- What differs from the commit [since] under the directory [dir], and the
+-- manifest above it that governs it.
+export
+changedSince : String -> String -> <IO> Result String Change
 changedSince dir since =
   if startsWith "-" since || trim since == "" then
     Err "`since` names a commit, such as `HEAD` or `origin/main`"
   else do
-    -- Without `--no-renames` a manifest that was renamed is listed under its
-    -- new name alone, and the name it left is not seen to be gone.
-    tracked <- gitNames dir [
-      "diff", "--name-only", "--no-renames", "--relative", "-z", since, "--"
-    ]
-    others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
+    tracked <- gitNames dir (differing ++ ["--relative", "-z", since, "--"])
+    others <- gitNames dir untrackedNames
+    added <- gitNames
+      dir
+      (differing ++ ["--diff-filter=A", "--relative", "-z", since, "--"])
+    top <- gitNames dir ["rev-parse", "--show-toplevel"]
+    indexed <- gitNames dir ["ls-files", "-s", "-z"]
+    let above = canonicalOrSelf (trim (optionOr "." (head top)))
     let under = if dir == "." then identity else path => "\{dir}/\{path}"
-    let paths = map under (unique (sort (tracked ++ others)))
-    Ok (
-      filter (path => endsWith ".mdk" path && fileExists path) paths,
-      filter isManifest paths ++ manifestAbove dir since,
-    )
+    -- git names a repository of its own as a directory: a submodule by its
+    -- path, one nested and untracked with a `/` after it.
+    let named = map (name => under (optionOr name (stripSuffix "/" name)))
+    let listed = unique (sort (named (tracked ++ others)))
+    let submodules = map under (filterMap (entryOf gitlinkMode) indexed)
+    -- A path the index holds as a link can be a file or a directory now.
+    reaching <- linksReaching
+      dir
+      since
+      above
+      (filter isLink (map under (filterMap (entryOf linkMode) indexed)))
+    let links = unique (sort (filter isLink listed ++ map fst reaching))
+    let outside =
+      filter
+        (link => isDirectory link && not (isUnder above (canonicalOrSelf link)))
+        links
+    let repos = filter isRepository listed
+    let absent = filter (path => not (isRepository path)) submodules
+    let turned =
+      filter
+        (path =>
+          isDirectory path
+            && not (isLink path)
+            && not (isRepository path)
+            && not (any (== path) submodules))
+        listed
+    -- git lists the files of a repository of its own, and follows no link.
+    inRepos <- traverse sourcesUnder repos
+    let paths =
+      unique (sort (listed ++ flatMap snd reaching ++ flatMap identity inRepos))
+    let gone = filter (path => importable path && isGone path) paths
+    let fresh =
+      unique
+        (sort (filter fileExists (filter isManifest (named (added ++ others)))))
+    let goneManifests =
+      filter (path => isManifest path && not (fileExists path)) paths
+    freed <- traverse (manifest => sourcesUnder (dirAt manifest)) goneManifests
+    -- The directories an import can name: one that holds other files than
+    -- it did, and one that with a manifest that came or went is a package
+    -- now, or no longer one.
+    let held =
+      filter (path => not (endsWith ".mdk" path)) gone
+        ++ links
+        ++ repos
+        ++ absent
+        ++ turned
+    let packages = map dirAt (fresh ++ goneManifests)
+    let places = held ++ packages
+    let names =
+      unique
+        (sort (filterMap importName (filter (endsWith ".mdk") gone ++ places)))
+    -- The manifests that name such a path as it was: a dependency by its
+    -- directory reads another package now, or none.  A manifest that was
+    -- edited can be another package as well, under another name.
+    let edited = map dirAt (filter isManifest paths)
+    naming <- manifestsNaming dir held (unique (sort (packages ++ edited)))
+    sources <- if isEmpty names then Ok None else map Some (sourcesIn dir)
+    Ok Change {
+      chFiles = filter fileExists (filter (endsWith ".mdk") paths),
+      chManifests =
+        unique (sort (filter isManifest paths ++ naming))
+          ++ manifestAbove dir since,
+      chAdded = fresh,
+      chFreed = unique (sort (flatMap identity freed)),
+      chGone = gone,
+      chLinks = links,
+      chOutside =
+        unique (sort (outside ++ option [] (found => found.srOutside) sources)),
+      chRepos = repos,
+      chAbsent = absent,
+      chTurned = turned,
+      chNames = names,
+      chImporters = option [] (importersAmong names) sources,
+    }
+
+-- The paths that differ from a commit, by name.  Without `--no-renames` a path
+-- that was renamed is listed under its new name alone, and the name it left is
+-- not seen to be gone.  A submodule is listed whatever the repository's
+-- settings say of ignoring one.
+differing : List String
+differing = [
+  "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-color",
+  "--ignore-submodules=none"
+]
+
+untrackedNames : List String
+untrackedNames = ["ls-files", "--others", "--exclude-standard", "-z"]
+
+-- The mode of a link in git's index, and of a submodule.
+linkMode : String
+linkMode = "120000"
+
+gitlinkMode : String
+gitlinkMode = "160000"
+
+-- The path of a `git ls-files -s` entry of the mode [mode].
+entryOf : String -> String -> Option String
+entryOf mode entry = match splitOnce "\t" entry
+  Some (about, path) if startsWith "\{mode} " about => Some path
+  _ => None
+
+isDirectory : String -> <IO> Bool
+isDirectory path = isOk (listDir path)
+
+isLink : String -> <IO> Bool
+isLink path = isSymlink path == Ok True
+
+-- Whether [path] is a git repository of its own: a directory, not a link, that
+-- holds a `.git`.
+isRepository : String -> <IO> Bool
+isRepository path =
+  isDirectory path
+    && not (isLink path)
+    && (fileExists "\{path}/.git" || isDirectory "\{path}/.git")
+
+-- Whether nothing is at [path], not a link either.
+isGone : String -> <IO> Bool
+isGone path =
+  not (fileExists path) && not (isDirectory path) && not (isLink path)
+
+-- Whether [path] is, or is under, the directory [above].
+isUnder : String -> String -> Bool
+isUnder above path = path == above || startsWith "\{above}/" path
+
+-- Whether a module can be read at [path] or through it: a source file, or a
+-- name with no extension, which a directory, a link or a submodule has.
+importable : String -> Bool
+importable path = endsWith ".mdk" path || not (contains "." (baseOf path))
+
+-- The name an import of a module at [path], or behind it, has to write: the
+-- last segment of the path without `.mdk`.
+importName : String -> Option String
+importName path = match moduleStem path
+  "" | "." | ".." => None
+  name => Some name
+
+-- The `.mdk` files under the directory [dir] that git lists there, tracked or
+-- neither tracked nor ignored.  git follows no link and enters no repository
+-- nested in the one [dir] is in.  None for a directory that is not there.
+sourcesUnder : String -> <IO> Result String (List String)
+sourcesUnder dir =
+  if not (isDirectory dir) then
+    Ok []
+  else
+    map
+      (names =>
+        filter
+          fileExists
+          (map (name => if dir == "." then name else "\{dir}/\{name}") names))
+      (gitNames dir [
+        "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+        "*.mdk"
+      ])
+
+-- ── the sources under the working directory ─────────────────────────────────
+
+-- The source files under a directory, and what each imports.  [srFiles] are
+-- their paths, a file a link stands for under the link's path as well: an
+-- import is resolved from where the file is read.  [srOutside] are the links
+-- to a directory that is not in the repository, which are not entered.
+-- [srImports] gives the modules each import of a file may read, as the loader
+-- spells them (`importSpellings`), or `None` for a file that cannot be read or
+-- does not parse.  Every load that reads such a file fails in it, before the
+-- change as after it, so the change makes nothing of what it would import.
+-- [srHolding] are the files whose text holds one of some words.
+public export data Sources = Sources {
+  srFiles : List String,
+  srOutside : List String,
+  srImports : String -> <IO> Option (List (List String)),
+  srHolding : List String -> <IO> List String,
+}
+
+-- Every path git lists under a directory, tracked or neither tracked nor
+-- ignored.  git reads no file for this, so no attribute or setting of a file
+-- hides one.
+listedNames : List String
+listedNames = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+
+-- The most links to a directory a listing enters.
+mostEntered : Int
+mostEntered = 1000
+
+-- With more words than this, every file is taken to hold one: a search of each
+-- text for each word costs more than reading the imports of them all.
+mostWords : Int
+mostWords = 16
+
+-- The sources under [dir].  The files are those git lists, outside the
+-- directories whose name starts with a dot, as a project's are; the files
+-- under a link to a directory of the repository are listed under the link.
+-- The texts are read here and the imports are the parser's, so what is found
+-- does not depend on how git would print a file or on how an import is
+-- spaced.
+export
+sourcesIn : String -> <IO> Result String Sources
+sourcesIn dir = do
+  top <- gitNames dir ["rev-parse", "--show-toplevel"]
+  let above = canonicalOrSelf (trim (optionOr "." (head top)))
+  let outside = Ref []
+  let entered = Ref 0
+  -- The files under the directory at [real], named from [spelled].  [inside]
+  -- are the directories this one was reached through.
+  let listing inside spelled real = do
+    names <- gitNames real listedNames
+    let at name = if spelled == "." then name else "\{spelled}/\{name}"
+    let shown = map at (filter (name => not (inDotDirectory name)) names)
+    let files = filter fileExists (filter (endsWith ".mdk") shown)
+    let links = filter (path => isLink path && isDirectory path) shown
+    below <- traverse
+      (link => match canonicalizePath link
+        Ok target =>
+          if any (== target) (real :: inside) then
+            Ok []
+          else if not (isUnder above target) then
+            outside := link :: !outside
+            Ok []
+          else if !entered >= mostEntered then
+            Err
+              "more than \{intToString mostEntered} links to a directory were followed under the working directory"
+          else
+            entered := !entered + 1
+            listing (real :: inside) link target
+        Err _ => Ok [])
+      links
+    Ok (files ++ flatMap identity below)
+  files <- listing [] dir (canonicalOrSelf dir)
+  let texts = hmNew ()
+  let textOf path = match hmGet path texts
+    Some text => text
+    None =>
+      let text = toOption (readFile path)
+      hmSet path text texts
+      text
+  let parsed = hmNew ()
+  let importsOf path = match hmGet path parsed
+    Some found => found
+    None =>
+      let found = andThen (textOf path) (text =>
+        map importSpellings (toOption (parseLocatedResult text)))
+      hmSet path found parsed
+      found
+  let all = unique (sort files)
+  let holding words =
+    if length words > mostWords then
+      all
+    else
+      filter
+        (path => match textOf path
+          Some text => any (word => contains word text) words
+          None => False)
+        all
+  Ok Sources {
+    srFiles = all,
+    srOutside = unique (sort !outside),
+    srImports = importsOf,
+    srHolding = holding,
+  }
+
+inDotDirectory : String -> Bool
+inDotDirectory path = any (startsWith ".") (split "/" path)
+
+-- The files of [sources] whose imports write one of [names] as a segment of a
+-- module's name.
+export
+importersAmong : List String -> Sources -> <IO> List String
+importersAmong [] _ = []
+importersAmong names sources =
+  let wanted = hmNew ()
+  each (name => hmSet name () wanted) names
+  let isWanted module =
+    any (segment => isSome (hmGet segment wanted)) (split "." module)
+  let writes path = match sources.srImports path
+    Some imports => any (any isWanted) imports
+    None => False
+  filter writes (sources.srHolding names)
+
+-- The files [keep] admits, among [sources], that read one of the files
+-- [targets] through an import, or read a file that does.  A file with no
+-- manifest above it resolves an import from its own directory, or from the
+-- directory of the program that reached it, which is above its own: so an
+-- import of `a.b` in a file reads a target when `a/b.mdk` ends the target's
+-- path and what is before it is the file's directory or above it.
+--
+-- A file is one file under every path that leads to it, so a target is
+-- matched under each of its paths.  A reader is admitted once for each place it
+-- is read at (`placeOf`): through a link in another directory it is another
+-- program, which reads other imports.
+export
+readersOf : (String -> <IO> Bool) -> Sources -> List String -> <IO> List String
+readersOf keep sources targets =
+  let here = canonicalOrSelf "."
+  let lexical path =
+    normalize (if startsWith "/" path then path else "\{here}/\{path}")
+  let spellings = hmNew ()
+  each
+    (path =>
+      let real = canonicalOrSelf path
+      hmSet real (lexical path :: optionOr [] (hmGet real spellings)) spellings)
+    sources.srFiles
+  let marksOf path =
+    lexical path :: optionOr [] (hmGet (canonicalOrSelf path) spellings)
+  let seen = hmNew ()
+  each (target => hmSet (placeOf target) () seen) targets
+  let admitted path =
+    let place = placeOf path
+    if isSome (hmGet place seen) then
+      False
+    else
+      hmSet place () seen
+      True
+  let byStemOf marks =
+    let byStem = hmNew ()
+    each
+      (mark =>
+        let stem = moduleStem mark
+        hmSet stem (mark :: optionOr [] (hmGet stem byStem)) byStem)
+      marks
+    byStem
+  -- The marks of [byStem] that an import of the file at [path] can read.
+  let marksRead byStem path =
+    let home = dirAt (lexical path)
+    let reads module =
+      let segments = split "." module
+      let ending = "/\{join "/" segments}.mdk"
+      filter
+        (mark => match stripSuffix ending mark
+          Some above => isUnder above home
+          None => False)
+        (optionOr [] (hmGet (optionOr "" (last segments)) byStem))
+    match sources.srImports path
+      Some imports => flatMap (flatMap reads) imports
+      None => []
+  -- Each place is admitted once, so the search ends.
+  let go marks =
+    if isEmpty marks then
+      []
+    else
+      let byStem = byStemOf marks
+      let stems = unique (sort (map moduleStem marks))
+      let found =
+        filter
+          (path =>
+            keep path && not (isEmpty (marksRead byStem path)) && admitted path)
+          (sources.srHolding stems)
+      found ++ go (unique (sort (flatMap marksOf found)))
+  go (unique (sort (flatMap marksOf targets)))
+
+-- Where the file at [path] is read: its directory as the system resolves it,
+-- and its own name, a link not followed.  A program that starts there reads
+-- its imports from that directory, so two paths to one file in two
+-- directories are two programs.
+export
+placeOf : String -> <IO> String
+placeOf path = "\{homeOf path}/\{baseOf path}"
+
+-- The directory of the file at [path] as the system resolves it: where a
+-- program that starts at the file reads its imports from.
+export
+homeOf : String -> <IO> String
+homeOf path = canonicalOrSelf (dirAt path)
+
+-- The manifests under [dir] that write, in quotes, a path which read from the
+-- manifest's directory is one of [places] or is under one, or is one of
+-- [packages], as a dependency's directory is written.
+manifestsNaming : String ->
+  List String ->
+  List String ->
+  <IO> Result String (List String)
+manifestsNaming _ [] [] = Ok []
+manifestsNaming dir places packages =
+  let here = canonicalOrSelf "."
+  let under base path = if startsWith "/" path then path else "\{base}/\{path}"
+  let from base path = normalize (under base path)
+  -- A directory is the same one under each of its spellings, so a path is
+  -- compared as it is written and as the system resolves it, which follows
+  -- a link before the `..` after it.
+  let spellings path =
+    let written = under here path
+    [normalize written, resolvedPath written]
+  let within = flatMap spellings places
+  let exactly = flatMap spellings packages
+  let names path =
+    any
+      (spelled =>
+        any (== spelled) exactly || any (mark => isUnder mark spelled) within)
+      (spellings path)
+  -- The dependencies are the ones the loader reads from the manifest.  Any
+  -- other quoted text of it is taken as a path as well, which only adds.
+  let writes manifest =
+    let home = from here (dirAt manifest)
+    let quoted = match readFile manifest
+      Ok text => filter (/= "") (quotedTexts text)
+      Err _ => []
+    any (dep => names (snd dep)) (readDeps (dirAt manifest))
+      || any (text => names (under home text)) quoted
+  map
+    (manifests =>
+      filter
+        writes
+        (map (name => if dir == "." then name else "\{dir}/\{name}") manifests))
+    (gitNames dir [
+      "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+      "medaka.toml", "*/medaka.toml"
+    ])
+
+-- [path] as the system resolves it, as far as it exists: a directory that is
+-- gone is still under the directory its path led to, with every link before
+-- it followed.
+resolvedPath : String -> <IO> String
+resolvedPath path =
+  if fileExists path || isDirectory path then
+    canonicalOrSelf path
+  else match (dirOf path, baseOf path)
+    ("", _) => path
+    (above, name) if above /= path => normalize "\{resolvedPath above}/\{name}"
+    _ => path
+
+-- The texts between double quotes in [text].
+quotedTexts : String -> List String
+quotedTexts text = everyOther (drop 1 (split "\"" text))
+  where
+    everyOther (inside :: _ :: rest) = inside :: everyOther rest
+    everyOther [inside] = [inside]
+    everyOther [] = []
+
+-- The change that is the files [files] and the manifests [manifests], and no
+-- path that is gone or stands for something else.
+export
+changeOf : List String -> List String -> Change
+changeOf files manifests = Change {
+  chFiles = files,
+  chManifests = manifests,
+  chAdded = [],
+  chFreed = [],
+  chGone = [],
+  chLinks = [],
+  chOutside = [],
+  chRepos = [],
+  chAbsent = [],
+  chTurned = [],
+  chNames = [],
+  chImporters = [],
+}
+
+-- ── links ────────────────────────────────────────────────────────────────────
+
+-- The links [links] with a changed path of the repository at [above] on the
+-- way to what they stand for, each with the paths through it that changed: the
+-- link itself, and the path through it when it stands for a directory above
+-- the changed path.  The changed paths are the whole repository's: a link can
+-- lead out of [dir].
+linksReaching : String ->
+  String ->
+  String ->
+  List String ->
+  <IO> Result String (List (String, List String))
+linksReaching _ _ _ [] = Ok []
+linksReaching dir since above links = do
+  tracked <- gitNames dir (differing ++ ["-z", since, "--"])
+  others <- gitNames dir (untrackedNames ++ ["--full-name", "--", ":/"])
+  let place name = "\{above}/\{optionOr name (stripSuffix "/" name)}"
+  -- A changed path as git names it and as it resolves: a link that changed is
+  -- on the way to another under the first, and is what it stands for under
+  -- the second.
+  let changed =
+    unique
+      (sort
+        (flatMap
+          (name => [normalize (place name), realOrWritten (place name)])
+          (tracked ++ others)))
+  Ok (flatMap (reachedBy changed) links)
+
+-- The real path of [path], or the path as written, tidied, when nothing is
+-- there to resolve.
+realOrWritten : String -> <IO> String
+realOrWritten path = resultOrElse (_ => normalize path) (canonicalizePath path)
+
+-- How many links are followed on the way to what one stands for.
+mostHops : Int
+mostHops = 40
+
+-- The links met on the way from the absolute path [path] to what it stands
+-- for, and that path, which need not be there: each segment that is a link is
+-- replaced by the link's text, as the system does, one link after another.
+trailOf : String -> <IO> (List String, String)
+trailOf path = walk mostHops [] "" (split "/" path)
+  where
+    walk _ met done [] = (met, if done == "" then "/" else done)
+    walk hops met done (segment :: rest)
+      | segment == "" || segment == "." = walk hops met done rest
+      | segment == ".." = walk hops met (parentOf done) rest
+      | otherwise =
+        let next = "\{done}/\{segment}"
+        match (hops > 0, readLink next)
+          (True, Ok text) =>
+            walk
+              (hops - 1)
+              (next :: met)
+              (if startsWith "/" text then "" else done)
+              (split "/" text ++ rest)
+          _ => walk hops met next rest
+    parentOf done =
+      let segments = split "/" done
+      join "/" (take (length segments - 1) segments)
+
+-- [link] with the paths through it that changed, when one of the paths
+-- [changed] is on the way to what it stands for, is under one that is, or is
+-- above one.
+reachedBy : List String -> String -> <IO> List (String, List String)
+reachedBy changed link =
+  let (met, target) = trailOf "\{canonicalOrSelf (dirAt link)}/\{baseOf link}"
+  let marks = target :: met
+  let through =
+    flatMap
+      (path => match stripPrefix "\{target}/" path
+        Some rest => ["\{link}/\{rest}"]
+        None =>
+          if any (mark => isUnder mark path || isUnder path mark) marks then
+            [link]
+          else
+            [])
+      changed
+  if isEmpty through then [] else [(link, unique (sort through))]
 
 -- The manifest above [dir] that governs it, when it differs from [since], is new
 -- or is gone.  The nearest decides: one further up is another project's, and with
@@ -102,13 +676,21 @@ isManifest : String -> Bool
 isManifest path = path == "medaka.toml" || endsWith "/medaka.toml" path
 
 gitNames : String -> List String -> <IO> Result String (List String)
-gitNames dir args = match runCommand "git" (gitAsksOnly ++ ["-C", dir] ++ args)
-  Ok (0, out, _) => Ok (filter (/= "") (split "\0" out))
-  Ok (_, _, err) if contains "ot a git repository" err =>
-    Err "the working directory is not in a git repository"
-  Ok (_, _, err) =>
-    Err "git could not say which files changed (\{firstLine err})"
-  Err why => Err "git could not be run (\{why})"
+gitNames dir args =
+  let asked = gitAsksOnly ++ asWritten ++ ["-C", dir] ++ args
+  match runCommand "git" asked
+    Ok (0, out, _) => Ok (filter (/= "") (split "\0" out))
+    Ok (_, _, err) if contains "ot a git repository" err =>
+      Err "the working directory is not in a git repository"
+    Ok (_, _, err) =>
+      Err "git could not say which files changed (\{firstLine err})"
+    Err why => Err "git could not be run (\{why})"
+
+-- A user's settings that change which names git prints, set as the calls
+-- here read them: `diff.relative` leaves out the paths outside the directory
+-- git is run in, and names the others from it.
+asWritten : List String
+asWritten = ["-c", "diff.relative=false"]
 
 firstLine : String -> String
 firstLine text = match split "\n" (trim text)
@@ -118,32 +700,44 @@ firstLine text = match split "\n" (trim text)
 -- What a check of files with their dependents says.  [cdFiles] are the
 -- `{"file", "diagnostics"}` entries to report, [cdLines] the answer's text for the
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
--- programs of their own, which no check here read.
+-- programs of their own, which no check here read, and [cdReaders] those with no
+-- manifest above them that read one of them.  The caller checks both
+-- (`tools.mcp.checkedPrograms`), the readers while it has time.
 public export data Changed = Changed {
   cdFiles : List Json,
   cdLines : List String,
   cdProjects : List Json,
   cdErrors : Int,
   cdAlone : List String,
+  cdReaders : List String,
 }
 
 mostNamed : Int
 mostNamed = 20
 
--- The check of [files], each with the files of its project that depend on it, and
--- of every file of a project whose manifest is one of [manifests]; where a manifest
--- is gone and no project is above it, of each file under its directory as a program
--- of its own.  The checks of dependents load about [limit] files in all, and with
--- [within] none that the files do not need is started after that many seconds.
+outsideLine : String -> String
+outsideLine link =
+  "INCOMPLETE: \{link} is a link that leads out of the repository, so the files behind it were not looked at."
+
+-- The check of the files of [change], each with the files of its project that
+-- depend on it, and of every file of a project whose manifest is one of its
+-- manifests; where a manifest is gone and no project is above it, of each file
+-- under its directory as a program of its own.  A file that imports a module that
+-- is gone is checked as a changed file is, and so are the files under [dir]
+-- with no manifest above them that read a changed file with none.  The checks
+-- of dependents load about [limit] files in all, and with [within] none that
+-- the files do not need is started after that many seconds.
 export
 checkWithDependents : Session ->
   Toolchain ->
   Int ->
   Option Int ->
-  List String ->
-  List String ->
+  String ->
+  Change ->
   <IO> Changed
-checkWithDependents session toolchain limit within files manifests =
+checkWithDependents session toolchain limit within dir change =
+  let files = change.chFiles
+  let manifests = change.chManifests
   let stdlibDir = toolchain.tcStdlibDir
   let started = monotonicSec ()
   let mayStart () = match within
@@ -155,40 +749,124 @@ checkWithDependents session toolchain limit within files manifests =
   let standing = hmNew ()
   let standAlone =
     file =>
-      let real = canonicalOrSelf file
-      if isNone (hmGet real standing) then
-        hmSet real () standing
+      let place = placeOf file
+      if isNone (hmGet place standing) then
+        hmSet place () standing
         alone := file :: !alone
+  let listed = hmNew ()
+  let changedIn =
+    root file =>
+      let real = canonicalOrSelf file
+      if isNone (hmGet real listed) then
+        hmSet real () listed
+        if isNone (hmGet root roots) then order := root :: !order
+        hmSet root (file :: optionOr [] (hmGet root roots)) roots
   each
     (file =>
       let root = rootOf stdlibDir file
-      if isProject stdlibDir root then
-        if isNone (hmGet root roots) then order := root :: !order
-        hmSet root (file :: optionOr [] (hmGet root roots)) roots
-      else
-        standAlone file)
+      if isProject stdlibDir root then changedIn root file else standAlone file)
     files
+  -- A path that is gone, or that stands for something else now, changes what
+  -- an import reads without changing the file that writes it.  The files whose
+  -- imports name one are checked as changed files.
+  each
+    (file =>
+      let root = rootOf stdlibDir file
+      if isProject stdlibDir root then changedIn root file else standAlone file)
+    change.chImporters
+  -- A project's files are found by what depends on them.  A file with no
+  -- manifest above it has no project to say so: its readers are found by
+  -- their imports.
+  let outsideProjects file = not (isProject stdlibDir (rootOf stdlibDir file))
+  let (readers, unread) = match reverse !alone
+    [] => ([], [])
+    standing => match sourcesIn dir
+      Ok sources => (
+        readersOf outsideProjects sources standing,
+        map
+          outsideLine
+          (filter
+            (link => not (any (== link) change.chOutside))
+            sources.srOutside),
+      )
+      Err why => (
+        [],
+        [
+          "INCOMPLETE: \{why}, so the files with no manifest above them that read a changed file were not looked for.",
+        ],
+      )
+  let readerLines =
+    unread
+      ++ (match length readers
+        0 => []
+        1 => [
+          "1 file with no manifest above it reads a changed file through its imports.",
+        ]
+        n => [
+          "\{intToString n} files with no manifest above them read a changed file through their imports.",
+        ])
+  let pathLines =
+    map (path => "\{path} is gone.") change.chGone
+      ++ map
+        (link => "\{link} is a link, and what it stands for differs.")
+        (filter (link => not (any (== link) change.chOutside)) change.chLinks)
+      ++ map outsideLine change.chOutside
+      ++ map
+        (repo =>
+          "\{repo} is a git repository of its own, and differs: every .mdk file git lists in it is taken as changed.")
+        change.chRepos
+      ++ map
+        (path => "\{path} is a submodule that is not checked out.")
+        change.chAbsent
+      ++ map
+        (path => "\{path} is a directory now, and was not one.")
+        change.chTurned
+  let importerLines = match (change.chNames, length change.chImporters)
+    ([], _) => []
+    (names, 0) => [
+      "No file under the working directory writes an import that names \{quoted names}.",
+    ]
+    (names, 1) => [
+      "The 1 file under the working directory whose imports name \{quoted names} is checked as a changed file.",
+    ]
+    (names, n) => [
+      "The \{intToString n} files under the working directory whose imports name \{quoted names} are checked as changed files.",
+    ]
   let governed = hmNew ()
+  let govern =
+    root =>
+      hmSet (canonicalOrSelf root) () governed
+      if isNone (hmGet root roots) then
+        order := root :: !order
+        hmSet root [] roots
+  -- A new manifest takes the files under it out of the project above, whose
+  -- imports of them no longer resolve.
+  let addedLines =
+    flatMap
+      (manifest =>
+        let above = rootOf stdlibDir (dirAbove (dirAt manifest))
+        if isProject stdlibDir above then
+          govern above
+          [
+            "\{manifest} is new: the files under it left the project at \{above}, so every file of that project is checked.",
+          ]
+        else
+          [])
+      change.chAdded
   each
     (manifest =>
       let root = rootOf stdlibDir (dirAt manifest)
       if isProject stdlibDir root then
-        hmSet (canonicalOrSelf root) () governed
-        if isNone (hmGet root roots) then
-          order := root :: !order
-          hmSet root [] roots
+        govern root
       else
         -- A file under a manifest of its own further down is that project's
-        -- still, and that project did not change.  The directory can be gone
-        -- with its manifest.
-        match listDir (dirAt manifest)
-          Ok _ =>
-            each
-              (file =>
-                if not (isProject stdlibDir (rootOf stdlibDir file)) then
-                  standAlone file)
-              (collectMdkFiles (dirAt manifest))
-          Err _ => ())
+        -- still, and that project did not change.
+        each
+          (file =>
+            if isUnder (dirAt manifest) file
+              && not (isProject stdlibDir (rootOf stdlibDir file)) then
+              standAlone file)
+          change.chFreed)
     manifests
   let changedRoots = reverse !order
   let changed = hmNew ()
@@ -237,13 +915,31 @@ checkWithDependents session toolchain limit within files manifests =
   Changed {
     cdFiles = flatMap (r => r.prFiles) reports,
     cdLines =
-      flatMap
-        (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
-        reports,
+      pathLines
+        ++ addedLines
+        ++ importerLines
+        ++ readerLines
+        ++ flatMap
+          (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
+          reports,
     cdProjects = map (r => r.prJson) reports,
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
+    cdReaders = readers,
   }
+
+-- [names] as an answer writes them: the first few, each in backticks.
+quoted : List String -> String
+quoted names =
+  let more = length names - mostNamed
+  join ", " (map (name => "`\{name}`") (take mostNamed names))
+    ++ (if more > 0 then " and \{intToString more} more" else "")
+
+-- The last segment of the module the file [path] is.
+moduleStem : String -> String
+moduleStem path =
+  let name = baseOf path
+  optionOr name (stripSuffix ".mdk" name)
 
 -- The directory that holds the file [path].
 dirAt : String -> String
@@ -394,6 +1090,19 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
       []
     else
       ["A file of the project changed while this ran: call again."]
+  -- A program that starts at a second path to a file, in another directory,
+  -- reads its imports from there.  That is another load, and none is made of it.
+  let startsProgram path =
+    endsWith "_test.mdk" path
+      || option False declaresMain (sourceText snap path)
+  let elsewhere =
+    map
+      fst
+      (filter
+        ((path, at) =>
+          canonicalOrSelf (dirAt path) /= canonicalOrSelf (dirAt at)
+            && startsProgram at)
+        (secondPaths snap))
   let said = hmNew ()
   each (f => hmSet (shown f.fdFile) () said) check.skFindings
   let unread =
@@ -408,6 +1117,9 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
         ++ listed
           "INCOMPLETE: these files of the project do not parse, so whether they depend on the change is not known, and no check read them"
           unread
+        ++ listed
+          "INCOMPLETE: these paths are links to a file of the project that starts a program, and the program as it starts at the link, which reads its imports from the link's directory, was NOT checked"
+          elsewhere
         ++ (headline
           :: flatMap fileLines (items "files" (jObject [("files", entries)])))
         ++ (if leftOut == 0 then

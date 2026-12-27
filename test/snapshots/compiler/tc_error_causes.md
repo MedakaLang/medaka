@@ -1,5 +1,5 @@
 # META
-source_lines=718
+source_lines=720
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_error_causes: what the type errors of a module come from.
@@ -311,6 +311,8 @@ namesConstructor binding =
     startsUpper
     (andThen (stripPrefix globalMark binding) (last << split "."))
 
+-- The key of a local binder in a table of them.
+export
 localBinding : BinderId -> String
 localBinding (BinderId m i) = "\{m}#\{intToString i}"
 
@@ -789,7 +791,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "globalMark" () (ELit (LString "g:")))
 (DTypeSig false "namesConstructor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "namesConstructor" ((PVar "binding")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "startsUpper")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "stripPrefix") (EVar "globalMark")) (EVar "binding"))) (EBinOp "<<" (EVar "last") (EApp (EVar "split") (ELit (LString ".")))))))
-(DTypeSig false "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DTypeSig true "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "localBinding" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Sites") (TyFun (TyApp (TyCon "List") (TyCon "Cause")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "walk" ((PVar "sites") (PVar "result") (PVar "e")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "note") (EVar "sites")) (EVar "e")) (EBinOp "++" (EVar "result") (EApp (EApp (EVar "valueCauses") (EVar "sites")) (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "walkInside") (EVar "sites")) (EVar "result")) (EApp (EVar "stripLocE") (EVar "e"))))))
@@ -969,7 +971,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "globalMark" () (ELit (LString "g:")))
 (DTypeSig false "namesConstructor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "namesConstructor" ((PVar "binding")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "startsUpper")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "stripPrefix") (EVar "globalMark")) (EVar "binding"))) (EBinOp "<<" (EVar "last") (EApp (EVar "split") (ELit (LString ".")))))))
-(DTypeSig false "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
+(DTypeSig true "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "localBinding" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Sites") (TyFun (TyApp (TyCon "List") (TyCon "Cause")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "walk" ((PVar "sites") (PVar "result") (PVar "e")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "note") (EVar "sites")) (EVar "e")) (EBinOp "++" (EVar "result") (EApp (EApp (EVar "valueCauses") (EVar "sites")) (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "walkInside") (EVar "sites")) (EVar "result")) (EApp (EVar "stripLocE") (EVar "e"))))))
