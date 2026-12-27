@@ -619,11 +619,17 @@ indexed xs = mapWithIndex (i x => (i, x)) xs
    (6, [0, 1, 3]) -}
 export
 mapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
-mapAccum _ s [] = (s, [])
-mapAccum f s (x :: xs) =
+mapAccum f s xs = mapAccumOnto f s xs []
+
+mapAccumOnto : (s -> a -> <e> (s, b)) ->
+  s ->
+  List a ->
+  List b ->
+  <e> (s, List b)
+mapAccumOnto _ s [] ys = (s, reverse ys)
+mapAccumOnto f s (x :: xs) ys =
   let (s2, y) = f s x
-  let (s3, ys) = mapAccum f s2 xs
-  (s3, y :: ys)
+  mapAccumOnto f s2 xs (y :: ys)
 
 {- | Like `mapAccum`, but threads the state from right to left.
 
@@ -1520,10 +1526,17 @@ group xs = groupBy (==) xs
    ([3, 4], [1, 2]) -}
 export
 partition : (a -> <e> Bool) -> List a -> <e> (List a, List a)
-partition _ [] = ([], [])
-partition p (x :: xs) =
-  let (yes, no) = partition p xs
-  if p x then (x :: yes, no) else (yes, x :: no)
+partition p xs = partitionOnto p xs [] []
+
+partitionOnto : (a -> <e> Bool) ->
+  List a ->
+  List a ->
+  List a ->
+  <e> (List a, List a)
+partitionOnto _ [] yes no = (reverse yes, reverse no)
+partitionOnto p (x :: xs) yes no
+  | p x = partitionOnto p xs (x :: yes) no
+  | otherwise = partitionOnto p xs yes (x :: no)
 
 {- | The values inside the `Some`s, with the `None`s dropped.
 
@@ -1564,13 +1577,14 @@ errs ((Ok _) :: rest) = errs rest
    (["boom"], [1, 3]) -}
 export
 partitionResults : List (Result e a) -> (List e, List a)
-partitionResults [] = ([], [])
-partitionResults ((Ok x) :: rest) =
-  let (es, xs) = partitionResults rest
-  (es, x :: xs)
-partitionResults ((Err e) :: rest) =
-  let (es, xs) = partitionResults rest
-  (e :: es, xs)
+partitionResults rs = partitionResultsOnto rs [] []
+
+partitionResultsOnto : List (Result e a) -> List e -> List a -> (List e, List a)
+partitionResultsOnto [] es xs = (reverse es, reverse xs)
+partitionResultsOnto ((Ok x) :: rest) es xs =
+  partitionResultsOnto rest es (x :: xs)
+partitionResultsOnto ((Err e) :: rest) es xs =
+  partitionResultsOnto rest (e :: es) xs
 
 {- | Each distinct element paired with the number of times it occurs.
 

@@ -127,11 +127,13 @@ polarityEntriesPublicOnly decls entries =
 
 -- The keys of [decls] that leave the module: `declExportsIn nsTypes`, `DAttrib` unwrapped.
 polarityPublicKeys : List Decl -> List TabKey
-polarityPublicKeys [] = []
-polarityPublicKeys ((DAttrib _ d) :: rest) = polarityPublicKeys (d :: rest)
-polarityPublicKeys (d :: rest) =
-  (if declExportsIn nsTypes d then declPolarityKeys [d] else [])
-    ++ polarityPublicKeys rest
+polarityPublicKeys decls = flatMap publicPolarityKeys decls
+
+publicPolarityKeys : Decl -> List TabKey
+publicPolarityKeys (DAttrib _ d) = publicPolarityKeys d
+publicPolarityKeys d
+  | declExportsIn nsTypes d = declPolarityKeys [d]
+  | otherwise = []
 
 -- Membership index over a `TabKey` list, bucketed by the bare name: the probe
 -- reads the name already stored in the key (no rendering, no allocation), and
