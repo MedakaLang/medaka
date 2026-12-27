@@ -926,9 +926,9 @@ checkAsked session toolchain args paths = match firstUnreadable paths
     withStyle False toolchain args files (() =>
       if dependents then
         checkChanged session toolchain args [] (changeOf files [])
-      else match checkedAlone toolchain paths
+      else match checkedAlone toolchain paths [] (_ => True)
         Err reply => reply
-        Ok (body, notices) => ToolReply {
+        Ok (body, notices, _, _) => ToolReply {
           body = DiagnosticFiles body,
           isError = hasManifestFault body,
           notices = notices,
@@ -1030,31 +1030,37 @@ checkChanged : Session ->
 checkChanged session toolchain args said change =
   let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
   let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
+  let started = monotonicSec ()
+  let inTime () = monotonicSec () - started < intToFloat within
   let found =
     checkWithDependents session toolchain limit (Some within) "." change
-  let alone = match found.cdAlone
-    [] => Ok ("{\"files\":[]}", [])
-    paths => checkedAlone toolchain paths
-  match alone
+  match checkedAlone toolchain found.cdAlone found.cdReaders inTime
     Err reply => reply
-    Ok (body, notices) =>
+    Ok (body, notices, checked, late) =>
       let own = match parse body
         Ok doc => doc
         Err _ => jObject [("files", jArray [])]
       let ownLines =
-        if isEmpty found.cdAlone then
+        if isEmpty checked then
           []
         else
           [
-            "Checked alone, with no project manifest above \{if length found.cdAlone == 1 then "it" else "them"}: \{joinWith ", " found.cdAlone}",
+            "Checked alone, with no project manifest above \{if length checked == 1 then "it" else "them"}: \{joinWith ", " checked}",
             diagnosticsSummary own,
           ]
+      -- A reader is a program of its own, and each is a check: those the
+      -- call's seconds did not reach are named, before what was found.
+      let lateLines = match late
+        [] => []
+        _ => [
+          "INCOMPLETE: these files with no manifest above them read a changed file and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{joinWith ", " (take 20 late)}\{if length late > 20 then " and \{intToString (length late - 20)} more" else ""}",
+        ]
       let files =
         found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
       ToolReply {
         body =
           Worded
-            (joinWith "\n" (said ++ found.cdLines ++ ownLines))
+            (joinWith "\n" (said ++ lateLines ++ found.cdLines ++ ownLines))
             (jObject [
               ("files", jArray files),
               ("projects", jArray found.cdProjects),
@@ -1063,30 +1069,55 @@ checkChanged session toolchain args said change =
         notices = notices,
       }
 
--- Each of [paths] checked as a program of its own, under its own project's profile:
--- the `{"files": [...]}` document as text, and the notices of the check.
+-- Each of [needed] checked as a program of its own, under its own project's
+-- profile, and each of [further] while [inTime] says so: the `{"files": [...]}`
+-- document as text, the notices of the check, the files checked and those of
+-- [further] that were not.
 checkedAlone : Toolchain ->
   List String ->
-  <IO> Result ToolReply (String, List (String, Json))
-checkedAlone toolchain paths =
+  List String ->
+  (Unit -> <IO> Bool) ->
+  <IO> Result ToolReply (String, List (String, Json), List String, List String)
+checkedAlone toolchain needed further inTime =
   let stdlibDir = toolchain.tcStdlibDir
   let notices = Ref []
   let note = msg => notices := msg :: !notices
-  let checked =
-    map
-      (checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note)
-      (distinctFiles paths)
+  let must = distinctFiles needed
+  let more =
+    filter
+      (file => not (any (== file) must))
+      (distinctFiles (needed ++ further))
+  let checkOne =
+    checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note
+  let first = map (file => (file, checkOne file)) must
+  let late = Ref []
+  let rest =
+    filterMap
+      (file =>
+        if inTime () then
+          Some (file, checkOne file)
+        else
+          late := file :: !late
+          None)
+      more
+  let checked = first ++ rest
   let body = match checked
-    [(json, _)] => json
-    _ => mergedFiles (map fst checked)
+    [] => "{\"files\":[]}"
+    [(_, (json, _))] => json
+    _ => mergedFiles (map (pair => fst (snd pair)) checked)
   match reverse !notices |> unique
-    [] => Ok (body, [])
+    [] => Ok (body, [], map fst checked, reverse !late)
     messages =>
       let reason = joinWith "\n" messages
       if envOr "MEDAKA_STRICT" "" /= "" then
         Err (toolArgError reason)
       else
-        Ok (body, [("staleStdlibInterfaces", JString reason)])
+        Ok (
+          body,
+          [("staleStdlibInterfaces", JString reason)],
+          map fst checked,
+          reverse !late,
+        )
 
 -- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
 -- file of such a project was checked, so the call was not done: its diagnostic says
