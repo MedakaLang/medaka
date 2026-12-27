@@ -94,11 +94,14 @@ the design intends, where it is stricter than it needs to be, or where a
 guarantee stops short. Where an issue is filed, its number is the thing to
 search for.
 
-- **File confinement checks a path, then uses it.** The runtime resolves the
-  path to check it, and the operating system resolves it again to open it. A
-  symlink swapped inside the granted tree between the two can escape it.
-  Closing this needs resolution beneath the granted directory (`openat` with
-  `O_NOFOLLOW`, or `openat2`). [#3585](https://github.com/MedakaLang/medaka/issues/3585)
+- **Some file calls check a path, then use it.** A call that opens a file's
+  contents or lists a directory walks beneath the granted directory and acts
+  where the walk ends, so nothing swapped in between moves it. The calls that
+  act on a directory entry, or ask what a file is, are checked by the same
+  walk and then made by the path. On Linux they judge what they hold. On
+  macOS, and for every call under the tree evaluator, a symlink swapped
+  between the check and the call can escape the granted tree.
+  [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A bound is read when its function is entered.** A program cannot move a
   bound it is running under by putting a link at a name the bound is spelled
   through. A function called again reads its bound again, so one that planted
@@ -109,7 +112,7 @@ search for.
 - **Names move within a write bound.** `rename` needs `FileWrite` on both names
   alone, so a read bound that lies inside a write bound does not hold against
   the program's own renames.
-- **The wasm host confines a file operation as native does, with two
+- **The wasm host confines a file operation as native does, with four
   differences.** A pattern grant such as `"cfg/*"` builds for
   `medaka build --target wasm`, and the host checks each path, compared as
   bytes, against the grant the call writes and against each declared bound it
@@ -117,7 +120,12 @@ search for.
   as `fs.readLines` or `fs.isFile`, which only passes on the grant its caller writes.
   The differences: the browser's in-memory file system has no symbolic links,
   and the host measures paths against Linux's 4096-byte `PATH_MAX`, where a
-  native build on macOS has 1024.
+  native build on macOS has 1024. Under node the host checks a path and then
+  calls by it, as the tree evaluator does, so a symlink swapped between the
+  two can escape there. And the host and the tree evaluator know a place by
+  its path, so where a short path leads, through links, to a place whose own
+  path is longer than the system reads, they fail the call, and a native
+  build judges it.
 - **An opened existential or an instance head's index grants the whole
   domain.** Neither has a caller to supply an authority. The declaration that
   reaches one is held to its declared row, which is the bound, rather than the

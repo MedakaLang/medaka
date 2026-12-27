@@ -190,7 +190,7 @@ The help line is the line `medaka manifest` prints for the refused effect.
 
 The file paths a policy grants also hold while the program runs. `FileRead =
 "notes/*"` admits a program whose row names `notes/link/*`, and each file that
-program reaches must still lie inside `notes/` as a real path, so a read through
+program reaches must still lie inside `notes/` as a file, so a read through
 a link that leads out of `notes/` is refused with `ENOTCAPABLE`. The programs
 a policy grants hold the same way, by the file that would run. `Exec = "git"` is
 the `git` that `PATH` gives when the run starts, and `Exec = "./git"` is the file

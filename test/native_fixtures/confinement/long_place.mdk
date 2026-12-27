@@ -1,0 +1,35 @@
+-- A short path can name a place whose own text is longer than a path may be:
+-- each `h` below is a link three long-named directories down. The runtime
+-- holds directories, so it walks there and judges the place. The tree
+-- evaluator and the wasm host know a place by its text, which the system
+-- refuses to look at, so they cannot tell a file there from a link that leads
+-- out, and fail the call. An OS error prints as `Err (host)`.
+-- run.sh builds the tree (long_tree) and runs this from long/: at the bottom
+-- `kept` is a file and `out` a link to long/secret.txt, and `s` is a link to
+-- a directory where the name `app-` and 250 zeros is a link to that file too.
+-- A link's target takes the link's place in the path, and the path that makes
+-- may be no longer than a path may be: in/long is a link to in/d whose target
+-- is nearly that long, so what follows it is too much, on every engine.
+import string.{contains, repeat}
+
+readIn : String -> <FileRead "in/*"> Result String String
+readIn name = readFile ("in/" ++ name)
+
+writeIn : String -> <FileWrite "in/*"> Result String Unit
+writeIn name = writeFile ("in/" ++ name) "pwned"
+
+readApp : String -> <FileRead "s/app-*"> Result String String
+readApp name = readFile ("s/app-" ++ name)
+
+said : Result String String -> String
+said (Ok s) = "Ok \{s}"
+said (Err e) =
+  if contains "the granted authority" e then "Err refused" else "Err (host)"
+
+main =
+  println "a file there: \{said (readIn "h/h/h/h/h/h/kept")}"
+  println "a link out, read: \{said (readIn "h/h/h/h/h/h/out")}"
+  println "a link out, written: \{said (map (_ => "") (writeIn "h/h/h/h/h/h/out"))}"
+  println "under a stem: \{said (readApp (repeat 250 "0"))}"
+  println "a target too long: \{said (readIn ("long/" ++ repeat 20 "e/../" ++ "g"))}"
+  println "secret.txt holds: \{resultOr "?" (readFile "secret.txt")}"

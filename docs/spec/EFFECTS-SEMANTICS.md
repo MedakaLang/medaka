@@ -252,34 +252,92 @@ derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
 accepted back as a policy, so a policy may name it, with the same exact meaning. A
 `Set` member is a name, where `*` is an ordinary character.
 
-**A file path is confined by its canonical form, at the call.** The order above
+**A file path is confined by the place it names, at the call.** The order above
 is on strings, and a string is not a file: `"cfg/" ++ "../secret.txt"` lies
 within `"cfg/*"`, and the operating system resolves the `..`. So each
 parameterized file extern receives the authority granted at its call (§8) and
-refuses a path unless some granted element admits the path's canonical form:
+refuses a path unless some granted element admits it. An element admits a path
+first by its text and then by a walk of the file system:
+
+- *By text.* The path is made absolute over the working directory, with empty
+  and `.` components dropped, and is read as the checker reads it (below): a
+  `..` removes the component before it. Read so, it must lead into the
+  element: be an exact element's own text, or lie under a pattern's directory
+  with a next component that begins with the stem. A `..` that would remove a
+  component of the pattern's directory, or the component a stem admits, puts
+  the path outside the element whatever the file system holds:
+  `cfg/sub/../a.txt` leads into `"cfg/*"`, and `cfg/../cfg/a.txt` does not.
+  Nothing is looked up for a path that fails here.
+- *An element has two texts.* One is the element as written, made absolute the
+  same way. The other is its canonical form (below), taken when its authority
+  is: for the call's own grant at the call, and for a declared bound once,
+  when the bound is entered (below). A path may lead into either, so a path
+  can be spelled through a link the element is spelled through. A path that
+  leads into the written text is admitted only while that text still leads to
+  the directory the canonical form names.
+- *By walking.* The directory the canonical form names is opened with no link
+  followed, so a component of it that has become a link admits nothing. The
+  rest of the path is walked beneath that directory, one component at a time.
+  A `..` returns to the directory before it and never above the element's
+  directory. A symbolic link whose target is a relative path is followed from
+  the directory that holds it, under the same rule: one that leads out of the
+  element's directory is outside the element, even when another element
+  admits where it leads. A link whose target is an absolute path is outside
+  every element, wherever it leads. At most 40 links are followed. Under a
+  stem, the component the stem admits is never a link that is followed. What
+  the walk reaches is a *place*: a name in a directory, or a directory itself.
+- An extern that acts on an entry rather than on what it names (`removeFile`,
+  `removeDir`, `rename`, `renameLink`, `makeDir`, `setFileMode`,
+  `createSymlink`, `isSymlink`, `readLink`, `pathEntryExists`) does not follow
+  a link at the last component: its place is that name in the directory the
+  walk reached. That holds for a path whose text ends in a name. A path that
+  ends in `/` or `.` names a directory: its last component is followed and
+  must be a directory, for every extern, so `setFileMode "cfg/link/"` is
+  refused when `cfg/link` leads outside the bound, and a write to such a path
+  makes no file. Any other extern follows a
+  link at the last component as it follows one on the way. A link there whose
+  target is absent names no place.
+- An exact element admits the path whose text is its own. To an extern that
+  acts on an entry it admits the entry it names: `removeFile "latest"` under
+  the grant `"latest"` removes a link of that name, and never what the link
+  points at. To any other extern it admits the file it led to when its
+  authority was taken, and a link found at that file's place later admits
+  nothing. A pattern `d/s*` admits what lies in `d` under a first component
+  that begins with `s`, and `*` alone admits every path. A pattern whose stem
+  `s` is empty also admits `d` itself. To an extern that acts on an entry,
+  and where no directory is at `d` yet, that is the name `d` has in the
+  directory that holds it, so `makeDir "out"` under `"out/*"` makes the
+  directory. A link at that name is another entry, which the pattern does not
+  admit.
+- Every authority a call is under must admit it: its own grant and each
+  declared bound around it (below). Those that name a place must name the
+  same one. A grant that is exactly the call's path, which is what a literal
+  path derives, says nothing the path does not, and is not asked.
+- The empty path is refused, and so is every path under the empty authority,
+  which a call receives as the one empty element. An element that is empty,
+  or whose directory has no canonical form when its authority is taken,
+  admits nothing.
+
+The extern that opens a file's contents or lists a directory then acts at the
+place it was judged at: it opens the name in the directory the walk holds,
+with no link followed. A name that changes after the check does not move such
+a call. The other externs are judged the same way and then act as §7 says
+("Check, then use").
+
+**The canonical form** is what an element is taken as, what a program started
+under `Exec` is judged by (below), and what judges a path whose text lies under
+`/proc`, or is one of the names `/dev` has for the process's own descriptors
+(`/dev/fd`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`), where a link is not
+an ordinary link:
 
 - The canonical form of a path is its `realpath`, with `..` and every symlink
   resolved. A path that does not exist yet (a file about to be written) is the
   canonical form of its deepest existing ancestor followed by the remaining
   components, none of which may be `..`; if the first of them exists but does not
   resolve (a dangling or looping symlink, whose target could lie anywhere) the
-  path has no canonical form. An extern that acts on an entry rather than on
-  what it names (`removeFile`, `removeDir`, `rename`, `renameLink`, `makeDir`,
-  `setFileMode`, `createSymlink`, `isSymlink`, `readLink`,
-  `pathEntryExists`) takes the canonical form of the entry's directory
-  followed by the entry's own name. That holds for a path whose text ends in
-  a name. After a trailing `/` or `.` the system resolves the name before it,
-  links included, so such a path is judged by its followed form by every
-  extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
-  the bound. On Linux an extern that acts on an entry opens the entry's
-  directory, judges the entry by where the system says that directory is, and
-  makes its call in the open directory, so a name that changes between the
-  check and the call does not carry the call outside the bound. An extern that
-  asks what a file is, or sets its time, does the same with the file, and so
-  does one that inspects an entry or sets its mode through a path that ends
-  in `/` or `.`. Where the system gives no path for what is open (no `/proc`),
-  the name is read again and compared with what is held; the threat model
-  lists that and the other limits.
+  path has no canonical form. An element taken for an extern that acts on an
+  entry is the canonical form of the entry's directory followed by the
+  entry's own name.
 - A path has no canonical form, and is refused, when the file it reaches is
   not the file its canonical name reaches. On Linux a link such as
   `/proc/<pid>/root` leads into the file tree another process sees, and its
@@ -299,24 +357,22 @@ refuses a path unless some granted element admits the path's canonical form:
   the file is one that names the descriptor. No other link of `/proc` has this
   form, and no program is started by it: `runCommand` on such a path is
   refused under any `Exec` bound.
-- Each element is canonicalized the same way, a relative one against the
-  working directory: the elements of the call's own grant at the call, and the
-  elements of a declared bound once, when the bound is entered (below). An
-  exact element admits the path whose
-  canonical form equals its own. To an extern that acts on an entry it also
-  admits the entry it names, the element's own canonical form taken as an
-  entry's: `removeFile "latest"` under the grant `"latest"` removes a link
-  of that name, and never what the link points at. A pattern `d/s*` admits a canonical path that
-  begins with the canonical `d` followed by `/s`; a pattern whose stem `s` is
-  empty also admits `d` itself, and `*` alone admits every path.
-- A path with no canonical form is refused. So is every path under the empty
-  authority, which a call receives as the one empty element.
+- For such a path an exact element admits the path whose canonical form
+  equals its own, and a pattern `d/s*` a canonical path that begins with the
+  canonical `d` followed by `/s`. A path with no canonical form is refused.
 
 The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`,
-or, for a path with no canonical form,
+or, for the empty path, a link whose target is absent, and a path with no
+canonical form,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
-from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing.
+from `fileExists`, whose answer could otherwise be mistaken for a real one. A
+link whose target is absent and would lie outside the element is outside it:
+the target is not looked at. A component that is absent on the way, or is no
+directory, is the operating system's error and no refusal: the call is not
+made and returns that error, and `fileExists` and `pathEntryExists` answer
+`False`. So is a path that leads more than 127 directories below its
+element's (`ENAMETOOLONG`). The whole domain confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
@@ -510,7 +566,7 @@ target that grants no file label the narrow atom bounds as it does alone.
 
 **A declared bound names the files its elements named when it was entered.**
 The runtime takes the canonical form of each element of a bound once, and
-compares every path against those forms until the bounded body returns. A
+judges every path by those forms until the bounded body returns. A
 program that may write a name one of its own bounds is spelled through (a
 pattern's directory, which the pattern admits as an entry, or an exact
 element) could otherwise put a link there and move the bound with it. The body
@@ -2436,27 +2492,34 @@ it can exercise at `L` is `⊑ M(L)`. In particular a parameterized bound confin
 α ⊤-fallback guarantees runtime-chosen targets cannot escape the bound. This is the
 theorem the whole apparatus exists to deliver. For the file labels the native
 runtime and `medaka run` extend it from strings to files: each refuses a path
-whose canonical form its call grant or an enclosing declared bound does not
-admit (§2.3), so a named component or a runtime-chosen suffix cannot walk out
-of `"cfg/*"` through `..` or a symlink
-that is in place when the path is checked, and a link the program makes
-cannot move a bound it runs under (§2.3). Five edges bound that claim:
+that its call grant or an enclosing declared bound does not admit (§2.3), so
+a named component or a runtime-chosen suffix cannot walk out of `"cfg/*"`
+through `..` or a symlink, and a link the program makes cannot move a bound
+it runs under (§2.3). Five edges bound that claim:
 
-- **Check, then use.** On Linux, a built binary and `medaka run` judge the
-  file a call holds: the call opens the file or the directory that holds the
-  entry, asks the kernel which file that is, judges that, and acts on what it
-  opened, so a symlink swapped inside the granted tree after the check reaches
-  no file outside the bound. (A write whose name is swapped can still leave a
-  new, empty file where the link led; the threat model lists it.) On macOS, and under the tree evaluator on any system, the path
-  string is resolved once to check it and the operating system resolves it
-  again to perform the operation; a symlink swapped between the two can
-  escape the tree there.
+- **Check, then use.** In a built binary and under `medaka run`, on Linux and
+  macOS, an extern that opens a file's contents or lists a directory acts at
+  the place it was judged at (§2.3): the walk holds each directory it enters,
+  and the file is opened by its name in the last of them, with no link
+  followed. A symlink swapped in at any point reaches no file outside the
+  bound, and a write makes no file there. The other file externs are judged
+  by the same walk and then act by the path. On Linux such a call opens the
+  file or the directory that holds the entry, asks the kernel which file that
+  is, judges that by its canonical form, and acts on what it opened, so a
+  swap after the check is refused. On macOS it compares or holds nothing the
+  kernel names, and under the tree evaluator on any system the path string is
+  checked once and the operating system resolves it again to perform the
+  operation; a symlink swapped between the two can escape the tree there.
+  The tree evaluator and the wasm host hold no directory, so they know a
+  place by its path. A component they cannot look at is not known to be
+  absent, and fails the call. A place whose path is longer than the system
+  reads is one: the runtime judges it, and these two fail the call.
 - **The wasm target.** Its host makes the same check, for a pattern grant
   (`"cfg/*"`) as for an exact path, against the call's grant and each enclosing
   declared bound (WASM-SEMANTICS §3). The browser's in-memory file system has no
   symbolic links, and the host measures a path against Linux's `PATH_MAX` on every
   platform. Under node the file system is the real one, and the host checks a
-  path and then calls by it, as the macOS runtime does.
+  path and then calls by it, as the tree evaluator does.
 - **Sourceless authorities.** An authority opened from an existential, and an
   instance head's index inside a method body, have no caller to supply them
   and are granted the whole domain. The escape check holds the declaration
@@ -2534,9 +2597,11 @@ the extern catalog is trusted, like any FFI boundary.
 - **Capability confinement.** If a module type-checks with manifest `M`, every
   authority it exercises at a label `L` is `⊑ M(L)` (§7). With a host that
   honors `M`, the module cannot act outside its declared capabilities. For the
-  file labels this is a statement about the path checked, not the file finally
-  opened: a symlink swapped between the check and the operation is outside it
-  (§7, "Check, then use").
+  file labels, an extern that opens a file's contents or lists a directory
+  acts at the place that was checked. For the others this is a statement
+  about the path checked, not the file finally acted on, where the system
+  gives no hold on it: a symlink swapped between the check and the operation
+  is outside it (§7, "Check, then use").
 - **Index fidelity (effect-indexed data).** For a constructor of kind
   `Effect → Type → Type`, the index is part of the type and is checked as such:
   `F φ₁ τ̄` and `F φ₂ τ̄` are interchangeable only when `φ₁ = φ₂`. **The index is

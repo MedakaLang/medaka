@@ -21,8 +21,9 @@ Within that there are four statements, and they are not equally strong.
    that covers `/proc` (see "Files that are processes" below).
 2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
    program touches. The compiler checks it on the strings the program writes,
-   and the runtime checks each call again against the real path, with `..` and
-   symbolic links resolved. A row that also writes `IO` has no such limit, because
+   and the runtime checks each call again against the file system: it walks
+   the path beneath the directory the bound names, and refuses one that leaves
+   it by a `..` or a symbolic link. A row that also writes `IO` has no such limit, because
    `IO` is shorthand for every host label, both file labels included, over every
    file. The run-time check is firmest on Linux, where a call judges the file
    it holds; on macOS, and under the tree evaluator, a name is checked and
@@ -99,7 +100,7 @@ what it starts is held to the row you checked.
 
 The two file labels, `Exec` and `Net` have a run-time check. Each call of a file operation
 carries the bound its call site was checked against, and the runtime refuses a
-path that the bound does not admit once the path is resolved:
+path that the bound does not admit once the path is walked:
 
 ```medaka
 import fs.{errCode}
@@ -127,8 +128,18 @@ directory.
 The rules, which [chapter IV](effects-4-authority.md#how-the-compiler-reads-a-path)
 gives in full:
 
-- The path and the bound are both resolved to real paths before they are
-  compared, so a symbolic link inside `notes/` that points outside it is refused.
+- A path is read first as the compiler reads it, each `..` removing the name
+  before it. One that climbs out of the bound by that reading is refused with
+  nothing looked up, and so is one that leaves and comes back
+  (`notes/../notes/today.md`).
+- The rest is walked beneath the bound's directory, one name at a time. A
+  symbolic link on the way is followed only when its target is a relative path
+  that stays beneath that directory. So a link inside `notes/` that points
+  outside it is refused, even when it points into another directory the
+  program was granted, and a link whose target is an absolute path is refused
+  wherever it leads.
+- Under a bound with a name prefix, such as `logs/app-*`, a link at a name the
+  prefix admits is not followed.
 - A bound is resolved once, when its function is entered, and `main` is entered
   when the program starts. A program that replaces `notes` itself with a link
   does not move the bound: the bound still names the directory that was there.
@@ -136,8 +147,19 @@ gives in full:
   `FileLink`. A program whose manifest has no `FileLink` makes no link and
   moves none, so the only links it meets are ones the host made, or ones an
   earlier program made that you gave `FileLink`.
-- A dangling link is refused, wherever it points, because it has no real path to
-  compare. A name that simply does not exist inside the bound is `ENOENT`.
+- A call that follows a dangling link is refused, wherever the link points. A
+  call on the link itself (`entryKind`, `readLink`, `removeFile`) follows
+  nothing, so it is made. A name that simply does not exist inside the bound
+  is `ENOENT`.
+- A name on the way that is absent, is no directory, or may not be searched
+  is the system's error, and the call is not made. So is a path that leads
+  more than 127 directories below the bound's.
+- A path that ends in `/` names a directory, and a write to it makes no file.
+- A path under `/proc`, and the names `/dev` has for the process's own
+  descriptors (`/dev/fd`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`), are
+  not walked: a link there is not an ordinary link. Such a path is judged by
+  its real path, with `..` and links resolved, as a program to start is. The
+  rest of `/dev` is walked like any directory.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
   `Bool` and has no `Err` to give, so it panics with a message that names the
   path and the bound.
@@ -460,18 +482,25 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 These are open, and each is the thing to search the tracker for.
 
-- **On macOS a directory entry is checked by its path, then changed by its
-  path.** On Linux a call judges what it holds. The calls that read or write a
-  file's contents, or list a directory, judge the file they opened. The calls
-  that act on an entry (removing, renaming, making a directory, a link or a
-  private temporary file, changing a mode, reading a link) open the directory
-  the entry is in, judge the entry there, and make their call in that
-  directory. The calls that ask what a file is (its size, mode and time,
-  whether it exists, its canonical path) or set its time do the same with the
-  file. The system says where an open file or directory is, so a name that
-  came to lead elsewhere after it was checked is refused with nothing read,
-  written, made or removed. What is left on Linux:
-  - A write whose name is swapped can still leave a new, empty file there.
+- **Some file calls are checked by their path, then made by their path.** The
+  calls that read or write a file's contents in one step, or list a
+  directory, are not among them. On Linux and macOS they hold each directory
+  they walk into and open the file by its name in the last one, with no link
+  followed, so a name swapped at any moment takes such a call nowhere outside
+  the bound, and a write makes no file outside it. The others are checked by
+  the same walk and then made by their path: the calls that act on an entry
+  (removing, renaming, making a directory, a link or a private temporary
+  file, changing a mode, reading a link), the calls that ask what a file is
+  (its size, mode and time, whether it exists, its canonical path) or set its
+  time, and the opening of a stream. On Linux each of those also judges what
+  it holds. A call on an entry opens the directory the entry is in, judges
+  the entry there, and makes its call in that directory; the others do the
+  same with the file. The system says where an open file or directory is, so
+  a name that came to lead elsewhere after it was checked is refused with
+  nothing read, written, made or removed. What is left on Linux, for those
+  calls:
+  - A stream opened to write whose name is swapped can still leave a new,
+    empty file there.
   - A directory or file that someone else moves once it is held takes the
     call with it: the call lands on what was judged, wherever that now is.
   - When the system gives no path for what is open (no `/proc`, or a path too
@@ -491,10 +520,12 @@ These are open, and each is the thing to search the tracker for.
     built binary the kernel holds a start to the manifest either way.
 
   On macOS the entry calls hold nothing, and a link swapped in between the
-  check and the call can take one outside the bound; the calls that open a
-  file compare it with the name read again. Where a file system ignores
-  case, an open file is judged under the spelling the file system stores, so
-  a grant has to use that spelling.
+  check and the call can take one outside the bound; the calls that ask what
+  a file is, and the opening of a stream, compare what they opened with the
+  name read again. Where a file system ignores
+  case, a path is matched to a bound by its text, so it has to spell the
+  bound's directory as the bound does or as the file system stores it, and
+  an open file is judged under the stored spelling.
 
   The tree evaluator, `medaka run --engine eval`, checks a name and then
   makes the call by that name on every system, so a bound inside the program
@@ -504,13 +535,16 @@ These are open, and each is the thing to search the tracker for.
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
   files. [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **A path that climbs out with `..` shows whether a directory exists.** A path
-  is judged by where the file system says it leads, so the system walks it
-  before the check. A program bounded to `granted/*` opens nothing outside it.
-  But a path it puts together at run time that climbs out through a directory
-  and back in is admitted when that directory exists and refused when it does
-  not, and one that stays out is refused in different words for the two cases.
-  The program learns that the directory exists, and nothing of what it holds.
+- **A program's path that climbs out with `..` shows whether a directory
+  exists.** A program to start is judged by where the file system says its
+  path leads, so the system walks the path before the check. Under
+  `Exec "tools/*"` nothing outside `tools/` is started. But a path put
+  together at run time that climbs out through a directory and back in is
+  admitted when that directory exists and refused when it does not, and one
+  that stays out is refused in different words for the two cases. The program
+  learns that the directory exists, and nothing of what it holds. A file's
+  path is not read this way: one that climbs out by its text is refused
+  before anything is looked up.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
 One more is a place where the compiler accepts a call that the runtime then
