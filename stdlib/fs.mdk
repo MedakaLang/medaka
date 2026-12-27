@@ -169,12 +169,13 @@ removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
 
    A source that is a symbolic link is refused, with an `Err` of kind
    `io_error.NotCapable`: moving a link changes what a name resolves to, and
-   `renameLink` does that. A failure is about the source path. -}
+   `renameLink` does that. A failure is about the source path, and a
+   destination that the granted authority refuses is about the destination. -}
 export
 rename : (src : String) ->
   (dst : String) ->
   <FileWrite src, FileWrite dst> Result IoError Unit
-rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
+rename src dst = mapErr (moveError src dst) (Host.renameRaw src dst)
 
 {- | Moves or renames a symbolic link, replacing a file that is already at
    the destination.
@@ -182,12 +183,27 @@ rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
    The text the link holds is not read or changed, so a relative target is
    read against the link's new directory. A source that is not a link is an
    `Err` of kind `io_error.InvalidInput`. A failure is about the source
-   path. -}
+   path, and a destination that the granted authority refuses is about the
+   destination. -}
 export
 renameLink : (src : String) ->
   (dst : String) ->
   <FileWrite src, FileWrite dst, FileLink> Result IoError Unit
-renameLink src dst = mapErr (fromHostTextAt src) (Host.renameLinkRaw src dst)
+renameLink src dst = mapErr (moveError src dst) (Host.renameLinkRaw src dst)
+
+-- A failed move of `src` to `dst` is about `src`, and a refusal of `dst` about `dst`.
+moveError : String -> String -> String -> IoError
+moveError src dst e =
+  if refuses dst (fromHostText e).message then
+    fromHostTextAt dst e
+  else
+    fromHostTextAt src e
+
+-- Whether the host's message is the refusal of `path` by the granted authority.
+refuses : String -> String -> Bool
+refuses path message =
+  startsWith "\{path} is outside the granted authority" message
+    || startsWith "\{path} cannot be resolved to a real path" message
 
 {- | The absolute path with `.`, `..` and symbolic links resolved.
 
@@ -433,9 +449,9 @@ copyFile src dst = mapErr (copyError src dst) (copyFileRaw src dst)
 copyError : String -> String -> String -> IoError
 copyError src dst e =
   let read = fromHostText e
-  if startsWith "\{src}: " read.message then
+  if startsWith "\{src}: " read.message || refuses src read.message then
     fromHostTextAt src e
-  else if startsWith "\{dst}: " read.message then
+  else if startsWith "\{dst}: " read.message || refuses dst read.message then
     fromHostTextAt dst e
   else
     read

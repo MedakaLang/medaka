@@ -10707,12 +10707,17 @@ void medakaRunEnded(void) { mdk_run_end = NULL; }
  * as one.  It takes inet_aton's spellings: `010.0.0.1` is 8.0.0.1 and `127.1`,
  * `0x7f.0.0.1` and `2130706433` are 127.0.0.1.  The `Net` label is charged at
  * the text, so such a host is refused rather than reached under another name.
+ * inet_aton also reads a number that white space follows, so the space that
+ * ends a host is not part of what is judged.
  * As in the WHATWG URL standard, a host whose last dot-separated part (before
  * one optional trailing dot) is a number must be a dotted quad; inet_pton is
  * the strict reading, with four decimal parts and no leading zeros. */
 static int mdk_host_is_disguised_ipv4(const char *host) {
   size_t end = strlen(host);
   if (strchr(host, ':')) return 0;
+  size_t written = end;
+  while (end > 0 && strchr(" \t\n\v\f\r", host[end - 1])) end--;
+  int spaced = end < written;
   if (end > 0 && host[end - 1] == '.') end--;
   size_t start = end;
   while (start > 0 && host[start - 1] != '.') start--;
@@ -10722,7 +10727,7 @@ static int mdk_host_is_disguised_ipv4(const char *host) {
   if (!numeric && host[start] == '0' && (host[start + 1] == 'x' || host[start + 1] == 'X'))
     numeric = start + 2 + strspn(host + start + 2, "0123456789abcdefABCDEF") >= end;
   struct in_addr quad;
-  return numeric && inet_pton(AF_INET, host, &quad) != 1;
+  return numeric && (spaced || inet_pton(AF_INET, host, &quad) != 1);
 }
 
 static long long mdk_err_disguised_ipv4(void) {

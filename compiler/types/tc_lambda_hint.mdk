@@ -34,27 +34,30 @@ lambdaParamHelps decls diags =
   else
     diags
 
--- An authority refusal is one at a bound.  An effect leak is one when a label it
--- performs is a label its row holds, under a bound then: a leak of a label the row does
--- not hold says nothing of the value at its place.
+-- An authority refusal is one at a bound.  An effect leak is one when it performs the
+-- whole of a label that its row holds under a bound: the value at its place reaches the
+-- whole domain, which a written type would narrow.  A leak of a label the row does not
+-- hold, or of a bound the function called writes itself, says nothing of that value.
 refusesAtBound : TcDiag -> Bool
 refusesAtBound (TcDiag TAuthority _ _ _ _ _ _) = True
-refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfHeldLabel msg
+refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfWholeHeldLabel msg
 refusesAtBound _ = False
 
--- Whether the effect leak message [msg] performs a label that its row holds.  The
--- wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B> is
--- allowed": a message worded otherwise is no such leak, so a change of that wording
+-- Whether the effect leak message [msg] performs the whole of a label that its row
+-- holds.  The wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B>
+-- is allowed": a message worded otherwise is no such leak, so a change of that wording
 -- ends this help and nothing else.
-leakOfHeldLabel : String -> Bool
-leakOfHeldLabel msg = match split "> where only <" msg
+leakOfWholeHeldLabel : String -> Bool
+leakOfWholeHeldLabel msg = match split "> where only <" msg
   [before, after] => match (
     stripPrefix "performs <" before,
     split "> is allowed" after,
   )
     (Some performed, allowed :: _) =>
       let held = map labelOf (split ", " allowed)
-      any (atom => any (== labelOf atom) held) (split ", " performed)
+      any
+        (atom => atom == labelOf atom && any (== atom) held)
+        (split ", " performed)
     _ => False
   _ => False
 

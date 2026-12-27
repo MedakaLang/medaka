@@ -210,7 +210,8 @@ destination.
 
 A source that is a symbolic link is refused, with an `Err` of kind
 `io_error.NotCapable`: moving a link changes what a name resolves to, and
-`renameLink` does that. A failure is about the source path.
+`renameLink` does that. A failure is about the source path, and a
+destination that the granted authority refuses is about the destination.
 
 ### `renameLink`
 
@@ -225,7 +226,8 @@ the destination.
 The text the link holds is not read or changed, so a relative target is
 read against the link's new directory. A source that is not a link is an
 `Err` of kind `io_error.InvalidInput`. A failure is about the source
-path.
+path, and a destination that the granted authority refuses is about the
+destination.
 
 ### `canonicalizePath`
 

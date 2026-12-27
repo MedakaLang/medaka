@@ -1,5 +1,5 @@
 # META
-source_lines=1592
+source_lines=1618
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -8,11 +8,11 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, createNew, editFile, editFiles, entryKind,
-  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
-  makeDirAllDurably, readLines, replaceDurably, replaceDurablyBytes, stat,
-  walkDir, walkFiles, walkFilesLenient, walkFilesLenientSkipping,
-  walkFilesSkipping, walkTree
+  FileKind(..), copyError, copyFile, copyTree, createNew, editFile, editFiles,
+  entryKind, errCode, findProgram, fixtureFilesIn, glob, isDir, isFile,
+  makeDirAll, moveError, makeDirAllDurably, readLines, replaceDurably,
+  replaceDurablyBytes, stat, walkDir, walkFiles, walkFilesLenient,
+  walkFilesLenientSkipping, walkFilesSkipping, walkTree
 }
 import io_error.{IoError(..), Kind(..), fromHostTextAt, toHostText}
 import list.{sort}
@@ -911,6 +911,32 @@ test "copyFile reports write and close failures" =
   else
     pass
 
+test "a refused path of a copy or a move is the subject of the error" =
+  let outside =
+    path => "ENOTCAPABLE: \{path} is outside the granted authority [\"in/*\"]"
+  let unresolved =
+    path =>
+      "ENOTCAPABLE: \{path} cannot be resolved to a real path, so the granted authority [\"in/*\"] does not admit it"
+  expectEqual
+    [
+      Some "in/a",
+      Some "out/b",
+      Some "out/b",
+      Some "in/a",
+      Some "out/b",
+      Some "in/a",
+    ]
+    (map
+      (e => e.subject)
+      [
+        copyError "in/a" "out/b" (outside "in/a"),
+        copyError "in/a" "out/b" (outside "out/b"),
+        copyError "in/a" "out/b" (unresolved "out/b"),
+        moveError "in/a" "out/b" (outside "in/a"),
+        moveError "in/a" "out/b" (outside "out/b"),
+        moveError "in/a" "out/b" "ENOENT: No such file or directory",
+      ])
+
 test "errCode reads the token that opens a message" = expectAll [
   expectEqual "ENOENT" (errCode "ENOENT: No such file or directory"),
   expectEqual "EAI_NONAME" (errCode "EAI_NONAME: Name or service not known"),
@@ -1599,7 +1625,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyError" false) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "moveError" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
@@ -1754,6 +1780,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DTest false "writeFileBytes to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFileBytes") (ELit (LString "/dev/full"))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EVar "pass")))
 (DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
 (DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))
+(DTest false "a refused path of a copy or a move is the subject of the error" (EBlock (DoLet false false (PVar "outside") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTCAPABLE: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority [\"in/*\"]"))))) (DoLet false false (PVar "unresolved") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTCAPABLE: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path, so the granted authority [\"in/*\"] does not admit it"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "in/a"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "in/a"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "in/a"))))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "subject"))) (EListLit (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "in/a")))) (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "unresolved") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "in/a")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (ELit (LString "ENOENT: No such file or directory")))))))))
 (DTest false "errCode reads the token that opens a message" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "errCode") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EAI_NONAME"))) (EApp (EVar "errCode") (ELit (LString "EAI_NONAME: Name or service not known")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTCAPABLE"))) (EApp (EVar "errCode") (ELit (LString "ENOTCAPABLE: a is outside the granted authority [\"b\"]")))))))
 (DTest false "errCode is empty when no token opens the message" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "boom")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "ENOENT")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString ": x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "enoent: x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "E: x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "Not a directory")))))))
 (DProp false "errCode of a string with no colon-space is empty" ((pp "s" (TyCon "String"))) (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ": "))) (EVar "s")) (EBinOp "==" (EApp (EVar "errCode") (EVar "s")) (ELit (LString "")))))
@@ -1855,7 +1882,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyError" false) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "moveError" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
@@ -2010,6 +2037,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DTest false "writeFileBytes to a full device is an Err" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "writeFileBytes") (ELit (LString "/dev/full"))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EVar "pass")))
 (DTest false "copyFile leaves its destination alone when the source is missing" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "destination") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "destination")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "destination")) (ELit (LString "preserved"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "missing")))) (EVar "destination")) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "copying a missing file succeeded")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "preserved")))) (EApp (EVar "readFile") (EVar "destination"))))))))))))
 (DTest false "copyFile reports write and close failures" (EIf (EApp (EVar "fileExists") (ELit (LString "/dev/full"))) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "source")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (ELit (LString "hello"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "fail") (EVar "err"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (ELit (LString "No space left"))) (EApp (EApp (EVar "copyFile") (EVar "source")) (ELit (LString "/dev/full")))))))))) (EVar "pass")))
+(DTest false "a refused path of a copy or a move is the subject of the error" (EBlock (DoLet false false (PVar "outside") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTCAPABLE: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority [\"in/*\"]"))))) (DoLet false false (PVar "unresolved") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTCAPABLE: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path, so the granted authority [\"in/*\"] does not admit it"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "in/a"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "in/a"))) (EApp (EVar "Some") (ELit (LString "out/b"))) (EApp (EVar "Some") (ELit (LString "in/a"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "subject"))) (EListLit (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "in/a")))) (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "copyError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "unresolved") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "in/a")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (EApp (EVar "outside") (ELit (LString "out/b")))) (EApp (EApp (EApp (EVar "moveError") (ELit (LString "in/a"))) (ELit (LString "out/b"))) (ELit (LString "ENOENT: No such file or directory")))))))))
 (DTest false "errCode reads the token that opens a message" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "errCode") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EAI_NONAME"))) (EApp (EVar "errCode") (ELit (LString "EAI_NONAME: Name or service not known")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTCAPABLE"))) (EApp (EVar "errCode") (ELit (LString "ENOTCAPABLE: a is outside the granted authority [\"b\"]")))))))
 (DTest false "errCode is empty when no token opens the message" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "boom")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "ENOENT")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString ": x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "enoent: x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "E: x")))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "errCode") (ELit (LString "Not a directory")))))))
 (DProp false "errCode of a string with no colon-space is empty" ((pp "s" (TyCon "String"))) (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ": "))) (EVar "s")) (EBinOp "==" (EApp (EVar "errCode") (EVar "s")) (ELit (LString "")))))

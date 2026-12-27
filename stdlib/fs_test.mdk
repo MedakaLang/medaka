@@ -4,11 +4,11 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, createNew, editFile, editFiles, entryKind,
-  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
-  makeDirAllDurably, readLines, replaceDurably, replaceDurablyBytes, stat,
-  walkDir, walkFiles, walkFilesLenient, walkFilesLenientSkipping,
-  walkFilesSkipping, walkTree
+  FileKind(..), copyError, copyFile, copyTree, createNew, editFile, editFiles,
+  entryKind, errCode, findProgram, fixtureFilesIn, glob, isDir, isFile,
+  makeDirAll, moveError, makeDirAllDurably, readLines, replaceDurably,
+  replaceDurablyBytes, stat, walkDir, walkFiles, walkFilesLenient,
+  walkFilesLenientSkipping, walkFilesSkipping, walkTree
 }
 import io_error.{IoError(..), Kind(..), fromHostTextAt, toHostText}
 import list.{sort}
@@ -906,6 +906,32 @@ test "copyFile reports write and close failures" =
         Ok _ => expectErrContains "No space left" (copyFile source "/dev/full"))
   else
     pass
+
+test "a refused path of a copy or a move is the subject of the error" =
+  let outside =
+    path => "ENOTCAPABLE: \{path} is outside the granted authority [\"in/*\"]"
+  let unresolved =
+    path =>
+      "ENOTCAPABLE: \{path} cannot be resolved to a real path, so the granted authority [\"in/*\"] does not admit it"
+  expectEqual
+    [
+      Some "in/a",
+      Some "out/b",
+      Some "out/b",
+      Some "in/a",
+      Some "out/b",
+      Some "in/a",
+    ]
+    (map
+      (e => e.subject)
+      [
+        copyError "in/a" "out/b" (outside "in/a"),
+        copyError "in/a" "out/b" (outside "out/b"),
+        copyError "in/a" "out/b" (unresolved "out/b"),
+        moveError "in/a" "out/b" (outside "in/a"),
+        moveError "in/a" "out/b" (outside "out/b"),
+        moveError "in/a" "out/b" "ENOENT: No such file or directory",
+      ])
 
 test "errCode reads the token that opens a message" = expectAll [
   expectEqual "ENOENT" (errCode "ENOENT: No such file or directory"),
