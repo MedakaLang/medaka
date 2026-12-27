@@ -647,9 +647,10 @@ static int mdk_gen_check;
 
 /* Turn generational mode on.  With cells already allocated, libgc runs a full
  * collection here, and mdk_generational_event empties every list first, so no
- * cell is marked while free from this point on.  A cell under construction at
- * the switch is covered like any other: its later stores call the barrier, which
- * reads mdk_gc_generational at the call. */
+ * cell is marked while free from this point on.  That collection marks a cell
+ * under construction, whose later stores call no barrier where its function
+ * holds it: the vendored libgc keeps the record that collection made of every
+ * cell a stack holds, so the first partial collection traces the cell again. */
 static void mdk_go_generational(void) {
   mdk_gen_at_bytes = 0;
   /* Unlimited: a partial collection runs to completion with the world

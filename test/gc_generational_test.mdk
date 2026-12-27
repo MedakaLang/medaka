@@ -175,6 +175,38 @@ test "generational mode: the check stops a program whose barriers are no-ops" = 
       whereOffered bin (_ => mutantStopped bin),
     ])
 
+-- The mode coming on while one large value is filled: `MEDAKA_GC_GENERATIONAL=2`
+-- turns it on after the collection that leaves 2 MiB in use, and every second
+-- refill collects, so a partial collection follows the switch with only that
+-- value's stores between them. They have no barrier: the collection of the
+-- switch must have recorded the cell being filled.
+switchEnv : List String
+switchEnv = stressEnv ++ ["MEDAKA_GC_GENERATIONAL=2"]
+
+switchedMidway : String -> String -> <Exec, IO, FileRead> Expectation
+switchedMidway bin what = labelFail what (match (
+  boundedVerbSeconds 300 bin [what],
+  boundedVerbSeconds 300 "env" (switchEnv ++ [bin, what]),
+)
+  (Ok (plainCode, plainOut, _), Ok (code, out, err)) => expectAll [
+    sameExit plainCode code err,
+    labelFail "stdout" (expectEqual plainOut out),
+    labelFail "partial collections" (expectAtLeast 1 (partials err)),
+  ]
+  _ => fail "could not spawn \{bin} \{what}")
+
+test "generational mode: a value being filled when the mode comes on keeps what is stored after" = withScratchDir
+  (w =>
+    let bin = "\{w}/switch_during_construction"
+    expectAll [
+      build
+        (underRoot
+          "test/gc_generational_fixtures/switch_during_construction.mdk")
+        bin,
+      whereOffered bin (_ =>
+        expectAll (map (switchedMidway bin) ["list", "array"])),
+    ])
+
 -- The compiler is the largest program there is to try: its `check` of one of
 -- its own modules, in the mode with the check of the barrier on.
 compilerCheck : List String ->
