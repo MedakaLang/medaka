@@ -887,7 +887,13 @@ const parsedUrl = (text) => { try { return new URL(text).href; } catch (_) { ret
 // spaces and control characters (U+0000 to U+0020) at either end, then every tab and
 // line break; a segment is judged as it stands after both.
 export function resolvedElsewhere(url) {
-  const read = url.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  // By index: a pattern for the run at the end is tried again from every
+  // character of a long run inside the text.
+  let from = 0;
+  let to = url.length;
+  while (from < to && url.charCodeAt(from) <= 0x20) from += 1;
+  while (to > from && url.charCodeAt(to - 1) <= 0x20) to -= 1;
+  const read = url.slice(from, to).replace(/[\t\n\r]/g, '');
   const path = read.split(/[?#]/)[0];
   if (!path.split(/[\/\\]/).some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) return null;
   try { return new URL(url).href; } catch (_) { return null; }
