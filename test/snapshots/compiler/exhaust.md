@@ -1,5 +1,5 @@
 # META
-source_lines=1748
+source_lines=1742
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -857,57 +857,51 @@ unreachableAlts : Oracle ->
   Pat ->
   List (DeadAlt, Option Loc)
 unreachableAlts oracle col0 precMatrix unguarded pat
-  | oracle.scanOr = flatMap deadAt (orSites pat)
+  | oracle.scanOr = deadIn False identity precMatrix pat
   | otherwise = []
   where
-    deadAt (OrSite nested place alts) =
-      map
-        ((k, loc) => (DeadAlt nested k, loc))
-        (deadFrom place 1 precMatrix alts)
-    deadFrom _ _ _ [] = []
-    deadFrom place k covered (a :: rest) =
+    -- The dead alternatives of the or-patterns of [p]: [nested] says whether [p]
+    -- stands inside a larger pattern, [place] puts a pattern where [p] is in the
+    -- arm's, and [covered] is what comes before [p] is tried.
+    deadIn nested place covered (POr alts) =
+      deadFrom nested place 1 covered alts
+    deadIn _ place covered (PCon c org args) =
+      deadAmong (PCon c org >> place) covered args
+    deadIn _ place covered (PTuple args) =
+      deadAmong (PTuple >> place) covered args
+    deadIn _ place covered (PList args) =
+      deadAmong (PList >> place) covered args
+    deadIn _ place covered (PCons h t) =
+      deadIn True (q => place (PCons q t)) covered h
+        ++ deadIn True (q => place (PCons h q)) covered t
+    deadIn _ place covered (PRec c org fields rest) =
+      flatMap
+        ((i, RecPatField n l bid sub) => match sub
+          Some p =>
+            let within q =
+              let field = RecPatField n l bid (Some q)
+              place (PRec c org (updateAt i field fields) rest)
+            deadIn True within covered p
+          None => [])
+        (indexed fields)
+    deadIn nested place covered (PLoc _ p | PAs _ _ _ p | PAnn p _) =
+      deadIn nested place covered p
+    deadIn _ _ _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+    deadAmong place covered args =
+      flatMap
+        ((i, arg) => deadIn True (q => place (updateAt i q args)) covered arg)
+        (indexed args)
+    -- The alternatives from the [k]th on.  What is dead inside a dead alternative
+    -- is dead with it, and is not reported again.
+    deadFrom _ _ _ _ [] = []
+    deadFrom nested place k covered (a :: rest) =
       let q = desugarPat oracle (place a)
       let covered2 = if unguarded then [q] :: covered else covered
-      let later = deadFrom place (k + 1) covered2 rest
+      let later = deadFrom nested place (k + 1) covered2 rest
       if patUnreachable oracle col0 covered q then
-        (k, patLoc a) :: later
+        (DeadAlt nested k, patLoc a) :: later
       else
-        later
-
--- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
--- pattern with a given pattern in its place, and its alternatives.
-data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
-
-orSites : Pat -> List OrSite
-orSites (POr alts) =
-  OrSite False identity alts :: flatMap (nestedSites identity) alts
-orSites (PCon c org args) = sitesAmong (PCon c org) args
-orSites (PTuple args) = sitesAmong PTuple args
-orSites (PList args) = sitesAmong PList args
-orSites (PCons h t) =
-  nestedSites (q => PCons q t) h ++ nestedSites (q => PCons h q) t
-orSites (PRec c org fields rest) =
-  flatMap
-    ((i, RecPatField n l bid sub) => match sub
-      Some p =>
-        let within q =
-          let field = RecPatField n l bid (Some q)
-          PRec c org (updateAt i field fields) rest
-        nestedSites within p
-      None => [])
-    (indexed fields)
-orSites (PLoc _ p | PAs _ _ _ p | PAnn p _) = orSites p
-orSites (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
-
-sitesAmong : (List Pat -> Pat) -> List Pat -> List OrSite
-sitesAmong build args =
-  flatMap
-    ((i, arg) => nestedSites (q => build (updateAt i q args)) arg)
-    (indexed args)
-
-nestedSites : (Pat -> Pat) -> Pat -> List OrSite
-nestedSites outer p =
-  map ((OrSite _ place alts) => OrSite True (place >> outer) alts) (orSites p)
+        deadIn True place covered a ++ later
 
 -- Does the (RAW, pre-desugar) pattern contain a range anywhere?  `desugarPat`
 -- keeps a `PRng` as a head that matches no constructor and no literal, so for
@@ -1998,21 +1992,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DImpl true "Eq" ((TyCon "DeadAlt")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DeadAlt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "DeadAlt")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DeadAlt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig true "unreachableAlts" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "DeadAlt") (TyApp (TyCon "Option") (TyCon "Loc"))))))))))
-(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "pat")) (ELetGroup ((lgb "deadAt" (clause ((PCon "OrSite" (PVar "nested") (PVar "place") (PVar "alts"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "k") (PVar "loc"))) (ETuple (EApp (EApp (EVar "DeadAlt") (EVar "nested")) (EVar "k")) (EVar "loc")))) (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (ELit (LInt 1))) (EVar "precMatrix")) (EVar "alts"))))) (lgb "deadFrom" (clause (PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "place") (EVar "a")))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "patLoc") (EVar "a"))) (EVar "later")) (EVar "later"))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "flatMap") (EVar "deadAt")) (EApp (EVar "orSites") (EVar "pat"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DData Private "OrSite" () ((variant "OrSite" (ConPos (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))) ())
-(DTypeSig false "orSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite"))))
-(DFunDef false "orSites" ((PCon "POr" (PVar "alts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "OrSite") (EVar "False")) (EVar "identity")) (EVar "alts")) (EApp (EApp (EVar "flatMap") (EApp (EVar "nestedSites") (EVar "identity"))) (EVar "alts"))))
-(DFunDef false "orSites" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org"))) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PTuple" (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EVar "PTuple")) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PList" (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EVar "PList")) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EVar "PCons") (EVar "q")) (EVar "t")))) (EVar "h")) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "q")))) (EVar "t"))))
-(DFunDef false "orSites" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub")))) (EMatch (EVar "sub") (arm (PCon "Some" (PVar "p")) () (EBlock (DoLet false true (PVar "within") (ELam ((PVar "q")) (EBlock (DoLet false false (PVar "field") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "field")) (EVar "fields"))) (EVar "rest")))))) (DoExpr (EApp (EApp (EVar "nestedSites") (EVar "within")) (EVar "p"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "indexed") (EVar "fields"))))
-(DFunDef false "orSites" ((POr (PCon "PLoc" PWild (PVar "p")) (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PAnn" (PVar "p") PWild))) (EApp (EVar "orSites") (EVar "p")))
-(DFunDef false "orSites" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
-(DTypeSig false "sitesAmong" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "OrSite")))))
-(DFunDef false "sitesAmong" ((PVar "build") (PVar "args")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EVar "build") (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))
-(DTypeSig false "nestedSites" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite")))))
-(DFunDef false "nestedSites" ((PVar "outer") (PVar "p")) (EApp (EApp (EVar "map") (ELam ((PCon "OrSite" PWild (PVar "place") (PVar "alts"))) (EApp (EApp (EApp (EVar "OrSite") (EVar "True")) (EBinOp ">>" (EVar "place") (EVar "outer"))) (EVar "alts")))) (EApp (EVar "orSites") (EVar "p"))))
+(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "pat")) (ELetGroup ((lgb "deadIn" (clause ((PVar "nested") (PVar "place") (PVar "covered") (PCon "POr" (PVar "alts"))) (EApp (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "nested")) (EVar "place")) (ELit (LInt 1))) (EVar "covered")) (EVar "alts"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PTuple" (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EVar "PTuple") (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PList" (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EVar "PList") (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EVar "PCons") (EVar "q")) (EVar "t"))))) (EVar "covered")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "q"))))) (EVar "covered")) (EVar "t")))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub")))) (EMatch (EVar "sub") (arm (PCon "Some" (PVar "p")) () (EBlock (DoLet false true (PVar "within") (ELam ((PVar "q")) (EBlock (DoLet false false (PVar "field") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q")))) (DoExpr (EApp (EVar "place") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "field")) (EVar "fields"))) (EVar "rest"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (EVar "within")) (EVar "covered")) (EVar "p"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "indexed") (EVar "fields")))) (clause ((PVar "nested") (PVar "place") (PVar "covered") (POr (PCon "PLoc" PWild (PVar "p")) (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PAnn" (PVar "p") PWild))) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "nested")) (EVar "place")) (EVar "covered")) (EVar "p"))) (clause (PWild PWild PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))) (lgb "deadAmong" (clause ((PVar "place") (PVar "covered") (PVar "args")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "covered")) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))) (lgb "deadFrom" (clause (PWild PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "nested") (PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "place") (EVar "a")))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "nested")) (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (ETuple (EApp (EApp (EVar "DeadAlt") (EVar "nested")) (EVar "k")) (EApp (EVar "patLoc") (EVar "a"))) (EVar "later")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (EVar "place")) (EVar "covered")) (EVar "a")) (EVar "later")))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "False")) (EVar "identity")) (EVar "precMatrix")) (EVar "pat")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
@@ -2572,21 +2552,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DImpl true "Eq" ((TyCon "DeadAlt")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DeadAlt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "DeadAlt")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DeadAlt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig true "unreachableAlts" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "DeadAlt") (TyApp (TyCon "Option") (TyCon "Loc"))))))))))
-(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "pat")) (ELetGroup ((lgb "deadAt" (clause ((PCon "OrSite" (PVar "nested") (PVar "place") (PVar "alts"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "k") (PVar "loc"))) (ETuple (EApp (EApp (EVar "DeadAlt") (EVar "nested")) (EVar "k")) (EVar "loc")))) (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (ELit (LInt 1))) (EVar "precMatrix")) (EVar "alts"))))) (lgb "deadFrom" (clause (PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "place") (EVar "a")))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "patLoc") (EVar "a"))) (EVar "later")) (EVar "later"))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EDictApp "flatMap") (EVar "deadAt")) (EApp (EVar "orSites") (EVar "pat"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DData Private "OrSite" () ((variant "OrSite" (ConPos (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))) ())
-(DTypeSig false "orSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite"))))
-(DFunDef false "orSites" ((PCon "POr" (PVar "alts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "OrSite") (EVar "False")) (EVar "identity")) (EVar "alts")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "nestedSites") (EVar "identity"))) (EVar "alts"))))
-(DFunDef false "orSites" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org"))) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PTuple" (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EVar "PTuple")) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PList" (PVar "args"))) (EApp (EApp (EVar "sitesAmong") (EVar "PList")) (EVar "args")))
-(DFunDef false "orSites" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EVar "PCons") (EVar "q")) (EVar "t")))) (EVar "h")) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "q")))) (EVar "t"))))
-(DFunDef false "orSites" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub")))) (EMatch (EMethodRef "sub") (arm (PCon "Some" (PVar "p")) () (EBlock (DoLet false true (PVar "within") (ELam ((PVar "q")) (EBlock (DoLet false false (PVar "field") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "field")) (EVar "fields"))) (EVar "rest")))))) (DoExpr (EApp (EApp (EVar "nestedSites") (EVar "within")) (EVar "p"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "indexed") (EVar "fields"))))
-(DFunDef false "orSites" ((POr (PCon "PLoc" PWild (PVar "p")) (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PAnn" (PVar "p") PWild))) (EApp (EVar "orSites") (EVar "p")))
-(DFunDef false "orSites" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))
-(DTypeSig false "sitesAmong" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "OrSite")))))
-(DFunDef false "sitesAmong" ((PVar "build") (PVar "args")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EVar "build") (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))
-(DTypeSig false "nestedSites" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite")))))
-(DFunDef false "nestedSites" ((PVar "outer") (PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "OrSite" PWild (PVar "place") (PVar "alts"))) (EApp (EApp (EApp (EVar "OrSite") (EVar "True")) (EBinOp ">>" (EVar "place") (EVar "outer"))) (EVar "alts")))) (EApp (EVar "orSites") (EVar "p"))))
+(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "pat")) (ELetGroup ((lgb "deadIn" (clause ((PVar "nested") (PVar "place") (PVar "covered") (PCon "POr" (PVar "alts"))) (EApp (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "nested")) (EVar "place")) (ELit (LInt 1))) (EVar "covered")) (EVar "alts"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PTuple" (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EVar "PTuple") (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PList" (PVar "args"))) (EApp (EApp (EApp (EVar "deadAmong") (EBinOp ">>" (EVar "PList") (EVar "place"))) (EVar "covered")) (EVar "args"))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EVar "PCons") (EVar "q")) (EVar "t"))))) (EVar "covered")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "q"))))) (EVar "covered")) (EVar "t")))) (clause (PWild (PVar "place") (PVar "covered") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub")))) (EMatch (EMethodRef "sub") (arm (PCon "Some" (PVar "p")) () (EBlock (DoLet false true (PVar "within") (ELam ((PVar "q")) (EBlock (DoLet false false (PVar "field") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q")))) (DoExpr (EApp (EVar "place") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "field")) (EVar "fields"))) (EVar "rest"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (EVar "within")) (EVar "covered")) (EVar "p"))))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "indexed") (EVar "fields")))) (clause ((PVar "nested") (PVar "place") (PVar "covered") (POr (PCon "PLoc" PWild (PVar "p")) (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PAnn" (PVar "p") PWild))) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "nested")) (EVar "place")) (EVar "covered")) (EVar "p"))) (clause (PWild PWild PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit))) (lgb "deadAmong" (clause ((PVar "place") (PVar "covered") (PVar "args")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (ELam ((PVar "q")) (EApp (EVar "place") (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "covered")) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))) (lgb "deadFrom" (clause (PWild PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "nested") (PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "place") (EVar "a")))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "nested")) (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (ETuple (EApp (EApp (EVar "DeadAlt") (EVar "nested")) (EVar "k")) (EApp (EVar "patLoc") (EVar "a"))) (EVar "later")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "True")) (EVar "place")) (EVar "covered")) (EVar "a")) (EVar "later")))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EApp (EApp (EVar "deadIn") (EVar "False")) (EVar "identity")) (EVar "precMatrix")) (EVar "pat")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))

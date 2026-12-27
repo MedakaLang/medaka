@@ -853,57 +853,51 @@ unreachableAlts : Oracle ->
   Pat ->
   List (DeadAlt, Option Loc)
 unreachableAlts oracle col0 precMatrix unguarded pat
-  | oracle.scanOr = flatMap deadAt (orSites pat)
+  | oracle.scanOr = deadIn False identity precMatrix pat
   | otherwise = []
   where
-    deadAt (OrSite nested place alts) =
-      map
-        ((k, loc) => (DeadAlt nested k, loc))
-        (deadFrom place 1 precMatrix alts)
-    deadFrom _ _ _ [] = []
-    deadFrom place k covered (a :: rest) =
+    -- The dead alternatives of the or-patterns of [p]: [nested] says whether [p]
+    -- stands inside a larger pattern, [place] puts a pattern where [p] is in the
+    -- arm's, and [covered] is what comes before [p] is tried.
+    deadIn nested place covered (POr alts) =
+      deadFrom nested place 1 covered alts
+    deadIn _ place covered (PCon c org args) =
+      deadAmong (PCon c org >> place) covered args
+    deadIn _ place covered (PTuple args) =
+      deadAmong (PTuple >> place) covered args
+    deadIn _ place covered (PList args) =
+      deadAmong (PList >> place) covered args
+    deadIn _ place covered (PCons h t) =
+      deadIn True (q => place (PCons q t)) covered h
+        ++ deadIn True (q => place (PCons h q)) covered t
+    deadIn _ place covered (PRec c org fields rest) =
+      flatMap
+        ((i, RecPatField n l bid sub) => match sub
+          Some p =>
+            let within q =
+              let field = RecPatField n l bid (Some q)
+              place (PRec c org (updateAt i field fields) rest)
+            deadIn True within covered p
+          None => [])
+        (indexed fields)
+    deadIn nested place covered (PLoc _ p | PAs _ _ _ p | PAnn p _) =
+      deadIn nested place covered p
+    deadIn _ _ _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+    deadAmong place covered args =
+      flatMap
+        ((i, arg) => deadIn True (q => place (updateAt i q args)) covered arg)
+        (indexed args)
+    -- The alternatives from the [k]th on.  What is dead inside a dead alternative
+    -- is dead with it, and is not reported again.
+    deadFrom _ _ _ _ [] = []
+    deadFrom nested place k covered (a :: rest) =
       let q = desugarPat oracle (place a)
       let covered2 = if unguarded then [q] :: covered else covered
-      let later = deadFrom place (k + 1) covered2 rest
+      let later = deadFrom nested place (k + 1) covered2 rest
       if patUnreachable oracle col0 covered q then
-        (k, patLoc a) :: later
+        (DeadAlt nested k, patLoc a) :: later
       else
-        later
-
--- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
--- pattern with a given pattern in its place, and its alternatives.
-data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
-
-orSites : Pat -> List OrSite
-orSites (POr alts) =
-  OrSite False identity alts :: flatMap (nestedSites identity) alts
-orSites (PCon c org args) = sitesAmong (PCon c org) args
-orSites (PTuple args) = sitesAmong PTuple args
-orSites (PList args) = sitesAmong PList args
-orSites (PCons h t) =
-  nestedSites (q => PCons q t) h ++ nestedSites (q => PCons h q) t
-orSites (PRec c org fields rest) =
-  flatMap
-    ((i, RecPatField n l bid sub) => match sub
-      Some p =>
-        let within q =
-          let field = RecPatField n l bid (Some q)
-          PRec c org (updateAt i field fields) rest
-        nestedSites within p
-      None => [])
-    (indexed fields)
-orSites (PLoc _ p | PAs _ _ _ p | PAnn p _) = orSites p
-orSites (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
-
-sitesAmong : (List Pat -> Pat) -> List Pat -> List OrSite
-sitesAmong build args =
-  flatMap
-    ((i, arg) => nestedSites (q => build (updateAt i q args)) arg)
-    (indexed args)
-
-nestedSites : (Pat -> Pat) -> Pat -> List OrSite
-nestedSites outer p =
-  map ((OrSite _ place alts) => OrSite True (place >> outer) alts) (orSites p)
+        deadIn True place covered a ++ later
 
 -- Does the (RAW, pre-desugar) pattern contain a range anywhere?  `desugarPat`
 -- keeps a `PRng` as a head that matches no constructor and no literal, so for

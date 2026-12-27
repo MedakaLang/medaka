@@ -615,6 +615,27 @@ test "an alternative covered by one before it is dead only in an unguarded arm" 
       deadIn (orRows [con "Red"]) False top,
     )
 
+-- `Full Red | Full (Red | Green)`: the nested `Red` adds nothing, unless the arm's guard
+-- can fail and try it.
+test "a nested alternative is judged against the alternatives before its own" =
+  let inner = full (POr [con "Red", con "Green"])
+  let deadIn unguarded alts =
+    map
+      fst
+      (unreachableAlts
+        colourOracle
+        None
+        []
+        unguarded
+        (desugarPat colourOracle (POr alts)))
+  expectEqual
+    ([DeadAlt True 1], [], [DeadAlt False 2])
+    (
+      deadIn True [full (con "Red"), inner],
+      deadIn False [full (con "Red"), inner],
+      deadIn True [full (POr [con "Red", con "Green", con "Blue"]), inner],
+    )
+
 test "a range inside an alternative is seen by patHasRange" =
   expectEqual
     (True, False)
