@@ -1,5 +1,5 @@
 # META
-source_lines=2679
+source_lines=2702
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -2632,6 +2632,29 @@ topLevelEffectMsg : String -> String -> String
 topLevelEffectMsg name row =
   "top-level value `\{name}` performs \{row} when it is initialised; a top-level value is initialised once at startup and must have an empty effect row. Make it a function, `\{name} () = ...`, and call `\{name} ()` where it is read"
 
+-- [shown] is the binding's type with a `_` at each part left open, [owner] the value those
+-- parts belong to.
+export
+openExportMsg : String -> String -> String -> String
+openExportMsg name shown owner =
+  let whose =
+    if owner == name then "" else ", which belongs to the value `\{owner}`"
+  "exported binding `\{name}` has the type `\{shown}`, and nothing in this module determines the part shown as `_`\{whose}; an importing module cannot determine it"
+
+-- [shown] is the type of the value [owner] when the message does not show it.  A type with
+-- an open part is no signature to write, so it is never put as one.  [isFunction] when the
+-- value has a function type, which a parameter generalizes.
+export
+openExportHelp : String -> Option String -> Bool -> String
+openExportHelp owner shown isFunction =
+  let typed = option "" (t => ", whose type here is `\{t}`,") shown
+  let parameter =
+    if isFunction then
+      ". If `\{owner}` should work at every type, give it a parameter instead"
+    else
+      ""
+  "give `\{owner}`\{typed} a type signature that says what stands at each `_`\{parameter}"
+
 -- [path] runs from the value through the nodes its initialiser evaluates back to the value,
 -- an impl node spelled `impl I T`.
 export
@@ -3430,6 +3453,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "dropAmbiguity" () (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "/=" (EApp (EVar "tcCode") (EVar "d")) (EVar "TAmbiguousInstance")))))
 (DTypeSig true "topLevelEffectMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "topLevelEffectMsg" ((PVar "name") (PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " when it is initialised; a top-level value is initialised once at startup and must have an empty effect row. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, and call `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ()` where it is read"))))
+(DTypeSig true "openExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "openExportMsg" ((PVar "name") (PVar "shown") (PVar "owner")) (EBlock (DoLet false false (PVar "whose") (EIf (EBinOp "==" (EVar "owner") (EVar "name")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", which belongs to the value `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "exported binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has the type `"))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "`, and nothing in this module determines the part shown as `_`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString "; an importing module cannot determine it"))))))
+(DTypeSig true "openExportHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyCon "String")))))
+(DFunDef false "openExportHelp" ((PVar "owner") (PVar "shown") (PVar "isFunction")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (ELit (LString ", whose type here is `")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`,"))))) (EVar "shown"))) (DoLet false false (PVar "parameter") (EIf (EVar "isFunction") (EBinOp "++" (EBinOp "++" (ELit (LString ". If `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` should work at every type, give it a parameter instead"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "give `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "typed"))) (ELit (LString " a type signature that says what stands at each `_`"))) (EApp (EVar "$core.display") (EVar "parameter"))) (ELit (LString ""))))))
 (DTypeSig true "cyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path") (PVar "others")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EApp (EVar "alsoCyclic") (EVar "others")))) (ELit (LString "; a top-level value is initialised once, in dependency order, so it cannot depend on itself"))))
 (DTypeSig false "alsoCyclic" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -4197,6 +4224,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "dropAmbiguity" () (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "/=" (EApp (EVar "tcCode") (EVar "d")) (EVar "TAmbiguousInstance")))))
 (DTypeSig true "topLevelEffectMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "topLevelEffectMsg" ((PVar "name") (PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " when it is initialised; a top-level value is initialised once at startup and must have an empty effect row. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, and call `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ()` where it is read"))))
+(DTypeSig true "openExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "openExportMsg" ((PVar "name") (PVar "shown") (PVar "owner")) (EBlock (DoLet false false (PVar "whose") (EIf (EBinOp "==" (EVar "owner") (EVar "name")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", which belongs to the value `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "exported binding `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` has the type `"))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "`, and nothing in this module determines the part shown as `_`"))) (EApp (EVar "$core.display") (EVar "whose"))) (ELit (LString "; an importing module cannot determine it"))))))
+(DTypeSig true "openExportHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyCon "String")))))
+(DFunDef false "openExportHelp" ((PVar "owner") (PVar "shown") (PVar "isFunction")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (ELit (LString ", whose type here is `")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`,"))))) (EVar "shown"))) (DoLet false false (PVar "parameter") (EIf (EVar "isFunction") (EBinOp "++" (EBinOp "++" (ELit (LString ". If `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` should work at every type, give it a parameter instead"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "give `")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "typed"))) (ELit (LString " a type signature that says what stands at each `_`"))) (EApp (EVar "$core.display") (EVar "parameter"))) (ELit (LString ""))))))
 (DTypeSig true "cyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path") (PVar "others")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EApp (EVar "alsoCyclic") (EVar "others")))) (ELit (LString "; a top-level value is initialised once, in dependency order, so it cannot depend on itself"))))
 (DTypeSig false "alsoCyclic" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
