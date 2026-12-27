@@ -1281,8 +1281,9 @@ nonExhaustiveClausesMsg oracle name arity rows =
     rows
     1)
     Some (w :: _) =>
-      let witnessStr = renderClauseWitness arity (respelledWitness oracle w)
-      let hint = "add a `\{witnessStr}` clause"
+      let spelled = respelledWitness oracle w
+      let witnessStr = renderClauseWitness arity spelled
+      let hint = "add a `\{name} \{renderClauseParams spelled} = ...` clause"
       "Warning: non-exhaustive clauses of `\{name}`: missing `\{witnessStr}`; \{hint}"
     _ =>
       "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
@@ -1303,6 +1304,11 @@ respelledWitness _ p = p
 renderClauseWitness : Int -> Pat -> String
 renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
+
+-- The parameters of a clause that takes the witness: the tuple's parts as a clause writes
+-- them.
+renderClauseParams : Pat -> String
+renderClauseParams w = joinWith " " (map (renderWit True) (ctorArgs w))
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
 -- A guarded clause's body is the `EGuards` node itself — it carries no `Loc` of

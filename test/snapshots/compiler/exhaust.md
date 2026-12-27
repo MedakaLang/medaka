@@ -1,5 +1,5 @@
 # META
-source_lines=1744
+source_lines=1750
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -1285,8 +1285,9 @@ nonExhaustiveClausesMsg oracle name arity rows =
     rows
     1)
     Some (w :: _) =>
-      let witnessStr = renderClauseWitness arity (respelledWitness oracle w)
-      let hint = "add a `\{witnessStr}` clause"
+      let spelled = respelledWitness oracle w
+      let witnessStr = renderClauseWitness arity spelled
+      let hint = "add a `\{name} \{renderClauseParams spelled} = ...` clause"
       "Warning: non-exhaustive clauses of `\{name}`: missing `\{witnessStr}`; \{hint}"
     _ =>
       "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
@@ -1307,6 +1308,11 @@ respelledWitness _ p = p
 renderClauseWitness : Int -> Pat -> String
 renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
+
+-- The parameters of a clause that takes the witness: the tuple's parts as a clause writes
+-- them.
+renderClauseParams : Pat -> String
+renderClauseParams w = joinWith " " (map (renderWit True) (ctorArgs w))
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
 -- A guarded clause's body is the `EGuards` node itself — it carries no `Loc` of
@@ -2115,13 +2121,15 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "checkGroupClauses" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "checkGroupClauses" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "groupArity") (EVar "clauses"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "clauses"))) (DoLet false false (PVar "query") (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")))))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (EVar "query")) (EListLit (ETuple (EVar "WNonexhaustiveClauses") (EApp (EApp (EApp (EApp (EVar "nonExhaustiveClausesMsg") (EVar "oracle")) (EVar "name")) (EVar "arity")) (EVar "rows")) (EApp (EVar "groupLoc") (EVar "clauses")))) (EListLit)))))
 (DTypeSig false "nonExhaustiveClausesMsg" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "String"))))))
-(DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EApp (EApp (EVar "respelledWitness") (EVar "oracle")) (EVar "w")))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
+(DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "respelledWitness") (EVar "oracle")) (EVar "w"))) (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EVar "spelled"))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "renderClauseParams") (EVar "spelled")))) (ELit (LString " = ...` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
 (DTypeSig true "respelledWitness" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "respelledWitness" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EFieldAccess (EVar "oracle") "keySpelling") (EVar "c"))) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "respelledWitness") (EVar "oracle"))) (EVar "args"))))
 (DFunDef false "respelledWitness" (PWild (PVar "p")) (EVar "p"))
 (DTypeSig false "renderClauseWitness" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyCon "String"))))
 (DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
 (DFunDef false "renderClauseWitness" (PWild (PVar "w")) (EApp (EVar "renderWitness") (EVar "w")))
+(DTypeSig false "renderClauseParams" (TyFun (TyCon "Pat") (TyCon "String")))
+(DFunDef false "renderClauseParams" ((PVar "w")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EApp (EVar "renderWit") (EVar "True"))) (EApp (EVar "ctorArgs") (EVar "w")))))
 (DTypeSig false "groupLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "groupLoc" ((PList)) (EVar "None"))
 (DFunDef false "groupLoc" ((PCons (PTuple PWild (PVar "body")) PWild)) (EApp (EVar "clauseBodyLoc") (EVar "body")))
@@ -2676,13 +2684,15 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "checkGroupClauses" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "checkGroupClauses" ((PVar "oracle") (PVar "name") (PVar "clauses")) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "groupArity") (EVar "clauses"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "totalClauseRows") (EVar "oracle")) (EVar "clauses"))) (DoLet false false (PVar "query") (EListLit (EApp (EApp (EVar "desugarPat") (EVar "oracle")) (EApp (EVar "PTuple") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PWild")))))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (EVar "query")) (EListLit (ETuple (EVar "WNonexhaustiveClauses") (EApp (EApp (EApp (EApp (EVar "nonExhaustiveClausesMsg") (EVar "oracle")) (EVar "name")) (EVar "arity")) (EVar "rows")) (EApp (EVar "groupLoc") (EVar "clauses")))) (EListLit)))))
 (DTypeSig false "nonExhaustiveClausesMsg" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyCon "String"))))))
-(DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EApp (EApp (EVar "respelledWitness") (EVar "oracle")) (EVar "w")))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
+(DFunDef false "nonExhaustiveClausesMsg" ((PVar "oracle") (PVar "name") (PVar "arity") (PVar "rows")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (EApp (EVar "tupleCtorName") (EVar "arity"))))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "spelled") (EApp (EApp (EVar "respelledWitness") (EVar "oracle")) (EVar "w"))) (DoLet false false (PVar "witnessStr") (EApp (EApp (EVar "renderClauseWitness") (EVar "arity")) (EVar "spelled"))) (DoLet false false (PVar "hint") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "renderClauseParams") (EVar "spelled")))) (ELit (LString " = ...` clause")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive clauses of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: not all cases are covered"))))))
 (DTypeSig true "respelledWitness" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "respelledWitness" ((PVar "oracle") (PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EFieldAccess (EVar "oracle") "keySpelling") (EVar "c"))) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "respelledWitness") (EVar "oracle"))) (EVar "args"))))
 (DFunDef false "respelledWitness" (PWild (PVar "p")) (EVar "p"))
 (DTypeSig false "renderClauseWitness" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyCon "String"))))
 (DFunDef false "renderClauseWitness" ((PLit (LInt 1)) (PCon "PCon" PWild PWild (PCons (PVar "inner") PWild))) (EApp (EVar "renderWitness") (EVar "inner")))
 (DFunDef false "renderClauseWitness" (PWild (PVar "w")) (EApp (EVar "renderWitness") (EVar "w")))
+(DTypeSig false "renderClauseParams" (TyFun (TyCon "Pat") (TyCon "String")))
+(DFunDef false "renderClauseParams" ((PVar "w")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderWit") (EVar "True"))) (EApp (EVar "ctorArgs") (EVar "w")))))
 (DTypeSig false "groupLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "groupLoc" ((PList)) (EVar "None"))
 (DFunDef false "groupLoc" ((PCons (PTuple PWild (PVar "body")) PWild)) (EApp (EVar "clauseBodyLoc") (EVar "body")))

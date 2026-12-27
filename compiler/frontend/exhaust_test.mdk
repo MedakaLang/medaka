@@ -908,6 +908,33 @@ test "a pattern bind that matches every value makes its clause total" = expectEa
     ),
   ]
 
+test "the suggested clause is one the function can take" = expectEach [
+  (
+    "one parameter",
+    expectEqual
+      [
+        "Warning: non-exhaustive clauses of `f`: missing `Full _`; add a `f (Full _) = ...` clause",
+      ]
+      (guardWarnings """
+        data Slot = Empty | Full Int
+        f Empty = 1
+        """),
+  ),
+  (
+    "two parameters",
+    expectEqual
+      [
+        "Warning: non-exhaustive clauses of `f`: missing `(False, Full _)`; add a `f False (Full _) = ...` clause",
+      ]
+      (guardWarnings
+        """
+        data Slot = Empty | Full Int
+        f True _ = 1
+        f _ Empty = 2
+        """),
+  ),
+]
+
 test "a guard above a `where` can fall through" = expectAll [
   expectEqual
     []
