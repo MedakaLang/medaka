@@ -10,11 +10,10 @@ import types.effect_authority.{
   authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
   authAppendCovers, authRetagCovers, authExactTexts, authLostTexts
 }
-import types.repr.{Mono(..), normalize}
+import types.repr.{Mono(..), isTextType, normalize}
 import frontend.ast.{
   Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
-  DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
-  preludeQualified
+  DoStmt(..), Ty(..), patBoundNames, preludeQualified
 }
 import support.util.{
   listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
@@ -226,9 +225,7 @@ preludeDisplay env lets x =
 -- string, so it keeps no qualifier in a `display` operand.
 qualifiedString : Mono -> Bool
 qualifiedString ty = match normalize ty
-  TQual inner _ => match normalize inner
-    TCon n o => sameTyConHead n o "String" OriginBuiltin
-    _ => False
+  TQual inner _ => isTextType inner
   _ => False
 
 -- A block is its last statement, read in the scope its statements build: a

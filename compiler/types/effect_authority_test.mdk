@@ -2531,6 +2531,59 @@ test "a binder's written domain needs a String binder and a parameterized label"
           """)),
   ]
 
+test "a bound is written on a String, and on no other type" = expectAll
+  [
+    expectEqual
+      ["T-AUTHORITY-BINDER", "T-AUTHORITY-BINDER", "T-AUTHORITY-BINDER"]
+      (codes
+        """
+      all : List String @Store "cfg/*" -> Int
+      all _ = 1
+
+      count : Int @Store "cfg/*" -> Int
+      count n = n
+
+      named : (p : String) -> Option String @p -> <Store p> Int
+      named _ _ = 1
+      """),
+    expectEqual
+      [
+        "the bound `@Store \"cfg/*\"` is written on `List String`, and only a `String` lies within a bound",
+      ]
+      (messagesOf """
+      all : List String @Store "cfg/*" -> Int
+      all _ = 1
+      """),
+    accepts
+      """
+    type Cfg = String @Store "cfg/*"
+    type Name = String
+
+    each : List (String @Store "cfg/*") -> Cfg -> Name @Store "cfg/*" -> Int
+    each _ _ _ = 1
+
+    named : (p : String) -> Option (String @p) -> <Store p> Int
+    named _ _ = 1
+    """,
+    -- a type variable takes a bound, which holds the text a use gives it
+    accepts
+      """
+    any : a @Store "cfg/*" -> Int
+    any _ = 1
+
+    inside : Unit -> Int
+    inside _ = any "cfg/a"
+    """,
+    rejects
+      """
+    any : a @Store "cfg/*" -> Int
+    any _ = 1
+
+    outside : Unit -> Int
+    outside _ = any "secret"
+    """,
+  ]
+
 test "the formatter prints a binder's written domain back" =
   let source =
     """

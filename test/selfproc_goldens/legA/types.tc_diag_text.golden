@@ -51,6 +51,8 @@ binderNoDomainMsg : String -> String
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
 binderOrderMsg : String -> (String, String) -> String
 binderTypeMsg : String -> String -> String
+boundOffTextHelp : Option Ty -> String
+boundOffTextMsg : Ty -> List EffParamTy -> String
 boundaryAmbiguityMsg : String -> List Mono -> List Int -> List (List Ty) -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String

@@ -864,8 +864,8 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     words a hint; it decides nothing about acceptance.
 #   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
 #     type names a message must qualify, and the qualified spelling.
-#   `sameTyConHead n o "String" OriginBuiltin` (`compiler/types/effect_infer.mdk`):
-#     whether a type is the builtin `String`.
+#   `sameTyConHead n o "String" OriginBuiltin`  — `isTextType`
+#     (`compiler/types/repr.mdk`): whether a type is the builtin `String`.
 #   `runtimeTypeOf`, `appliedRuntimeType` (`compiler/types/runtime_types.mdk`): the
 #     run-time representation of a head, by its identity.
 #   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
