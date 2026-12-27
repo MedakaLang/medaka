@@ -1,5 +1,5 @@
 # META
-source_lines=1875
+source_lines=1879
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1535,8 +1535,12 @@ lowerContainerLiterals (ESetLit name items) =
     (pinType name [TyVar "_a"])
 lowerContainerLiterals e = e
 
+-- The pair an entry stands for, located as the entry is written, from its key
+-- to its value: a check on the pair names the entry.
 kvToTuple : (Expr, Expr) -> Expr
-kvToTuple (k, v) = ETuple [k, v]
+kvToTuple (k, v) =
+  let pair = ETuple [k, v]
+  locatedAt (exprSpanLoc pair) pair
 
 pinType : String -> List Ty -> Ty
 pinType name args = pinTypeGo (tyConUnresolved name None) args
@@ -2402,7 +2406,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "lowerContainerLiterals" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
 (DFunDef false "lowerContainerLiterals" ((PVar "e")) (EVar "e"))
 (DTypeSig false "kvToTuple" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Expr")))
-(DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v"))))
+(DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EBlock (DoLet false false (PVar "pair") (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v")))) (DoExpr (EApp (EApp (EVar "locatedAt") (EApp (EVar "exprSpanLoc") (EVar "pair"))) (EVar "pair")))))
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
 (DFunDef false "pinType" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "args")))
 (DTypeSig false "pinTypeGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
@@ -3070,7 +3074,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "lowerContainerLiterals" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
 (DFunDef false "lowerContainerLiterals" ((PVar "e")) (EVar "e"))
 (DTypeSig false "kvToTuple" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Expr")))
-(DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v"))))
+(DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EBlock (DoLet false false (PVar "pair") (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v")))) (DoExpr (EApp (EApp (EVar "locatedAt") (EApp (EVar "exprSpanLoc") (EVar "pair"))) (EVar "pair")))))
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
 (DFunDef false "pinType" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "args")))
 (DTypeSig false "pinTypeGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
