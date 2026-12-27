@@ -1,5 +1,5 @@
 # META
-source_lines=889
+source_lines=890
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -561,6 +561,7 @@ noImplHintNamed mctx iface arg = do
 
 -- The import that brings a builtin type's impl of [iface] into the scope of the
 -- module being checked, when that is all the goal lacks.
+export
 unimportedImplHint : ModuleCtx -> String -> String -> Option String
 unimportedImplHint mctx iface n = do
   home <- builtinImplHome iface n
@@ -982,7 +983,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DFunDef false "noImplHint" ((PVar "_mctx") PWild PWild) (EVar "None"))
 (DTypeSig false "noImplHintNamed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "noImplHintNamed" ((PVar "mctx") (PVar "iface") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "headTyconNameMono") (EVar "arg"))) (ELam ((PVar "n")) (EIf (EBinOp "&&" (EApp (EApp (EVar "ifaceIsStdlibOwned") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EApp (EApp (EVar "headIsStdlibOwned") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "arg"))) (EApp (EApp (EApp (EVar "unimportedImplHint") (EVar "mctx")) (EFieldAccess (EVar "iface") "irName")) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "noImplHintFor") (EVar "mctx")) (EVar "iface")) (EVar "n")) (EApp (EVar "appliedArgs") (EVar "arg"))) (EApp (EApp (EApp (EVar "implModules") (EVar "mctx")) (EVar "iface")) (EVar "arg")))))))
-(DTypeSig false "unimportedImplHint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig true "unimportedImplHint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "unimportedImplHint" ((PVar "mctx") (PVar "iface") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "builtinImplHome") (EVar "iface")) (EVar "n"))) (ELam ((PVar "home")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "home")) (EApp (EVar "importClosure") (EVar "mctx"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noImplImportAdvice") (EVar "iface")) (EVar "n")) (EVar "home")))))))
 (DTypeSig false "importClosure" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "importClosure" ((PVar "mctx")) (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach"))))
@@ -1126,7 +1127,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DFunDef false "noImplHint" ((PVar "_mctx") PWild PWild) (EVar "None"))
 (DTypeSig false "noImplHintNamed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "noImplHintNamed" ((PVar "mctx") (PVar "iface") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "headTyconNameMono") (EVar "arg"))) (ELam ((PVar "n")) (EIf (EBinOp "&&" (EApp (EApp (EVar "ifaceIsStdlibOwned") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EApp (EApp (EVar "headIsStdlibOwned") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "arg"))) (EApp (EApp (EApp (EVar "unimportedImplHint") (EVar "mctx")) (EFieldAccess (EVar "iface") "irName")) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "noImplHintFor") (EVar "mctx")) (EVar "iface")) (EVar "n")) (EApp (EVar "appliedArgs") (EVar "arg"))) (EApp (EApp (EApp (EVar "implModules") (EVar "mctx")) (EVar "iface")) (EVar "arg")))))))
-(DTypeSig false "unimportedImplHint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig true "unimportedImplHint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "unimportedImplHint" ((PVar "mctx") (PVar "iface") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "builtinImplHome") (EVar "iface")) (EVar "n"))) (ELam ((PVar "home")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "home")) (EApp (EVar "importClosure") (EVar "mctx"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noImplImportAdvice") (EVar "iface")) (EVar "n")) (EVar "home")))))))
 (DTypeSig false "importClosure" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "importClosure" ((PVar "mctx")) (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach"))))
