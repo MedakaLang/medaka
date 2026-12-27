@@ -7085,18 +7085,103 @@ static int mdk_slashed_program_error(const char *name) {
   return S_ISDIR(st.st_mode) ? EACCES : ENOTDIR;
 }
 
+/* Whether `..` is one of the names of the path `t`. */
+static int mdk_text_has_dotdot(const char *t) {
+  for (const char *at = t; *at;) {
+    if (*at == '/') { at++; continue; }
+    size_t n = strcspn(at, "/");
+    if (n == 2 && at[0] == '.' && at[1] == '.') return 1;
+    at += n;
+  }
+  return 0;
+}
+
+/* Whether a `..` is left in the program path `name` when it is read by its
+ * text, as a file path is (mdk_path_text): one that removes no name of the
+ * working directory's own.  The system would pass through whatever is at
+ * the names before such a `..`, so the canonical form of the path tells
+ * whether they are there.  `text` takes the text, or is empty when the path
+ * has none, and then any `..` in the path as written is one left. */
+static int mdk_program_climbs(const char *name, const char *cwd, char *text) {
+  if ((cwd || name[0] == '/') && mdk_path_text(cwd ? cwd : "", name, text))
+    return mdk_text_has_dotdot(text);
+  text[0] = '\0';
+  return mdk_text_has_dotdot(name);
+}
+
+/* Whether the authority `grant` leaves the path `name`, which climbs
+ * (mdk_program_climbs) and has the text `text`, to its canonical form.  It
+ * does when an element is `*`, which admits every program, or when the path
+ * leads into an element by that element's own spelling, so that every `..`
+ * of the path is one the element is written with: an exact element of the
+ * same text, or a pattern whose directory as written the text begins with,
+ * where no `..` follows the directory.  The path then passes the names the
+ * element passes.  A name's element has no spelling as a path, and an
+ * element mdk_fix_programs takes no form of is none here either. */
+static int mdk_program_text_own(long long grant, const char *cwd, const char *name,
+                                const char *text) {
+  struct mdk_element_form form;
+  char written[PATH_MAX];
+  size_t named = strlen(name);
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *elem = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    if (length == 1 && elem[0] == '*') return 1;
+    if (length <= 0 || length >= PATH_MAX - 1 || memchr(elem, 0, (size_t)length)
+        || !memchr(elem, '/', (size_t)length))
+      continue;
+    /* The same bytes are the same text, also where the text fits no buffer. */
+    if (elem[length - 1] != '*' && (size_t)length == named && memcmp(elem, name, named) == 0)
+      return 1;
+    if (text[0] == '\0' || !(cwd || elem[0] == '/')) continue;
+    mdk_element_parse(elem, length, &form);
+    if (form.kind == 0 || form.text[0] == '\0'
+        || !mdk_path_text(cwd ? cwd : "", form.text, written))
+      continue;
+    if (form.kind == 2) {
+      if (strcmp(written, text) == 0) return 1;
+      continue;
+    }
+    const char *rest = mdk_text_beneath(text, written);
+    if (rest && !mdk_text_has_dotdot(rest) && strncmp(rest, form.stem, strlen(form.stem)) == 0)
+      return 1;
+  }
+  return 0;
+}
+
 /* A program is judged by the real file that would run, as a path is by its
  * canonical form: a name with a `/` is a path, and one without is the file PATH
  * gives for it.  The caller executes `file`, not the name, so that a second
  * lookup cannot find another.  A name that ends in a `/` is judged as the path
  * it is and then starts nothing, as it starts nothing where no bound is in
- * force: its canonical form has lost the `/` and would name a program. */
+ * force: its canonical form has lost the `/` and would name a program.
+ *
+ * A path that climbs is refused before its canonical form is asked for, by
+ * the first authority that does not leave it to that form, so the answer is
+ * one whatever lies at the names the `..` passes. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
   if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
   const char *name = (const char *)program + 24;
   char found[PATH_MAX];
   int resolved = 1, missing = 0;
+  if (strchr(name, '/')) {
+    char cwd_text[PATH_MAX], text[PATH_MAX];
+    const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
+    if (mdk_program_climbs(name, cwd, text)) {
+      long long climbed = 0;
+      if (grant != mdk_nil() && !mdk_program_text_own(grant, cwd, name, text)) climbed = grant;
+      for (struct mdk_file_bound *b = mdk_file_bounds; !climbed && b; b = b->parent)
+        if (b->kind == MDK_BOUND_EXEC && !mdk_program_text_own(b->grant, cwd, name, text))
+          climbed = b->grant;
+      if (climbed) {
+        mdk_performed_line("refused\n", 8);
+        *refusal = mdk_refusal(program, climbed, 1);
+        return MDK_PROGRAM_REFUSED;
+      }
+    }
+  }
   if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
   else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
   else { missing = 1; *error = errno; }

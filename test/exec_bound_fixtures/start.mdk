@@ -40,5 +40,6 @@ finished p left = match pollExit p
 main =
   println (started "true")
   println (started "../lib/absent")
+  println (started "../bin/true")
   println (started "absent")
   println (submitted "../lib/absent")
