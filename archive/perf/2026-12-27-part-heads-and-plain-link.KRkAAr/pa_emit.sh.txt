@@ -1,0 +1,16 @@
+#!/bin/sh
+# pa_emit.sh MS US TAG [VAR=VALUE ...]: the build's emission of the ld tree by hand, its builder as emitter, over the
+# module store MS and the unit store US (private copies), one unit job, stage counts on; extra settings after TAG.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+R=$S/ld; ms=$1; us=$2; tag=$3; shift 3
+W=$S/small/pa/emit.$tag; rm -rf "$W"; mkdir -p "$W/units" "$W/base"
+B=$R/.medaka/builder/medaka_emitter
+env MEDAKA_MODULE_STORE="$ms" MEDAKA_STORE_CUTOFF=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR="$W/units" \
+  MEDAKA_UNIT_STORE="$us" MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=1 MEDAKA_UNIT_BASE="$W/base" MEDAKA_CORE_LINT=0 \
+  MEDAKA_EMIT_AUDIT=0 MEDAKA_STAGE_COUNTS=1 MEDAKA_EMITTER_MODE=1 "$@" \
+  perf stat -x, -e instructions:u,task-clock -o "$W/stat" \
+  "$B" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$R/compiler/driver/medaka_cli.mdk" "$R/compiler" "$R/stdlib" \
+  > "$W/out.ll" 2> "$W/err"
+echo "$tag: rc=$? $(awk -F, '/instructions/ {i=$1} /task-clock/ {t=$1} END {printf "%.2f G, %.1f CPU-s", i/1e9, t/1000}' "$W/stat")"
+grep -a "^units:\|^module store:\|internal error\|^error" "$W/err" | cut -c1-230
+grep -a "^\[stage\]" "$W/err" | grep -a "typecheck.module\|emit.heads\|desugar\|resolve" | tr '\n' ' ' | cut -c1-400; echo

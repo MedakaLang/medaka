@@ -440,6 +440,15 @@ file.
 costs 7% to 17% fewer instructions
 (`archive/perf/2026-12-27-emit-heads-first.rRQ0ic/REPORT.md`).
 
+**A part does the same.** An emission of the changed units alone lowers those and
+nothing else, so its drive reads every other module of their import closures as its
+heads, by the same rules (`emit_units.partWithout`; a module that declares an interface
+keeps its bodies, as in the forecast). An attempt whose module the store does not serve
+ends before its drive, and the run starts again with every body. A one-module emission
+of the compiler costs 7% to 20% fewer instructions by where the module sits (13.11 G to
+10.51 G for `types.tc_unify`), and leaves the same bytes
+(`archive/perf/2026-12-27-part-heads-and-plain-link.KRkAAr/REPORT.md`).
+
 **Not done yet.** The source of a module read as its heads is still read and its saved
 syntax decoded whole (the loader, about an eighth of what is left); its heads alone
 would do. The forecast is made after the load for the same reason.
