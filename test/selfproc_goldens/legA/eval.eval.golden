@@ -49,6 +49,7 @@ canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
 canonHashFloat : Float -> Float
 canonNaN : Float
 canonPath : Bool -> String -> <FileRead | e> Option String
+canonicalEntry : Bool -> List String -> String -> String -> <FileRead | e> Option String
 cellOf : (String, Value e) -> (String, Ref (Value e))
 cellResult : (String, Ref (Value e)) -> (String, Value e)
 charFromCodeUnsafe : Int -> Char
@@ -70,12 +71,12 @@ compareValueLists : List (Value e) -> List (Value e) -> Ordering
 composeBwd : Value e -> Value e -> Value e
 composeFwd : Value e -> Value e -> Value e
 concatList : List (List a) -> List a
-confineCanonical : Bool -> Bool -> List String -> String -> <FileRead | e> Option String
-confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
+confineCanonical : String -> Bool -> Bool -> List String -> String -> <FileRead | e> Option String
+confineEnclosing : String -> Bool -> Bool -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
 confineEntry : Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
-confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
-confinePath : Bool -> List String -> String -> <FileRead | e> Option String
+confineForms : String -> Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
+confinePath : String -> Bool -> List String -> String -> <FileRead | e> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 confinedAs : Bool -> Bool -> List String -> String -> Judged -> <FileRead | e> Confined
 confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>

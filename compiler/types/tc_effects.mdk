@@ -72,6 +72,7 @@ import types.tc_diag_text.{
   effectInclusionMsg,
   storedFunctionHelp,
   signatureRowHelp,
+  unknownValueClause,
   effectUndeterminedMsg,
   effVarLaunderMsg,
   indexEagerMsg,
@@ -671,7 +672,11 @@ reportRowLeak mctx group fn escaping upper =
       let help = signatureRowHelp here fn declared escaping passed
       let cause = wholeLabelCause mctx fn escaping
       let leak = effectLeakMsg mctx upper escaping
-      let both = if cause == "" then help else "\{help}; \{cause}"
+      let both =
+        if cause == "" then
+          help ++ unknownValueClause escaping declared
+        else
+          "\{help}; \{cause}"
       pushTypeErrorHelp mctx TEffectLeak leak both
     None => effectLeakIn mctx fn escaping upper
 

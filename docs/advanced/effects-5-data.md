@@ -111,7 +111,7 @@ A `Handle "cfg/app.toml"` is not a `Handle "cfg/*"`, even though the first
 authority lies within the second. Index arguments have to be equal:
 
 ```
-error: data.mdk:6:10: authority index mismatch: "cfg/*" vs "cfg/app.toml"; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`
+error: data.mdk:6:10: authority index mismatch: "cfg/*" vs "cfg/app.toml"; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both
   |
 6 | widen h = h
   |           ^

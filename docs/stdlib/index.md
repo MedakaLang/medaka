@@ -4,13 +4,13 @@
 
 A command-line argument parser.
 
-- [`Arity`](args.md#arity): `data Arity`
-- [`Visibility`](args.md#visibility): `data Visibility`
-- [`Unknown`](args.md#unknown): `data Unknown`
-- [`Trailing`](args.md#trailing): `data Trailing`
-- [`FlagSpec`](args.md#flagspec): `data FlagSpec`
-- [`ArgSpec`](args.md#argspec): `data ArgSpec`
-- [`Args`](args.md#args-1): `data Args`
+- [`Arity`](args.md#arity): `data Arity = Switch | Value … | ValueList … | OneOf … | IntValue … | FloatValue …`
+- [`Visibility`](args.md#visibility): `data Visibility = Public | Internal`
+- [`Unknown`](args.md#unknown): `data Unknown = RejectUnknown | CollectUnknown`
+- [`Trailing`](args.md#trailing): `data Trailing = TrailingReject | TrailingRaw | TrailingAfterSeparator`
+- [`FlagSpec`](args.md#flagspec): `data FlagSpec = FlagSpec …`
+- [`ArgSpec`](args.md#argspec): `data ArgSpec = ArgSpec …`
+- [`Args`](args.md#args-1): `data Args = Args …`
 - [`switch`](args.md#switch): `List String -> String -> FlagSpec`
 - [`value`](args.md#value): `List String -> String -> String -> FlagSpec`
 - [`valueList`](args.md#valuelist): `List String -> String -> String -> FlagSpec`
@@ -37,7 +37,7 @@ A command-line argument parser.
 - [`usageOf`](args.md#usageof): `ArgSpec -> String`
 - [`usageExitCode`](args.md#usageexitcode): `Int`
 - [`parse`](args.md#parse): `ArgSpec -> List String -> Result String Args`
-- [`Outcome`](args.md#outcome): `data Outcome`
+- [`Outcome`](args.md#outcome): `data Outcome = Parsed Args | HelpAsked | Refused String`
 - [`outcomeOf`](args.md#outcomeof): `ArgSpec -> List String -> Outcome`
 - [`scriptUsageExitCode`](args.md#scriptusageexitcode): `Int`
 - [`parseOrExit`](args.md#parseorexit): `ArgSpec -> <Stdout, Stderr> Args`
@@ -151,9 +151,9 @@ Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
 Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
 
 - [`Channel`](async.channel.md#channel): `data Channel a  -- abstract: the constructors are not exported`
-- [`ChannelClosed`](async.channel.md#channelclosed): `data ChannelClosed`
-- [`SendResult`](async.channel.md#sendresult): `data SendResult`
-- [`RecvResult`](async.channel.md#recvresult): `data RecvResult a`
+- [`ChannelClosed`](async.channel.md#channelclosed): `data ChannelClosed = ChannelClosed`
+- [`SendResult`](async.channel.md#sendresult): `data SendResult = Sent | SendClosed | SendTimedOut | SendCancelled`
+- [`RecvResult`](async.channel.md#recvresult): `data RecvResult a = Received a | RecvClosed | RecvTimedOut | RecvCancelled`
 - [`new`](async.channel.md#new): `Int -> Async e (Channel a)`
 - [`send`](async.channel.md#send): `Channel a -> a -> Async e (Result ChannelClosed Unit)`
 - [`recv`](async.channel.md#recv): `Channel a -> Async e (Option a)`
@@ -178,7 +178,7 @@ Time limits for tasks: a `Deadline` is a moment after which an operation gives u
 
 Waiting for a spawned task with a limit.
 
-- [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a`
+- [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a = Finished a | AwaitTimedOut | AwaitCancelled`
 - [`awaitUntil`](async.task.md#awaituntil): `Task a -> Deadline -> CancelToken -> Async <Clock | e> (AwaitResult a)`
 
 ## [`base32`](base32.md)
@@ -205,9 +205,9 @@ Base64 encoding and decoding, per RFC 4648.
 
 Measures how long a function takes to run and how much it allocates.
 
-- [`Options`](benchmark.md#options): `data Options`
+- [`Options`](benchmark.md#options): `data Options = Options { budget : Duration, samples : Int }`
 - [`options`](benchmark.md#options-1): `Options`
-- [`Measurement`](benchmark.md#measurement): `data Measurement`
+- [`Measurement`](benchmark.md#measurement): `data Measurement = Measurement …`
 - [`run`](benchmark.md#run): `String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
 - [`runWith`](benchmark.md#runwith): `Options -> String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
 - [`allocated`](benchmark.md#allocated): `Int -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float`
@@ -243,8 +243,8 @@ A buffer for building byte arrays.
 
 Parser combinators over `Bytes`.
 
-- [`BResult`](byte_parser.md#bresult): `data BResult a`
-- [`ByteParserE`](byte_parser.md#byteparsere): `data ByteParserE (e : Effect) a`
+- [`BResult`](byte_parser.md#bresult): `data BResult a = BOk a Int | BErr String Int`
+- [`ByteParserE`](byte_parser.md#byteparsere): `data ByteParserE (e : Effect) a = ByteParserE (Bytes -> Int -> Int -> <e> BResult a)`
 - [`ByteParser`](byte_parser.md#byteparser): `type ByteParser a = ByteParserE <> a`
 - [`runFrom`](byte_parser.md#runfrom): `ByteParserE e a -> Bytes -> Int -> Int -> <e> BResult a`
 - [`onOk`](byte_parser.md#onok): `BResult a -> (a -> Int -> <e> BResult b) -> <e> BResult b`
@@ -367,9 +367,9 @@ Table-driven CRC-32 checksums over any reflected polynomial.
 
 The prelude: the types, interfaces, and functions every Medaka program can use without an import.
 
-- [`Ordering`](core.md#ordering): `data Ordering`
-- [`Option`](core.md#option): `data Option a`
-- [`Result`](core.md#result): `data Result e a`
+- [`Ordering`](core.md#ordering): `data Ordering = Lt | Eq | Gt`
+- [`Option`](core.md#option): `data Option a = Some a | None`
+- [`Result`](core.md#result): `data Result e a = Ok a | Err e`
 - [`Socket`](core.md#socket): `extern data Socket (h : Authority Net)`
 - [`ListenSocket`](core.md#listensocket): `extern data ListenSocket (a : Authority Net)`
 - [`Eq`](core.md#eq): `interface Eq a`
@@ -456,7 +456,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`bimap`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> (b -> <e> d) -> p a b -> <e> p c d`
   - [`mapFirst`](core.md#bimappable): `Bimappable p => (a -> <e> c) -> p a b -> <e> p c b`
   - [`mapSecond`](core.md#bimappable): `Bimappable p => (b -> <e> d) -> p a b -> <e> p a d`
-- [`ControlFlow`](core.md#controlflow): `data ControlFlow b`
+- [`ControlFlow`](core.md#controlflow): `data ControlFlow b = Continue b | Break b`
 - [`Foldable`](core.md#foldable): `interface Foldable t`
   - [`fold`](core.md#foldable): `Foldable t => (b -> a -> <e> b) -> b -> t a -> <e> b`
   - [`foldRight`](core.md#foldable): `Foldable t => (a -> b -> <e> b) -> b -> t a -> <e> b`
@@ -528,8 +528,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`shrink`](core.md#arbitrary): `Arbitrary a => a -> List a`
 - [`arbitraryString`](core.md#arbitrarystring): `Unit -> <Rand> String`
 - [`arbitraryList`](core.md#arbitrarylist): `(Unit -> <Rand> a) -> Int -> <Rand> List a`
-- [`Rep`](core.md#rep): `data Rep`
-- [`RField`](core.md#rfield): `data RField`
+- [`Rep`](core.md#rep): `data Rep = RCon … | RRecord … | RInt … | RFloat … | RString … | RBool … | RChar … | RUnit`
+- [`RField`](core.md#rfield): `data RField = RField { fieldName : String, fieldRep : Rep }`
 - [`Generic`](core.md#generic): `interface Generic a`
   - [`toRep`](core.md#generic): `Generic a => a -> Rep`
   - [`fromRep`](core.md#generic): `Generic a => Rep -> a`
@@ -597,7 +597,7 @@ A persistent FIFO and double-ended queue.
 
 Differences between two sequences, and between two texts in the unified format that `diff -u` prints.
 
-- [`Edit`](diff.md#edit): `data Edit a`
+- [`Edit`](diff.md#edit): `data Edit a = Keep a | Insert a | Delete a`
 - [`editScript`](diff.md#editscript): `Eq a => List a -> List a -> List (Edit a)`
 - [`unified`](diff.md#unified): `Int -> (String, String) -> (String, String) -> String`
 
@@ -615,8 +615,8 @@ The process's environment: its variables, arguments, working directory and execu
 - [`currentDir`](env.md#currentdir): `Unit -> <Env> Result IoError String`
 - [`executablePath`](env.md#executablepath): `Unit -> <Env> String`
 - [`pid`](env.md#pid): `Unit -> <Env> Int`
-- [`Os`](env.md#os): `data Os`
-- [`Arch`](env.md#arch): `data Arch`
+- [`Os`](env.md#os): `data Os = Linux | MacOs | OtherOs String`
+- [`Arch`](env.md#arch): `data Arch = X86_64 | Arm64 | OtherArch String`
 - [`os`](env.md#os-1): `Os`
 - [`arch`](env.md#arch-1): `Arch`
 - [`hostName`](env.md#hostname): `Unit -> <Env> String`
@@ -702,12 +702,12 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`setFileMode`](fs.md#setfilemode): `(path : String) -> Int -> <FileWrite path> Result IoError Unit`
 - [`setModifiedTime`](fs.md#setmodifiedtime): `(path : String) -> Float -> <FileWrite path> Result IoError Unit`
 - [`fsync`](fs.md#fsync): `(path : String) -> <FileWrite path> Result IoError Unit`
-- [`FileStat`](fs.md#filestat): `data FileStat`
+- [`FileStat`](fs.md#filestat): `data FileStat = FileStat { size : Int, isDir : Bool, isFile : Bool, mtime : Float }`
 - [`stat`](fs.md#stat): `(path : String) -> <FileRead path> Result IoError FileStat`
 - [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result IoError Bool`
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result IoError Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result IoError Int`
-- [`FileKind`](fs.md#filekind): `data FileKind`
+- [`FileKind`](fs.md#filekind): `data FileKind = RegularFile | Directory | SymbolicLink | SpecialFile`
 - [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result IoError FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`createNew`](fs.md#createnew): `(path : String) -> <FileWrite path> Result IoError Bool`
@@ -896,7 +896,7 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`checkRawBodyBytes`](http.md#checkrawbodybytes): `Int -> Result String Unit`
 - [`Header`](http.md#header): `data Header  -- abstract: the constructors are not exported`
 - [`Request`](http.md#request): `data Request  -- abstract: the constructors are not exported`
-- [`ParseFailure`](http.md#parsefailure): `data ParseFailure`
+- [`ParseFailure`](http.md#parsefailure): `data ParseFailure = Malformed String | ResourceExcess String`
 - [`parseFailureMessage`](http.md#parsefailuremessage): `ParseFailure -> String`
 - [`headerName`](http.md#headername): `Header -> String`
 - [`headerValue`](http.md#headervalue): `Header -> Bytes`
@@ -916,7 +916,7 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`skipOws`](http.md#skipows): `Bytes -> Int -> Int -> Int`
 - [`parseChunked`](http.md#parsechunked): `Bytes -> Int -> Result ParseFailure (Bytes, List Header, Int)`
 - [`parseRequestClassified`](http.md#parserequestclassified): `Bytes -> Result ParseFailure Request`
-- [`Frame`](http.md#frame): `data Frame`
+- [`Frame`](http.md#frame): `data Frame = NeedMore | FramedAt Int | FrameFailed ParseFailure`
 - [`Scan`](http.md#scan): `data Scan  -- abstract: the constructors are not exported`
 - [`scanStart`](http.md#scanstart): `Scan`
 - [`scanInHeaders`](http.md#scaninheaders): `Scan -> Bool`
@@ -946,8 +946,8 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`responseReason`](http.md#responsereason): `Response -> String`
 - [`serializeResponse`](http.md#serializeresponse): `Response -> Bytes`
 - [`MediaType`](http.md#mediatype): `data MediaType  -- abstract: the constructors are not exported`
-- [`DecodedBody`](http.md#decodedbody): `data DecodedBody`
-- [`QueryParam`](http.md#queryparam): `data QueryParam`
+- [`DecodedBody`](http.md#decodedbody): `data DecodedBody = JsonBody MediaType Json | TextBody MediaType String | RawBody MediaType Bytes`
+- [`QueryParam`](http.md#queryparam): `data QueryParam = QueryParam String String`
 - [`parseTargetQuery`](http.md#parsetargetquery): `Request -> Result String (String, List QueryParam)`
 - [`mediaTypeType`](http.md#mediatypetype): `MediaType -> String`
 - [`mediaTypeSubtype`](http.md#mediatypesubtype): `MediaType -> String`
@@ -1023,8 +1023,8 @@ Output to standard error, debug printing, and running programs.
 
 The error a file or network operation fails with.
 
-- [`Kind`](io_error.md#kind): `data Kind`
-- [`IoError`](io_error.md#ioerror): `data IoError`
+- [`Kind`](io_error.md#kind): `data Kind = NotFound | PermissionDenied | NotCapable | AlreadyExists | NotADirectory | IsADirectory | DirectoryNotEmpty | InvalidInput | InvalidData | Closed | TimedOut | WouldBlock | Interrupted | ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | AddressInUse | AddressNotAvailable | HostNotFound | HostUnreachable | NetworkUnreachable | StorageFull | ReadOnlyFilesystem | CrossesDevices | ResourceBusy | TooManyOpenFiles | Unsupported | Other`
+- [`IoError`](io_error.md#ioerror): `data IoError = IoError …`
 - [`new`](io_error.md#new): `Kind -> String -> IoError`
 - [`newAt`](io_error.md#newat): `String -> Kind -> String -> IoError`
 - [`fromHostText`](io_error.md#fromhosttext): `String -> IoError`
@@ -1036,7 +1036,7 @@ The error a file or network operation fails with.
 
 A JSON value type with a parser and a serializer.
 
-- [`Json`](json.md#json-1): `data Json`
+- [`Json`](json.md#json-1): `data Json = JNull | JBool … | JInt … | JFloat … | JString … | JArray … | JObject …`
 - [`jArray`](json.md#jarray): `List Json -> Json`
 - [`jObject`](json.md#jobject): `List (String, Json) -> Json`
 - [`render`](json.md#render): `Json -> String`
@@ -1059,11 +1059,11 @@ A JSON value type with a parser and a serializer.
 
 Composable decoders from JSON values to application types.
 
-- [`PathSegment`](json.decoder.md#pathsegment): `data PathSegment`
-- [`DecodeProblem`](json.decoder.md#decodeproblem): `data DecodeProblem`
-- [`DecodeError`](json.decoder.md#decodeerror): `data DecodeError`
+- [`PathSegment`](json.decoder.md#pathsegment): `data PathSegment = Field String | Index Int`
+- [`DecodeProblem`](json.decoder.md#decodeproblem): `data DecodeProblem = Expected … | MissingField … | MissingIndex … | CustomFailure … | NoAlternatives`
+- [`DecodeError`](json.decoder.md#decodeerror): `data DecodeError = DecodeError (List PathSegment) DecodeProblem`
 - [`errorMessage`](json.decoder.md#errormessage): `DecodeError -> String`
-- [`DecoderE`](json.decoder.md#decodere): `data DecoderE (e : Effect) a`
+- [`DecoderE`](json.decoder.md#decodere): `data DecoderE (e : Effect) a = DecoderE (Json -> <e> Result DecodeError a)`
 - [`Decoder`](json.decoder.md#decoder): `type Decoder a = DecoderE <> a`
 - [`decode`](json.decoder.md#decode): `DecoderE e a -> Json -> <e> Result DecodeError a`
 - [`value`](json.decoder.md#value): `DecoderE e Json`
@@ -1188,7 +1188,7 @@ Operations on `List a`.
 - [`sort`](list.md#sort): `Ord a => List a -> List a`
 - [`isSortedBy`](list.md#issortedby): `(a -> a -> <e> Bool) -> List a -> <e> Bool`
 - [`isSorted`](list.md#issorted): `Ord a => List a -> Bool`
-- [`Down`](list.md#down): `data Down a`
+- [`Down`](list.md#down): `data Down a = Down a`
 - [`sortOn`](list.md#sorton): `Ord b => (a -> <e> b) -> List a -> <e> List a`
 - [`unique`](list.md#unique): `Ord a => List a -> List a`
 - [`uniqueOn`](list.md#uniqueon): `Ord k => (a -> <e> k) -> List a -> <e> List a`
@@ -1218,9 +1218,9 @@ Operations on `List a`.
 
 Structured logging through a logger that the caller passes in as a value.
 
-- [`Level`](log.md#level): `data Level`
+- [`Level`](log.md#level): `data Level = Debug | Info | Warn | Error`
 - [`parseLevel`](log.md#parselevel): `String -> Option Level`
-- [`Record`](log.md#record): `data Record`
+- [`Record`](log.md#record): `data Record = Record { level : Level, message : String, fields : List (String, Json) }`
 - [`Handler`](log.md#handler): `type Handler (e : Effect) = Record -> <e> Unit`
 - [`Logger`](log.md#logger): `data Logger (e : Effect)  -- abstract: the constructors are not exported`
 - [`fromHandler`](log.md#fromhandler): `Handler e -> Logger e`
@@ -1330,7 +1330,7 @@ TCP connections and name resolution.
 
 - [`Connection`](net.md#connection): `type Connection (h : Authority Net) = Socket h`
 - [`Listener`](net.md#listener): `type Listener (a : Authority Net) = ListenSocket a`
-- [`Shutdown`](net.md#shutdown): `data Shutdown`
+- [`Shutdown`](net.md#shutdown): `data Shutdown = ShutdownRead | ShutdownWrite | ShutdownBoth`
 - [`joinHostPort`](net.md#joinhostport): `String -> Int -> String`
 - [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result IoError (List IpAddr)`
 - [`connect`](net.md#connect): `(host : String) -> Int -> <Net host> Result IoError (Connection host)`
@@ -1357,7 +1357,7 @@ TCP connections and name resolution.
 
 IPv4 and IPv6 addresses.
 
-- [`Family`](net.ip_addr.md#family): `data Family`
+- [`Family`](net.ip_addr.md#family): `data Family = V4 | V6`
 - [`IpAddr`](net.ip_addr.md#ipaddr): `data IpAddr  -- abstract: the constructors are not exported`
 - [`v4`](net.ip_addr.md#v4): `U8 -> U8 -> U8 -> U8 -> IpAddr`
 - [`v6`](net.ip_addr.md#v6): `U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> IpAddr`
@@ -1392,7 +1392,7 @@ IP networks written as an address and a prefix length, `10.0.0.0/8`.
 
 An IP address and a port number.
 
-- [`SocketAddr`](net.socket_addr.md#socketaddr): `data SocketAddr`
+- [`SocketAddr`](net.socket_addr.md#socketaddr): `data SocketAddr = SocketAddr { ip : IpAddr, port : U16 }`
 - [`parse`](net.socket_addr.md#parse): `String -> Option SocketAddr`
 
 ## [`net_async`](net_async.md)
@@ -1419,7 +1419,7 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 
 A list with at least one element.
 
-- [`NonEmpty`](non_empty.md#nonempty): `data NonEmpty a`
+- [`NonEmpty`](non_empty.md#nonempty): `data NonEmpty a = NonEmpty a (List a)`
 - [`singleton`](non_empty.md#singleton): `a -> NonEmpty a`
 - [`cons`](non_empty.md#cons): `a -> NonEmpty a -> NonEmpty a`
 - [`fromList`](non_empty.md#fromlist): `List a -> Option (NonEmpty a)`
@@ -1441,7 +1441,7 @@ A list with at least one element.
 
 Parsers for structured text, written as ordinary values.
 
-- [`ParseError`](parser.md#parseerror): `data ParseError`
+- [`ParseError`](parser.md#parseerror): `data ParseError = ParseError …`
 - [`ParserE`](parser.md#parsere): `data ParserE (e : Effect) a  -- abstract: the constructors are not exported`
 - [`Parser`](parser.md#parser-1): `type Parser a = ParserE <> a`
 - [`run`](parser.md#run): `Parser a -> String -> Result ParseError a`
@@ -1493,7 +1493,7 @@ Manipulation of `/`-separated paths as text.
 
 Percent encoding for URI components.
 
-- [`PercentError`](percent.md#percenterror): `data PercentError`
+- [`PercentError`](percent.md#percenterror): `data PercentError = MalformedEscape Int | InvalidUtf8`
 - [`encode`](percent.md#encode): `Bytes -> String`
 - [`encodeString`](percent.md#encodestring): `String -> String`
 - [`decodeBytesWithin`](percent.md#decodebyteswithin): `Int -> Int -> Bytes -> Result PercentError Bytes`
@@ -1504,22 +1504,22 @@ Percent encoding for URI components.
 
 Child processes: starting a program, exchanging bytes with it, and collecting its exit status.
 
-- [`PipeChoice`](process.md#pipechoice): `data PipeChoice`
-- [`GroupChoice`](process.md#groupchoice): `data GroupChoice`
-- [`ProcessSignal`](process.md#processsignal): `data ProcessSignal`
+- [`PipeChoice`](process.md#pipechoice): `data PipeChoice = Piped | Null | Inherit | ToStdout`
+- [`GroupChoice`](process.md#groupchoice): `data GroupChoice = SameGroup | OwnGroup`
+- [`ProcessSignal`](process.md#processsignal): `data ProcessSignal = Terminate | Kill`
 - [`WorkDir`](process.md#workdir): `data WorkDir  -- abstract: the constructors are not exported`
 - [`rootDir`](process.md#rootdir): `WorkDir`
 - [`ownDir`](process.md#owndir): `Unit -> <Env> WorkDir`
 - [`workDirAt`](process.md#workdirat): `(dir : String) -> <FileRead dir> Result IoError WorkDir`
 - [`workDirPath`](process.md#workdirpath): `WorkDir -> String`
-- [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions`
+- [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions = SpawnOptions …`
 - [`spawnOptions`](process.md#spawnoptions-1): `SpawnOptions`
-- [`ProcessOperation`](process.md#processoperation): `data ProcessOperation`
-- [`ProcessError`](process.md#processerror): `data ProcessError`
-- [`OutputStream`](process.md#outputstream): `data OutputStream`
-- [`ExitStatus`](process.md#exitstatus): `data ExitStatus`
-- [`StartError`](process.md#starterror): `data StartError ticket`
-- [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process`
+- [`ProcessOperation`](process.md#processoperation): `data ProcessOperation = Validate | Pipe | Fork | Chdir | ExecImage | Wait | Close | LaunchHandshake | Read | Write | StreamLookup`
+- [`ProcessError`](process.md#processerror): `data ProcessError = InvalidSpawn … | SpawnFailed … | ProcessClosed | StillRunning | WaitFailed … | CloseFailed … | Unsupported … | LaunchCancelled | InvalidIO … | StreamFailed … | SubmissionQueueFull | ProcessBusy`
+- [`OutputStream`](process.md#outputstream): `data OutputStream = ChildStdout | ChildStderr`
+- [`ExitStatus`](process.md#exitstatus): `data ExitStatus = Exited Int | Signalled Int Bool`
+- [`StartError`](process.md#starterror): `data StartError ticket = StartRejected ProcessError | StartCleanupPending ProcessError ticket`
+- [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process = LaunchPending | LaunchStarted … | LaunchFailed … | LaunchAborted`
 - [`launchPaths`](process.md#launchpaths): `String -> SpawnOptions -> ProcessError -> ProcessError`
 - [`submit`](process.md#submit): `(program : String) -> SpawnOptions -> <Exec program> Result ProcessError (LaunchTicket program)`
 - [`start`](process.md#start): `(program : String) -> SpawnOptions -> <Exec program> Result (StartError (LaunchTicket program)) (Process program)`
@@ -1536,11 +1536,11 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
 - [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
 - [`pid`](process.md#pid): `Process p -> <Exec p> Result ProcessError Int`
-- [`RunOptions`](process.md#runoptions): `data RunOptions`
+- [`RunOptions`](process.md#runoptions): `data RunOptions = RunOptions …`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
-- [`RunEnd`](process.md#runend): `data RunEnd`
-- [`RunResult`](process.md#runresult): `data RunResult text`
+- [`RunEnd`](process.md#runend): `data RunEnd = Ended ExitStatus | TimedOut ExitStatus | OutputLimited ExitStatus`
+- [`RunResult`](process.md#runresult): `data RunResult text = RunResult { outcome : RunEnd, out : text, err : text }`
 - [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
 - [`runStreaming`](process.md#runstreaming): `(program : String) -> RunOptions -> (OutputStream -> Bytes -> <e> Unit) -> <Exec program, Clock | e> Result ProcessError RunEnd`
 - [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
@@ -1550,18 +1550,18 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 
 Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
 
-- [`ReadResult`](process_async.md#readresult): `data ReadResult`
-- [`DrainResult`](process_async.md#drainresult): `data DrainResult`
-- [`WriteResult`](process_async.md#writeresult): `data WriteResult`
-- [`WaitResult`](process_async.md#waitresult): `data WaitResult`
+- [`ReadResult`](process_async.md#readresult): `data ReadResult = Read Bytes | EndOfStream | ReadTimedOut | ReadCancelled`
+- [`DrainResult`](process_async.md#drainresult): `data DrainResult = Drained … | DrainLimited … | DrainTimedOut … | DrainCancelled …`
+- [`WriteResult`](process_async.md#writeresult): `data WriteResult = Written Int | WriteTimedOut Int | WriteCancelled Int`
+- [`WaitResult`](process_async.md#waitresult): `data WaitResult = ChildExited ExitStatus | WaitTimedOut | WaitCancelled`
 - [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
 - [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
 - [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
 - [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
-- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
-- [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
+- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket = LaunchStopped | LaunchCleanupPending … | LaunchCleanupFailed …`
+- [`StartResult`](process_async.md#startresult): `data StartResult process ticket = Started … | StartTimedOut … | StartCancelled …`
 - [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
-- [`StopResult`](process_async.md#stopresult): `data StopResult`
+- [`StopResult`](process_async.md#stopresult): `data StopResult = Stopped ExitStatus | Killed ExitStatus | KillTimedOut`
 - [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
 
 ## [`random`](random.md)
@@ -1600,9 +1600,9 @@ Random values from a generator that is a value.
 Regular expressions, matched in linear time.
 
 - [`Regex`](regex.md#regex-1): `data Regex  -- abstract: the constructors are not exported`
-- [`RegexError`](regex.md#regexerror): `data RegexError`
-- [`Group`](regex.md#group): `data Group`
-- [`Match`](regex.md#match): `data Match`
+- [`RegexError`](regex.md#regexerror): `data RegexError = RegexError { message : String, position : Int }`
+- [`Group`](regex.md#group): `data Group = Group { start : Int, end : Int, text : String }`
+- [`Match`](regex.md#match): `data Match = Match { start : Int, end : Int, text : String, groups : List (Option Group) }`
 - [`compile`](regex.md#compile): `String -> Result RegexError Regex`
 - [`compileOrPanic`](regex.md#compileorpanic): `String -> Regex`
 - [`source`](regex.md#source): `Regex -> String`
@@ -1889,7 +1889,7 @@ An immutable set of distinct elements, ordered by `Ord`.
 
 Signals: the short messages by which the operating system, or another program, asks this one to do something, most often to end.
 
-- [`Signal`](signal.md#signal-1): `data Signal`
+- [`Signal`](signal.md#signal-1): `data Signal = Hangup | Interrupt | Terminate | User1 | User2 | WindowChange`
 - [`Watch`](signal.md#watch): `data Watch  -- abstract: the constructors are not exported`
 - [`withCancel`](signal.md#withcancel): `List Signal -> (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)`
 - [`withWatch`](signal.md#withwatch): `List Signal -> (Watch -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)`
@@ -1900,7 +1900,7 @@ Signals: the short messages by which the operating system, or another program, a
 The program's own standard input and output as a byte channel, for the async scheduler.
 
 - [`Stdio`](stdio_async.md#stdio): `data Stdio  -- abstract: the constructors are not exported`
-- [`StdioError`](stdio_async.md#stdioerror): `data StdioError`
+- [`StdioError`](stdio_async.md#stdioerror): `data StdioError = StdioUnsupported … | StdioBusy | StdioClosed | StdioInvalid … | StdioFailed …`
 - [`open`](stdio_async.md#open): `Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
 - [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
@@ -2002,7 +2002,7 @@ What the program's three standard streams are connected to: a terminal or someth
 - [`stdout`](term.md#stdout): `Stream <Stdout>`
 - [`stderr`](term.md#stderr): `Stream <Stderr>`
 - [`connected`](term.md#connected): `Stream e -> <e> Bool`
-- [`Size`](term.md#size): `data Size`
+- [`Size`](term.md#size): `data Size = Size { width : Int, height : Int }`
 - [`size`](term.md#size-1): `Stream e -> <e> Option Size`
 - [`colorEnabled`](term.md#colorenabled): `Stream e -> <Env "NO_COLOR", Env "FORCE_COLOR", Env "TERM" | e> Bool`
 
@@ -2010,7 +2010,7 @@ What the program's three standard streams are connected to: a terminal or someth
 
 Text with colors and attributes such as bold, for a terminal.
 
-- [`Color`](term.style.md#color): `data Color`
+- [`Color`](term.style.md#color): `data Color = Black | Red | Green | Yellow | Blue | Magenta | Cyan | White | BrightBlack | BrightRed | BrightGreen | BrightYellow | BrightBlue | BrightMagenta | BrightCyan | BrightWhite`
 - [`Style`](term.style.md#style): `data Style  -- abstract: the constructors are not exported`
 - [`bold`](term.style.md#bold): `Style`
 - [`dim`](term.style.md#dim): `Style`
@@ -2025,7 +2025,7 @@ Text with colors and attributes such as bold, for a terminal.
 
 Assertions for unit tests.
 
-- [`Expectation`](test.md#expectation): `data Expectation`
+- [`Expectation`](test.md#expectation): `data Expectation = Pass String String | Fail String String String`
 - [`pass`](test.md#pass): `Expectation`
 - [`fail`](test.md#fail): `String -> Expectation`
 - [`expectTrue`](test.md#expecttrue): `Bool -> Expectation`
@@ -2107,7 +2107,7 @@ The host clock: the time now, intervals, and waiting.
 A calendar date, with no time of day.
 
 - [`Date`](time.date.md#date): `data Date  -- abstract: the constructors are not exported`
-- [`Weekday`](time.date.md#weekday): `data Weekday`
+- [`Weekday`](time.date.md#weekday): `data Weekday = Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday`
 - [`isLeapYear`](time.date.md#isleapyear): `Int -> Bool`
 - [`fromYmd`](time.date.md#fromymd): `Int -> Int -> Int -> Option Date`
 - [`year`](time.date.md#year): `Date -> Int`
@@ -2130,7 +2130,7 @@ A calendar date, with no time of day.
 
 A date and time in UTC, to the millisecond.
 
-- [`Components`](time.date_time.md#components): `data Components`
+- [`Components`](time.date_time.md#components): `data Components = Components …`
 - [`DateTime`](time.date_time.md#datetime): `data DateTime  -- abstract: the constructors are not exported`
 - [`combine`](time.date_time.md#combine): `Date -> TimeOfDay -> DateTime`
 - [`date`](time.date_time.md#date): `DateTime -> Date`
@@ -2227,8 +2227,8 @@ A time of day, to the millisecond, with no date.
 
 A reader for a subset of TOML.
 
-- [`TomlValue`](toml.md#tomlvalue): `data TomlValue`
-- [`Toml`](toml.md#toml-1): `data Toml`
+- [`TomlValue`](toml.md#tomlvalue): `data TomlValue = TString String | TArray (List String) | TInt Int | TBool Bool`
+- [`Toml`](toml.md#toml-1): `data Toml = Toml (List (String, TomlValue))`
 - [`parse`](toml.md#parse): `String -> Result String Toml`
 - [`tableNames`](toml.md#tablenames): `String -> Result String (List String)`
 - [`parseKeepingRepeats`](toml.md#parsekeepingrepeats): `String -> Result String Toml`
@@ -2354,7 +2354,7 @@ Unsigned 8-bit integers, the `U8` type.
 
 A result type that collects every error instead of stopping at the first.
 
-- [`Validation`](validation.md#validation-1): `data Validation e a`
+- [`Validation`](validation.md#validation-1): `data Validation e a = Failure e | Success a`
 - [`toResult`](validation.md#toresult): `Validation e a -> Result e a`
 - [`fromResult`](validation.md#fromresult): `Result e a -> Validation e a`
 

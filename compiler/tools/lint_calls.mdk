@@ -13,9 +13,9 @@
 import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc(..), Pat(..), Ty(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
-import list.{last}
-import string.{endsWith, split, stripPrefix}
+import string.{endsWith, stripPrefix}
 import support.util.{joinWith}
+export import support.util.{lastSegment}
 import tools.printer.{ppTy}
 import tools.lint_core.{
   Ctx(..),
@@ -111,10 +111,6 @@ headName (TyCon { tyConName = n }) = lastSegment n
 headName (TyApp f _) = headName f
 headName (TyTuple []) = "Unit"
 headName _ = ""
-
-export
-lastSegment : String -> String
-lastSegment n = optionOr n (last (split "." n))
 
 -- The kind of block a node is, with its statements; `None` for any other node.
 export

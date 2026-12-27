@@ -71,6 +71,10 @@ richSrc = joinNl [
   "birthday p = { p | age = p.age + 1 }",
   "export total : Area a => List a -> Int",
   "total xs = fold (acc x => acc + area x) 0 xs",
+  "export areaOf : Area a => a -> Int",
+  "areaOf = area",
+  "export areas : Area a => (a -> Int, a -> Int)",
+  "areas = (area, double)",
 ]
 
 richEntrySrc : String -> String
@@ -224,6 +228,9 @@ roundTripRows mi seed = match readAny mi.miKey (fileOf mi)
       labelFail
         "the invocation view reads back empty"
         (expectEqual (0, 0, 0) (viewShape back.miInvocationView)),
+      labelFail
+        "the stored reads"
+        (expectEqual mi.miStoredReads back.miStoredReads),
       labelFail "no trees" (expectNone (map (_ => ()) back.miTrees)),
     ]
 
@@ -679,13 +686,13 @@ test "a reader refuses every file that is not whole and true" =
       (
         "a truncated list",
         expectEqual
-          "malformed file/0/section.2: module-interface: expected 20 field(s)"
+          "malformed file/0/section.2: module-interface: expected 21 field(s)"
           (verdict (readFor mi (withFields initList good))),
       ),
       (
         "a list with a field more than the format holds",
         expectEqual
-          "malformed file/0/section.2: module-interface: expected 20 field(s)"
+          "malformed file/0/section.2: module-interface: expected 21 field(s)"
           (verdict (readFor mi (withFields (++ [SList []]) good))),
       ),
       (
@@ -1602,13 +1609,13 @@ test "a section the facts doors' reader refuses is refused as the full reader re
           expectEqual (full longRow) (facts longRow),
         ),
         (
-          "an interface of 21 fields, facts reader",
+          "an interface of 22 fields, facts reader",
           expectEqual
-            "malformed file/0/section.2: module-interface: expected 20 field(s)"
+            "malformed file/0/section.2: module-interface: expected 21 field(s)"
             (facts wide),
         ),
         (
-          "an interface of 21 fields, full reader",
+          "an interface of 22 fields, full reader",
           expectEqual (full wide) (facts wide),
         ),
       ]

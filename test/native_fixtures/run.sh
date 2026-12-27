@@ -224,6 +224,15 @@ Ok ()"
 # directory.  After each run, nothing the refusals guard may have been created,
 # moved or removed.
 CONFINE="$FIX/confinement"
+# Whether the file system takes a name that is not UTF-8.  APFS does not.
+lossy_ok=1
+lossy_probe="${TMPDIR:-/tmp}/medaka_lossy_probe_$$"
+if ! mkdir -p "$lossy_probe/plain" 2>/dev/null; then
+  bad confine_lossy_probe "no directory can be made under ${TMPDIR:-/tmp}"
+elif ! mkdir "$lossy_probe/$(printf '\376')" 2>/dev/null; then
+  lossy_ok=0
+fi
+rm -rf "$lossy_probe"
 confine_tree() {
   rm -rf "$1"
   mkdir -p "$1/cfg/sub" "$1/outdir/sub" "$1/other/cfg" "$1/data"
@@ -237,7 +246,9 @@ confine_tree() {
   ln -s ../outdir/sub "$1/cfg/link"
   printf 'outside' > "$1/outdir/sub/a.txt"
   # Two directories whose names are the bytes FE and FF, not UTF-8, each behind a
-  # symlink in lossy/w (lossy_names).
+  # symlink in lossy/w (lossy_names).  A file system that takes only UTF-8
+  # names has no such tree, and the cases that read it are not run there.
+  [ "$lossy_ok" -eq 1 ] || return 0
   fe="$(printf '\376')"
   ff="$(printf '\377')"
   mkdir -p "$1/lossy/w" "$1/lossy/$fe" "$1/lossy/$ff"
@@ -340,7 +351,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings slash_entry system_answers late_answers long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -409,6 +420,15 @@ confine_case() {
 }
 outside='is outside the granted authority'
 unresolved='cannot be resolved to a real path, so the granted authority'
+# The system the cases run on.  The verdicts are the same on Linux and macOS,
+# on every engine.  Three things differ, and a case they reach names its two
+# answers.  macOS reads no path of 1024 bytes.  For a path that ends in `/`
+# the runtime works the answer out itself, as Linux gives it, on both
+# systems, where the tree evaluator and the wasm host hand the system the
+# path: macOS follows a link before a `/`, so there a call the two make acts
+# on the directory the link leads to, which is judged too, and macOS gives
+# other codes for some calls that fail.
+sys="$(uname -s)"
 # The token a host Err opens with is the same on every engine.
 confine_case error_codes . "missing: ENOENT
 directory: EISDIR
@@ -743,14 +763,24 @@ mode sub/: Ok" interp
 # A call on an entry whose path ends in `/` is judged by what the path leads
 # to and by the entry it is made on.  A link is not the directory it leads
 # to, so an authority spelt through a link admits no call on the link's own
-# name with a `/` after it.
+# name with a `/` after it.  On macOS the two engines that hand the system
+# the path remove the directory cfg/ld leads to, which cfg/* admits, and the
+# link then has no target.
+slash_ports=""
+[ "$sys" = Darwin ] && slash_ports="plant: Ok
+a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"link/*\"], Err ENOTCAPABLE: link/ $outside [\"link/*\"]
+a pattern through a link, a name beneath: Ok, Ok
+a link to a directory inside: Err EEXIST, Ok
+a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it, Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it
+an exact element that is the name: Err EEXIST, Err ENOTDIR"
 confine_case slash_entry . "plant: Ok
 a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"link/*\"], Err ENOTCAPABLE: link/ $outside [\"link/*\"]
 a pattern through a link, a name beneath: Ok, Ok
 a link to a directory inside: Err EEXIST, Err ENOTDIR
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
 an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"], Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"]
-an exact element that is the name: Err EEXIST, Err ENOTDIR" interp
+an exact element that is the name: Err EEXIST, Err ENOTDIR" interp "$slash_ports"
 # What a call held to a place answers where the system has said something
 # before the place is reached.  A path that ends in `/` after a link the walk
 # cannot follow is the walk's failure for every call, where Linux answers
@@ -758,7 +788,10 @@ an exact element that is the name: Err EEXIST, Err ENOTDIR" interp
 # that follows a link before a `/` may follow what the walk gave up on.  A
 # link with an empty target is made by no path.  Both paths of a move are
 # judged before either is answered for, and then the source is.  A path of
-# 4096 bytes is read by no call, and is refused first where it leads out.
+# 4096 bytes is read by no call, and is refused first where it leads out;
+# macOS reads none of 1024 bytes, so there the one of 4095 is not read either.
+fits="Ok, Ok"
+[ "$sys" = Darwin ] && fits="Err ENAMETOOLONG, Err ENAMETOOLONG"
 confine_case system_answers . "plant: Ok, Ok, Ok
 a link to itself: Err ELOOP, Err ELOOP, Err ELOOP, Err ELOOP, Err ELOOP
 a link into a missing directory: Err ENOENT, Err ENOENT, Err ENOENT, Err ENOENT, Err ENOENT
@@ -772,16 +805,21 @@ a link, into a file: Err ENOTCAPABLE
 a directory, into a file: Err ENOTDIR
 out of a file, to a link that leads out: Err ENOTCAPABLE
 out of a file, into a directory: Err ENOTDIR
-a path of 4095 bytes: Ok, Ok
+a path of 4095 bytes: $fits
 a path of 4096 bytes: Err ENAMETOOLONG, Err ENAMETOOLONG
 a longer path that leads out: Err ENOTCAPABLE, Err ENOTCAPABLE" interp
 # A stream opened for writing by a path that names a directory by its
 # spelling, or through a link whose target does: the fixture prints the
-# answers under a bound and with none, and they are the system's.  The wasm
-# host has no streams.
+# answers under a bound and with none, and they are Linux's, which the
+# runtime gives on macOS too.  The tree evaluator hands the system the path,
+# and macOS answers it otherwise.  The wasm host has no streams.
+stream_eval=""
+[ "$sys" = Darwin ] && stream_eval='plant: Ok, Ok, Ok, Ok
+under a bound: ["ENOTDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "ENOENT", "ENOENT", "ENOTDIR", "ENOTDIR"]
+with no bound: ["ENOTDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "ENOENT", "ENOENT", "ENOTDIR", "ENOTDIR"]'
 confine_case stream_spelt . 'plant: Ok, Ok, Ok, Ok
 under a bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT", "EISDIR", "ENOTDIR"]
-with no bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT", "EISDIR", "ENOTDIR"]' interp
+with no bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT", "EISDIR", "ENOTDIR"]' interp "$stream_eval"
 # `rename` moves no link, and `renameLink`, which performs `FileLink`, moves
 # nothing else.  The wasm host has no `renameLink`, so only the first runs there.
 confine_case rename_link . "rename a link: Err ENOTCAPABLE: cfg/link is a symbolic link, which rename does not move; renameLink moves one
@@ -811,10 +849,13 @@ above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" inter
 # path spells its last name and each kind of thing the name is: the answers
 # are the system's for that path (spellings.expected), but for a link with no
 # target where the spelling has it followed, and for `rename` of a link, which
-# are refusals.  The table holds Linux's answers, and another system gives
-# other codes for some cells (removing a directory as a file, a name `.`), so
-# the case runs on Linux.
-if [ "$(uname -s)" = Linux ]; then
+# are refusals.  The table holds Linux's answers, so the case runs on Linux.
+# macOS was measured once (docs/design/HOST-AUTHORITY-DESIGN.md §14, stage 3):
+# the runtime differs from the table in three codes (removing a directory as
+# a file, moving a name `.` or `..`, the mode of a link, which macOS can
+# set), and the two engines that hand the system the path differ from the
+# runtime in the rows whose path ends in `/`.
+if [ "$sys" = Linux ]; then
   confine_case spellings . "$(cat "$CONFINE/spellings.expected")" interp
   # Answers the system gives late.  A path longer than the system reads is
   # judged by the place it names before its length is answered for.  A
@@ -834,6 +875,28 @@ a file and a slash, onto a directory by itself: Err ENOTDIR
 canonical, 4096 bytes to an absent name: Err ENOENT
 canonical, 4097 bytes through a file: Err ENOTDIR
 canonical, 4097 bytes to a directory: Err ENAMETOOLONG" interp
+  # A path through /proc keeps the check by canonical form, and a call on an
+  # entry or one that asks what a file is holds what the path leads to while
+  # it is judged.  /proc/self/cwd is the tree, so the calls reach cfg.  In the
+  # last line the path as written leads into its bound and the entry the call
+  # is made on is outside it: the hold's own judging refuses it, and the two
+  # ports judge the entry as it does.
+  proc="/proc/self/cwd/cfg"
+  across="/proc/self/cwd/link"
+  confine_case proc_calls . "a directory, made and removed: Ok, Ok
+a directory, through a link out: Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"], Err ENOTCAPABLE: $proc/link/new $outside [\"$proc/*\"]
+a file, moved: Ok
+a file, moved out through a link: Err ENOTCAPABLE: $proc/link/stolen.txt $outside [\"$proc/*\"]
+a file, removed: Ok
+a file outside, removed through a link: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a link, asked about: Ok True
+a name through a link out, asked about: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a mode, read: Ok
+a mode, read through a link out: Err ENOTCAPABLE: $proc/out $outside [\"$proc/*\"]
+a mode, set: Ok
+a mode, set through a link out: Err ENOTCAPABLE: $proc/link/a.txt $outside [\"$proc/*\"]
+a bound through a link, a directory made and removed: Ok, Ok
+a bound through a link, the link and a slash: Err ENOTCAPABLE: $across/ $outside [\"$across/*\"], Err ENOTCAPABLE: $across/ $outside [\"$across/*\"]" interp
 fi
 # A link at a name a stem admits is an entry the pattern admits and is never
 # followed, so other.txt, which the link leads to, is neither read nor written.
@@ -1075,7 +1138,15 @@ ENOENT
 ENOTCAPABLE
 ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 # Canonical paths compare as bytes: names that are not UTF-8 stay distinct.
-confine_case lossy_names lossy/w "inside: Ok granted
+# lossy_case: confine_case where the file system takes such a name.
+lossy_case() {
+  if [ "$lossy_ok" -eq 1 ]; then
+    confine_case "$@"
+  else
+    echo "NOT RUN confine_$1: this file system takes no name that is not UTF-8"
+  fi
+}
+lossy_case lossy_names lossy/w "inside: Ok granted
 escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 True
 True"
@@ -1085,6 +1156,10 @@ True"
 # one it names.  The path that climbs out is refused by its text alone.
 # lossy_eval_case <fixture> <dir to run from, relative to the tree> <stdout>
 lossy_eval_case() {
+  if [ "$lossy_ok" -ne 1 ]; then
+    echo "NOT RUN confine_$1_eval: this file system takes no name that is not UTF-8"
+    return 0
+  fi
   tree="${TMPDIR:-/tmp}/medaka_confine_$$"
   confine_tree "$tree"
   out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/$1.mdk" 2>&1)"
@@ -1100,7 +1175,7 @@ False"
 # through it out of in/, and an engine that took the target for the directory
 # named U+FFFD beside it would read cfg/a.txt.  The tree evaluator reads a
 # target as text, so it refuses one that holds U+FFFD.
-confine_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $outside [\"in/*\"]"
+lossy_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $outside [\"in/*\"]"
 lossy_eval_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $inexact [\"in/*\"] cannot admit it"
 # A place can lie deeper than the longest path the system reads.  The runtime
 # holds directories, so it judges such a place as any other: the file is read
@@ -1117,7 +1192,22 @@ a link out, written: Err (host)
 under a stem: Err (host)
 a target too long: Err (host)
 secret.txt holds: long secret"
-# A pattern's own directory, as a directory and as an entry.
+# A pattern's own directory, as a directory and as an entry.  A write to a
+# file by a path that ends in `/` is EISDIR on Linux and from the runtime,
+# and ENOTDIR from macOS.
+own_ports=""
+[ "$sys" = Darwin ] && own_ports="the directory: no link, Ok, True
+made and removed: [Ok, Ok, Ok, Ok]
+as an entry: no link, True, [Ok, Ok]
+the link at its name: Err ENOTCAPABLE: link $outside [\"link/*\"]
+a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+a write to a directory: EISDIR
+a write to an absent one: Err (host)
+a write to a file as one: ENOTDIR
+a write through \`.\`: ENOTDIR, ENOENT
+cfg/a.txt holds: granted
+cfg/absent exists: False"
 confine_case own_directory . "the directory: no link, Ok, True
 made and removed: [Ok, Ok, Ok, Ok]
 as an entry: no link, True, [Ok, Ok]
@@ -1129,7 +1219,7 @@ a write to an absent one: Err (host)
 a write to a file as one: EISDIR
 a write through \`.\`: ENOTDIR, ENOENT
 cfg/a.txt holds: granted
-cfg/absent exists: False" interp
+cfg/absent exists: False" interp "$own_ports"
 # A binding's grants follow its identity, never its spelling: a helper named like
 # an interface method or a foreign function anywhere in the graph, an instance
 # head index named like a method's binder, an imported redeclaration of a file
