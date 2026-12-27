@@ -166,7 +166,7 @@ the other side:
 |---|---|---|
 | `Int` | `int64_t` | an `Int` holds 63 bits |
 | `Float` | `double` | |
-| `Bool` | `int64_t` | `0` is `False`, anything else is `True`; not C's `bool` or `int` |
+| `Bool` | `bool` | one byte: `0` is `False`, anything else is `True`; not C's `int` |
 | `Char` | `int64_t` | the codepoint |
 | `String` | `const char *` | UTF-8, NUL-terminated |
 | `Array Int` | `int64_t *` | arguments only |
@@ -178,11 +178,13 @@ Lists, tuples, records, your own data types, and functions do not cross. A
 signature that mentions one is refused when the program is checked. To pass
 structured data, flatten it into arguments or into an `Array Int`.
 
-The C type in the table has to be the one the C function has. Nothing checks it, and a
-narrower one gives wrong answers without an error: C leaves the rest of the
-register undefined when it returns a `bool` or an `int`, and Medaka reads all of it. Many C
-predicates return one of those two. Bind a `bool` result as `U8` and an `int` result as
-`I32`, and compare with zero:
+The C type in the table has to be the one the C function has. Nothing checks it, and
+another one gives wrong answers without an error. An `int` result declared `Int` is read
+at twice its width, and C leaves the upper half undefined.
+
+`Bool` is C's `bool`, from `<stdbool.h>`. Many C predicates return an `int` instead,
+where zero means no and any other number means yes. Declare that result `I32` and compare
+it with zero:
 
 ```medaka
 import i32
@@ -197,7 +199,8 @@ main = println (isDigitCode 55)
 ```
 
 `import i32` is what lets a literal such as `0` be an `I32`. Each fixed-width type has a
-module of its name.
+module of its name. Declared `Bool`, the same function would be read by its low byte
+alone, and a yes of 256 would be `False`.
 
 Values are converted at the call, in both directions, and C never sees a Medaka
 value as Medaka stores it. A few of the conversions have consequences.

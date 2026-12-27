@@ -54,8 +54,8 @@ prePassImplMethodScoped : ModuleCtx -> ArgRw -> String -> ImplMethod -> ImplMeth
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
 preludeDictNamesIn : MarkSets -> String -> List String
 rebuildFunClauses : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> List FunClause -> (List FunClause, Map String (List (List Pat, Expr)))
+rebuildGroupDecl : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> Decl -> (Decl, Map String (List (List Pat, Expr)))
 rebuildGroupDecls : Map String (List (List Pat, Expr)) -> List Decl -> List Decl
-rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List Decl -> (List Decl, Map String (List (List Pat, Expr)))
 rebuildLetBinds : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List LetBind -> (List LetBind, Map String (List (List Pat, Expr)))
 recMarkMembers : ModuleCtx -> Map String Unit -> List (String, Mono) -> List ScopedMember -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 referenceFrom : Map String NameScope -> String -> String -> Option NameRef

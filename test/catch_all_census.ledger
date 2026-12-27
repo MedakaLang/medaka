@@ -85,6 +85,8 @@ overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43
 polarityDeclInfo	Decl	1/14
 prependLocalDicts	Expr	2/43
+publicPolarityKeys	Decl	1/14
+rebuildGroupDecl	Decl	3/14
 referenceText	Expr	4/43
 registerData	Decl	1/14
 returnPosOfDecl	Decl	1/14

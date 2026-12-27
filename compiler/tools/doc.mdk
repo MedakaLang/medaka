@@ -67,6 +67,7 @@ import support.util.{
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
+import driver.judge_text.{judgeText}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
 import driver.loader.{
   canonicalPathId, loadProgramFilesLocatedE, readSource, stdlibHolds
@@ -2197,6 +2198,11 @@ loadFailureText : String -> List String -> <IO> String
 loadFailureText filename roots =
   match loadProgramFilesLocatedE (_ => None) filename roots
     Err le =>
-      loadErrorText (last roots) (resultOr "" (readSource filename)) filename le
+      loadErrorText
+        (option (_ _ => []) judgeText (last roots))
+        (last roots)
+        (resultOr "" (readSource filename))
+        filename
+        le
     Ok _ =>
       "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"

@@ -3346,6 +3346,77 @@ test "each declaration that does not parse is one error, and the good ones none"
     ),
   ]
 
+-- Two mistakes in the syntax, a name and a type, and a `main` that would print.
+brokenProgram : String
+brokenProgram =
+  """
+f x = x $ 1
+
+g x = nosuch x
+
+h x = x $ 2
+
+k : Int -> String
+k n = n + 1
+
+main = println "ran"
+"""
+
+brokenErrors : List String
+brokenErrors = [
+  "error: main.mdk:1:8: Medaka has no `$`; write `f (g x)`",
+  "error: main.mdk:5:8: Medaka has no `$`; write `f (g x)`",
+  "error: main.mdk:3:6: unbound variable `nosuch`",
+  "error: main.mdk:8:6: type mismatch: String vs Int",
+]
+
+test "the errors beside a syntax error are the same from each verb, and nothing runs" =
+  let refuses verb = withScratchDir (dir =>
+    expectEqual
+      (Ok (1, "", brokenErrors))
+      (runVerb dir [("main.mdk", brokenProgram)] "main.mdk" verb))
+  expectEach [
+    ("check", refuses ["check"]),
+    ("run", refuses ["run"]),
+    ("run on the tree evaluator", refuses ["run", "--engine", "eval"]),
+    ("build", refuses ["build", "-o", "OUT"]),
+  ]
+
+test "the errors beside a syntax error of an imported module are that module's" =
+  checks
+    [
+      ("main.mdk", "import lib.{g}\n\nmain = println (g 1)\n"),
+      ("lib.mdk", "f x = x $ 1\n\nexport\ng x = nosuch x\n"),
+    ]
+    [
+      "error: lib.mdk:1:8: Medaka has no `$`; write `f (g x)`",
+      "error: lib.mdk:4:6: unbound variable `nosuch`",
+    ]
+
+test "a file with a syntax error is not kept as clean, and `fmt` leaves it" = withScratchDir
+  (dir =>
+    let path = "\{dir}/main.mdk"
+    let store = "\{dir}/store"
+    let checked () = boundedVerb "env" [
+      "MEDAKA_NO_CHECK_STORE=",
+      "MEDAKA_CHECK_STORE=\{store}",
+      medakaBin (),
+      "check",
+      path,
+    ]
+    let ran = do
+      _ <- writeFiles dir [("main.mdk", brokenProgram)]
+      (_, _, first) <- checked ()
+      (code, _, again) <- checked ()
+      (fmtCode, _, _) <- boundedVerb (medakaBin ()) ["fmt", "--write", path]
+      after <- mapErr display (readFile path)
+      pure (code, located dir first, located dir again, fmtCode, after)
+    expectEqual (Ok (1, brokenErrors, brokenErrors, 1, brokenProgram)) ran)
+
+test "`lint` lists each syntax error" = withScratchDir (dir =>
+  let ran = runVerb dir [("main.mdk", brokenProgram)] "main.mdk" ["lint"]
+  expectEqual (Ok (take 2 brokenErrors)) (map ((_, _, errors) => errors) ran))
+
 test "what this language writes in another way is named, and writing it so is accepted" = expectEach
   [
     advice

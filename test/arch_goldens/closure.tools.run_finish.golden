@@ -46,6 +46,7 @@ backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
 driver.diagnostics
+driver.errors_beside
 driver.loader
 driver.main_autoprint
 driver.manifest_keys

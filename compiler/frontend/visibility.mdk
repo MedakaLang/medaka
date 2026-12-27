@@ -1471,9 +1471,11 @@ valueNamesUnder view prog =
     prog
 
 scanDecls : (Decl -> List a) -> List Decl -> List a
-scanDecls _ [] = []
-scanDecls f ((DAttrib _ d) :: rest) = scanDecls f (d :: rest)
-scanDecls f (d :: rest) = f d ++ scanDecls f rest
+scanDecls f prog = flatMap (scanDecl f) prog
+
+scanDecl : (Decl -> List a) -> Decl -> List a
+scanDecl f (DAttrib _ d) = scanDecl f d
+scanDecl f d = f d
 
 -- ── the two views ──────────────────────────────────────────────────────────
 -- What an importer sees of a module: the module's exports, or, for the

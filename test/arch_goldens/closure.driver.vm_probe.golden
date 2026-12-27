@@ -50,7 +50,10 @@ backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
 driver.diagnostics
+driver.errors_beside
 driver.front_gate
+driver.interface_files
+driver.judge_text
 driver.loader
 driver.main_autoprint
 driver.manifest_keys
@@ -78,6 +81,7 @@ frontend.lex_token
 frontend.lexer
 frontend.marker
 frontend.name_scope
+frontend.observed_decls
 frontend.parse_cache
 frontend.parse_diagnostic
 frontend.parse_engine
@@ -187,6 +191,9 @@ types.invocation_basis
 types.manifest_publish
 types.module_interface
 types.module_interface_sexp
+types.module_tree_ids
+types.module_tree_sexp
+types.prelude_decls
 types.prelude_elab
 types.prelude_interface
 types.private_mangle

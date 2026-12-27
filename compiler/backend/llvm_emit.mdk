@@ -3417,19 +3417,23 @@ ffiCrossableHead n =
     || n == "Array"
     || isFixedIntHead n
 
--- The fixed-width integers cross as their C twins (FFI-ABI.md §2.1b): the
--- tagged ones as the narrow C type, with the extension C's ABI expects written
--- as the LLVM attribute so the platform's rule applies, and `U64`/`I64` as the
--- 64-bit payload of their cell.
+-- The parameter type of a head that crosses as a C type narrower than 64 bits:
+-- `Bool` as C's `bool` (FFI-ABI.md §2.1a) and the tagged fixed-width integers as
+-- their C twins (§2.1b).  The attribute is the extension C's ABI expects of a
+-- caller.  A runtime extern never comes here: `ffiSigOf` answers only for a
+-- `ForeignBinding`, and the runtime's own C returns a `Bool` as a full word.
 ffiNarrowTy : String -> Option String
+ffiNarrowTy "Bool" = Some "i8 zeroext"
 ffiNarrowTy "U8" = Some "i8 zeroext"
 ffiNarrowTy "U16" = Some "i16 zeroext"
 ffiNarrowTy "U32" = Some "i32 zeroext"
 ffiNarrowTy "I32" = Some "i32 signext"
 ffiNarrowTy _ = None
 
--- The bare LLVM type of a narrow head.
+-- The bare LLVM type of a narrow head.  A `Bool` is `i8`, not `i1`: an `i1`
+-- result is the byte's low bit, which reads a C byte of 2 as false.
 ffiNarrowBits : String -> String
+ffiNarrowBits "Bool" = "i8"
 ffiNarrowBits "U8" = "i8"
 ffiNarrowBits "U16" = "i16"
 ffiNarrowBits "U32" = "i32"
@@ -3437,7 +3441,7 @@ ffiNarrowBits "I32" = "i32"
 ffiNarrowBits _ = "i64"
 
 -- ── the C types, per FFI-ABI.md §2 ──────────────────────────────────────────
--- §2.1 immediates cross as plain `int64_t` (untagged); §2.2 `Float` crosses as an
+-- §2.1 `Int` and `Char` cross as plain `int64_t` (untagged); §2.2 `Float` crosses as an
 -- unboxed `double`, never as the cell pointer; §2.3/§2.4 `String`/`Array Int`
 -- cross as a `ptr`.  §2.6 `Unit` has no C type at all — see `ffiValueParams`.
 ffiCParamTy : String -> String
@@ -3446,19 +3450,14 @@ ffiCParamTy "String" = "ptr"
 ffiCParamTy "Array" = "ptr"
 ffiCParamTy t = optionOr "i64" (ffiNarrowTy t)
 
--- A return attribute precedes its type (`zeroext i8`), where a parameter's
--- follows it.
+-- A narrow result carries no `zeroext` or `signext`: on a return the attribute
+-- states that the callee extended the register, and AAPCS64 (Linux on AArch64)
+-- leaves the bits above an 8- or 16-bit result unspecified.
 ffiCRetTy : String -> String
 ffiCRetTy "Unit" = "void"
 ffiCRetTy "Float" = "double"
 ffiCRetTy "String" = "ptr"
-ffiCRetTy t = match ffiNarrowTy t
-  Some _ => "\{ffiNarrowAttr t} \{ffiNarrowBits t}"
-  None => "i64"
-
-ffiNarrowAttr : String -> String
-ffiNarrowAttr "I32" = "signext"
-ffiNarrowAttr _ = "zeroext"
+ffiCRetTy t = ffiNarrowBits t
 
 -- §2.6: a `Unit` PARAMETER marshals to nothing — it does not appear in the C
 -- call's argument list.  Dropped from the `declare` and the call site alike, by
@@ -3569,9 +3568,9 @@ ffiMarshalOut e outs ("Array" :: ts) (a :: rest) =
   let buf = ffiArrayIntOut e outs a
   let (cs, bufs) = ffiMarshalOut e ((a, buf) :: outs) ts rest
   (("ptr", buf) :: cs, (a, buf) :: bufs)
--- §2.1b: a tagged fixed-width value is in its type's range by construction, so
--- narrowing the untagged word to the C type loses nothing; `U64`/`I64` hand C
--- the cell's payload.
+-- §2.1a, §2.1b: a `Bool` is 0 or 1 and a tagged fixed-width value is in its
+-- type's range by construction, so narrowing the untagged word to the C type
+-- loses nothing; `U64`/`I64` hand C the cell's payload.
 ffiMarshalOut e outs (t :: ts) (a :: rest)
   | isSome (ffiNarrowTy t) =
     let n = freshReg e
@@ -3583,7 +3582,7 @@ ffiMarshalOut e outs (t :: ts) (a :: rest)
     let c = ("i64", unboxU64 e a)
     let (cs, bufs) = ffiMarshalOut e outs ts rest
     (c :: cs, bufs)
--- §2.1: `Int`/`Bool`/`Char` are immediates — `ashr 1` to the plain C scalar.
+-- §2.1: `Int`/`Char` are immediates — `ashr 1` to the plain C scalar.
 ffiMarshalOut e outs (t :: ts) (a :: rest)
   | ffiCrossableHead t =
     let c = ("i64", untagInt e a)
@@ -3709,27 +3708,15 @@ ffiEmitCall e fname "Array" _ =
 -- `(x << 1) | 1`, and the `LTy` follows the DECLARED head so `Bool`/`Char`
 -- results print and branch as themselves.
 --
--- 🚨 TAGGING ALONE IS NOT ENOUGH FOR `Bool`/`Char` (#2128).  `tagInt` is a
--- faithful re-tag of WHATEVER 63-bit payload C handed back, and for `Int` that
--- is exactly right — every `i64` is a valid `Int`.  `Bool` and `Char` are not
--- like that: their native reps are SUBSETS of the immediate space (§8.1), and a
--- user's C function is under no obligation to stay inside them.  The stdlib
--- predicate externs elsewhere in this file also `tagInt` a raw `r`, but they
--- call OUR OWN C in `runtime/medaka_rt.c`, written to return exactly 0 or 1; a
--- foreign library was never told that contract.  Before this arm normalised,
--- `long long cTruthy(void){ return 42; }` behind `extern cTruthy : Unit ->
--- <FFI "…"> Bool` produced the word 85, which is NEITHER `3` (True) nor `1`
--- (False) — and the two constructs that read a Bool DISAGREED on it: `if`
--- untags and tests `!= 0` (emitIf), so it took the True branch, while `match`
--- compares the immediate word against 3/1 exactly (emitRefutMatch), so it fell
--- off the end into E-NONEXHAUSTIVE-MATCH.  Same program, same value, two
--- answers.  So:
---
---   * `Bool` is NORMALISED, not merely tagged — C's own truthiness rule (0 is
---     false, every other bit pattern is true) is applied at the boundary, which
---     is the convention every C caller already writes to, and the result is one
---     of the exactly two words `if` and `match` both agree about.
---   * `Char` is VALIDATED and TRAPS — see ffiNormalizeChar.
+-- The native reps of `Bool` and `Char` are subsets of the immediate space
+-- (§8.1), and a foreign function is not bound to stay inside them, so neither is
+-- merely tagged: `Bool` is normalised (`ffiNormalizeBool`) and `Char` is
+-- validated (`ffiNormalizeChar`).  The predicates of `runtime/medaka_rt.c` are
+-- tagged as they are, because that C is written to return exactly 0 or 1.
+ffiEmitCall e fname "Bool" cargs =
+  let r = freshReg e
+  emit e (rtLine e r (ffiCRetTy "Bool") fname cargs)
+  (ffiNormalizeBool e r, LTBool)
 -- §2.1b: a narrow result is read at its C width and extended here, never by
 -- trusting the register's upper bits, so it is in its type's range by
 -- construction; a `U64` or `I64` result is boxed in its own cell.
@@ -3752,29 +3739,23 @@ ffiEmitCall e fname rty cargs
   | ffiCrossableHead rty =
     let r = freshReg e
     emit e (rtLine e r "i64" fname cargs)
-    if rty == "Bool" then
-      (ffiNormalizeBool e r, LTBool)
-    else if rty == "Char" then
+    if rty == "Char" then
       (ffiNormalizeChar e fname r, LTChar)
-    else if rty == "Int" then
-      (ffiCheckInt e fname r, LTInt)
     else
-      (tagInt e r, ffiImmediateLTy rty)
+      (ffiCheckInt e fname r, LTInt)
   | otherwise =
     gapE
       e
       "non-crossable return type '\{rty}' reached the FFI lowering (compiler/FFI-ABI.md section 1)"
 
--- Inbound `Bool`: collapse an arbitrary C `long long` onto the two words the
--- rest of the backend recognises, using C's own truthiness rule.  `icmp ne 0` →
--- `zext` → `tagInt` yields `1` for 0 and `3` for anything else, so `if`'s
--- untag-and-test-nonzero and `match`'s exact-word compare can no longer
--- disagree.  In-range 0/1 round-trips unchanged, so this is a widening of what
--- is handled correctly, never a change to what already worked.
+-- Inbound `Bool`: the byte C returned, onto the two words the rest of the
+-- backend recognises: `1` for 0 and `3` for any other byte.  `if` tests the
+-- untagged word for nonzero and `match` compares it with 3 and 1 exactly, so any
+-- third word would make them disagree.
 ffiNormalizeBool : Emit -> String -> String
 ffiNormalizeBool e r =
   let b = freshReg e
-  emit e "  \{b} = icmp ne i64 \{r}, 0"
+  emit e "  \{b} = icmp ne i8 \{r}, 0"
   let z = freshReg e
   emit e "  \{z} = zext i1 \{b} to i64"
   tagInt e z
@@ -3864,11 +3845,6 @@ ffiCheckInt e fname r =
   emit e "  unreachable"
   emit e (okL ++ ":")
   tagInt e r
-
-ffiImmediateLTy : String -> LTy
-ffiImmediateLTy "Bool" = LTBool
-ffiImmediateLTy "Char" = LTChar
-ffiImmediateLTy _ = LTInt
 
 emitBin : Emit ->
   OrdMap (String, LTy) ->

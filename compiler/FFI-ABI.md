@@ -121,7 +121,7 @@ boundary the runtime doesn't fully control.
 |---|---|---|
 | `Int` | immediate, low-bit-1, 63-bit | yes |
 | `Float` | boxed `{header, double}` | yes |
-| `Bool` | immediate, low-bit-1 | yes |
+| `Bool` | immediate, low-bit-1 | yes, as C's `bool` (§2.1a) |
 | `Char` | immediate, low-bit-1 (codepoint) | yes |
 | `String` | boxed `{header, byte_len, cp_count, bytes…}` | yes, copy-at-boundary |
 | `Array Int` | boxed `{header, len, Int elements…}` | yes, copy-at-boundary |
@@ -149,19 +149,18 @@ There is nothing to allocate and nothing to free on either side.
 
 - **Medaka → C:** the tagged word is untagged to a plain C scalar at the call
   boundary (`ashr 1` for `Int`; same for `Bool`/`Char`'s codepoint/0-1 payload).
-  The C function receives a plain `int64_t`, never the tagged representation. No
-  ownership question arises.
+  The C function receives a plain `int64_t`, or a `bool` for `Bool`, never the
+  tagged representation. No ownership question arises.
 - **C → Medaka:** the returned C scalar is tagged (`(x << 1) | 1`) on the way
   back in. Same non-issue: nothing was allocated, nothing to free.
 
-**`Int`, `Bool` and `Char` are `int64_t`, in both directions.** The emitted
-prototype is `i64`, so a C function of a narrower return type is not one of them. The C
-calling conventions leave the return register's upper bits undefined for a narrower
-type: a `_Bool` result sets 8 bits and an `int` result 32, and the call reads 64. An
-optimised `bool f(void)` bound as `Bool` answers `True` for `false` whenever the
-register held something, at exit 0, and nothing in a declaration shows it. Bind such a
-function at its own width (§2.1b): `_Bool` as `U8`, `int` as `I32`, and compare the
-result with `0`.
+**`Int` and `Char` are `int64_t`, in both directions, and `Bool` is C's `bool`.** The
+emitted prototype of an `Int` or a `Char` is `i64`, so a C function of a narrower return
+type is not one of them: the C calling conventions leave the return register's upper
+bits undefined for a narrower type, and nothing in a declaration shows it. Bind such a
+function at its own width (§2.1b). A C function that answers yes or no in an `int` is
+declared `I32` and its result compared with `0`; declared `Bool`, only its low byte would
+be read, and 256 would be `False`.
 
 #### 2.1a Inbound `Bool` and `Char` are NORMALISED, not merely tagged
 
@@ -194,14 +193,24 @@ runtime value in the same program**: `if` untags and tests `!= 0`, so it took th
 exactly, so it died with `E-NONEXHAUSTIVE-MATCH`. An out-of-range `Char` was worse
 still: tagged as if valid, it printed replacement garbage at exit 0.
 
-- **`Bool` — normalised, by C's own rule.** The returned scalar is collapsed to
-  the two legal words before anything else sees it: `0` becomes `False`, every
-  other bit pattern becomes `True`. That is exactly the truthiness convention
-  every C caller already writes to (`return flags & MASK;` is idiomatic, not
-  sloppy), so it converts the commonest honest C idiom into the right Medaka
-  value rather than rejecting it — and, being one of exactly two words, `if` and
-  `match` can no longer disagree about it. `0` and `1` round-trip unchanged, so
-  nothing that already worked changes.
+- **`Bool` — one byte, normalised.** A `Bool` is C's `bool` in both directions.
+  - *The ABIs.* x86-64 System V and AAPCS64 leave the bits above the low 8 of a
+    `bool` result unspecified; Apple's arm64 variant has the callee extend to 32.
+    So a result is an `i8` with no extension attribute, and the emitted code looks
+    at those 8 bits only. For an argument, AAPCS64 has the callee extend, Apple's arm64 has
+    the caller extend to 32 bits, and C compilers for x86-64 expect the caller to
+    do so though the document does not say it. So a parameter is `i8 zeroext`,
+    which satisfies all three.
+  - *The value.* C keeps a `bool` at 0 or 1, but nothing enforces it on a function
+    in a library. A byte of `0` becomes `False` and every other byte `True`, so the
+    result is always one of the two legal words and `if` and `match` agree. The
+    type is `i8` and not `i1` for the same reason: an `i1` result is the byte's low
+    bit, and would read 2 as `False`.
+  - *The runtime's own externs* are told apart by the declaration, not by the type:
+    the checker records each extern's `ExternBindingKind`, and only a
+    `ForeignBinding` is lowered by this section. A name from `stdlib/runtime.mdk`
+    goes to its row of `compiler/backend/extern_catalog.mdk`, whose C function in
+    `runtime/` returns a full 64-bit word.
 
 - **`Char` — validated, and an out-of-range value TRAPS.** A codepoint has no
   C-side convention to normalise onto the way a bool does, and there is no
@@ -239,8 +248,8 @@ still: tagged as if valid, it printed replacement garbage at exit 0.
   status code), exactly as §4 already directs for every other kind of C-side
   failure.
 
-Gated by cells 7–9 of `test/diff_compiler_llvm_ffi_test.mdk`, against the `cTruthy`/
-`cFalsy`/`cOne`/`cCharA`/`cCharBig`/`cCharNeg`/`cCharSurrogate` functions in
+Gated by cells 7–9 of `test/diff_compiler_llvm_ffi_test.mdk`, against the `cBool*`
+and `cCharA`/`cCharBig`/`cCharNeg`/`cCharSurrogate` functions in
 `test/ffi_fixtures/ffi_abi_probe.c`; implemented by `ffiNormalizeBool` /
 `ffiNormalizeChar` in `compiler/backend/llvm_emit.mdk`.
 
@@ -258,10 +267,11 @@ side and nothing to free.
   declared `I32`: the declaration's type is what the caller must supply, and the
   only doors from `Int` into a fixed-width type are a literal (range-checked at
   compile time), `fromInt` (panics out of range) and `truncate` (masks, by name).
-- **C → Medaka:** a narrow result is read at its C width (`call zeroext i8`) and
+- **C → Medaka:** a narrow result is read at its C width (`call i8`) and
   extended in the emitted code, never by trusting the upper bits of the return
   register, so every value that arrives is in range by construction and none
-  needs a check. A `U64`/`I64` result is boxed into a fresh cell on the Medaka
+  needs a check. The call carries no `zeroext` or `signext`: on a result the
+  attribute tells LLVM that the callee extended, which AAPCS64 does not promise. A `U64`/`I64` result is boxed into a fresh cell on the Medaka
   side.
 
 `Array Int` stays the crossable sequence type; an array of a fixed-width type does

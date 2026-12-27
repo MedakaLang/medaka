@@ -3,6 +3,11 @@ import tools.run_cmd.{
 }
 import tools.emitter_cmd.{runEmitter}
 import driver.version.{medakaVersion}
+import driver.judge_text.{judgeText}
+import driver.check_plan.{
+  CheckPlan(..), PlannedCheck(..), StoreAsk(..), librariesPlan, planFront,
+  storePlan
+}
 import driver.edited_first.{checkEditedFirst, editedFirstEntry, endEditedFirst}
 import driver.check_many.{
   CheckFlags(..), runCheckManyTargets, runCheckProjectCmd
@@ -62,21 +67,18 @@ import driver.linked_manifest.{noteLinked, withLinkedLibraries}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedCheckedLibraries, seedNamedLibraries, stdlibModuleParser,
-  stdlibPartParser, servedFromHeads, readAsLoaded, noticeOnce, newPartLoad,
-  loadAfter, PartLoad(..), servedHeadsUnlessProfile, partialPaths,
-  noStoredHeads, headedAmong, headsBefore
+  seedCheckedNotice, seedNamedLibraries, stdlibModuleParser, stdlibPartParser,
+  readAsLoaded, noticeOnce, newPartLoad, loadAfter, PartLoad(..),
+  servedHeadsUnlessProfile, noStoredHeads
 }
 import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{
-  ModuleStore(..), CheckPending(..), checkMadeBy, checkStoreOfEnv,
-  seedCheckStore, persistChecked, persistBodies, keepHeads, storedHeads,
-  savedObserved, ObservedAsk(..), Found(..)
+  ModuleStore(..), CheckPending(..), checkMadeBy, checkStoreOfEnv, storedHeads,
+  ObservedAsk(..), Found(..)
 }
 import driver.source_closure.{noteMakers}
 import support.util.{
   envOr,
-  dedup,
   initList,
   testFileSuffix,
   joinNl,
@@ -90,10 +92,7 @@ import support.util.{
   schemeLineName,
 }
 import support.stage_count.{stageCountInit, stageDump, stageExit}
-import support.ordmap.{
-  OrdMap, omEmpty, omHasKey, omFromNames, omFromPairs, omLookup, omKeys, omSize
-}
-import types.publish.{TcDiag}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
   asArgument, baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt,
   pathFailure
@@ -150,8 +149,7 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
-import frontend.resolve.{TrustClasses, moduleTrusted}
-import frontend.visibility.{useModuleIds}
+import frontend.resolve.{moduleTrusted}
 import tools.target_parse.{parsedTarget, parseTargetResult, targetExamples}
 import tools.test_manifest.{
   TestsSource(..), TestEntry(..), testsRefusal, testsSource
@@ -161,21 +159,21 @@ import driver.loader.{
   readOnceFault, readSourceE, readTargetE, readKeptTarget, typedFile,
   targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
   findProjectRoot, foreignFiles, projectTrust, heldTrust, stdlibOwnership,
-  EntryTrust, loadedSourceOf, loadedSourceDigest
+  EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
   envelopeWithNotes,
   entryParseErrorText,
   loadFailureText,
+  loadFailureTextBy,
   ppParseError,
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
-  frontEnd, checkFrontDrive, checkFrontDriveWith, ChainSteps(..), rawPassRows,
-  errorsOfRows, FrontProgram(..), FrontInput(..), FrontPolicy(..),
-  FrontOutput(..), StoredModules(..), noStoredModules, FrontDriveIn(..),
+  CheckFiles(..), ppDiagOrBare, CheckDrive(..), CheckDump(..), frontEnd,
+  entryBucket, loadJudgement, ChainSteps(..), FrontProgram(..), FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), StoredModules(..), FrontDriveIn(..),
   ppDiagCliSrc, ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe,
   ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..),
   DiagId(..), diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson,
@@ -769,6 +767,12 @@ runCheckCmd argv =
           let notice =
             noticeOnce (msg => reportStaleLine dieMsg None (Some msg))
           let parseModule = stdlibModuleParser True notice prelude
+          -- A file that does not parse is checked again for its other errors, and
+          -- a stale line is said once.
+          let seedLibraries owned loaded =
+            let (served, stale) = seedCheckedNotice prelude owned loaded
+            each notice (toList stale)
+            served
           if jsonMode then
             -- E: `--types` requests a human-text scheme dump; the `--json`
             -- envelope has no field for one (structured diagnostics only), so
@@ -784,7 +788,7 @@ runCheckCmd argv =
               CheckFiles {
                 cfParse = parseModule,
                 cfRead = _ => None,
-                cfSeed = seedCheckedLibraries dieMsg prelude,
+                cfSeed = seedLibraries,
                 cfHeads = servedHeadsUnlessProfile,
                 cfTrace = None,
               }
@@ -804,35 +808,36 @@ runCheckCmd argv =
             -- line instead of the actual use site.
             Ok read =>
               let (second, tsrc) = editedFirstEntry target read
-              let held = heldSourceOverride target tsrc
-              -- A check reads no body of a stdlib module it serves, so the load
-              -- takes each one's heads and is taken again, whole, only when a
-              -- module read so turns out to be checked (`servedFromHeads`).  A
-              -- profile's target gate walks every body.
-              let parts = newPartLoad ()
-              let kept = match checkStoreOfEnv ()
-                Ok found => if isNone !selectedProfile then found else None
-                Err msg =>
-                  dieMsg msg
-                  None
-              let missed = Ref omEmpty
-              let headsParser = match !selectedProfile
-                None =>
-                  stdlibPartParser
-                    HeadsPart
-                    (option
-                      noStoredHeads
-                      (store => storedHeads store missed)
-                      kept)
-                    target
-                    parts
-                    notice
-                    prelude
-                Some _ => parseModule
-              match loadProgramFilesUsing headsParser held target roots
-                Err lerr => dieMsg (loadFailureText stdlibDir tsrc target lerr)
-                Ok (first, notes) =>
-                  emitOverrideNotes notes
+              -- The load and plan of a check of [text] as the target: the file as it
+              -- is, or when [judging] a text in its place (`TextJudge`).
+              let planOf judging text =
+                let held = heldSourceOverride target text
+                -- A check reads no body of a stdlib module it serves, so the load
+                -- takes each one's heads and is taken again, whole, only when a
+                -- module read so turns out to be checked (`servedFromHeads`).  A
+                -- profile's target gate walks every body.
+                let parts = newPartLoad ()
+                let kept = match checkStoreOfEnv ()
+                  Ok found => if isNone !selectedProfile then found else None
+                  Err msg =>
+                    dieMsg msg
+                    None
+                let missed = Ref omEmpty
+                let headsParser = match !selectedProfile
+                  None =>
+                    stdlibPartParser
+                      HeadsPart
+                      (option
+                        noStoredHeads
+                        (store => storedHeads store missed)
+                        kept)
+                      target
+                      parts
+                      notice
+                      prelude
+                  Some _ => parseModule
+                let planned (first, notes) =
+                  if not judging then emitOverrideNotes notes
                   let mods = map dropPathTriple first
                   let (trusted, classes) =
                     projectTrust target roots stdlibDir mods
@@ -865,7 +870,7 @@ runCheckCmd argv =
                     Some store =>
                       let (libraries, named) =
                         seedNamedLibraries
-                          dieMsg
+                          notice
                           store.stCompiler
                           prelude
                           ownedStdlib
@@ -875,7 +880,7 @@ runCheckCmd argv =
                         (initList first) then
                         librariesPlan inputs libraries parts again first
                       else
-                        if not second then
+                        if not second && not judging then
                           checkEditedFirst
                             allowInternal
                             target
@@ -900,22 +905,46 @@ runCheckCmd argv =
                     None =>
                       librariesPlan
                         inputs
-                        (seedCheckedLibraries dieMsg prelude ownedStdlib first)
+                        (seedLibraries ownedStdlib first)
                         parts
                         again
                         first
+                  PlannedCheck {
+                    pcPlan = plan,
+                    pcInputs = inputs,
+                    pcTrusted = trusted,
+                    pcClasses = classes,
+                  }
+                map
+                  planned
+                  (loadProgramFilesUsing headsParser held target roots)
+              let frontOf checked =
+                planFront checked allowInternal roots rsrc csrc target
+              -- Another file is judged as a verb without this one's store judges it.
+              let judge path text =
+                if path /= target then
+                  judgeText stdlibDir path text
+                else match planOf True text
+                  Err lerr => loadJudgement stdlibDir text target lerr
+                  Ok checked =>
+                    option
+                      []
+                      (entry => entryBucket entry (frontOf checked).foDiags)
+                      (last checked.pcPlan.ckLoaded)
+              match planOf False tsrc
+                Err lerr =>
+                  dieMsg (loadFailureTextBy judge stdlibDir tsrc target lerr)
+                Ok checked =>
+                  let plan = checked.pcPlan
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
                     second
                     (_ => foreignFiles target roots stdlibDir plan.ckLoaded)
                     plan
-                    inputs
+                    (frontOf checked)
+                    checked.pcInputs
                     typesMode
-                    allowInternal
-                    trusted
-                    classes
-                    roots
                     rsrc
                     csrc
                     tsrc
@@ -960,47 +989,17 @@ runCheckCmd argv =
 checkRoute : Bool ->
   (Unit -> <IO> OrdMap Unit) ->
   CheckPlan ->
+  FrontOutput CheckDump ->
   DriveInputs ->
   Bool ->
-  Bool ->
-  List String ->
-  TrustClasses ->
-  List String ->
   String ->
   String ->
   String ->
   String ->
   <IO> Unit
-checkRoute second foreignOf plan inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target =
-  let program = plan.ckProgram
-  -- With a store the drive serves the modules the store holds as they are now
-  -- and records the rest, and what it recorded is written once the raw-tree
-  -- passes have given each module's rows.
-  let drive = match plan.ckPending
-    Some seeded =>
-      checkFrontDriveWith
-        (StoreSteps seeded.cpSeeded seeded.cpContent seeded.cpExpected)
-        target
-        roots
-    None => checkFrontDrive target roots
-  let front = frontEnd (stdlibExportsReader roots) drive FrontInput {
-    fiInputs = inputs,
-    fiAllowInternal = allowInternal,
-    fiTrusted = trusted,
-    fiClasses = classes,
-    fiRuntimeSrc = rsrc,
-    fiCoreSrc = csrc,
-    fiPolicy = CheckServedLibraries plan.ckServed plan.ckStored,
-    fiProgram = program,
-  }
-  match plan.ckPending
-    Some seeded =>
-      let rows = checkedRows plan.ckLoaded front.foDiags
-      persistChecked seeded rows
-      plan.ckKeep seeded rows
-    None => ()
+checkRoute second foreignOf plan front inputs typesMode rsrc csrc tsrc target =
   endEditedFirst second
-  match program
+  match plan.ckProgram
     FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target file decls front
     FrontGraph mods modPairs =>
@@ -1014,247 +1013,6 @@ checkRoute second foreignOf plan inputs typesMode allowInternal trusted classes 
         mods
         modPairs
         front
-
--- What a check's load settled on: the program as the front end takes it, each
--- served module handed on as its heads; the stdlib modules served from the
--- files beside their sources; what a store adds to them and what it seeded,
--- when the check has one; and what the check keeps in that store beside the
--- facts of the modules it checked, given their raw-tree rows.
-data CheckPlan = CheckPlan {
-  ckLoaded : List (String, String, List Decl),
-  ckProgram : FrontProgram,
-  ckServed : ServedLibraries,
-  ckStored : StoredModules,
-  ckPending : Option CheckPending,
-  ckKeep : CheckPending -> (String -> List TcDiag -> Option Found) -> <IO> Unit,
-}
-
--- The plan of a check with no store.  A check reads no body of a stdlib
--- module it serves, so the load took each one's heads, and is taken again,
--- whole, only when a module read so turns out to be checked
--- (`servedFromHeads`).
-librariesPlan : DriveInputs ->
-  ServedLibraries ->
-  PartLoad ->
-  ((String -> Bool) -> List (String, String, List Decl) -> <IO> List (String, String, List Decl)) ->
-  List (String, String, List Decl) ->
-  <IO> CheckPlan
-librariesPlan inputs served parts again first =
-  let asServed whole =
-    optionOr whole (servedHeadsUnlessProfile inputs served whole)
-  let asHeads = partialPaths parts
-  let loaded = match servedFromHeads inputs served asHeads first
-    Some heads => heads
-    None if isEmpty asHeads => asServed first
-    None => asServed (again (_ => False) first)
-  CheckPlan {
-    ckLoaded = loaded,
-    ckProgram = frontProgramOf loaded [],
-    ckServed = served,
-    ckStored = noStoredModules,
-    ckPending = None,
-    ckKeep = _ _ => (),
-  }
-
--- What `storePlan` is given beside the load: the store and its prelude
--- inputs, the drive's inputs, the stdlib modules served from the files beside
--- their sources and their identities, whether a module may name an internal
--- extern, and what the load noted (`PartLoad`, and the paths the store held no
--- heads for).
-data StoreAsk = StoreAsk {
-  saStore : ModuleStore,
-  saPrelude : PreludeInputs,
-  saInputs : DriveInputs,
-  saLibraries : ServedLibraries,
-  saNamed : OrdMap String,
-  saTrusted : String -> Bool,
-  saParts : PartLoad,
-  saMissed : Ref (OrdMap Unit),
-}
-
--- The plan of a check over a store.  The load took the heads the store holds
--- of each module, and a module is handed on as its heads when the drive will
--- serve it and resolve has read its bodies: its facts file was seeded under
--- the identities its imports have now, a file beside it says resolve read the
--- bodies under the answer this check gives on internal externs (`cpBodies`),
--- and each module it imports is handed on so too (`headedAmong`).  Any other
--- module read as its heads is loaded again, whole, before the step that needs
--- its bodies: one with no digest kept (`savedObserved`) before the seed, which
--- computes the digest from its tree, and one resolve or the drive will read
--- after it.  The stdlib's own modules are served from a store whole: the
--- checker claims their C symbols as it reads them.
-storePlan : StoreAsk ->
-  ((String -> Bool) -> List (String, String, List Decl) -> <IO> List (String, String, List Decl)) ->
-  List (String, String, List Decl) ->
-  <IO> CheckPlan
-storePlan ask again first =
-  let inputs = ask.saInputs
-  let named = ask.saNamed
-  let loadedIds = omFromNames (map ((mid, _, _) => mid) first) omEmpty
-  let askOf (mid, path, decls) =
-    map
-      (src => ObservedAsk {
-        oaModule = mid,
-        oaSource = loadedSourceDigest path src,
-        oaImports = dedup (useModuleIds decls),
-        oaOwned = omHasKey mid inputs.diStdlibOwned,
-        oaSibling = omHasKey "\{mid}_test" loadedIds,
-        oaTrusted = ask.saTrusted mid,
-      })
-      (loadedSourceOf path)
-  let inPart _ = omFromNames (partialPaths ask.saParts) omEmpty
-  keepHeads
-    ask.saStore
-    (flatMap
-      (m => match m
-        (mid, path, _) if omHasKey path !ask.saMissed
-          && not (omHasKey mid named)
-          && not (omHasKey mid inputs.diStdlibOwned) => match (
-          loadedSourceOf path,
-          omLookup path !ask.saParts.plWhole,
-        )
-          (Some src, Some (_, decls)) => [(loadedSourceDigest path src, decls)]
-          _ => []
-        _ => [])
-      (initList first))
-  let stored = inPart ()
-  let digests =
-    filterMap
-      (m => match m
-        (mid, path, _) if omHasKey path stored
-          && not (omHasKey mid named) => Some (
-          path,
-          mid,
-          flatMap
-            (asked =>
-              if asked.oaOwned then
-                None
-              else
-                savedObserved ask.saStore ask.saPrelude asked)
-            (askOf m),
-        )
-        _ => None)
-      first
-  let saved =
-    omFromPairs
-      (filterMap ((_, mid, digest) => map (d => (mid, d)) digest) digests)
-      omEmpty
-  let undigested =
-    omFromNames
-      (filterMap
-        ((path, _, digest) => if isNone digest then Some path else None)
-        digests)
-      omEmpty
-  let second =
-    if omSize undigested == 0 then
-      first
-    else
-      again (path => not (omHasKey path undigested)) first
-  let inPartIds loaded =
-    let part = inPart ()
-    filterMap
-      ((mid, path, _) => if omHasKey path part then Some mid else None)
-      loaded
-  let program = frontProgramOf second (inPartIds second)
-  let pending = match program
-    FrontGraph loaded pairs =>
-      Some
-        (seedCheckStore
-          ask.saStore
-          ask.saPrelude
-          inputs.diStdlibOwned
-          named
-          saved
-          ask.saTrusted
-          loaded
-          pairs)
-    _ => None
-  let bodies = option omEmpty (seeded => seeded.cpBodies) pending
-  let headed =
-    headedAmong
-      inputs
-      (mid =>
-        omHasKey mid named
-          || omHasKey mid bodies && not (omHasKey mid inputs.diStdlibOwned))
-      second
-  let part = inPart ()
-  let unserved =
-    omFromNames
-      (filterMap
-          ((mid, path, _) =>
-            if omHasKey path part && not (omHasKey mid headed) then
-              Some path
-            else
-              None)
-          (initList second)
-        ++ (match last second
-          Some (_, path, _) if omHasKey path part => [path]
-          _ => []))
-      omEmpty
-  let third =
-    if omSize unserved == 0 then
-      second
-    else
-      again (path => not (omHasKey path unserved)) second
-  let read = inPart ()
-  let cut =
-    filterMap
-      ((mid, path, _) =>
-        if omHasKey mid headed && not (omHasKey path read) then
-          Some mid
-        else
-          None)
-      (initList third)
-  let loaded =
-    headsBefore (mid => omHasKey mid headed) (path => omHasKey path read) third
-  -- Asked here and not when the check ends: what is kept then would hold
-  -- these trees until it did.
-  let asks =
-    filterMap
-      (m => match m
-        (mid, path, _) if not (omHasKey path read)
-          && not (omHasKey mid named)
-          && not (omHasKey mid inputs.diStdlibOwned) => askOf m
-        _ => None)
-      (initList third)
-  CheckPlan {
-    ckLoaded = loaded,
-    ckProgram =
-      if omSize unserved == 0 && isEmpty cut then
-        program
-      else
-        frontProgramOf loaded (inPartIds loaded ++ cut),
-    ckServed = ask.saLibraries,
-    ckStored = StoredModules {
-      smRows = option omEmpty (seeded => seeded.cpCarried) pending,
-      smHeaded = filter (mid => not (omHasKey mid named)) (omKeys headed),
-    },
-    ckPending = pending,
-    ckKeep = seeded rows => persistBodies seeded ask.saPrelude rows asks,
-  }
-
--- What the report says of each module of [mods] by its id, from the front
--- end's buckets by file, given the error rows of the interface the check
--- recorded for it ([errs]).  None for a module the report holds an error of
--- that neither [errs] nor its raw-tree rows give: a store's file of the module
--- would not print that one again (`module_store.persistChecked`).
-checkedRows : List (String, String, List Decl) ->
-  List (String, List Diag) ->
-  String ->
-  List TcDiag ->
-  Option Found
-checkedRows mods buckets =
-  let byFile = omFromPairs buckets omEmpty
-  let files = omFromPairs (map ((mid, file, _) => (mid, file)) mods) omEmpty
-  mid errs => do
-    file <- omLookup mid files
-    let diags = optionOr [] (omLookup file byFile)
-    let carried = rawPassRows diags
-    let said = filter diagIsError diags
-    if said == errorsOfRows carried errs then
-      Some Found { fdClean = isEmpty said, fdRows = carried }
-    else
-      None
 
 -- `check`'s single-file report over its front-end run.  `target` is the entry as
 -- typed; `file` is the entry as the loader spells it, which a diagnostic names.

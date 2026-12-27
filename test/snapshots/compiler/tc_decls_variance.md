@@ -1,5 +1,5 @@
 # META
-source_lines=608
+source_lines=610
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_variance: polarity and variance of declared types: occurrence polarity, polarity joins
@@ -131,11 +131,13 @@ polarityEntriesPublicOnly decls entries =
 
 -- The keys of [decls] that leave the module: `declExportsIn nsTypes`, `DAttrib` unwrapped.
 polarityPublicKeys : List Decl -> List TabKey
-polarityPublicKeys [] = []
-polarityPublicKeys ((DAttrib _ d) :: rest) = polarityPublicKeys (d :: rest)
-polarityPublicKeys (d :: rest) =
-  (if declExportsIn nsTypes d then declPolarityKeys [d] else [])
-    ++ polarityPublicKeys rest
+polarityPublicKeys decls = flatMap publicPolarityKeys decls
+
+publicPolarityKeys : Decl -> List TabKey
+publicPolarityKeys (DAttrib _ d) = publicPolarityKeys d
+publicPolarityKeys d
+  | declExportsIn nsTypes d = declPolarityKeys [d]
+  | otherwise = []
 
 -- Membership index over a `TabKey` list, bucketed by the bare name: the probe
 -- reads the name already stored in the key (no rendering, no allocation), and
@@ -630,9 +632,10 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DTypeSig false "polarityEntriesPublicOnly" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "polarityEntriesPublicOnly" ((PVar "decls") (PVar "entries")) (EBlock (DoLet false false (PVar "keys") (EApp (EVar "polarityPublicKeys") (EVar "decls"))) (DoLet false false (PVar "index") (EApp (EVar "tabKeyIndex") (EVar "keys"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EVar "index")) (EApp (EVar "fst") (EVar "e"))))) (EVar "entries")))))
 (DTypeSig false "polarityPublicKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TabKey"))))
-(DFunDef false "polarityPublicKeys" ((PList)) (EListLit))
-(DFunDef false "polarityPublicKeys" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "polarityPublicKeys") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "polarityPublicKeys" ((PCons (PVar "d") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")) (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (EListLit)) (EApp (EVar "polarityPublicKeys") (EVar "rest"))))
+(DFunDef false "polarityPublicKeys" ((PVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "publicPolarityKeys")) (EVar "decls")))
+(DTypeSig false "publicPolarityKeys" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "TabKey"))))
+(DFunDef false "publicPolarityKeys" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "publicPolarityKeys") (EVar "d")))
+(DFunDef false "publicPolarityKeys" ((PVar "d")) (EIf (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")) (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "tabKeyIndex" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey")))))
 (DFunDef false "tabKeyIndex" ((PVar "keys")) (EApp (EApp (EVar "tabKeyIndexGo") (EVar "keys")) (EVar "omEmpty")))
 (DTypeSig false "tabKeyIndexGo" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))))))
@@ -762,9 +765,10 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DTypeSig false "polarityEntriesPublicOnly" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "polarityEntriesPublicOnly" ((PVar "decls") (PVar "entries")) (EBlock (DoLet false false (PVar "keys") (EApp (EVar "polarityPublicKeys") (EVar "decls"))) (DoLet false false (PVar "index") (EApp (EVar "tabKeyIndex") (EVar "keys"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "tabKeyIndexHas") (EMethodRef "index")) (EApp (EVar "fst") (EVar "e"))))) (EVar "entries")))))
 (DTypeSig false "polarityPublicKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "TabKey"))))
-(DFunDef false "polarityPublicKeys" ((PList)) (EListLit))
-(DFunDef false "polarityPublicKeys" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "polarityPublicKeys") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "polarityPublicKeys" ((PCons (PVar "d") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")) (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (EListLit)) (EApp (EVar "polarityPublicKeys") (EVar "rest"))))
+(DFunDef false "polarityPublicKeys" ((PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "publicPolarityKeys")) (EVar "decls")))
+(DTypeSig false "publicPolarityKeys" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "TabKey"))))
+(DFunDef false "publicPolarityKeys" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "publicPolarityKeys") (EVar "d")))
+(DFunDef false "publicPolarityKeys" ((PVar "d")) (EIf (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")) (EApp (EVar "declPolarityKeys") (EListLit (EVar "d"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "tabKeyIndex" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey")))))
 (DFunDef false "tabKeyIndex" ((PVar "keys")) (EApp (EApp (EVar "tabKeyIndexGo") (EVar "keys")) (EVar "omEmpty")))
 (DTypeSig false "tabKeyIndexGo" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TabKey"))))))
