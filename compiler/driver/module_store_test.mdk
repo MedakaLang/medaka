@@ -446,11 +446,11 @@ test "two stored modules that bind one C symbol at two signatures are refused by
           labelFail "what it says" (expectEqual (bareOut, bareSaid) (out, said)),
         ])
 
--- ── a row the graph solves ─────────────────────────────────────────────────
+-- ── a row its module leaves open ─────────────────────────────────────────────────
 
--- `cell` holds a `Ref` whose callback's row nothing in it bounds, so the modules
--- that import it solve that row together: one checked against another's solution is
--- no part of a store.
+-- `cell` holds a `Ref` whose callback's row nothing in it bounds.  Two importers could
+-- solve it apart, so `cell` is refused (HM-CORE-SEMANTICS §1, clause 6), and a store that
+-- an earlier refusal went over says the same for the next importer.
 rowCellSrc : String
 rowCellSrc =
   """
@@ -481,7 +481,6 @@ rowStoresSrc =
   stores _ = hook := (_ => putStrLn "x")
   """
 
--- A store filled by a program for each importer refuses the program with both.
 rowOverStore : String -> <Exec, IO> Expectation
 rowOverStore cutoff = withScratchDir (dir =>
   let store = "\{dir}/store"
@@ -492,28 +491,29 @@ rowOverStore cutoff = withScratchDir (dir =>
     _ <- writeFile "\{root}/runs.mdk" rowRunsSrc
     _ <- writeFile "\{root}/stores.mdk" rowStoresSrc
     _ <- writeFile "\{root}/main.mdk" "import runs.{runs}\nmain = runs ()\n"
-    _ <- emitUnder cutoff store root
+    first <- runEmit cutoff store root
     _ <- writeFile
       "\{root}/main.mdk"
       "import stores.{stores}\nmain = stores ()\n"
-    _ <- emitUnder cutoff store root
-    _ <- writeFile
-      "\{root}/main.mdk"
-      "import runs.{runs}\nimport stores.{stores}\nmain =\n  stores ()\n  runs ()\n"
-    runEmit cutoff store root
+    second <- runEmit cutoff store root
+    Ok [first, second]
   match run
     Err e => fail e
-    Ok (code, _, err) => expectAll [
-      expectEqual 3 code,
-      expectTextContainsAll
-        ["stores.mdk:5:34: performs <Stdout> where only <> is allowed"]
-        err,
-    ])
+    Ok emits =>
+      expectAll
+        (flatMap
+          ((code, _, err) => [
+            expectEqual 3 code,
+            expectTextContainsAll
+              ["cell.mdk:5:7: exported binding `hook` has the type"]
+              err,
+          ])
+          emits))
 
-test "modules that solve one row of an import are not served apart" =
+test "a module that exports an open row is refused for each importer" =
   rowOverStore ""
 
-test "modules that solve one row of an import are not served apart under the cutoff" =
+test "a module that exports an open row is refused for each importer under the cutoff" =
   rowOverStore "1"
 
 -- ── a check over a store ───────────────────────────────────────

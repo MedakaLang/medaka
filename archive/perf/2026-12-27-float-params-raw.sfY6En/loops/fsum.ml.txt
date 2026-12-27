@@ -1,0 +1,2 @@
+let rec go k xs acc = if k=0 then acc else go (k-1) xs (acc +. List.fold_left (fun s x -> s+.x*.1.5) 0.0 xs +. List.fold_left (+.) 0.0 xs /. 3.0)
+let () = Printf.printf "%.17g\n" (go 200 (List.init 100000 (fun i -> float_of_int i *. 0.5)) 0.0)

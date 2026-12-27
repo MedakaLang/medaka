@@ -2628,6 +2628,29 @@ topLevelEffectMsg : String -> String -> String
 topLevelEffectMsg name row =
   "top-level value `\{name}` performs \{row} when it is initialised; a top-level value is initialised once at startup and must have an empty effect row. Make it a function, `\{name} () = ...`, and call `\{name} ()` where it is read"
 
+-- [shown] is the binding's type with a `_` at each part left open, [owner] the value those
+-- parts belong to.
+export
+openExportMsg : String -> String -> String -> String
+openExportMsg name shown owner =
+  let whose =
+    if owner == name then "" else ", which belongs to the value `\{owner}`"
+  "exported binding `\{name}` has the type `\{shown}`, and nothing in this module determines the part shown as `_`\{whose}; an importing module cannot determine it"
+
+-- [shown] is the type of the value [owner] when the message does not show it.  A type with
+-- an open part is no signature to write, so it is never put as one.  [isFunction] when the
+-- value has a function type, which a parameter generalizes.
+export
+openExportHelp : String -> Option String -> Bool -> String
+openExportHelp owner shown isFunction =
+  let typed = option "" (t => ", whose type here is `\{t}`,") shown
+  let parameter =
+    if isFunction then
+      ". If `\{owner}` should work at every type, give it a parameter instead"
+    else
+      ""
+  "give `\{owner}`\{typed} a type signature that says what stands at each `_`\{parameter}"
+
 -- [path] runs from the value through the nodes its initialiser evaluates back to the value,
 -- an impl node spelled `impl I T`.
 export

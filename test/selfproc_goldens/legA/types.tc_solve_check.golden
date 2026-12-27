@@ -37,7 +37,7 @@ defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit 
 defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultKeepsGoalsSatisfiable : ModuleCtx -> ArmedGuard -> Int -> Bool
-defaultLiveNumRoots : ModuleCtx -> Unit
+defaultLiveNumRoots : ModuleCtx -> List Mono -> List UObligation -> Unit
 differsInIndex : List Mono -> ImplRow -> Bool
 directInferredPredOf : List Int -> (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)

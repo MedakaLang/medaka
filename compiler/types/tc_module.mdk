@@ -54,7 +54,8 @@ import types.tc_types.{
   UObligation(..), dynFor
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize
+  IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,
+  ppSchemeCon
 }
 import map.{Map, entries}
 import support.name_index.{niFromPairs}
@@ -100,6 +101,7 @@ import types.tc_scope.{
 import types.tc_mono.{
   dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
   schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
+  unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
   loneAuthIds
 }
 import support.util.{
@@ -132,7 +134,8 @@ import types.tc_solve.{
   improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
   settleDeterminedReads, uOblArgs
 }
-import types.effect_authority.{authvarId, authVars}
+import types.effect_authority.{Authority(..), authvarId, authVars}
+import types.effect_domain.{Param(..)}
 import types.tc_carried.{
   goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
 }
@@ -165,9 +168,10 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
-  declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, numGoalsByVar,
-  funSlotTableAfterPass, idSetOf, numConstrainedIds, registerConstraintRegs,
+  callOblsWindow, checkCallObligationsU, checkWrittenContext,
+  defaultLiveNumRoots, gateRefutesSigned, declaredPredicateSlots,
+  withKnownSupers, finalizeNumBoundary, numGoalsByVar, funSlotTableAfterPass,
+  idSetOf, numConstrainedIds, registerConstraintRegs,
   registerInferredConstraints, rejectUndeterminedVectors, rejectUnsuppliedCalls,
   rejectWithheldAmbiguity, setModulePredicateSlots, settleWrittenGoals,
   tiedSurvivors, undeterminedVectorVerdict
@@ -183,8 +187,9 @@ import types.tc_lambda_hint.{lambdaParamHelps}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
   generalize, isPoisoned, lookupSchemeObls, qualConstraintKey,
-  resolvePendingJoins, rowInto, settleFieldReads, settlePatLitsDeclared,
-  unifyIn, unifyInto, widenOpenedFor
+  resolvePendingJoins, rowInto, settleFieldReads, settlePatLitsDeclared, unify,
+  unifyIn, unifyInto, widenOpenedFor, bindRow, freshEffvar,
+  producedSlotCovariants, refusedVar
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
@@ -205,10 +210,12 @@ import types.tc_groups.{
   quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, ordinalSentinelMsg,
-  topLevelEffectMsg
+  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
+  openExportMsg, ordinalSentinelMsg, topLevelEffectMsg
 }
-import types.effect_rows.{effrowNorm, pureRow}
+import types.effect_rows.{
+  Atom(..), EffRow(..), Effvar(..), builtinLabel, effrowNorm, effvarId, pureRow
+}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
   claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
@@ -218,12 +225,12 @@ import types.tc_foreign.{
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
-import list.{findMap, last, partition, take, updateAt}
+import list.{findMap, head, last, partition, take, updateAt}
 import string.{splitOnce, stripPrefix}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
-  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
-  typeScopeIn
+  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
+  pushTypeErrorOnce, typeScopeIn
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
@@ -1078,6 +1085,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- once, when every binding and every such body is read.
   settleRoot tailEnv exported topSchemes groupedOut
   closeModuleRows mctx seed topSchemes
+  let publishedSchemes = closeExports mctx exported groupedOut topSchemes
   settleModuleFileBounds mctx
   -- Nothing after the root's close may leave it an obligation: one left there
   -- is decided by no one, and the program would check without it.
@@ -1172,20 +1180,13 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
   enterPass "settleWrittenGoals"
-  let heldWritten =
-    settleWrittenGoals
-      mctx
-      (idSetOf
-        (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
-        Map.empty)
+  let heldWritten = settleWrittenGoals mctx (liveIdSet mctx)
   recordLiveRoots mctx heldWritten
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
   enterPass "checkCallObligationsU"
   checkCallObligationsU mctx True obUniv mctx.mcCells.implObls.items.value
   checkCallObligationsU mctx False obUniv mctx.mcCells.obls.items.value
-  enterPass "settleDeferredPatLits"
-  settleDeferredPatLits mctx ()
   enterPass "checkDeferredMatches"
   checkDeferredMatches mctx (reverseL mctx.mcCells.matchChecksDeferred.value)
   settleIndexDiscards mctx True
@@ -1205,8 +1206,8 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   appendDataUniverse mctx mid prog0
   let result = (
     ModuleBindings {
-      mbSchemes = globalS ++ topSchemes,
-      mbStandaloneSchemes = omFromPairs (reverseL topSchemes) omEmpty,
+      mbSchemes = globalS ++ publishedSchemes,
+      mbStandaloneSchemes = omFromPairs (reverseL publishedSchemes) omEmpty,
       mbMethodContexts = methodContexts mctx currentMethodRows,
     },
     progOut,
@@ -1360,12 +1361,34 @@ extendPropParams env ((PropParam x at _ ty) :: rest) =
 -- argument position belongs to no group, so no group's boundary determined a goal on
 -- it; with every group closed the module does.  A variable a scheme quantifies is its
 -- callers' and is held rigid.
+--
+-- The end of a module, in order: the types settle; a literal pattern takes its
+-- scrutinee's type; an open numeric variable is defaulted (DICT-SEMANTICS §6.3 D1), and
+-- the goals settle at what that fixed; rows and authorities follow the types
+-- (EFFECTS-SEMANTICS §6.9); the root closes (`settleRoot`, `closeModuleRows`); what an
+-- exported type still leaves open is closed or refused (`closeExports`).
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleLiveGoals mctx _ =
-  let liveIds =
-    idSetOf
-      (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
-      Map.empty
+  determineLiveGoals mctx
+  settleDeferredPatLits mctx ()
+  if defaultModuleNums mctx then determineLiveGoals mctx
+  -- A goal a group left to the module can be on no variable by now: a later group gave
+  -- it every type, and its instance still fixes the rows and authorities it names.
+  equateGoalIndices
+    (dynFor mctx)
+    omEmpty
+    (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
+
+-- The variables the types of the module's closed members leave open (`liveVarIdsOf`).
+liveIdSet : ModuleCtx -> Map Int Unit
+liveIdSet mctx =
+  idSetOf
+    (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
+    Map.empty
+
+determineLiveGoals : ModuleCtx -> Unit
+determineLiveGoals mctx =
+  let liveIds = liveIdSet mctx
   if not (IdMap.isEmpty liveIds) then
     let openIds = o => flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
     let goals =
@@ -1382,12 +1405,51 @@ settleLiveGoals mctx _ =
         omEmpty
     improveByUniqueImpl (dynFor mctx) quantified goals
     determineGoals mctx quantified [] goals
-  -- A goal a group left to the module can be on no variable by now: a later group gave
-  -- it every type, and its instance still fixes the rows and authorities it names.
-  equateGoalIndices
-    (dynFor mctx)
-    omEmpty
-    (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
+
+-- Defaults the live variables a `Num` goal constrains, over every goal of the module on
+-- one.  Whether there was one.
+defaultModuleNums : ModuleCtx -> Bool
+defaultModuleNums mctx =
+  let liveIds = liveIdSet mctx
+  if IdMap.isEmpty liveIds then
+    False
+  else
+    let nums = liveNumsOf mctx liveIds
+    let goals =
+      mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value
+    defaultLiveNumRoots
+      mctx
+      nums.lnRoots
+      (filterList (mentionsOpen mctx nums.lnIds) goals)
+    isNonEmptyL nums.lnRoots
+
+-- The live variables a `Num` goal of the module constrains, as types and as a set, and
+-- the module's `Num` goals.
+data LiveNums = LiveNums {
+  lnRoots : List Mono,
+  lnIds : Map Int Unit,
+  lnGoals : List UObligation,
+}
+
+liveNumsOf : ModuleCtx -> Map Int Unit -> LiveNums
+liveNumsOf mctx liveIds =
+  let goals =
+    mctx.mcCells.implObls.items.value
+      ++ numCallObls mctx.mcGraph mctx.mcCells.obls.items.value
+  let ids =
+    dedupI (filterList (i => IdMap.has i liveIds) (numConstrainedIds goals))
+  let byVar = numGoalsByVar goals
+  LiveNums {
+    lnRoots = filterMap (i => map fst (IdMap.get i byVar)) ids,
+    lnIds = idSetOf ids Map.empty,
+    lnGoals = goals,
+  }
+
+mentionsOpen : ModuleCtx -> Map Int Unit -> UObligation -> Bool
+mentionsOpen mctx ids o =
+  anyList
+    (i => IdMap.has i ids)
+    (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
 
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
@@ -1396,23 +1458,7 @@ recordLiveRoots mctx heldWritten =
   let members = mctx.mcCells.liveMembersRef.value.lmMonos
   let liveIds = dedupI (flatMap (liveVarIdsOf mctx) members)
   if isNonEmptyL liveIds then
-    let goals =
-      mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value
-    let numObls =
-      mctx.mcCells.implObls.items.value
-        ++ numCallObls mctx.mcGraph mctx.mcCells.obls.items.value
-    let isLive = idSetOf liveIds Map.empty
-    let numIds =
-      filterList (i => IdMap.has i isLive) (numConstrainedIds numObls)
-    let isNumRoot = idSetOf numIds Map.empty
-    let onNumRoot =
-      o =>
-        any
-          (i => IdMap.has i isNumRoot)
-          (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
-    let numGoals = numGoalsByVar numObls
-    let numRoots =
-      filterMap (i => map fst (IdMap.get i numGoals)) (dedupI numIds)
+    let nums = liveNumsOf mctx (idSetOf liveIds Map.empty)
     let memberVars =
       IdMap.fromList
         (map (c => (tyvarId c, TVar c)) (flatMap monoVarCells members))
@@ -1425,18 +1471,16 @@ recordLiveRoots mctx heldWritten =
             mctx
             members
             (filterList
-              (o => o.pred.iface.irName == "Num" && onNumRoot o)
-              numObls)
+              (o =>
+                o.pred.iface.irName == "Num" && mentionsOpen mctx nums.lnIds o)
+              nums.lnGoals)
             heldWritten)
         ++ g.liveGoals.value
-    if isNonEmptyL numRoots then
-      g.liveNumRoots := numRoots ++ g.liveNumRoots.value
-      g.liveNumGoals := filterList onNumRoot goals ++ g.liveNumGoals.value
 
 -- The module's held goals that a live root still leaves open, in the order they
 -- were held, each under the first of [members] whose type mentions one of its live
 -- variables.  A goal a later group grounded is the module's obligation check's.
--- [numGoals] are the `Num` ones, which no boundary holds, since defaulting closes them.
+-- [numGoals] are the `Num` ones defaulting withheld, which no boundary holds.
 -- [heldWritten] are the ones a written context has still to give.
 liveGoalsOf : ModuleCtx ->
   List Mono ->
@@ -1755,14 +1799,15 @@ settleRoot env exported schemes grouped =
   resolvePendingJoins env.teDyn 0
   settleFieldReads mctx True
   settleLiveGoals mctx ()
+  let contexts = contextsHere mctx
   let failures = EffectSolver.closeRootAuthorities
     mctx.mcCells.effectSummaries
     mctx.mcCells.rigidAuthvarsRef.value
-    (IdMap.unions (map snd (rootCellsOf exported schemes)))
+    (IdMap.unions (map snd (rootCellsOf exported contexts schemes)))
     (widenOpenedFor mctx)
     (site => site.osFn)
   -- read again after the close: a cell the root solved no longer appears
-  let unsolved = rootCellsOf exported schemes
+  let unsolved = rootCellsOf exported contexts schemes
   let unsolvedIds = IdMap.unions (map snd unsolved)
   reportEffectSummaryFailures
     mctx
@@ -1779,21 +1824,32 @@ rootUnsettledMsg : String
 rootUnsettledMsg =
   "internal error: an authority obligation was left undecided when the module closed, so this check may have accepted a value outside its bound; please report this program"
 
--- Each exported binding with the authority cells its published type holds
+-- Each exported binding with the authority cells its published type and context hold
 -- unquantified: a binding the value restriction keeps monomorphic leaves its
 -- type's cells to the module root.
 rootCellsOf : OrdMap Unit ->
+  OrdMap (List VecObl) ->
   List (String, Scheme) ->
   List (String, Map Int Unit)
-rootCellsOf exported schemes =
+rootCellsOf exported contexts schemes =
   flatMap
     ((name, scheme) =>
-      if omHasKey name exported then match unquantifiedAuthIds scheme
-        ids if Map.isEmpty ids => []
-        ids => [(name, ids)]
+      let ids = heldAuthIds scheme (optionOr [] (omLookup name contexts))
+      if omHasKey name exported && not (IdMap.isEmpty ids) then
+        [(name, ids)]
       else
         [])
     schemes
+
+-- The authorities a scheme and its context hold unquantified.
+heldAuthIds : Scheme -> List VecObl -> Map Int Unit
+heldAuthIds scheme context =
+  let (Forall _ _ auths _ _ _) = scheme
+  let below = flatMap (o => o.voArgs) context
+  fold
+    (acc id => IdMap.delete id acc)
+    (fold (acc arg => authIdsIn arg acc) (unquantifiedAuthIds scheme) below)
+    auths
 
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 failureMentions ids _
@@ -1848,6 +1904,353 @@ holdsCellOf name ids (other, scheme) =
       (acc id _ => acc || IdMap.has id ids)
       False
       (loneAuthIds (schemeMono scheme) Map.empty)
+
+-- HM-CORE-SEMANTICS §1, clause 6: what a value the value restriction keeps monomorphic
+-- leaves open in the type of an exported binding is settled here, or the first importer
+-- checked would settle it for the others.  A row that stands only at covariant positions
+-- takes its least solution, the pure row, at which each use may read it as any other
+-- (`closeCovariantRows`).  Any other row, and
+-- any type variable, is refused, once, at the first exported binding that holds it.
+--
+-- A refused type variable then stands for a refused type, so no goal on it is reported
+-- again, and the schemes returned quantify what was refused, so every use is at a type of
+-- its own.  A binding that also holds an unsolved authority has its error
+-- (`reportUnsolvedExport`), and the signature that asks for settles all of them.  An input of
+-- a REPL session is not judged: the session holds the bindings it keeps to a closed type
+-- itself (`savedBindings`, compiler/tools/repl_session.mdk).
+--
+-- `main` is the program body: no binding reads it, so it is not judged, and what its type
+-- leaves open (`main = exit 0`) is published settled (`settledBody`).
+closeExports : ModuleCtx ->
+  OrdMap Unit ->
+  OrdMap (List (List Pat, Expr)) ->
+  List (String, Scheme) ->
+  List (String, Scheme)
+closeExports mctx exported grouped schemes
+  | omHasKey
+    mctx.mcCells.currentModuleRef.value
+    mctx.mcGraph.config.value.tcIncrements = schemes
+  | otherwise =
+    let liveIds = liveIdSet mctx
+    let contexts = contextsHere mctx
+    let (published, fixedRows) =
+      closeCovariantRows mctx exported contexts schemes
+    let authorities =
+      IdMap.unions (map snd (rootCellsOf exported contexts published))
+    if IdMap.isEmpty liveIds
+      && IdMap.isEmpty fixedRows
+      && IdMap.isEmpty authorities then
+      published
+    else
+      let bindings = map (openBindingOf liveIds fixedRows contexts) published
+      let judged = omDelete "main" exported
+      let (types, rows) = refuseOpen mctx judged grouped bindings
+      let refused = RefusedParts {
+        rpTypes = idSetOf types Map.empty,
+        rpRows = rows,
+        rpAuthorities = authorities,
+      }
+      let publishedAs b =
+        if b.obName == "main" && omHasKey "main" exported then
+          settledBody mctx refused b
+        else
+          quantifyingRefused refused b
+      map (b => (b.obName, publishedAs b)) bindings
+
+-- The inferred context of each top-level binding.  A local binding's is kept under the
+-- binding id 0, in the same table.
+contextsHere : ModuleCtx -> OrdMap (List VecObl)
+contextsHere mctx =
+  let own ((name, id), obls) = if id == 0 then None else Some (name, obls)
+  omFromPairs
+    (reverseL (filterMap own mctx.mcCells.schemeObligationsRef.value))
+    omEmpty
+
+-- A top-level binding and what its type and context leave open.
+data OpenBinding = OpenBinding {
+  obName : String,
+  obScheme : Scheme,
+  obContext : List VecObl,
+  obTypes : List (Ref Tyvar),
+  obRows : List Int,
+}
+
+openBindingOf : Map Int Unit ->
+  Map Int Unit ->
+  OrdMap (List VecObl) ->
+  (String, Scheme) ->
+  OpenBinding
+openBindingOf liveIds fixedRows contexts (name, scheme) =
+  let context = optionOr [] (omLookup name contexts)
+  let quantified = idSetOf (schemeIds scheme) Map.empty
+  let cells =
+    flatMap monoVarCells (schemeMono scheme :: flatMap (o => o.voArgs) context)
+  let isOpen cell =
+    IdMap.has (tyvarId cell) liveIds
+      && not (IdMap.has (tyvarId cell) quantified)
+  OpenBinding {
+    obName = name,
+    obScheme = scheme,
+    obContext = context,
+    obTypes = filterList isOpen cells,
+    obRows =
+      if IdMap.isEmpty fixedRows then
+        []
+      else
+        filterList
+          (i => IdMap.has i fixedRows)
+          (IdMap.keys (heldRowIds scheme context)),
+  }
+
+-- The effect rows a scheme and its context hold unquantified.
+heldRowIds : Scheme -> List VecObl -> Map Int Unit
+heldRowIds scheme context =
+  let (Forall _ rows _ _ _ _) = scheme
+  let below = flatMap (o => o.voArgs) context
+  fold
+    (acc id => IdMap.delete id acc)
+    (fold (acc arg => effectRoots arg acc) (unquantifiedRowIds scheme) below)
+    rows
+
+-- [schemes] with each row the types and contexts of the [exported] ones leave open at covariant
+-- positions alone quantified in them, and the ids of the other open rows.  The module holds such
+-- a row at the pure one, and a value at the pure row is one at every row, so each use may choose.
+-- The scheme's variable is a copy: the module's own is closed, and a test sibling that sees a
+-- private `Ref` at it cannot give it another row.
+closeCovariantRows : ModuleCtx ->
+  OrdMap Unit ->
+  OrdMap (List VecObl) ->
+  List (String, Scheme) ->
+  (List (String, Scheme), Map Int Unit)
+closeCovariantRows mctx exported contexts schemes =
+  let noteBinding acc (name, scheme) =
+    let context = optionOr [] (omLookup name contexts)
+    let ids = heldRowIds scheme context
+    if not (omHasKey name exported) || IdMap.isEmpty ids then
+      acc
+    else
+      let (Forall _ _ _ _ force mono) = scheme
+      let note at t rows = rowPositions mctx (id => IdMap.has id ids) at t rows
+      fold
+        (rows arg => note Held arg rows)
+        (note Produced (TEff force) (note Produced mono acc))
+        (flatMap (o => o.voArgs) context)
+  let held = fold noteBinding IdMap.empty schemes
+  let (free, fixed) = partition (row => row.orCovariant) (IdMap.values held)
+  let copies =
+    IdMap.fromList
+      (map (row => (effvarId row.orCell, freshEffvar mctx ())) free)
+  let published =
+    if isEmptyL free then
+      schemes
+    else
+      map
+        ((name, scheme) =>
+          if omHasKey name exported then
+            (name, quantifyingCopies mctx copies scheme)
+          else
+            (name, scheme))
+        schemes
+  each (row => bindRow mctx row.orCell pureRow) free
+  (published, idSetOf (map (row => effvarId row.orCell) fixed) Map.empty)
+
+quantifyingCopies : ModuleCtx -> Map Int (Ref Effvar) -> Scheme -> Scheme
+quantifyingCopies mctx copies scheme =
+  let (Forall ids rows auths residual force mono) = scheme
+  let own =
+    filterMap
+      (id => map (copy => (id, copy)) (IdMap.get id copies))
+      (IdMap.keys (effectRoots mono IdMap.empty))
+  if isEmptyL own then
+    scheme
+  else
+    Forall
+      ids
+      (rows ++ map (snd >> effvarId) own)
+      auths
+      residual
+      force
+      (substMono mctx.mcGraph [] own [] mono)
+
+data OpenRow = OpenRow { orCell : Ref Effvar, orCovariant : Bool }
+
+-- Where a position stands in a type: in what a value of it gives, in what it takes, or in
+-- a slot that holds the type by equality, which nothing below it leaves.
+data Position = Produced | Taken | Held
+
+-- Adds the open rows of [t] that [counts] holds of, with whether every occurrence so far
+-- was covariant.
+rowPositions : ModuleCtx ->
+  (Int -> Bool) ->
+  Position ->
+  Mono ->
+  Map Int OpenRow ->
+  Map Int OpenRow
+rowPositions mctx counts = go
+  where
+    go at t acc = match normalize t
+      TFun a row b => go at b (go (flipped at) a (noteRow at row acc))
+      TApp f a => go (slotOf at f) a (go at f acc)
+      TQual a _ => go at a acc
+      TEff row => noteRow at row acc
+      TVar _ | TCon _ _ | TRigid _ | TAuth _ => acc
+    noteRow at row acc =
+      IdMap.foldWithKey
+        (m id cell =>
+          if counts id then
+            let before = option True (r => r.orCovariant) (IdMap.get id m)
+            IdMap.insert
+              id
+              OpenRow { orCell = cell, orCovariant = before && isProduced at }
+              m
+          else
+            m)
+        acc
+        (effectCells (TEff row) IdMap.empty)
+    slotOf at f = match producedSlotCovariants mctx f
+      True :: _ => at
+      _ => Held
+    flipped Produced = Taken
+    flipped Taken = Produced
+    flipped Held = Held
+    isProduced Produced = True
+    isProduced _ = False
+
+-- Reports what each exported one of [bindings] leaves open and no earlier one does, and
+-- answers the ids of the refused types that stand for the variables, and of the rows.
+refuseOpen : ModuleCtx ->
+  OrdMap Unit ->
+  OrdMap (List (List Pat, Expr)) ->
+  List OpenBinding ->
+  (List Int, Map Int Unit)
+refuseOpen mctx exported grouped bindings =
+  -- The first value to hold each: a binding comes after those it reads.
+  let first idsOf =
+    fold
+      (acc b =>
+        fold
+          (m id => IdMap.insertWith (_ earlier => earlier) id b m)
+          acc
+          (idsOf b))
+      IdMap.empty
+      (filterList (b => not (isFunctionBinding grouped b.obName)) bindings)
+  let typeOwners = first (b => map tyvarId b.obTypes)
+  let rowOwners = first (b => b.obRows)
+  let judge (types, rows) b =
+    let cells = filterList (c => not (isPoisoned mctx (tyvarId c))) b.obTypes
+    let ids = filterList (i => not (IdMap.has i rows)) b.obRows
+    let owner = match cells
+      cell :: _ => IdMap.get (tyvarId cell) typeOwners
+      [] => andThen (head ids) (i => IdMap.get i rowOwners)
+    if isEmptyL cells && isEmptyL ids || not (omHasKey b.obName exported) then
+      (types, rows)
+    else
+      if IdMap.isEmpty (heldAuthIds b.obScheme b.obContext) then
+        reportOpenExport mctx grouped (optionOr b owner) b
+      (flatMap (closeRefused mctx) cells ++ types, idSetOf ids rows)
+  fold judge ([], IdMap.empty) bindings
+
+isFunctionBinding : OrdMap (List (List Pat, Expr)) -> String -> Bool
+isFunctionBinding grouped name =
+  anyList
+    ((pats, body) => isNonEmptyL pats || isSyntacticLambda body)
+    (clausesOf name grouped)
+
+-- Binds the open variable [cell] to a refused type and answers that type's variable.  A
+-- variable an earlier cell of the list already closed answers none.
+closeRefused : ModuleCtx -> Ref Tyvar -> List Int
+closeRefused mctx cell = match normalize (TVar cell)
+  TVar root if tyvarId root >= 0 =>
+    let refused = refusedVar mctx
+    unify mctx (TVar root) refused
+    monoUnboundIds refused
+  _ => []
+
+-- The ids of the refused types, of the rows and of the authorities a module's exports leave
+-- open, each reported.
+data RefusedParts = RefusedParts {
+  rpTypes : Map Int Unit,
+  rpRows : Map Int Unit,
+  rpAuthorities : Map Int Unit,
+}
+
+quantifyingRefused : RefusedParts -> OpenBinding -> Scheme
+quantifyingRefused refused b =
+  let (Forall ids rows auths residual force mono) = b.obScheme
+  let refusedOf known held = filterList (i => IdMap.has i known) held
+  Forall
+    (ids ++ dedupI (refusedOf refused.rpTypes (monoUnboundIds mono)))
+    (rows
+      ++ refusedOf
+        refused.rpRows
+        (IdMap.keys (heldRowIds b.obScheme b.obContext)))
+    (auths
+      ++ refusedOf
+        refused.rpAuthorities
+        (IdMap.keys (heldAuthIds b.obScheme b.obContext)))
+    residual
+    force
+    mono
+
+-- The scheme of the program body [b]: `Unit` for each type variable and the pure row for each
+-- row it leaves open, so that it reads the same to every importer.  The module's own variables
+-- stay open, and a goal on one still has its own error.
+settledBody : ModuleCtx -> RefusedParts -> OpenBinding -> Scheme
+settledBody mctx refused b =
+  let (Forall ids rows auths residual force mono) = quantifyingRefused refused b
+  let types =
+    map
+      (cell => (tyvarId cell, tconBuiltin "Unit"))
+      (filterList (c => not (isPoisoned mctx (tyvarId c))) b.obTypes)
+  let effects =
+    map
+      (i => (i, Ref (ELink 0 pureRow)))
+      (filterList (i => not (IdMap.has i refused.rpRows)) b.obRows)
+  Forall
+    ids
+    rows
+    auths
+    residual
+    force
+    (substMono mctx.mcGraph types effects [] mono)
+
+-- [owner] is the value the open part is of, which the annotation goes on: one on a
+-- function that reads the value would leave it open.
+reportOpenExport : ModuleCtx ->
+  OrdMap (List (List Pat, Expr)) ->
+  OpenBinding ->
+  OpenBinding ->
+  Unit
+reportOpenExport mctx grouped owner b =
+  let loc = match clausesOf b.obName grouped
+    (_, body) :: _ => firstExprLoc body
+    [] => None
+  pushTypeErrorHelpFixAt
+    mctx
+    TExportOpenType
+    loc
+    (openExportMsg b.obName (withBlanks mctx b.obContext b) owner.obName)
+    (openExportHelp
+      owner.obName
+      (if owner.obName == b.obName then
+        None
+      else
+        Some (withBlanks mctx [] owner))
+      (functionScheme owner.obScheme))
+    None
+
+-- The binding's type under [context] as they print, each open part a `_`.
+withBlanks : ModuleCtx -> List VecObl -> OpenBinding -> String
+withBlanks mctx context b =
+  let (Forall ids rows auths residual force mono) = b.obScheme
+  let types = map (cell => (tyvarId cell, TRigid "_")) b.obTypes
+  let blankRow =
+    Ref (ELink 0 (EffRow [Atom (builtinLabel "_") (AConst PUnit)] None))
+  let effects = map (i => (i, blankRow)) b.obRows
+  let blank = substMono mctx.mcGraph types effects []
+  ppSchemeCon
+    (map (o => { o | voArgs = map blank o.voArgs }) context)
+    (Forall ids rows auths residual force (blank mono))
 
 functionScheme : Scheme -> Bool
 functionScheme (Forall _ _ _ _ _ mono) = match normalize mono

@@ -1,4 +1,5 @@
 ; mdk-abi-version 5
+declare void @llvm.sideeffect()
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -417,6 +418,7 @@ apfast33:
   %t37 = load i64, ptr %t36
   %t38 = inttoptr i64 %t37 to ptr
   %t39 = notail call tailcc i64 %t38(i64 %arg0, i64 %arg1, i64 %t21)
+  call void @llvm.sideeffect()
   store i64 %t39, ptr %t34
   br label %apend33
 apslow33:
@@ -425,6 +427,7 @@ apslow33:
   %t42 = getelementptr i64, ptr %t40, i64 1
   store i64 %t21, ptr %t42
   %t43 = notail call i64 @__mdk_apply(i64 %arg0, i64 2, ptr %t40)
+  call void @llvm.sideeffect()
   store i64 %t43, ptr %t34
   br label %apend33
 apend33:
@@ -472,6 +475,7 @@ entry:
   %t10 = load i64, ptr %t9
   %callee = inttoptr i64 %t10 to ptr
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5, i64 %t7)
+  call void @llvm.sideeffect()
   ret i64 %result
 }
 
@@ -527,6 +531,7 @@ entry:
   %t6 = load i64, ptr %t5
   %callee = inttoptr i64 %t6 to ptr
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3)
+  call void @llvm.sideeffect()
   ret i64 %result
 }
 

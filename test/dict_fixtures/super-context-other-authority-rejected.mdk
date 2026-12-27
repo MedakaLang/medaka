@@ -1,0 +1,16 @@
+-- §3 W-super with EFFECTS §6.9: the instance the superinterface selects requires `Rank` at a
+-- qualified string, and the one `Rank` impl is at the plain type.
+data K a = K a
+interface Rank a b where
+  rank : a -> b
+impl Rank Int String where
+  rank _ = "x"
+interface Base a where
+  base : a -> Int
+impl Base (K Int) requires Rank Int (String @FileRead "a/*") where
+  base _ = 1
+interface Named a requires Base a where
+  nm : a -> Int
+impl Named (K Int) where
+  nm _ = 2
+main = println 1

@@ -1,4 +1,5 @@
 ; mdk-abi-version 5
+declare void @llvm.sideeffect()
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -559,6 +560,7 @@ entry:
   %t8 = load i64, ptr %t7
   %callee = inttoptr i64 %t8 to ptr
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  call void @llvm.sideeffect()
   ret i64 %result
 }
 
@@ -658,14 +660,16 @@ entry:
   %t6 = inttoptr i64 %clos to ptr
   %t7 = getelementptr i8, ptr %t6, i64 40
   %t8 = load i64, ptr %t7
-  %t9 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %arg0, i64 %t2) ; slot __user__::Ord.lt
+  %t9 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %arg0, i64 %t2)
+  call void @llvm.sideeffect() ; slot __user__::Ord.lt
   %t10 = ashr i64 %t9, 1
   %t11 = icmp ne i64 %t10, 0
   br i1 %t11, label %then12, label %else12
 then12:
   ret i64 %t2
 else12:
-  %t13 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %t8, i64 %arg0) ; slot __user__::Ord.lt
+  %t13 = notail call fastcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %t8, i64 %arg0)
+  call void @llvm.sideeffect() ; slot __user__::Ord.lt
   %t14 = ashr i64 %t13, 1
   %t15 = icmp ne i64 %t14, 0
   br i1 %t15, label %then16, label %else16
@@ -685,6 +689,7 @@ entry:
   %t4 = load i64, ptr %t3
   %callee = inttoptr i64 %t4 to ptr
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1)
+  call void @llvm.sideeffect()
   ret i64 %result
 }
 

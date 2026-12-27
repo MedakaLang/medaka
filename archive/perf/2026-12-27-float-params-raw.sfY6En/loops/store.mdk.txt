@@ -1,0 +1,47 @@
+-- a float only stored: a sorted tree keyed by Int, and by Float
+data T = L | N T Int Float T
+
+insert : Int -> Float -> T -> T
+insert k v L = N L k v L
+insert k v (N l k2 v2 r) =
+  if k < k2 then
+    N (insert k v l) k2 v2 r
+  else if k > k2 then
+    N l k2 v2 (insert k v r)
+  else
+    N l k v r
+
+data H = HL | HN H Float H
+
+insertF : Float -> H -> H
+insertF x HL = HN HL x HL
+insertF x (h@(HN l y r)) =
+  if x < y then
+    HN (insertF x l) y r
+  else if x > y then
+    HN l y (insertF x r)
+  else
+    h
+
+build : Int -> Int -> List Float -> T -> T
+build _ _ [] t = t
+build k n (x :: xs) t = build ((k * 7919 + 13) % 65537) (n + 1) xs (insert k x t)
+
+sumT : T -> Float
+sumT L = 0.0
+sumT (N l _ v r) = sumT l + v + sumT r
+
+sumH : H -> Float
+sumH HL = 0.0
+sumH (HN l v r) = sumH l + v + sumH r
+
+maxOf : Float -> List Float -> Float
+maxOf m [] = m
+maxOf m (x :: xs) = maxOf (if x > m then x else m) xs
+
+rep : Int -> List Float -> Float -> Float
+rep 0 _ acc = acc
+rep k xs acc = rep (k - 1) xs (acc + sumT (build 1 0 xs L) + sumH (fold (h x => insertF x h) HL xs) + maxOf 0.0 xs)
+
+main : <Stdout> Unit
+main = println (rep 5 (map (i => intToFloat ((i * 7919) % 100003)) [0..30000]) 0.0)

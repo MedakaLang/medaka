@@ -392,12 +392,12 @@ test "a recording drive keys by the whole graph, a read-only drive by the IO joi
     ("the recording graph key", expectEqual whole recording.ssGraph),
     (
       "its graph part",
-      expectEqual (joinNl [whole]) (graphPart recording prev "st_c"),
+      expectEqual (joinNl [whole]) (graphPart recording prev),
     ),
     ("the read-only drive builds no graph key", expectEqual "" reading.ssGraph),
     (
       "its graph part",
-      expectEqual (joinOf gctx) (graphPart reading prev "st_c"),
+      expectEqual (joinOf gctx) (graphPart reading prev),
     ),
     ("the recording drive records", expectTrue recording.ssRecords),
     ("the read-only one does not", expectFalse reading.ssRecords),

@@ -1,0 +1,15 @@
+import given.{given}
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+pick b = if b then given () else Some loud
+pure : Unit -> <> Int
+pure () = match given ()
+  Some f => f ()
+  None => 7
+main =
+  println (pure ())
+  match pick False
+    Some f => println (f ())
+    None => println "none"

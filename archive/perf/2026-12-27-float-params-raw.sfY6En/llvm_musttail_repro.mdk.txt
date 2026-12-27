@@ -1,0 +1,22 @@
+log : Ref Int
+log = Ref 0
+
+w : Int -> List Int -> List Int
+w n a = match n
+  0 => a
+  7 => x (n - 1) (5 :: a)
+  _ =>
+    let g y = if y == [n] then [] else w (n - 1) y
+    let l = g a
+    a
+
+@noinline
+x : Int -> List Int -> List Int
+x n a =
+  log := !log + n
+  if n == 77 then x (n - 1) [] else w (n - 2) a
+
+main : <Stdout> Unit
+main =
+  println (w 20 [1])
+  println !log

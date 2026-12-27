@@ -1,0 +1,6 @@
+let rec eval l x acc = match l with [] -> acc | c::cs -> eval cs x (acc*.x+.c)
+let rec deriv cs n x acc = match cs with [] -> acc | [_] -> acc | c::rest -> deriv rest (n-1) x (acc*.x+.c*.float_of_int n)
+let clampf (lo:float) hi x = if x<lo then lo else if x>hi then hi else x
+let rec newton k cs x = match k with 0 -> x | _ -> let f = eval cs x 0.0 in let d = deriv cs 5 x 0.0 in newton (k-1) cs (clampf (-10.0) 10.0 (if d=0.0 then x+.0.1 else x-.f/.d))
+let rec loop n acc = match n with 0 -> acc | _ -> loop (n-1) (acc+.newton 8 [1.0;-3.0;2.0;0.5;-7.0;1.0] (float_of_int (n mod 17)*.0.3))
+let () = Printf.printf "%.17g\n" (loop 200000 0.0)

@@ -56,7 +56,7 @@ import types.typecheck.{
   checkModulesChainReportForGraph, elaborateModulesWithReport,
   elaborateModulesChainReport
 }
-import support.util.{joinNl, contains, dedup}
+import support.util.{joinNl, contains, dedup, filterList}
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -247,9 +247,9 @@ test "a serving drive after an elaboration mints no id below an earlier drive's 
 
 -- ── a module that cannot record ─────────────────────────────────────────────
 
--- The live-root fixture of `test/dict_fixtures`: `lr_lib`'s unannotated numeric
--- binding stays open until a later module grounds it, here with a type the user
--- module never imported.  [libText] is the library module's source.
+-- `lr_lib`'s private cell stays open past its module's end, where the module's test sibling
+-- could still fix it.  The user module applies `e20 : Int -> Int` at a type it never
+-- imported.  [libText] is the library module's source.
 liveDrive : String -> String -> String -> String -> String -> (List String, Int)
 liveDrive runtime core chainKey libText userText =
   let entryText = joinNl ["import lr_user.{u}", "entry = u"]
@@ -262,11 +262,7 @@ liveDrive runtime core chainKey libText userText =
   (render report, length outputs.doServed)
 
 openLib : String
-openLib = joinNl [
-  "double n = n + n",
-  "inc n = n + 1",
-  "export e20 = double >> inc",
-]
+openLib = joinNl [groundedLib, "hole = Ref None"]
 
 groundedLib : String
 groundedLib = joinNl [
@@ -279,6 +275,33 @@ groundedLib = joinNl [
 
 userSrc : String
 userSrc = joinNl ["import lr_lib.{e20}", "export u = e20 (200 : U8)"]
+
+-- An exported open cell is the library's own error, so the module records it: a drive that
+-- serves the module reports it again, and the user's use of the cell adds none.
+test "a module refused for an open export is served with its error" = match (
+  readFile "stdlib/runtime.mdk",
+  readFile "stdlib/core.mdk",
+)
+  (Ok runtime, Ok core) =>
+    let libText = joinNl ["export", "e20 = Ref []"]
+    let userText =
+      joinNl ["import lr_lib.{e20}", "export u = map debug e20.value"]
+    let (first, firstServed) =
+      liveDrive runtime core "lr-refused" libText userText
+    let (second, secondServed) =
+      liveDrive runtime core "lr-refused" libText userText
+    expectEach [
+      ("the first drive serves nothing", expectEqual 0 firstServed),
+      ("the second serves both", expectEqual 2 secondServed),
+      ("the report is unchanged", expectEqual first second),
+      (
+        "one error, the library's",
+        expectEqual
+          ["lr_lib error T-EXPORT-OPEN-TYPE"]
+          (filterList (S.contains " error ") second),
+      ),
+    ]
+  _ => fail "could not read the prelude pair"
 
 test "a module whose live root is open records nothing; it and its importers are re-checked" =
   match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
@@ -312,7 +335,7 @@ test "a module whose live root is open records nothing; it and its importers are
 -- ── modules after an unrecorded one ─────────────────────────────────────────
 
 -- [lp_lib] stays open (`openLib`); [lp_a] and [lp_b] come after it and import
--- nothing; [lp_user] imports it and grounds it.
+-- nothing; [lp_user] imports it.
 liveGraph : String -> String -> String -> Int -> String -> (List String, Int)
 liveGraph runtime core chainKey seed userText =
   let entryText = joinNl [

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Copy this directory's files without their `.txt`, then:
+#   OLD=<old medaka> WORK=<empty dir> sh camp.sh NEW OUT FROM TO
+# runs seeds FROM..TO of 30 programs, then three times as many seeds of 1 program
+# that may panic, two at a time, and adds one line of verdict each to OUT.
+here=$(cd "$(dirname "$0")" && pwd)
+( seq $3 $4 | sed 's/$/ 30/'; seq $3 $(( $3 + ($4 - $3) * 3 )) | sed 's/$/ 1 panics/' ) |
+  nice xargs -P 2 -L 1 sh $here/cmp.sh $here/gen.mdk $OLD $1 $WORK >> $2

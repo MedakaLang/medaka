@@ -232,19 +232,18 @@ corpusCheck () = match (
 test "graph end: the stdlib and ACCEPT corpus publishes no Link" =
   corpusCheck ()
 
--- A binding the value restriction leaves ungeneralized, and a second module
--- that imports and names it.
+-- A private binding the value restriction leaves ungeneralized (an exported one is
+-- `T-EXPORT-OPEN-TYPE`), and a module with a second binding of the same variable.
 weakModule : String
 weakModule = unlines [
   "export data Box a = Empty | Full a",
   "idf : a -> a",
   "idf x = x",
-  "export",
   "held = idf Empty",
 ]
 
-weakImporter : String
-weakImporter = unlines ["import weakp.{held}", "again = held"]
+weakTwice : String
+weakTwice = weakModule ++ "again = held\n"
 
 renderedIn : String ->
   String ->
@@ -268,7 +267,7 @@ weakCheck : String ->
 weakCheck rsrc csrc dir =
   let p = "\{dir}/weakp.mdk"
   let q = "\{dir}/weakq.mdk"
-  match (writeFile p weakModule, writeFile q weakImporter)
+  match (writeFile p weakModule, writeFile q weakTwice)
     (Ok _, Ok _) =>
       let one = graphRows rsrc csrc onDisk p [dir, "stdlib"]
       let two = graphRows rsrc csrc onDisk q [dir, "stdlib"]
@@ -285,7 +284,7 @@ weakCheck rsrc csrc dir =
           "a copy per scheme renders as the shared cell did",
           expectEqual
             (["held : Box a"], ["again : Box a"])
-            (renderedIn "weakp" "held" two, renderedIn "weakq" "again" two),
+            (renderedIn "weakq" "held" two, renderedIn "weakq" "again" two),
         ),
       ]
     _ => fail "could not write the weak-variable modules"

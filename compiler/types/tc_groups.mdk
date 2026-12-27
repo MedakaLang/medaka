@@ -115,6 +115,7 @@ import types.effect_authority.{
   authvarId, authvarLevel, authvarName, isClosedLevel, Authority(..)
 }
 import types.tc_unify.{
+  isPoisoned,
   dropLiveVars,
   escapedVariables,
   freeGenVars,
@@ -165,7 +166,6 @@ import types.tc_solve.{
   reqToObligation,
   uOblArgs,
   noteWalkGoalFollowed,
-  solvedReusably,
   walkGoalFollowed,
 }
 import types.tc_solve_check.{
@@ -1293,7 +1293,7 @@ groupCallGoals mctx spanOf o =
 -- not shrink; a repeated or out-of-fuel prerequisite is reported at its site.
 -- The goals come level by level, in the order the walk reaches them.  A goal one
 -- seed's walk reaches again, at the same fuel, is the same goal with the same
--- prerequisites, so it is kept and followed once (`wmFollowed`).  Each seed's walk
+-- prerequisites, up to the variables the walk minted, so it is kept and followed once (`wmFollowed`).  Each seed's walk
 -- goes down one branch before the next, so a context that keeps growing its goal
 -- ends the walk (`wmStopped`) at the foot of the first one.
 export
@@ -1323,7 +1323,8 @@ goalsBelow : ModuleCtx ->
 goalsBelow mctx how obls = flatMap identity (foldRight mergeLevels [] (map levelsBelowSeed obls))
   where
     levelsBelowSeed o =
-      let walk = reqWalkSeed o.pred.iface (uOblGoalArgs mctx.mcGraph o)
+      let walk =
+        reqWalkSeed mctx.mcGraph o.pred.iface (uOblGoalArgs mctx.mcGraph o)
       levelsBelow (o, walk)
     levelsBelow goal =
       foldRight
@@ -1331,7 +1332,11 @@ goalsBelow mctx how obls = flatMap identity (foldRight mergeLevels [] (map level
         []
         (map levelsFrom (followRequireGoal mctx how goal))
     levelsFrom (o, walk)
-      | walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) = []
+      | walkGoalFollowed
+        mctx.mcGraph
+        walk
+        o.pred.iface
+        (uOblGoalArgs mctx.mcGraph o) = []
       | otherwise = [(o, walk)] :: levelsBelow (o, walk)
 
 -- Determination at a boundary's close (DICT-SEMANTICS §3): the goals [obls] it posed, and
@@ -1456,21 +1461,14 @@ mergeLevels xs [] = xs
 mergeLevels (x :: xs) (y :: ys) = x ++ y :: mergeLevels xs ys
 
 -- [o]'s prerequisites, a repeated or out-of-fuel one reported at its site; [o] is
--- recorded as followed when selecting them minted none of their variables
--- (`solvedReusably`).
+-- recorded as followed.
 followRequireGoal : ModuleCtx ->
   RequireWalk ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
 followRequireGoal mctx how (o, walk) =
-  let (reusable, below) =
-    solvedReusably
-      mctx
-      (goals => flatMap (g => uOblArgs mctx.mcGraph (fst g)) goals)
-      (_ => requireGoalsBelow mctx how (o, walk))
-  if reusable then
-    noteWalkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o)
-  below
+  noteWalkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o)
+  requireGoalsBelow mctx how (o, walk)
 
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono
 uOblGoalArgs gctx o = map normalize (uOblArgs gctx o)
@@ -2384,7 +2382,8 @@ schemeContext mctx regs sigTvMaps contextOver m sch =
 -- Both are projected to a predicate, whole, and mapped by the one `vecOblOfPred`: a
 -- joint predicate split into one goal per argument would give `Ix a` and `Ix i` beside
 -- the real `Ix a i`, and a reduction done for one source and not the other would leave
--- the context short.
+-- the context short.  A predicate on a refused type's variable (`isPoisoned`) is left out: its
+-- error is reported, and an importer that posed it would report it again.
 export
 inferredContext : ModuleCtx ->
   List (IfaceRef, List Mono, Option Loc) ->
@@ -2393,9 +2392,13 @@ inferredContext : ModuleCtx ->
   List VecObl
 inferredContext mctx callObls addedObls =
   let predsOver = goalPredsOver mctx callObls addedObls
+  let isRefused (_, args, _) =
+    anyList (isPoisoned mctx) (flatMap monoUnboundIds args)
   boundIds =>
     dedupVecObls
-      (flatMap (vecOblOfPred mctx True boundIds) (predsOver boundIds))
+      (flatMap
+        (vecOblOfPred mctx True boundIds)
+        (filterList (not << isRefused) (predsOver boundIds)))
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain

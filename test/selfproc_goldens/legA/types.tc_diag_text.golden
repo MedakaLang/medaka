@@ -199,6 +199,8 @@ nonExhaustiveMatchWarning : String
 notAFunctionHint : Option String -> String
 notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
+openExportHelp : String -> Option String -> Bool -> String
+openExportMsg : String -> String -> String -> String
 openRowHint : List Atom -> String
 openedGoalMsg : Option String -> String
 optionOfOtherHint : Mono -> Mono -> Option String

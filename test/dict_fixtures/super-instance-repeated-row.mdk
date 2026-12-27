@@ -1,0 +1,16 @@
+-- The accepted twin of `super-instance-repeated-row-rejected.mdk`: one row at both places.
+interface Conv a b where
+  conv : a -> b
+impl Conv a a where
+  conv x = x
+interface Named a b requires Conv a b where
+  mk : Int -> (a, b)
+impl Named (Unit -> <e> Int) (Unit -> <e> Int) where
+  mk n = (_ => n, _ => n + 1)
+first : (a, b) -> a
+first (x, _) = x
+back : Named a b => (a, b) -> b
+back p = conv (first p)
+main =
+  let f = back (mk 4 : (Unit -> <Stdout> Int, Unit -> <Stdout> Int))
+  println (f ())

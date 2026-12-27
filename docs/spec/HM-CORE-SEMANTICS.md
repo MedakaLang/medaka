@@ -41,7 +41,7 @@ admitted at no position. A clause with parameters is a value (it is a lambda). E
 else is *expansive* and stays monomorphic: its free variables are lowered to the enclosing
 level and no later use may instantiate them differently.
 
-Five clauses make the rule total, each the site of a measured defect:
+Six clauses make the rule total, each the site of a measured defect:
 
 1. **The decision is per binding, and membership in a binding group grants no exemption.**
    Binding groups (SCCs of the dependency graph, `DICT-SEMANTICS.md` §6.2 T1) schedule
@@ -103,12 +103,43 @@ Five clauses make the rule total, each the site of a measured defect:
    Publishing `send` at every `e` would let two uses exchange a value through `bus` at
    two types.
 
+6. **An exported binding leaves no type variable and no effect row open.** A variable that a binding clause 1
+   keeps monomorphic leaves open belongs to that binding's module: a later use in the same
+   module, in any body, may still fix it. When every body of the module is read, an open
+   integer literal's variable is defaulted (`DICT-SEMANTICS.md` §6.3), and an exported
+   binding whose type or context still holds an open variable is an error at the binding
+   (`T-EXPORT-OPEN-TYPE`): `export cell = Ref []` needs a signature such as
+   `cell : Ref (List String)`. The binding may be the value itself or a function that reads
+   a private one (`export get () = cell.value`); the signature goes on the value. Otherwise
+   the first importer checked would fix the variable for every other one, and a module's
+   verdict would depend on the order of imports elsewhere
+   ([#6031](https://github.com/MedakaLang/medaka/issues/6031)). OCaml has the same rule at
+   the end of a compilation unit.
+   - *Exported* is what an importer can name: a declaration marked `export` or
+     `public export`. An `export import` adds nothing to judge, since the source module's
+     own exports were judged there. A module is judged alike whether it is an entry or is
+     imported, so checking one file and building the program that loads it agree.
+   - An exported `main` is not judged. It is the program body, which no other binding may
+     read, so `export main = exit 0` is accepted; what its type leaves open is published at
+     `Unit`, and an open row at the pure row, so its type does not depend on an importer.
+   - A variable only private bindings hold is accepted. The module's test sibling may use
+     such a binding, and its use fixes the variable: the sibling is the one module that sees
+     private names, so no second module can disagree with it.
+   - An input of a REPL session is not judged here: the session refuses to keep a binding
+     whose type is open, with its own message.
+   - An open effect row takes its least solution over the uses in the module. One no use
+     constrains is the pure row in the module and quantified in the published scheme where it
+     stands only at covariant positions, and is the same error elsewhere (`EFFECTS-SEMANTICS.md` §4.1 and "The value restriction"). An open authority is
+     `T-EXPORT-UNSOLVED-AUTHORITY`, which a binding that leaves both open reports alone.
+
 **Where it is enforced.** `sccSchemes` (`grep -n 'sccSchemes :' compiler/types/tc_groups.mdk`)
 gates each member on `memberVerdicts` → `valueObstacle` and nothing else; local
 `let`/`where` bindings go through `genBindingRestricted` with the same predicate
 (`localIsValue`, G2). A member that is not a value leaves its variables to the enclosing
 scope before any other member of its group generalizes, so a function that mentions one
-may not quantify it, in whichever order the two are written. Pinned by
+may not quantify it, in whichever order the two are written. Clause 6 is `closeExports`
+(`compiler/types/tc_module.mdk`), pinned by `compiler/types/export_open_type_test.mdk`. The
+others are pinned by
 `test/typecheck_error_fixtures/value_restriction.mdk`, `value_restriction_scc.mdk` and
 `value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk`,
 `value_restriction_sig_row.mdk` (clause 4), `value_restriction_sig_row_escapes.mdk`,

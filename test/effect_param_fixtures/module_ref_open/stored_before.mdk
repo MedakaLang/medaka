@@ -1,0 +1,6 @@
+import runs.{runs}
+import stores.{put}
+
+main =
+  put (_ => putStrLn "x")
+  runs ()

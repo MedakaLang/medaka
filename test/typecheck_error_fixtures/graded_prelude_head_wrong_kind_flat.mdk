@@ -5,8 +5,8 @@
 -- `DeferredThenable` in the prelude (#823) this is the discriminating probe:
 -- a `Type -> Type -> Type` head at an `Effect -> Type -> Type` slot MUST draw
 -- T-IMPL-KIND-MISMATCH here, on the flat path.  (The body is deliberately
--- ill-typed only through the kind; the two follow-on diagnostics are the
--- ordinary consequences of that mismatch.)
+-- ill-typed only through the kind; the follow-on diagnostic is the
+-- ordinary consequence of that mismatch.)
 data Q a b = MkQ a b
 
 impl DeferredThenable Q where

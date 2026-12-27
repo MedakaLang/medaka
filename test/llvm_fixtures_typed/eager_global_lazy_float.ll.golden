@@ -293,14 +293,9 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module module.5f5f757365725f5f
 define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = notail call ptr @mdk_alloc_atomic(i64 16)
-  store i64 2, ptr %t0
-  %t1 = getelementptr i8, ptr %t0, i64 8
-  store double 2.5, ptr %t1
-  %t2 = ptrtoint ptr %t0 to i64
-  store i64 %t2, ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
-  %t3 = notail call fastcc i64 @mdk.impl.496e74.6d6b46(i64 1)
-  store i64 %t3, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
+  store i64 ptrtoint (ptr @mdk.gen.float.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
+  %t0 = notail call fastcc i64 @mdk.impl.496e74.6d6b46(i64 1)
+  store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   ret void
 }
 ; mdk-module program
@@ -349,3 +344,5 @@ decend1:
 @mdk.global.6d356635663735373336353732356635665f5f63656c6c = global i64 0
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f62617365 = global i64 0
+; mdk-module module.5f5f757365725f5f
+@mdk.gen.float.6d6f64756c652e35663566373537333635373235663566..0 = private unnamed_addr constant { i64, double } { i64 2, double 0x4004000000000000 }

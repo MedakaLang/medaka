@@ -1,0 +1,6 @@
+import lib.{r}
+export
+runs : Unit -> Unit
+runs _ = match !r
+  Some g => g ()
+  None => ()

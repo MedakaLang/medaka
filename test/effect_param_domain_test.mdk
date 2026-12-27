@@ -468,17 +468,31 @@ test "A relation some member cannot state is decided in the group" = expectCheck
     "q2 : (Num a, Ord a) => Dir d -> a -> <FileRead d> Result String String",
   ]
 
--- The module checked first settles the row of the callback an imported `Ref` holds, and
--- the other is judged against it.
+-- The exported `Ref`'s signature gives the row of the callback it holds, and each module is
+-- judged against that, whichever is checked first.
 test "A callback stored in one module is not run by a pure function of another" = expectAll
   [
     expectCheckReject (fixture "module_ref_modules/stored_after.mdk") [
       "runs.mdk:5:14: performs <Stdout> where only <> is allowed",
     ],
     expectCheckReject (fixture "module_ref_modules/stored_before.mdk") [
-      "stores.mdk:4:13: performs <Stdout> where only <> is allowed",
+      "runs.mdk:5:14: performs <Stdout> where only <> is allowed",
     ],
   ]
+
+-- EFFECTS-SEMANTICS §4.1, "The value restriction": no importer settles the row for the others.
+test "An exported Ref whose callback row is open is refused at the Ref in either order" = expectAll
+  [
+    expectCheckReject (fixture "module_ref_open/stored_after.mdk") [
+      "lib.mdk:2:4: exported binding `r` has the type `Ref (Option (Unit -> <_> Unit))`",
+    ],
+    expectCheckReject (fixture "module_ref_open/stored_before.mdk") [
+      "lib.mdk:2:4: exported binding `r` has the type `Ref (Option (Unit -> <_> Unit))`",
+    ],
+  ]
+
+test "An exported row that stands only where a value gives it is pure in its module and each use's own" =
+  expectCheckAccept (fixture "module_ref_open/given_use.mdk")
 
 test "A method states the authority index of its interface's constructor" =
   expectVerbExitStartsWithAndContains

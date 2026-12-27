@@ -4,7 +4,7 @@ import frontend.resolve.{resolvedRuntime}
 import list.{lookup}
 import tools.repl_session.{
   ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps,
-  inputLibraries, inputIncrements, inputCompiled, inputEvidence
+  inputLibraries, inputIncrements, inputEvidence
 }
 import support.ordmap.{omEmpty, omFromNames}
 import types.capability_manifest.{
@@ -41,7 +41,6 @@ checkInput settings input =
     diManifestRequests = [ExactEntry key HostInvocation],
     diStdlibOwned = omFromNames (inputLibraries input) settings.diStdlibOwned,
     diIncrements = omFromNames (inputIncrements input) omEmpty,
-    diCompiled = omFromNames (inputCompiled input) omEmpty,
   }
   let (elab, report, outputs) =
     elaborateModulesChainReport configured False "repl" (inputSteps input) graph

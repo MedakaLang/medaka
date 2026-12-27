@@ -1,0 +1,12 @@
+-- §3 W-super with EFFECTS §6.9: `impl Conv a a` holds at no two types whose rows differ, and
+-- `<e>` and `<>` do.  The `Conv` dictionary of this impl would hand a printing function on as a
+-- pure one.
+interface Conv a b where
+  conv : a -> b
+impl Conv a a where
+  conv x = x
+interface Named a b requires Conv a b where
+  mk : Int -> (a, b)
+impl Named (Unit -> <e> Int) (Unit -> <> Int) where
+  mk _ = (_ => 1, _ => 1)
+main = println 1
