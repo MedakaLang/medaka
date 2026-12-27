@@ -603,7 +603,7 @@ inlang-case-mapping-conformance-test:
 ## `readFile`, an extern `medaka test`'s interpreter engine does
 ## not bind.
 inlang-frontend-native-tests:
-	./medaka test --native compiler/frontend/exhaust_test.mdk compiler/frontend/resolve_test.mdk
+	./medaka test --native compiler/frontend/exhaust_test.mdk compiler/frontend/exhaust_search_test.mdk compiler/frontend/resolve_test.mdk
 
 ## analyzeToLines over the resolve/exhaust/check_match fixtures, called
 ## in-process (replaces the diagnostics_main probe row). A `*_test.mdk`

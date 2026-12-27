@@ -1637,7 +1637,7 @@ renderCallArgs (e :: rest) = do
 export
 nonExhaustiveMatchWarning : String
 nonExhaustiveMatchWarning =
-  "Warning: non-exhaustive match; not every case is covered"
+  "Warning: the arms of this match overlap in too many ways to check that they cover every value"
 
 -- The warning for a `let` pattern, lambda parameter or `do` bind that can fail.  There is no
 -- match to add an arm to, so the help sends the user to a construct that can handle the case.

@@ -144,7 +144,7 @@ fi
 # by file, then report only files carrying at least one failing line.
 errors="$(printf '%s\n' "$out" | awk '
   /^## FILE / { file = $0; next }
-  /^error(@|:)/ || /^warning[^ ]*: (non-exhaustive |guards may not be exhaustive|refutable binding pattern)/ { print file; print; next }
+  /^error(@|:)/ || /^warning[^ ]*: (non-exhaustive |the (arms|clauses) of .* overlap in too many ways|guards may not be exhaustive|refutable binding pattern)/ { print file; print; next }
 ')"
 
 if [ -n "$errors" ]; then
@@ -327,6 +327,7 @@ compiler/frontend/ast_codec_test.mdk
 compiler/frontend/ast_test.mdk
 compiler/frontend/desugar.mdk
 compiler/frontend/exhaust.mdk
+compiler/frontend/exhaust_search_test.mdk
 compiler/frontend/exhaust_test.mdk
 compiler/frontend/parser.mdk
 compiler/frontend/resolve.mdk

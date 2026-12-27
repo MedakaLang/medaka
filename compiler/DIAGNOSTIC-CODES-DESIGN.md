@@ -308,8 +308,8 @@ The tables below stay as narrative.
 | `W-KEEP-IR-FAILED` | live | `medaka build`'s best-effort `--keep-ir` copy could not be written; the build itself succeeded |
 | `W-MAIN-MISSING` | live | the entry module has no `main` |
 | `W-MAIN-SHAPE` | live | `main` is declared as a function (`main () = ...`, `main x = ...`) instead of a zero-argument value |
-| `W-NONEXHAUSTIVE` | live | **non-exhaustive match** (warning) |
-| `W-NONEXHAUSTIVE-CLAUSES` | live | non-exhaustive clauses of a multi-clause function |
+| `W-NONEXHAUSTIVE` | live | **non-exhaustive match** (warning); also a match whose coverage search ran out of its budget (`exhaust_search`), whose message says that and names no missing case |
+| `W-NONEXHAUSTIVE-CLAUSES` | live | non-exhaustive clauses of a multi-clause function; also clauses whose coverage search ran out of its budget, as for `W-NONEXHAUSTIVE` |
 | `W-PACKAGE-OVERRIDE` | live | a requirement of a dependency that the root manifest replaced: one note per replaced requirement, attributed to the manifest that holds it (`check`, `run`, `build`, `check --json`, the LSP). A warning, so the exit status is unchanged |
 | `W-PRELUDE-METHOD-SHADOW` | live | an interface method declared in module `M` shares its name with an implicit-prelude standalone, which becomes unreachable by its bare name in `M` |
 | `W-UNREACHABLE-ALT` | live | an alternative of an or-pattern that earlier arms (or earlier alternatives of an unguarded arm) already cover (warning) |

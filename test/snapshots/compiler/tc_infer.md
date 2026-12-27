@@ -1,5 +1,5 @@
 # META
-source_lines=4067
+source_lines=4062
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -3573,9 +3573,8 @@ armIsUnguarded (_ :: _) = False
 
 -- Build the specialised warning: recover a concrete uncovered pattern (the
 -- Maranget witness) and name it, plus the scrutinee type when it has a real
--- head name.  Falls back to the generic wording if no witness is recoverable
--- (keeps the warning firing whenever `useful` should, never naming a wrong
--- constructor).  Actionable-fix hint (F dimension): when a witness IS
+-- head name.  Without a witness the search gave up (`exhaust_search`), and the
+-- warning says that instead of claiming a missing case.  Actionable-fix hint (F dimension): when a witness IS
 -- recoverable, return a concrete-edit suggestion using the witness string
 -- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) as the
 -- `Some` help, which the message does not repeat.  #159: returns
@@ -3587,12 +3586,8 @@ nonExhaustiveMsg : ModuleCtx ->
   List (List Pat) ->
   Bool ->
   (String, Option String)
-nonExhaustiveMsg mctx _oracle scrutTy rows binder =
-  match (usefulWitness
-    mctx.mcCells.matchOracle.value
-    (matchCol0Type scrutTy)
-    rows
-    1)
+nonExhaustiveMsg mctx oracle scrutTy rows binder =
+  match usefulWitness oracle (matchCol0Type scrutTy) rows 1
     Some (w :: _) =>
       let witnessStr =
         renderWitness (respelledWitness mctx.mcCells.matchOracle.value w)
@@ -3609,7 +3604,7 @@ nonExhaustiveMsg mctx _oracle scrutTy rows binder =
         let msg =
           "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`"
         (msg, Some hint)
-    _ => (nonExhaustiveMatchWarning, None)
+    _ => (nonExhaustiveMatchWarning, Some "add a `_ => ...` arm")
 
 -- one single-column matrix row per non-guarded arm (its desugared pattern)
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
@@ -4705,7 +4700,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "armIsUnguarded" ((PList)) (EVar "True"))
 (DFunDef false "armIsUnguarded" ((PCons PWild PWild)) (EVar "False"))
 (DTypeSig false "nonExhaustiveMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "nonExhaustiveMsg" ((PVar "mctx") (PVar "_oracle") (PVar "scrutTy") (PVar "rows") (PVar "binder")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EVar "renderWitness") (EApp (EApp (EVar "respelledWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "w")))) (DoExpr (EIf (EVar "binder") (EBlock (DoLet false false (PTuple (PVar "msg") (PVar "hint")) (EApp (EApp (EVar "binderNonExhaustiveMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "witnessStr"))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))) (EBlock (DoLet false false (PVar "hint") (EIf (EBinOp "==" (EVar "witnessStr") (ELit (LString "_"))) (ELit (LString "add a `_ => ...` arm")) (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString " => ...` arm or a `_` wildcard"))))) (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive match")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`")))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))))))) (arm PWild () (ETuple (EVar "nonExhaustiveMatchWarning") (EVar "None")))))
+(DFunDef false "nonExhaustiveMsg" ((PVar "mctx") (PVar "oracle") (PVar "scrutTy") (PVar "rows") (PVar "binder")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EVar "renderWitness") (EApp (EApp (EVar "respelledWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "w")))) (DoExpr (EIf (EVar "binder") (EBlock (DoLet false false (PTuple (PVar "msg") (PVar "hint")) (EApp (EApp (EVar "binderNonExhaustiveMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "witnessStr"))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))) (EBlock (DoLet false false (PVar "hint") (EIf (EBinOp "==" (EVar "witnessStr") (ELit (LString "_"))) (ELit (LString "add a `_ => ...` arm")) (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString " => ...` arm or a `_` wildcard"))))) (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive match")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`")))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))))))) (arm PWild () (ETuple (EVar "nonExhaustiveMatchWarning") (EApp (EVar "Some") (ELit (LString "add a `_ => ...` arm")))))))
 (DTypeSig false "nonGuardedRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "nonGuardedRows" ((PVar "_mctx") (PList)) (EListLit))
 (DFunDef false "nonGuardedRows" ((PVar "mctx") (PCons (PCon "Arm" (PVar "pat") (PList) PWild) (PVar "rest"))) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (EApp (EApp (EVar "nonGuardedRows") (EVar "mctx")) (EVar "rest"))))
@@ -5397,7 +5392,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "armIsUnguarded" ((PList)) (EVar "True"))
 (DFunDef false "armIsUnguarded" ((PCons PWild PWild)) (EVar "False"))
 (DTypeSig false "nonExhaustiveMsg" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "nonExhaustiveMsg" ((PVar "mctx") (PVar "_oracle") (PVar "scrutTy") (PVar "rows") (PVar "binder")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EVar "renderWitness") (EApp (EApp (EVar "respelledWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "w")))) (DoExpr (EIf (EVar "binder") (EBlock (DoLet false false (PTuple (PVar "msg") (PVar "hint")) (EApp (EApp (EVar "binderNonExhaustiveMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "witnessStr"))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))) (EBlock (DoLet false false (PVar "hint") (EIf (EBinOp "==" (EVar "witnessStr") (ELit (LString "_"))) (ELit (LString "add a `_ => ...` arm")) (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString " => ...` arm or a `_` wildcard"))))) (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive match")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`")))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))))))) (arm PWild () (ETuple (EVar "nonExhaustiveMatchWarning") (EVar "None")))))
+(DFunDef false "nonExhaustiveMsg" ((PVar "mctx") (PVar "oracle") (PVar "scrutTy") (PVar "rows") (PVar "binder")) (EMatch (EApp (EApp (EApp (EApp (EVar "usefulWitness") (EVar "oracle")) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "rows")) (ELit (LInt 1))) (arm (PCon "Some" (PCons (PVar "w") PWild)) () (EBlock (DoLet false false (PVar "witnessStr") (EApp (EVar "renderWitness") (EApp (EApp (EVar "respelledWitness") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "w")))) (DoExpr (EIf (EVar "binder") (EBlock (DoLet false false (PTuple (PVar "msg") (PVar "hint")) (EApp (EApp (EVar "binderNonExhaustiveMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EVar "witnessStr"))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))) (EBlock (DoLet false false (PVar "hint") (EIf (EBinOp "==" (EVar "witnessStr") (ELit (LString "_"))) (ELit (LString "add a `_ => ...` arm")) (EBinOp "++" (EBinOp "++" (ELit (LString "add a `")) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString " => ...` arm or a `_` wildcard"))))) (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: non-exhaustive match")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witnessStr"))) (ELit (LString "`")))) (DoExpr (ETuple (EVar "msg") (EApp (EVar "Some") (EVar "hint"))))))))) (arm PWild () (ETuple (EVar "nonExhaustiveMatchWarning") (EApp (EVar "Some") (ELit (LString "add a `_ => ...` arm")))))))
 (DTypeSig false "nonGuardedRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))))))
 (DFunDef false "nonGuardedRows" ((PVar "_mctx") (PList)) (EListLit))
 (DFunDef false "nonGuardedRows" ((PVar "mctx") (PCons (PCon "Arm" (PVar "pat") (PList) PWild) (PVar "rest"))) (EBinOp "::" (EListLit (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (EApp (EApp (EVar "nonGuardedRows") (EVar "mctx")) (EVar "rest"))))

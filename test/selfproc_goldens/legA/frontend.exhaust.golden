@@ -32,6 +32,7 @@ collectArmBinds : Arm -> List LetBind
 collectLetBindInner : LetBind -> List LetBind
 collectLetBinds : Expr -> List LetBind
 columnCtors : Oracle -> Option TabKey -> List (List Pat) -> Option (List String)
+countedBranches : Ref Int -> List (List Pat) -> Int -> Bool
 coversWhatItMatches : Oracle -> Pat -> Bool
 ctorArgs : Pat -> List Pat
 ctorKey : TyConOrigin -> String -> String
@@ -48,6 +49,7 @@ defaultMatrix : List (List Pat) -> List (List Pat)
 desugarPat : Oracle -> Pat -> Pat
 desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
 digitVal : Char -> Int
+directSteps : List (List Pat) -> Int
 doStmtBinds : DoStmt -> List LetBind
 escapesHeads : HeadRows -> Pat -> Bool
 exhaustToLines : List Decl -> String
@@ -57,7 +59,7 @@ expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
 firstMissing : List String -> Map String (List (List Pat)) -> Option String
 firstSeenNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String
-firstWitnessBranch : Oracle -> List String -> (String -> List (List Pat)) -> Int -> Option (List Pat)
+firstWitnessBranch : (List (List Pat) -> Int -> Bool) -> Oracle -> List String -> (String -> List (List Pat)) -> Int -> Option (List Pat)
 funClauseBinds : FunClause -> List LetBind
 funClauseToClause : FunClause -> (List Pat, Expr)
 groupArity : List (List Pat, Expr) -> Int
@@ -136,12 +138,15 @@ renderWit : Bool -> Pat -> String
 renderWitness : Pat -> String
 respelledWitness : Oracle -> Pat -> Pat
 rowSiblings : (TabKey, List String) -> List (String, List String)
+searchBudget : Int
+searchedBranches : Search -> List (List Pat) -> Int -> Bool
 siblingsOfHeads : Oracle -> List String -> Option (List String)
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specLitRow : Lit -> List Pat -> Option (List Pat)
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
 specializeLit : Lit -> List (List Pat) -> List (List Pat)
 splitNames : List (Option String) -> Map String Unit
+startSearch : Oracle -> Search
 topBindingSite : String -> List Decl -> Option Loc
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
@@ -159,6 +164,7 @@ usefulBranchIn : Oracle -> Map String (List (List Pat)) -> List Pat -> String ->
 usefulBuckets : Oracle -> List String -> List (List Pat) -> List Pat -> Map String (List (List Pat)) -> Bool
 usefulCovered : Oracle -> List String -> List (List Pat) -> List Pat -> Bool
 usefulHead : Oracle -> Option TabKey -> List (List Pat) -> Pat -> List Pat -> Bool
+usefulIn : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulWild : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulWildCtors : Oracle -> Option (List String) -> List (List Pat) -> List Pat -> Bool
 usefulWitness : Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)
@@ -166,7 +172,8 @@ variantCtorFields : TyConOrigin -> Variant -> List (String, List String)
 variantKeys : TyConOrigin -> List Variant -> List String
 warningMessage : (DiagCode, String, Option Loc) -> String
 withSpellings : List Decl -> Oracle -> Oracle
-witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
+witnessBranch : (List (List Pat) -> Int -> Bool) -> Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
+witnessIn : (List (List Pat) -> Int -> Bool) -> Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
-witnessSig : Oracle -> List String -> List (List Pat) -> Int -> Option (List Pat)
-witnessWild : Oracle -> Option (List String) -> List (List Pat) -> Int -> Option (List Pat)
+witnessSig : (List (List Pat) -> Int -> Bool) -> Oracle -> List String -> List (List Pat) -> Int -> Option (List Pat)
+witnessWild : (List (List Pat) -> Int -> Bool) -> Oracle -> Option (List String) -> List (List Pat) -> Int -> Option (List Pat)

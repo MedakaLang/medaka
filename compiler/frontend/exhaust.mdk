@@ -12,6 +12,7 @@
 -- typecheck, so it is out of scope here.
 
 import support.diag_codes.{DiagCode(..)}
+import frontend.exhaust_search.{Search, newSearch, searchSpent, searchUseful}
 import support.stage_count.{stageBump}
 import map as Map
 import frontend.ast.{
@@ -175,6 +176,11 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
+  -- The search that answers this match's queries, once one of them was too much for the
+  -- direct recursion.  Each match and each clause group has its own.
+  search : Ref (Option Search),
+  -- The steps the direct recursion may still take on the query being answered.
+  stepsLeft : Ref Int,
   -- Whether the module under check binds the name `otherwise`, asked only when a
   -- guard is spelled `otherwise`: a plain `Bool` would make every module pay
   -- for the scope walks that answer it.  Every oracle but the guard pass's says
@@ -244,6 +250,8 @@ buildOracle decls =
         (flatMap (d => dataSiblings d ++ newtypeSiblings d) prog
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
+    search = Ref None,
+    stepsLeft = Ref 0,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
@@ -332,6 +340,8 @@ buildOracleOver acc front =
         (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
+    search = Ref None,
+    stepsLeft = Ref 0,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
@@ -342,7 +352,8 @@ buildOracleOver acc front =
 -- no matrix built from them can, and `expandOrHeads` is skipped.
 export
 oracleForPats : Oracle -> List Pat -> Oracle
-oracleForPats oracle pats = { oracle | scanOr = anyList patHasOr pats }
+oracleForPats oracle pats =
+  { oracle | scanOr = anyList patHasOr pats, search = Ref None }
 
 -- PERF: plain association LISTS for the oracle's four tables make every
 -- ctor→arity / type→ctors lookup an O(#ctors) scan.  `usefulCovered` does one
@@ -624,12 +635,46 @@ siblingsOfHeads oracle (c :: cs) = match oGetCtorSiblings oracle c
   None => siblingsOfHeads oracle cs
 
 -- ── usefulness (the Maranget recursion) ───────────────────────────────────
+-- Whether some value matches [query] and no row of [pmat].  The recursion decides a
+-- column at a time from the left, which takes time exponential in the columns of some
+-- matrices; after `directSteps` steps `exhaust_search` answers instead.  `True` when that
+-- gives up as well: no arm is called unreachable, and no match exhaustive, unproved.
 export
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 useful _ _ [] _ = True
-useful _ _ (_ :: _) [] = False
-useful oracle col0 pmat (h :: restQ) =
-  usefulHead oracle col0 (expandOrHeads oracle pmat) h restQ
+useful oracle col0 pmat query = match !oracle.search
+  Some s => searchUseful s pmat query
+  None =>
+    oracle.stepsLeft := directSteps pmat
+    let answer = usefulIn oracle col0 pmat query
+    if !oracle.stepsLeft > 0 then
+      answer
+    else
+      searchUseful (startSearch oracle) pmat query
+
+-- The steps the direct recursion may take: the ones a match of [pmat]'s size takes
+-- without a blow-up, over a floor that costs no time to speak of.
+directSteps : List (List Pat) -> Int
+directSteps pmat = 10000 + 4 * listLen pmat
+
+startSearch : Oracle -> Search
+startSearch oracle =
+  let s = newSearch (oGetArity oracle) (oGetCtorSiblings oracle) searchBudget
+  oracle.search := Some s
+  s
+
+-- The matrix cells the search of one match may read.
+searchBudget : Int
+searchBudget = 20000000
+
+usefulIn : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
+usefulIn _ _ [] _ = True
+usefulIn _ _ (_ :: _) [] = False
+usefulIn oracle col0 pmat (h :: restQ)
+  | !oracle.stepsLeft <= 0 = True
+  | otherwise =
+    oracle.stepsLeft := !oracle.stepsLeft - 1
+    usefulHead oracle col0 (expandOrHeads oracle pmat) h restQ
 
 -- A row whose head is an or-pattern stands for one row per alternative.  Expanding
 -- at the head, where the column is being decided, keeps the matrix at its source
@@ -657,11 +702,11 @@ usefulHead : Oracle ->
   List Pat ->
   Bool
 usefulHead oracle _ pmat (PCon c _ args) restQ =
-  useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
+  usefulIn oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
-  useful oracle None (specializeLit l pmat) restQ
+  usefulIn oracle None (specializeLit l pmat) restQ
 usefulHead oracle col0 pmat (POr alts) restQ =
-  anyList (a => useful oracle col0 pmat (a :: restQ)) alts
+  anyList (a => usefulIn oracle col0 pmat (a :: restQ)) alts
 usefulHead oracle col0 pmat _ restQ = usefulWild oracle col0 pmat restQ
 
 usefulWild : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
@@ -674,7 +719,7 @@ usefulWildCtors : Oracle ->
   List Pat ->
   Bool
 usefulWildCtors oracle None pmat restQ =
-  useful oracle None (defaultMatrix pmat) restQ
+  usefulIn oracle None (defaultMatrix pmat) restQ
 usefulWildCtors oracle (Some ctors) pmat restQ =
   usefulCovered oracle ctors pmat restQ
 
@@ -710,7 +755,7 @@ usefulBuckets : Oracle ->
   Bool
 usefulBuckets oracle ctors pmat restQ buckets
   | not (allCovered ctors buckets) =
-    useful oracle None (defaultMatrix pmat) restQ
+    usefulIn oracle None (defaultMatrix pmat) restQ
   | anyWildHead pmat = anyList (usefulBranch oracle pmat restQ) ctors
   | otherwise = anyList (usefulBranchIn oracle buckets restQ) ctors
 
@@ -744,7 +789,7 @@ allCovered ctors buckets = allList (c => omHasKey c buckets) ctors
 usefulBranch : Oracle -> List (List Pat) -> List Pat -> String -> Bool
 usefulBranch oracle pmat restQ c =
   let a = oGetArity oracle c
-  useful oracle None (specializeCon c a pmat) (replicate a PWild ++ restQ)
+  usefulIn oracle None (specializeCon c a pmat) (replicate a PWild ++ restQ)
 
 -- `usefulBranch` with the constructor's rows taken from the prebuilt bucket instead
 -- of re-scanning the matrix.  Only reached when the matrix has no wildcard-headed
@@ -757,7 +802,7 @@ usefulBranchIn : Oracle ->
 usefulBranchIn oracle buckets restQ c =
   let a = oGetArity oracle c
   let rows = reverseL (optionOr [] (omLookup c buckets))
-  useful oracle None rows (replicate a PWild ++ restQ)
+  usefulIn oracle None rows (replicate a PWild ++ restQ)
 
 -- ── redundant / unreachable-arm detection ─────────────────────────────────
 -- The dual of exhaustiveness: an arm is UNREACHABLE when its pattern matches no
@@ -935,37 +980,75 @@ recFieldHasRange (RecPatField _ _ _ (Some p)) = patHasRange p
 -- columns recurse into each branch; an incomplete column NAMES a missing
 -- constructor and recurses on the default matrix — so the two never disagree
 -- on whether the warning fires.
+--
+-- Where the direct recursion takes too many steps, `exhaust_search` says of each branch
+-- whether it holds a witness before the branch is entered, so the witness is the same
+-- one.  `None` too when that search gives up.
 export
 usefulWitness : Oracle ->
   Option TabKey ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-usefulWitness _ _ [] ncols = Some (replicate ncols PWild)
-usefulWitness _ _ (_ :: _) 0 = None
-usefulWitness oracle col0 pmat0 ncols =
+usefulWitness oracle col0 pmat ncols = match !oracle.search
+  Some s => witnessIn (searchedBranches s) oracle col0 pmat ncols
+  None =>
+    oracle.stepsLeft := directSteps pmat
+    let found =
+      witnessIn (countedBranches oracle.stepsLeft) oracle col0 pmat ncols
+    if !oracle.stepsLeft > 0 then
+      found
+    else
+      witnessIn (searchedBranches (startSearch oracle)) oracle col0 pmat ncols
+
+-- Whether to look for a witness in a branch: its rows and how many columns they have.
+type Enters = List (List Pat) -> Int -> Bool
+
+countedBranches : Ref Int -> Enters
+countedBranches steps =
+  _ _ =>
+    steps := !steps - 1
+    !steps > 0
+
+searchedBranches : Search -> Enters
+searchedBranches s =
+  rows ncols =>
+    searchUseful s rows (replicate ncols PWild) && not (searchSpent s)
+
+witnessIn : Enters ->
+  Oracle ->
+  Option TabKey ->
+  List (List Pat) ->
+  Int ->
+  Option (List Pat)
+witnessIn _ _ _ [] ncols = Some (replicate ncols PWild)
+witnessIn _ _ _ (_ :: _) 0 = None
+witnessIn enters oracle col0 pmat0 ncols =
   let pmat = expandOrHeads oracle pmat0
-  witnessWild oracle (columnCtors oracle col0 pmat) pmat ncols
+  witnessWild enters oracle (columnCtors oracle col0 pmat) pmat ncols
 
 -- An unknown/open column (no signature — e.g. an Int scrutinee matched by
 -- literals): recurse on the default matrix and prepend a bare wildcard head.
-witnessWild : Oracle ->
+witnessWild : Enters ->
+  Oracle ->
   Option (List String) ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-witnessWild oracle None pmat ncols =
+witnessWild enters oracle None pmat ncols =
   witnessPrepend
     PWild
-    (usefulWitness oracle None (defaultMatrix pmat) (ncols - 1))
-witnessWild oracle (Some ctors) pmat ncols = witnessSig oracle ctors pmat ncols
+    (witnessIn enters oracle None (defaultMatrix pmat) (ncols - 1))
+witnessWild enters oracle (Some ctors) pmat ncols =
+  witnessSig enters oracle ctors pmat ncols
 
-witnessSig : Oracle ->
+witnessSig : Enters ->
+  Oracle ->
   List String ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-witnessSig oracle ctors pmat ncols =
+witnessSig enters oracle ctors pmat ncols =
   let buckets = headBuckets pmat omEmpty
   if allCovered ctors buckets then
     -- Wildcard rows belong to every branch; constructor-only matrices can reuse
@@ -975,32 +1058,42 @@ witnessSig oracle ctors pmat ncols =
         c => specializeCon c (oGetArity oracle c) pmat
       else
         c => reverseL (optionOr [] (omLookup c buckets))
-    firstWitnessBranch oracle ctors branchRows ncols
+    firstWitnessBranch enters oracle ctors branchRows ncols
   else
     map
       (missingCtorPat oracle ctors buckets :: _)
-      (usefulWitness oracle None (defaultMatrix pmat) (ncols - 1))
+      (witnessIn enters oracle None (defaultMatrix pmat) (ncols - 1))
 
 -- Complete signature at this column: the first constructor branch that is still
 -- useful yields the (possibly nested) witness.
-firstWitnessBranch : Oracle ->
+firstWitnessBranch : Enters ->
+  Oracle ->
   List String ->
   (String -> List (List Pat)) ->
   Int ->
   Option (List Pat)
-firstWitnessBranch oracle xs0 branchRows ncols = go xs0
+firstWitnessBranch enters oracle xs0 branchRows ncols = go xs0
   where
     go [] = None
-    go (c :: cs) = match witnessBranch oracle c (branchRows c) ncols
+    go (c :: cs) = match witnessBranch enters oracle c (branchRows c) ncols
       Some w => Some w
       None => go cs
 
-witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
-witnessBranch oracle c rows ncols =
+witnessBranch : Enters ->
+  Oracle ->
+  String ->
+  List (List Pat) ->
+  Int ->
+  Option (List Pat)
+witnessBranch enters oracle c rows ncols =
   let a = oGetArity oracle c
-  map
-    (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
-    (usefulWitness oracle None rows (a + ncols - 1))
+  let width = a + ncols - 1
+  if enters rows width then
+    map
+      (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
+      (witnessIn enters oracle None rows width)
+  else
+    None
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
 witnessPrepend _ None = None
@@ -1134,7 +1227,7 @@ checkGroup : Oracle ->
   List (DiagCode, String, Option Loc)
 checkGroup _ _ [clause]
   | plainCatchAll clause = []
-checkGroup oracle name clauses
+checkGroup oracle0 name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
   | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
@@ -1145,6 +1238,8 @@ checkGroup oracle name clauses
   | otherwise =
     checkGroupCoverage oracle name clauses
       ++ unreachableClauses oracle name clauses
+  where
+    oracle = { oracle0 | search = Ref None }
 
 checkGroupCoverage : Oracle ->
   String ->
@@ -1272,7 +1367,7 @@ checkGroupClauses oracle name clauses =
 -- Build the specialised message.  The clause params are packed into one tuple
 -- column, so the witness is a single tuple pattern; for a one-param function we
 -- unwrap it so the case reads `Blue`, not `(Blue)` (parity with `match`).  Falls
--- back to a generic wording when no witness is recoverable.
+-- back to a wording that claims no missing case when the search for one gave up.
 nonExhaustiveClausesMsg : Oracle -> String -> Int -> List (List Pat) -> String
 nonExhaustiveClausesMsg oracle name arity rows =
   match (usefulWitness
@@ -1286,7 +1381,7 @@ nonExhaustiveClausesMsg oracle name arity rows =
       let hint = "add a `\{name} \{renderClauseParams spelled} = ...` clause"
       "Warning: non-exhaustive clauses of `\{name}`: missing `\{witnessStr}`; \{hint}"
     _ =>
-      "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
+      "Warning: the clauses of `\{name}` overlap in too many ways to check that they cover every value; add a clause that takes any argument"
 
 -- [w] with each constructor as the module under check spells it, for a message
 -- alone: a spelling is no key.
