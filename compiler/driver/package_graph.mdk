@@ -44,7 +44,8 @@
 import list.{insertAt, last, sortOn, take}
 import support.char.{isControlChar, isHexDigit, isSpace}
 import support.path.{
-  baseOf, cacheRootOf, canonicalOrSelf, dirOf, hostTextAt, relativeBetween
+  baseOf, cacheRootOf, canonicalOrSelf, dirOf, hostTextAt, relativeBetween,
+  RealPaths, newRealPaths, realPathIn
 }
 import support.ordmap.{
   OrdMap,
@@ -1464,7 +1465,14 @@ export data PackageGraph = PackageGraph {
   pgDeclarers : OrdMap DepLine,
   pgOverrides : List (DepLine, DepLine),
   pgDirs : List String,
+  -- The real paths the load of this graph has found (`support.path.RealPaths`).
+  pgReal : RealPaths,
 }
+
+-- The real paths the load of [g] asks through.
+export
+realPathsOf : PackageGraph -> RealPaths
+realPathsOf g = g.pgReal
 
 -- What a graph's judgement read, whether or not it found a fault: `grManifests`
 -- the manifests it read, the root package's first and then in reach order,
@@ -1824,6 +1832,7 @@ graphOf facts choice order =
         |> omFromFirst,
     pgOverrides = overrides facts choice others,
     pgDirs = map (c => optionOr c (omLookup c facts.fDirs)) order,
+    pgReal = newRealPaths (),
   }
 
 -- The roots of the entry's package: every root but the stdlib, or the one root.
@@ -1918,6 +1927,7 @@ export data PackageCtx = PackageCtx {
   pcEntry : OrdMap Unit,
   pcBounds : OrdMap Unit,
   pcCanon : OrdMap String,
+  pcReal : RealPaths,
 }
 
 -- The context of the package that owns [root], the root a module was found
@@ -1938,6 +1948,7 @@ contextOf g root =
     pcEntry = g.pgEntryCanon,
     pcBounds = g.pgPackageRoots,
     pcCanon = g.pgCanon,
+    pcReal = g.pgReal,
   }
   if omHasKey c g.pgEntryCanon then
     { entryCtx | pcRoots = ownRootFirst root g.pgRoots }
@@ -1983,6 +1994,7 @@ declaredContext deps roots = PackageCtx {
     omFromPairs
       (map (r => (r, canonicalOrSelf r)) (map snd deps ++ roots))
       omEmpty,
+  pcReal = newRealPaths (),
 }
 
 -- What an import resolved to: a file and the root it was found under; a
@@ -2063,7 +2075,7 @@ linkedPackage : PackageCtx ->
   <IO> Option (String, String)
 linkedPackage ctx root segs path =
   let cRoot = canonicalRoot ctx root
-  let cPath = canonicalOrSelf path
+  let cPath = realPathIn ctx.pcReal path
   if cPath == modulePath cRoot segs then
     None
   else do
@@ -2097,7 +2109,7 @@ samePackage ctx pkg (Some own) =
 -- names it, else its way from [root], whose real path is [cRoot].
 spelledFrom : PackageCtx -> String -> String -> String -> <IO> String
 spelledFrom ctx root cRoot c =
-  match find (r => canonicalOrSelf r == c) ctx.pcRoots
+  match find (r => realPathIn ctx.pcReal r == c) ctx.pcRoots
     Some r => r
     None =>
       let way = relativeBetween cRoot c
@@ -2115,7 +2127,7 @@ boundaryBelow ctx root segs = go root (take (length segs - 1) segs) None
     go _ [] innermost = innermost
     go dir (seg :: rest) innermost =
       let sub = "\{dir}/\{seg}"
-      let c = canonicalOrSelf sub
+      let c = realPathIn ctx.pcReal sub
       let bounds =
         packageRootAt ctx.pcBounds sub c
           && not
@@ -2128,7 +2140,7 @@ boundaryBelow ctx root segs = go root (take (length segs - 1) segs) None
 canonicalRoot : PackageCtx -> String -> <IO> String
 canonicalRoot ctx root = match omLookup root ctx.pcCanon
   Some c => c
-  None => canonicalOrSelf root
+  None => realPathIn ctx.pcReal root
 
 modulePath : String -> List String -> String
 modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]

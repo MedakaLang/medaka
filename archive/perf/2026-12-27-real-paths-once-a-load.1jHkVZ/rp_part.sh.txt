@@ -1,0 +1,27 @@
+#!/bin/sh
+# rp_part.sh TREE TAG: the build's emission of TREE by hand, its builder as emitter. One run fills a private module
+# store and unit store; a private function is then appended to compiler/types/tc_unify.mdk and the program emitted
+# three times under perf stat, each over a fresh copy of the two stores, and once under strace counting readlink.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+R=$1; tag=$2; P=$S/small/rpw/part.$tag; rm -rf "$P"; mkdir -p "$P/ms0" "$P/us0"
+cd "$R" || exit 1
+[ -z "$(git -C "$R" status --short)" ] || { echo "tree not clean"; exit 1; }
+emit() { # MS US OUT prefix...
+  ms=$1; us=$2; W=$3; shift 3; rm -rf "$W"; mkdir -p "$W/units" "$W/base"
+  env MEDAKA_MODULE_STORE="$ms" MEDAKA_STORE_CUTOFF=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR="$W/units" \
+    MEDAKA_UNIT_STORE="$us" MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=1 MEDAKA_UNIT_BASE="$W/base" MEDAKA_CORE_LINT=0 \
+    MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 "$@" \
+    "$R/.medaka/builder/medaka_emitter" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$R/compiler/driver/medaka_cli.mdk" "$R/compiler" "$R/stdlib" \
+    > "$W/out.ll" 2> "$W/err"
+}
+emit "$P/ms0" "$P/us0" "$P/w0" perf stat -x, -e instructions:u,task-clock,system_time -o "$P/stat.0"; echo "$tag populate rc $?"
+printf '\nemPartProbe : Int -> Int\nemPartProbe n = n + 41\n' >> compiler/types/tc_unify.mdk
+for i in 1 2 3; do
+  rm -rf "$P/ms" "$P/us"; cp -a "$P/ms0" "$P/ms"; cp -a "$P/us0" "$P/us"
+  emit "$P/ms" "$P/us" "$P/w$i" perf stat -x, -e instructions:u,task-clock,system_time -o "$P/stat.$i"
+done
+rm -rf "$P/ms" "$P/us"; cp -a "$P/ms0" "$P/ms"; cp -a "$P/us0" "$P/us"
+emit "$P/ms" "$P/us" "$P/w4" strace -f -c -e trace=readlink -o "$P/strace"
+git -C "$R" checkout -q -- compiler/types/tc_unify.mdk; git -C "$R" status --short
+grep -a "^units:" "$P/w1/err" | cut -c1-120
+echo "$tag: readlink calls $(awk '$NF == "readlink" {print $4}' "$P/strace"); $(for i in 0 1 2 3; do awk -F, '/instructions/ {i=$1} /task-clock/ {t=$1} /system_time/ {s=$1} END {printf "%.2f G %.2f CPU-s (sys %.2f); ", i/1e9, t/1000, s/1e9}' "$P/stat.$i"; done)"

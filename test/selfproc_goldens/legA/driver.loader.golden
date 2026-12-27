@@ -5,9 +5,8 @@ availableModulesHint : String -> <IO> String
 availableModulesText : String -> <IO> String
 becomesPackage : DepLine -> String -> String
 cannotBeText : String -> String
-canonRootFor : List String -> String -> <IO> Option String
-canonRootGo : List String -> String -> Option String -> <IO> Option String
-canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
+canonRootFor : RealPaths -> List String -> String -> <IO> Option String
+canonRoundTrips : RealPaths -> PackageCtx -> String -> String -> <IO> Bool
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 citedManifests : PackageError -> List String
 clashNote : Option String -> String -> DepLine -> DepLine -> <IO> List (String, LineNote)
@@ -50,7 +49,7 @@ findProjectRootOrSelf : String -> <IO> String
 finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
 finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
 firstNamePerRoot : List (String, String) -> List (String, String)
-firstNaming : String -> List String -> <IO> String
+firstNaming : RealPaths -> String -> List String -> <IO> String
 foreignFiles : String -> List String -> String -> List (String, String, List Decl) -> <IO> Map String Unit
 formFaultText : DepLine -> FormFault -> String
 hasNote : LineNote -> PackageNotes -> DepLine -> Bool
@@ -80,7 +79,7 @@ isImportSegment : String -> Bool
 isKeyFaultAt : DepLine -> PackageError -> Bool
 isPreludeFile : String -> String -> <IO> Bool
 isRefused : OwnKey -> Bool
-isTestFile : String -> <IO> Bool
+isTestFile : RealPaths -> String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
 judgeGraphFrom : String -> (String -> <IO> Option String) -> List String -> String -> <IO> GraphJudged
@@ -123,6 +122,7 @@ mdkBaseName : List String -> String -> Option String
 mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
 mintEntry : MintScope -> List String -> String -> String -> String -> <IO> ModuleId
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
+mintScopeIn : RealPaths -> List (String, String) -> List String -> <IO> MintScope
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
 mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)
 missingImport : PackageGraph -> List String -> String -> String -> String -> ImportTarget -> <IO> LoadError
@@ -260,7 +260,7 @@ takeTo : String -> List String -> List String
 targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
 targetSearchRootsOf : DerivedProject -> String -> List String
-testImportViolation : String -> ImportEdge -> <IO> Option LoadError
+testImportViolation : RealPaths -> String -> ImportEdge -> <IO> Option LoadError
 textEntry : String
 trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
 trustedNames : List ModuleJudgement -> List String
@@ -278,4 +278,4 @@ walkJudged : (String -> String -> <IO> Result ParseError (List Decl)) -> (String
 whyNotKey : Option String -> String -> String -> String -> String -> List String -> <IO> Option String
 withNotKeys : Option String -> String -> List PackageError -> PackageNotes -> <IO> PackageNotes
 withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl))
-writtenRoot : String -> List String -> String -> <IO> String
+writtenRoot : RealPaths -> String -> List String -> String -> <IO> String
