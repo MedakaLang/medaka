@@ -330,7 +330,8 @@ medaka check --changed --since origin/main  # a branch's whole change
 
 `--changed` checks the `.mdk` files under the working directory that differ from a
 commit, `HEAD` unless `--since REV` names another, and those git does not track.
-Each is checked with the files of its project that depend on it. It exits 1 on an
+Each is checked with the files of its project that depend on it. A `medaka.toml`
+that changed counts as a change to every file of its project. It exits 1 on an
 error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
 
 ## Formatter, doc, and lint flags

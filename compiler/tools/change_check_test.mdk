@@ -24,6 +24,7 @@ import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
 import tools.text_edits.{editFile}
 
+export
 toolchain : Unit -> <IO> Toolchain
 toolchain _ =
   let stdlibDir = canonicalOrSelf "stdlib"
