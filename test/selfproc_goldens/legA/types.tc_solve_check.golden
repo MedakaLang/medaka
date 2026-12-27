@@ -137,14 +137,13 @@ registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
 rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
-reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportIfMany : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> List (ImplRow, List (Int, Mono)) -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
 reportNeedsSpecificType : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportRefusedGoal : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
-reportUncovered : ModuleCtx -> WrittenContext -> Option Loc -> (IfaceRef, List Mono) -> Unit
+reportUncovered : ModuleCtx -> WrittenContext -> UObligation -> (IfaceRef, List Mono) -> Unit
 reportUndeterminedGoal : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
 reportUndeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reqObligationsFor : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)

@@ -1,0 +1,9 @@
+-- EFFECTS §6.9: nothing binds `q`.
+data H (p : Authority Env) = H (String @p)
+rd : H p -> <Env p> Int
+rd (H s) = 1
+interface Cv k r where
+  cv : k -> r
+g : Cv a (H p) => a -> <Env q> Int
+g k = rd (cv k)
+main = println 1

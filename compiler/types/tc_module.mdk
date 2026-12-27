@@ -70,7 +70,7 @@ import types.registry.{
 import types.effect_solver.{SummaryFailure}
 import types.publish.{
   EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
-  freezePub, freezeRows, noEntryTables
+  freezePub, freezeRows, noEntryTables, publishBindings
 }
 import types.tc_env.{
   aliasTable, ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt,
@@ -85,10 +85,10 @@ import types.tc_env.{
 }
 import types.tc_decls.{
   addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
-  declEnvSeedDataUniverse, ifaceMethodSchemeRows, importerDefiners, isAliasDecl,
-  withDeclaredKinds, loadDataUniverse, recordDeclKinds, registerAllData,
-  registerAllDataScoped, registerData, rejectCyclicAliases, numLitRowIn,
-  sigToScheme
+  declEnvSeedDataUniverse, ifaceMethodSchemeRows, methodContexts,
+  importerDefiners, isAliasDecl, withDeclaredKinds, loadDataUniverse,
+  recordDeclKinds, registerAllData, registerAllDataScoped, registerData,
+  rejectCyclicAliases, numLitRowIn, sigToScheme
 }
 import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
@@ -179,8 +179,9 @@ import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_lambda_hint.{lambdaParamHelps}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  generalize, isPoisoned, qualConstraintKey, resolvePendingJoins, rowInto,
-  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  generalize, isPoisoned, lookupSchemeObls, qualConstraintKey,
+  resolvePendingJoins, rowInto, settleFieldReads, settlePatLitsDeclared,
+  unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
@@ -1201,6 +1202,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
     ModuleBindings {
       mbSchemes = globalS ++ topSchemes,
       mbStandaloneSchemes = omFromPairs (reverseL topSchemes) omEmpty,
+      mbMethodContexts = methodContexts mctx currentMethodRows,
     },
     progOut,
     mctx,
@@ -1379,6 +1381,7 @@ settleLiveGoals mctx _ =
   -- it every type, and its instance still fixes the rows and authorities it names.
   equateGoalIndices
     (dynFor mctx)
+    omEmpty
     (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
 
 -- Records, at the module's end, the variables its non-generalized members still
@@ -2671,6 +2674,44 @@ importedContextRows qual (DUse _ path _) =
       ((n, obs) => (n, Some obs))
       (schemeOblEntriesFor (useModId path) path qual)
 importedContextRows _ _ = []
+
+-- A module's own schemes, each with its context, taken when the module closes:
+-- [mctx] still holds that module's tables, and the next module's check
+-- mints its own record.
+export
+publishOwn : ModuleCtx -> ModuleBindings -> List (String, PubScheme)
+publishOwn mctx bindings =
+  publishBindings (ownContext mctx) bindings.mbMethodContexts bindings.mbSchemes
+
+-- The prelude's schemes, each with its context in [contexts].
+export
+publishCore : OrdMap (List VecObl) -> ModuleBindings -> List (String, PubScheme)
+publishCore contexts bindings =
+  publishBindings
+    (name => optionOr [] (omLookup name contexts))
+    bindings.mbMethodContexts
+    bindings.mbSchemes
+
+-- The same with their variables closed; [Some] holds them from an earlier check.
+export
+publishedCore : Option (List (String, PubScheme)) ->
+  OrdMap (List VecObl) ->
+  ModuleBindings ->
+  List (String, PubScheme)
+publishedCore (Some rows) _ _ = rows
+publishedCore None contexts bindings =
+  freezeRows (publishCore contexts bindings)
+
+-- The context the module last checked recorded for its binding [n].
+ownContext : ModuleCtx -> String -> List VecObl
+ownContext mctx n =
+  -- #837: key the obligation lookup by (name, binding-id), exactly as the check-path
+  -- reader does — recovering the id from schemeDefIdsRef (top-level binders of the
+  -- module last checked).  With the leak-guard windows retired this is what stops a
+  -- where-helper `g`'s obligation rendering on an unrelated top-level `g`; a binder
+  -- absent from schemeDefIdsRef (id 0) falls to the bare-name scan (today's path).
+  let id = optionOr 0 (omLookup n mctx.mcCells.schemeDefIdsRef.value)
+  optionOr [] (lookupSchemeObls n id mctx.mcCells.schemeObligationsRef.value)
 
 -- The last module of [modules], checked in [mctx]: its locals, its import seed and
 -- the names it can write, frozen with their contexts.  [coreContexts] is

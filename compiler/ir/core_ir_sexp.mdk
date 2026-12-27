@@ -607,9 +607,10 @@ shapeSexp shape = node "abi" [
 
 manifestSexp : CapabilityManifest -> String
 manifestSexp manifest =
-  let unanswered = match manifest.unanswered
-    [] => []
-    goals => [slist (map escStr goals)]
+  let goals = match (manifest.unanswered, manifest.answered)
+    ([], []) => []
+    (unanswered, answered) =>
+      [slist (map escStr unanswered), slist (map escStr answered)]
   node
     "manifest"
     ([
@@ -620,7 +621,7 @@ manifestSexp manifest =
           ExecutedMain => "executed",
         slist (map frozenAtomSexp manifest.atoms),
       ]
-      ++ unanswered)
+      ++ goals)
 
 frozenAtomSexp : FrozenAtom -> String
 frozenAtomSexp atom = node "atom" [

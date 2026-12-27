@@ -1,5 +1,5 @@
 # META
-source_lines=186
+source_lines=192
 stages=DESUGAR,MARK
 # SOURCE
 -- Admission compares a frozen demand with constant grants; it never solves cells.
@@ -62,6 +62,12 @@ export
 unansweredWhy : String -> String
 unansweredWhy goal =
   "no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
+
+-- What a verdict on an entry whose context has the answered [goal] leaves to the host.
+export
+answeredWhy : String -> String
+answeredWhy goal =
+  "`\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"
 
 malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =
@@ -209,6 +215,8 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "unansweredLine" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "   ")) (EApp (EVar "$core.display") (EApp (EVar "unansweredWhy") (EVar "goal")))) (ELit (LString "\n"))))
 (DTypeSig true "unansweredWhy" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unansweredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "no instance in the program answers `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and one that an importer declares can perform any effect"))))
+(DTypeSig true "answeredWhy" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "answeredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
@@ -283,6 +291,8 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "unansweredLine" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "   ")) (EApp (EVar "$core.display") (EApp (EVar "unansweredWhy") (EVar "goal")))) (ELit (LString "\n"))))
 (DTypeSig true "unansweredWhy" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unansweredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "no instance in the program answers `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and one that an importer declares can perform any effect"))))
+(DTypeSig true "answeredWhy" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "answeredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))

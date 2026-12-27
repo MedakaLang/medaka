@@ -4,7 +4,7 @@ import types.capability_manifest.{
   lookupManifest
 }
 import types.capability_policy.{
-  manifestAllowedBy, permitAmong, qualifiedLabel, unansweredWhy
+  answeredWhy, manifestAllowedBy, permitAmong, qualifiedLabel, unansweredWhy
 }
 import map as FV
 import map.{Map}
@@ -795,6 +795,9 @@ policyVerdict policy analysis fnName =
       let outputs = analysis.eaTarget.tiOutputs
       let domains = outputs.doEffectDomains
       let granted = decidingEntries domains policy
+      let hosts =
+        stringConcat
+          (map (goal => "   \{answeredWhy goal}\n") manifest.answered)
       match (
         manifestAllowedBy domains manifest granted,
         unplacedKey policy analysis.eaTarget fnEffects,
@@ -807,7 +810,7 @@ policyVerdict policy analysis fnName =
               "pure"
             else
               frozenRowText fnEffects fnEffects
-          let header = "accepted. \{fnName} requires only \{effStr}\n"
+          let header = "accepted. \{fnName} requires only \{effStr}\n\{hosts}"
           -- The sample is a String; only an entry taking and returning one is
           -- run.
           let sample =
@@ -866,7 +869,7 @@ policyVerdict policy analysis fnName =
                     else
                       [])
                   refused))
-          PolicyReject (header ++ via ++ linked ++ stringConcat lines)
+          PolicyReject (header ++ via ++ linked ++ stringConcat lines ++ hosts)
 
     (_, Err message) => PolicyReject ("rejected. " ++ message ++ "\n")
     (None, _) => PolicyReject "rejected. no '\{fnName}' entry found\n"
@@ -980,6 +983,7 @@ runTestsManifest analysis (first :: rest) = do
     (frozenManifestToml { held |
       atoms = fold (atoms m => fold joinAtom atoms m.atoms) held.atoms others,
       unanswered = dedup (flatMap (m => m.unanswered) (held :: others)),
+      answered = dedup (flatMap (m => m.answered) (held :: others)),
     })
 
 -- [atoms], in the order a manifest lists its labels, holding [atom] too: joined
@@ -1117,7 +1121,10 @@ frozenManifestToml manifest =
       (map
         (frozenAtomToml (frozenKey labels (keyedByModule manifest)))
         manifest.atoms)
-  let remarks = stringConcat (map unansweredRemark manifest.unanswered)
+  let remarks =
+    stringConcat
+      (map unansweredRemark manifest.unanswered
+        ++ map (goal => "# open: \{answeredWhy goal}\n") manifest.answered)
   "[package.capabilities]\n\{grants}\{remarks}"
 
 -- A manifest's remark that no line of it covers what an answer to [goal] would perform.

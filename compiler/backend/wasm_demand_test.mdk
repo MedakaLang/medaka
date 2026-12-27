@@ -109,6 +109,7 @@ test "selected family projection" =
 test "declared Clock remains published without adding physical Wasm demand" =
   let manifest = CapabilityManifest {
     unanswered = [],
+    answered = [],
     request = ManifestRequest {
       entry = EntryKey { moduleId = "source", binding = "declared" },
       protocol = HostInvocation,

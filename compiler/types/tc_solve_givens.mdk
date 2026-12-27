@@ -28,6 +28,8 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   dedupI,
+  authIdsIn,
+  effectCells,
   evidenceHolds,
   monoTyvarIds,
   monoUnboundIds,
@@ -47,11 +49,12 @@ import frontend.ast.{
   Ty(..),
 }
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
-import types.repr.{IfaceRef(..), Mono(..)}
+import types.effect_authority.{authNorm, isEmptyAuth}
+import types.repr.{IfaceRef(..), Mono(..), normalize}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.ordmap.{omHasKey}
-import support.util.{dedupBy, filterList, listLen, orElseOpt}
-import list.{drop, head, indexed, takeWhile}
+import support.util.{anyList, dedupBy, filterList, listLen}
+import list.{drop, indexed, takeWhile}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -251,34 +254,12 @@ methodLevelPredicateSlot mctx sigVars tvMap c =
 -- None means that no given answers; a given that shares a variable, an interface or a
 -- leading argument with the goal is a different predicate.
 --
--- The match reads through a qualifier and an authority index (`monoSameGiven`), so the
--- vector can differ from the goal's in those, and in nothing else.  Of several givens the
--- one that holds at the goal's own authorities answers (`evidenceHolds`), so a context
--- that writes a predicate at two authorities answers each goal whatever order it writes
--- them in; with none that holds, the first one found is the one the goal is held to.
+-- A given at another authority is a different predicate too, as one at another row is
+-- (EFFECTS-SEMANTICS §6.9).
 export
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
 givenFor gctx iface args scope =
-  let stating =
-    filterList
-      (g => slotStates iface args g.geSlot)
-      (givensOfIface gctx iface scope)
-  orElseOpt
-    (find (g => evidenceHolds (givenArgs g) args) stating)
-    (head stating)
-
-givenArgs : GivenEntry -> List Mono
-givenArgs g = predicateSlotKnownArgs g.geSlot.psArgs
-
--- The vector the answering given's dictionary was built at.
-export
-givenVectorAt : GraphCtx ->
-  IfaceRef ->
-  List Mono ->
-  ScopeId ->
-  Option (List Mono)
-givenVectorAt gctx iface args scope =
-  map givenArgs (givenFor gctx iface args scope)
+  find (g => givenAnswers iface args g.geSlot) (givensOfIface gctx iface scope)
 
 -- The context a binder's declaration writes, noted when its body is about to be
 -- inferred.  The givens proper are registered once the body is, when the binder's
@@ -331,9 +312,7 @@ annotatedTypesAt mctx iface args scope =
     []
   else
     let store = currentScopeStore mctx.mcGraph ()
-    let open = match mctx.mcCells.currentScope.value
-      Scopes.ScopeOpen current => Scopes.visibleChain store current
-      Scopes.ScopeClosed => []
+    let open = openScopes mctx
     let written =
       Scopes.visibleChain store scope
         |> takeWhile (i => not (elem i open))
@@ -348,7 +327,6 @@ annotatedTypesAt mctx iface args scope =
 -- The vectors that answer the goal [iface args], one per type: those of the contexts
 -- declared on [scope]'s chain and their supers, then those of the givens registered so
 -- far.
-export
 answersAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 answersAt mctx iface args scope =
   vectorsStating
@@ -357,6 +335,38 @@ answersAt mctx iface args scope =
       mctx
       scope
       (filter (c => c.scGives) (statedContextsAt mctx scope)))
+
+-- Whether one of them answers the goal as it stands: at its types, its rows and its
+-- authorities.  One that differs from the goal in an authority the goal can still solve does
+-- not answer it yet, as one that differs in a row does not (EFFECTS-SEMANTICS §6.9).
+export
+answersAsItStands : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+answersAsItStands mctx iface args scope =
+  anyList
+    (vector => evidenceHolds vector args)
+    (answersAt mctx iface args scope)
+
+-- The same of the vectors the goal is held to (`contextVectorsAt`).
+export
+statedAsItStands : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+statedAsItStands mctx iface args scope =
+  anyList
+    (vector => evidenceHolds vector args)
+    (contextVectorsAt mctx iface args scope)
+
+-- The type variables that the declarations of the contexts on [scope]'s chain write.  Each
+-- is its caller's to choose, so within the body it is no type but itself.
+export
+contextVarsAt : ModuleCtx -> ScopeId -> List Int
+contextVarsAt mctx scope = flatMap monoUnboundIds (contextTypesAt mctx scope)
+
+-- The types that the same declarations write, those of their contexts included.
+export
+contextTypesAt : ModuleCtx -> ScopeId -> List Mono
+contextTypesAt mctx scope =
+  flatMap
+    (c => c.scTypes ++ flatMap (s => predicateSlotKnownArgs s.psArgs) c.scSlots)
+    (statedContextsAt mctx scope)
 
 -- The vector of each predicate of [iface] in the same contexts that the open goal [args]
 -- could still become.  One whose every variable is missing from the types its
@@ -371,14 +381,15 @@ ifaceVectorsAt : ModuleCtx ->
   ScopeId ->
   List (List Mono)
 ifaceVectorsAt mctx iface args scope =
+  let contexts = evidenceContextsAt mctx iface args scope
   let vectors =
     vectorsStating
       (s => iface.irName /= "" && sameIfaceDecl s.psIface iface)
-      (contextSlotsAt mctx scope)
+      (slotsOfContexts mctx scope contexts)
   if isEmpty vectors then
     []
   else
-    let untyped = untypedVarIds (statedContextsAt mctx scope)
+    let untyped = untypedVarIds contexts
     let quantified = mctx.mcGraph.graphRun.localAbs.lasQuantified.value
     let goalIds = flatMap monoUnboundIds args
     let isLocals i = omHasKey (intToString i) quantified && not (elem i goalIds)
@@ -409,6 +420,57 @@ statedContextsAt mctx scope =
     (i => toList (Map.get i stated))
     (Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope)
 
+-- Those of them that say what answers the goal [iface args]: an annotation that has closed
+-- and states the goal gave it a predicate's rows and authorities, which are chosen like any
+-- others at the boundaries around it.
+evidenceContextsAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List StatedContext
+evidenceContextsAt mctx iface args scope =
+  let stated = mctx.mcCells.statedContextRef.value
+  if Map.isEmpty stated then
+    []
+  else
+    let open = openScopes mctx
+    Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
+      |> filterMap (i => match Map.get i stated
+        Some c if c.scGives
+          || elem i open
+          || not (any (givenAnswers iface args) c.scSlots) => Some c
+        _ => None)
+
+-- The current scope and those around it.
+openScopes : ModuleCtx -> List Int
+openScopes mctx = match mctx.mcCells.currentScope.value
+  Scopes.ScopeOpen current =>
+    Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) current
+  Scopes.ScopeClosed => []
+
+-- Whether [args] name a row or an authority that [types], what a declaration writes, do not:
+-- one that inference chose and the program's text does not name.  The empty authority, which
+-- no declaration can write, is one.
+export
+hasIndexOutside : List Mono -> List Mono -> Bool
+hasIndexOutside types args =
+  let indices ts =
+    let rows = fold (acc t => effectCells t acc) Map.empty ts
+    Map.keys rows ++ Map.keys (fold (acc t => authIdsIn t acc) Map.empty ts)
+  let written = indices types
+  any (id => not (elem id written)) (indices args) || any hasEmptyAuthority args
+
+hasEmptyAuthority : Mono -> Bool
+hasEmptyAuthority t = match normalize t
+  TAuth q => isEmptyAuth (authNorm q)
+  TApp a b => hasEmptyAuthority a || hasEmptyAuthority b
+  TFun a _ b => hasEmptyAuthority a || hasEmptyAuthority b
+  TQual a q => hasEmptyAuthority a || isEmptyAuth (authNorm q)
+  TVar _ => False
+  TCon _ _ => False
+  TRigid _ => False
+  TEff _ => False
+
 vectorsStating : (PredicateSlot -> Bool) ->
   List PredicateSlot ->
   List (List Mono)
@@ -416,10 +478,6 @@ vectorsStating wanted slots =
   dedupBy
     (map oblArgKey >> stringConcat)
     (map (s => predicateSlotKnownArgs s.psArgs) (filter wanted slots))
-
-contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
-contextSlotsAt mctx scope =
-  slotsOfContexts mctx scope (statedContextsAt mctx scope)
 
 slotsOfContexts : ModuleCtx ->
   ScopeId ->

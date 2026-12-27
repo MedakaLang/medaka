@@ -1,5 +1,5 @@
 # META
-source_lines=953
+source_lines=959
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -490,6 +490,12 @@ renderConstraintCtx ctx cnt xs0 = go xs0
         else
           joinWith " " (labelOf o.voIface :: map (ppGo ctx cnt 3) o.voArgs)
       s :: go rest
+
+-- The goal [iface args] as a program writes it, its variables named in their own order.
+export
+ppGoal : IfaceRef -> List Mono -> String
+ppGoal iface args =
+  joinWith " " (iface.irName :: ppEach (Ref noTypeNames) (Ref 0) 3 args)
 
 -- [ir]'s name, qualified by its declaring module when [others] holds a different
 -- interface of the same spelling.
@@ -1001,6 +1007,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
 (DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderConstraintCtx" ((PVar "ctx") (PVar "cnt") (PVar "xs0")) (ELetGroup ((lgb "labelOf" (clause () (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "voIface"))) (EVar "xs0"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "s") (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "o") "voArgs")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id")))) (EFieldAccess (EVar "o") "voIds")))) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EFieldAccess (EVar "o") "voArgs")))))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "ppGoal" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
+(DFunDef false "ppGoal" ((PVar "iface") (PVar "args")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EFieldAccess (EVar "iface") "irName") (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "args")))))
 (DTypeSig true "ifaceLabelAmong" (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelAmong" ((PVar "others") (PVar "ir")) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "sharesSpelling") (EVar "ir"))) (EVar "others")) (EApp (EVar "qualifiedIfaceLabel") (EVar "ir")) (EFieldAccess (EVar "ir") "irName")))
 (DTypeSig false "sharesSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
@@ -1170,6 +1178,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
 (DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderConstraintCtx" ((PVar "ctx") (PVar "cnt") (PVar "xs0")) (ELetGroup ((lgb "labelOf" (clause () (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "voIface"))) (EVar "xs0"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "s") (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "o") "voArgs")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id")))) (EFieldAccess (EVar "o") "voIds")))) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EFieldAccess (EVar "o") "voArgs")))))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "ppGoal" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
+(DFunDef false "ppGoal" ((PVar "iface") (PVar "args")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EFieldAccess (EVar "iface") "irName") (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "args")))))
 (DTypeSig true "ifaceLabelAmong" (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelAmong" ((PVar "others") (PVar "ir")) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "sharesSpelling") (EVar "ir"))) (EVar "others")) (EApp (EVar "qualifiedIfaceLabel") (EVar "ir")) (EFieldAccess (EVar "ir") "irName")))
 (DTypeSig false "sharesSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))

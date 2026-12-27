@@ -1,0 +1,63 @@
+-- Entries whose context a host can answer, by an instance of the program or by its own.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+
+data Box a = Box a
+
+work : Job e -> <e> Int
+work (Job f) = f ()
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+
+interface Make k r where
+  make : k -> r
+
+  -- the method's context gives the middle value
+  remake : Make r s => k -> r -> s
+
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+  remake _ r = make r
+
+-- a goal below the instance's is its own again, and none ends it
+interface Loop k r where
+  loop : k -> r
+
+impl Loop (Box a) r requires Loop (Box a) r where
+  loop k = loop k
+
+-- each instance answers through the other
+interface Ping k r where
+  ping : k -> r
+
+interface Pong k r where
+  pong : k -> r
+
+impl Ping (Box a) r requires Pong (Box a) r where
+  ping k = pong k
+
+impl Pong (Box a) r requires Ping (Box a) r where
+  pong k = ping k
+
+-- one instance ends the recursion of the other
+interface Deep k r where
+  deep : k -> r
+
+impl Deep (Box a) r requires Deep a r where
+  deep (Box a) = deep a
+
+impl Deep Bool (Job <Stderr>) where
+  deep _ = Job (_ => 1)
+
+looped : Loop (Box a) r => a -> r
+looped a = loop (Box a)
+
+pinged : Ping (Box a) r => a -> r
+pinged a = ping (Box a)
+
+ended : Deep (Box a) r => a -> r
+ended a = deep (Box a)
+
+main = println 1

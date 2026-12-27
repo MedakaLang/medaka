@@ -36,14 +36,15 @@ import types.effect_rows.{
   Atom, EffRow, atomAuth, atomsUnion, effrowLabels, effvarId, rowFlat
 }
 import support.util.{joinWith}
-import list.{partition, unique}
+import list.{filterMap, partition, unique}
 import map as M
 import map.{Map}
 
--- A goal of a scheme's context: its types, and those that the instances able to answer it
--- are declared at.  [cgUnanswered] are those of it and of the goals below it that no instance
--- of the program is able to answer, as written.
+-- A goal of a scheme's context: as written, its types, and those that the instances able to
+-- answer it are declared at.  [cgUnanswered] are those of it and of the goals below it that no
+-- instance of the program answers, as written.
 public export data ContextGoal = ContextGoal {
+  cgGoal : String,
   cgArgs : List Mono,
   cgAnswered : List Mono,
   cgUnanswered : List String,
@@ -52,9 +53,12 @@ public export data ContextGoal = ContextGoal {
 -- What a host can reach through an entry: the atoms it performs, and the goals of its context
 -- that decide what more it does while no instance of the program answers them.  A module that
 -- imports the entry's can declare one, which may give a value that performs anything.
+-- [ivAnswered] are the goals that decide so and that the program does answer: a host that
+-- answers one by an instance of its own supplies that code, as it supplies a function value.
 public export data Invocation = Invocation {
   ivAtoms : List Atom,
   ivUnanswered : List String,
+  ivAnswered : List String,
 }
 
 public export data Variance = VCo | VContra | VInv
@@ -81,6 +85,7 @@ invocationSummary ops context (Forall _ _ _ _ force mono) =
   chargeContext ops context open Invocation {
     ivAtoms = atoms,
     ivUnanswered = [],
+    ivAnswered = [],
   }
 
 -- [reached] with what each goal of [context] that names a variable of [open] adds, and then
@@ -105,7 +110,15 @@ chargeContext ops context open reached =
         ivAtoms = atomsUnion reached.ivAtoms performed,
         ivUnanswered =
           unique
-            (reached.ivUnanswered ++ flatMap ((g, _) => g.cgUnanswered) charged),
+            (reached.ivUnanswered
+              ++ flatMap ((g, _) => g.cgUnanswered) charged),
+        ivAnswered =
+          unique
+            (reached.ivAnswered
+              ++ filterMap
+                ((g, _) =>
+                  if isEmpty g.cgUnanswered then Some g.cgGoal else None)
+                charged),
       }
 
 -- The variables of [types], each by the one number it has among types, rows and

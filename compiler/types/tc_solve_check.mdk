@@ -130,6 +130,7 @@ import types.tc_diag_text.{
   ordinalWord,
   sigVarGoalMsg,
   uncoveredGoalMsg,
+  undecidedGoalMsg,
 }
 import types.tc_state.{
   dynAtIfSome,
@@ -182,9 +183,10 @@ import types.tc_solve_givens.{
   givensOnChain,
   knownPredicateSlot,
   givenAnswers,
-  givenVectorAt,
   goalGivenAt,
   slotsGivenWithin,
+  contextTypesAt,
+  hasIndexOutside,
   slotHasTypes,
   slotStates,
   predicateSlotKnownArgs,
@@ -214,7 +216,6 @@ import types.tc_solve_entail.{
   goalIsProjection,
   heldRowReqs,
   headScopeAt,
-  reportGivenQualifiers,
   reportHeadQualifiers,
   reportHeadRowsDiffer,
   reportHeadDiffers,
@@ -1515,13 +1516,7 @@ consumeExactReturnOutcome mctx univ request resolution =
   if not (methodReturnResolutionValid mctx request resolution) then
     panic "ordinary return solver outcome failed validation"
   else match resolution.mrrOutcome
-    Solved (GivenEvidence _ | SuperclassEvidence _ _) =>
-      reportGivenAnswer
-        (siteFor mctx)
-        resolution.mrrWanted.predicate.predicateInterface
-        (map normalize resolution.mrrWanted.predicate.predicateArguments)
-        request.mrrLoc
-        request.mrrScope
+    Solved (GivenEvidence _ | SuperclassEvidence _ _) => ()
     Solved (InstanceEvidence _ _ prerequisites _) =>
       reportSelectedHeadRows
         (siteFor mctx)
@@ -1576,21 +1571,6 @@ holdRowHead sx loc iface args row =
     HeadHolds subst =>
       reportHeadQualifiers { sx | sxSite = loc } iface (ieRowTys row) subst args
     HeadShapeDiffers => ()
-
--- A given in scope that answers the goal holds it to the given's own vector
--- (`reportGivenQualifiers`).  Which goals it answers is not a question of how much of
--- the goal is constructed: a goal over the binder's own type variables is answered by a
--- given and by nothing else, so every goal is asked, open or not.
-reportGivenAnswer : SiteCtx ->
-  IfaceRef ->
-  List Mono ->
-  Option Loc ->
-  ScopeId ->
-  Unit
-reportGivenAnswer sx iface args loc scope =
-  match givenVectorAt sx.sxModule.mcGraph iface args scope
-    Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
-    None => ()
 
 -- The goals a scope recorded, read from the two obligation channels since the
 -- marks taken when it opened, settle their qualifiers against the evidence
@@ -1714,13 +1694,13 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- note above requires: the two halves ask different questions, and only the
     -- presence half is what #1539 owns.
     ()
-  else match givenVectorAt mctx.mcGraph iface args scope
+  else if goalGivenAt mctx.mcGraph iface args scope then
     -- A given precedes instance selection (DICT-SEMANTICS §3), whatever the goal's shape
-    -- and the instances in scope.  A goal that one answers must match the given's own
-    -- vector, and only a given is evidence at a row that the binder's caller chooses.
-    Some given =>
-      reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
-    None => checkUngivenCall mctx deferNonGround univ iface args loc scope
+    -- and the instances in scope, and only a given is evidence at a row that the binder's
+    -- caller chooses.
+    ()
+  else
+    checkUngivenCall mctx deferNonGround univ iface args loc scope
 
 -- [checkOneCallObligation] for a goal no given answers.
 checkUngivenCall : ModuleCtx ->
@@ -2462,7 +2442,7 @@ judgeAnnotatedGoal mctx (AnnotatedGoal { agContext = ctx, agGoal = o }) =
   if annotationOwes mctx ctx o then match standingAnnotation ctx
     Some standing =>
       judgeGoalUnder mctx standing (statedAsWritten mctx standing o) o
-    None => reportUncovered mctx ctx o.loc (
+    None => reportUncovered mctx ctx o (
       o.pred.iface,
       map normalize (uOblArgs mctx.mcGraph o),
     )
@@ -2641,7 +2621,7 @@ judgeGoalUnder mctx ctx given o =
           ctx.wcReported
           iface
           args)
-    each (reportUncovered mctx ctx o.loc) uncovered
+    each (reportUncovered mctx ctx o) uncovered
 
 -- An instance answers the goal only at a specific type for a variable the caller
 -- chooses.
@@ -2708,10 +2688,10 @@ fixesDeclaredVariable mctx sigIds iface args =
 
 reportUncovered : ModuleCtx ->
   WrittenContext ->
-  Option Loc ->
+  UObligation ->
   (IfaceRef, List Mono) ->
   Unit
-reportUncovered mctx ctx loc (iface, args) =
+reportUncovered mctx ctx o (iface, args) =
   let code = match ctx.wcBinder
     DeclaredByMethod _ _ => TImplTooSpecific
     DeclaredBySignature | DeclaredByAnnotation _ => TMissingConstraint
@@ -2719,9 +2699,18 @@ reportUncovered mctx ctx loc (iface, args) =
   pushNamingIface
     mctx
     code
-    loc
+    o.loc
     written
-    (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps written.wiName args)
+    (match filterList (slotHasTypes iface args) ctx.wcGivens
+      first :: second :: _ if hasIndexOutside
+        (contextTypesAt mctx o.uoScope)
+        args =>
+        undecidedGoalMsg
+          ctx.wcBinder
+          ctx.wcVarMaps
+          written.wiName
+          (map (s => predicateSlotKnownArgs s.psArgs) [first, second])
+      _ => uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps written.wiName args)
 
 -- After the impl head for (iface, args) matched, a CONDITIONAL instance's
 -- `requires` constraints must ALSO be satisfied (`impl Display (a, b) requires
@@ -2770,15 +2759,15 @@ checkSuperGoalReqs : SiteCtx ->
   Unit
 checkSuperGoalReqs sx univ walk iface args loc scope =
   each
-    (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
-      Some given =>
-        reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
-      None if allConcreteHeads e.sgArgs =>
+    (e =>
+      if goalGivenAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope then
+        ()
+      else if allConcreteHeads e.sgArgs then
         checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope
-      -- An open super goal is held by the instance dispatch reaches for it,
-      -- as an open prerequisite is (`checkReqOne`).  Its own supers are
-      -- entries of this closure.
-      None =>
+      else
+        -- An open super goal is held by the instance dispatch reaches for it,
+        -- as an open prerequisite is (`checkReqOne`).  Its own supers are
+        -- entries of this closure.
         holdOpenGoal ContextOnly sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
     (superGoalsEntered sx.sxModule univ walk loc [] iface args)
 
@@ -2906,16 +2895,15 @@ checkReqOne : SiteCtx ->
   Option Loc ->
   ScopeId ->
   Unit
-checkReqOne sx univ walk iface args loc scope =
-  match givenVectorAt sx.sxModule.mcGraph iface args scope
-    Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
-    -- Whether an open prerequisite has an instance at all is judged at its
-    -- boundary (`nestedRequireGoals`), where the impl-head and signature
-    -- variables it may mention are known to be rigid.  An instance that
-    -- already reduces it is held here.
-    None if not (allConcreteHeads args) =>
-      holdReducedGoal sx univ walk iface args loc scope
-    None => checkUngivenReq sx univ walk iface args loc scope
+checkReqOne sx univ walk iface args loc scope
+  | goalGivenAt sx.sxModule.mcGraph iface args scope = ()
+  -- Whether an open prerequisite has an instance at all is judged at its
+  -- boundary (`nestedRequireGoals`), where the impl-head and signature
+  -- variables it may mention are known to be rigid.  An instance that
+  -- already reduces it is held here.
+  | not (allConcreteHeads args) =
+    holdReducedGoal sx univ walk iface args loc scope
+  | otherwise = checkUngivenReq sx univ walk iface args loc scope
 
 -- An open goal an instance matches is reduced by that instance where its binder
 -- closes (`goalResiduals`, `residualPredsOf`), and no use poses it again.  So

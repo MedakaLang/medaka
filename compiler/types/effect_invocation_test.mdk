@@ -129,6 +129,7 @@ test "a variable of the context is charged with what answers the context" =
   let row cell = EffRow [] (Some cell)
   let runs cell = TFun unit (row cell) unit
   let goal args path = ContextGoal {
+    cgGoal = "Mk",
     cgArgs = args,
     cgAnswered = [callback path],
     cgUnanswered = [],
@@ -172,6 +173,7 @@ test "a variable of the context is charged with what answers the context" =
         (summaryUnder
           [
             ContextGoal {
+              cgGoal = "Mk a",
               cgArgs = [a],
               cgAnswered = [con "Api"],
               cgUnanswered = [],
@@ -185,17 +187,26 @@ test "a goal nothing answers is unanswered where the host could run its answer" 
   let e = Ref (EUnbound 1 1)
   let row = EffRow [] (Some e)
   let runs = TFun unit row unit
-  let goal = ContextGoal {
+  let goal unanswered = ContextGoal {
+    cgGoal = "Open e",
     cgArgs = [TEff row],
     cgAnswered = [],
-    cgUnanswered = ["Open e"],
+    cgUnanswered = unanswered,
   }
-  let unanswered mono =
-    (invocationSummary ops [goal] (Forall [] [] [] [] pure mono)).ivUnanswered
-  expectAll [
-    expectEqual ["Open e"] (unanswered runs),
-    expectEqual [] (unanswered (TFun runs pure unit)),
-  ]
+  let open unanswered mono =
+    let reached =
+      invocationSummary ops [goal unanswered] (Forall [] [] [] [] pure mono)
+    (reached.ivUnanswered, reached.ivAnswered)
+  expectAll
+    [
+      expectEqual (["Open e"], []) (open ["Open e"] runs),
+      expectEqual ([], []) (open ["Open e"] (TFun runs pure unit)),
+      -- the program answers it, and a host can by an instance of its own
+      expectEqual ([], ["Open e"]) (open [] runs),
+      expectEqual ([], []) (open [] (TFun runs pure unit)),
+      -- the program answers it but for a goal below it
+      expectEqual (["Below e"], []) (open ["Below e"] runs),
+    ]
 
 test "each authority instantiation of a head is opened, and a growing type ends" = expectAll
   [

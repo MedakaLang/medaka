@@ -535,6 +535,7 @@ productTerm axes =
     Some choices => AJoin (map (ax => AConst (productNorm ax)) choices)
     None => AProduct normed
 
+export
 isEmptyAuth : Authority -> Bool
 isEmptyAuth (AJoin []) = True
 isEmptyAuth _ = False

@@ -170,12 +170,13 @@ standaloneRows : OrdMap Unit -> List (String, Scheme) -> OrdMap Scheme
 standaloneRows names rows =
   omFromPairs (reverseL (filter (row => omHasKey (fst row) names) rows)) omEmpty
 
--- Core's own obligation contexts by bare name, the rows that carry any.
-contextsOf : List (String, PubScheme) -> OrdMap (List VecObl)
-contextsOf rows =
+-- Core's own obligation contexts by bare name, the rows of standalone bindings that carry
+-- any.  A use of a method poses its goals from the method's declaration.
+contextsOf : OrdMap Unit -> List (String, PubScheme) -> OrdMap (List VecObl)
+contextsOf standalone rows =
   omFromPairs
     (filter
-      (row => isNonEmptyL (snd row))
+      (row => omHasKey (fst row) standalone && isNonEmptyL (snd row))
       (map (row => (fst row, (snd row).psContext)) rows))
     omEmpty
 
@@ -194,6 +195,7 @@ thawInterface _ctx pi =
   let bindings = ModuleBindings {
     mbSchemes = live,
     mbStandaloneSchemes = standaloneRows pi.piStandaloneNames live,
+    mbMethodContexts = omEmpty,
   }
   let cross = CrossRun {
     universeMethodRowsRef = Ref emptyMethodRowUniverse,
@@ -213,7 +215,7 @@ thawInterface _ctx pi =
       Ref (mapSlots zonkMethodSlot pi.piMethodPredicateSlots),
     crossModuleMethodPredicateSlotsQualRef =
       Ref (qualTableOf (mapSlots zonkMethodSlot pi.piMethodPredicateSlotsQual)),
-    coreSchemeObligationsRef = Ref (contextsOf pi.piCore),
+    coreSchemeObligationsRef = Ref (contextsOf pi.piStandaloneNames pi.piCore),
     crossModuleSchemeOblsQualRef = Ref qualEmpty,
     initOrdersRef = Ref [("core", pi.piInitOrder)],
     foreignSymbolsRef = Ref omEmpty,

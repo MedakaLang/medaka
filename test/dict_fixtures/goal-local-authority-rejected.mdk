@@ -1,0 +1,14 @@
+-- EFFECTS §6.9: the local is used at two authorities, and what it performs at the second is
+-- outside the bound that the signature's authority states.
+data H (p : Authority Env) = H (String @p)
+interface Sz a where
+  sz : a -> Int
+impl Sz (H p) where
+  sz _ = 3
+rd : H p -> <Env p> Int
+rd (H s) = if optionOr "" (getEnv s) == "" then 1 else 2
+g : Sz (H p) => H p -> <Env p> Int
+g x =
+  let z y = sz y + rd y
+  z x + z (H "A1")
+main = println (g (H "B1"))

@@ -7284,3 +7284,128 @@ test "an annotation's rows are its use's, those only its context names included"
         ]),
     ),
   ]
+
+-- [body], a binding of `f` over the declarations [decls] and with no signature, and the
+-- same with the type the check prints for it as one.
+acceptedAsSigned : String -> List String -> List String -> (String, Expectation)
+acceptedAsSigned case decls body =
+  let program signature =
+    schemesOver "" (joinNl (contractDecls ++ decls ++ signature ++ body))
+  let printed schemes = filter (startsWith "f : ") schemes
+  let (errors, schemes) = program []
+  let written = printed schemes
+  let (signedErrors, signedSchemes) = program written
+  (
+    case,
+    expectAll [
+      expectEqual ([], 1) (errors, length written),
+      expectEqual ([], written) (signedErrors, printed signedSchemes),
+    ],
+  )
+
+test "the type printed for a binding is accepted as its signature" = expectEach
+  [
+    acceptedAsSigned "a row only its context names" [] ["f k x = run (cv k x)"],
+    acceptedAsSigned "an authority only its context names" [] [
+      "f k x = rd (cv k x)",
+    ],
+    acceptedAsSigned "two keys, a predicate at each" [] [
+      "f k j x y = run (cv k x) + run (cv j y)",
+    ],
+    acceptedAsSigned "an unsigned local over the goal" [] [
+      "f k x =",
+      "  let h y = run (cv k y)",
+      "  h x + h x",
+    ],
+    acceptedAsSigned "an annotated local of the same context" [] [
+      "f k x =",
+      "  let h : Cv k (Job e) (Job g) => k -> Job e -> <g> Int = k x => run (cv k x)",
+      "  h k x",
+    ],
+    acceptedAsSigned "an annotated expression under it" [] [
+      "f k x = ((k => x => run (cv k x)) : Cv k (Job e) (Job g) => k -> Job e -> <g> Int) k x",
+    ],
+  ]
+
+test "a goal that two written predicates could answer names both" =
+  let undecided subject first second =
+    "\{subject} can be answered by `\{first}` and by `\{second}`, which differ only in an effect row or an authority, and nothing here says which one is meant; state only one of them, or give the value a type that writes that row or authority out"
+  let messages lines =
+    unique (flatMessages (joinNl (contractDecls ++ lines ++ ["main = 1"])))
+  let decls = [
+    "interface Mk k r where",
+    "  mk : k -> r",
+  ]
+  expectEach [
+    (
+      "a signature",
+      expectEqual
+        [undecided "the body of `g`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+              "g k = rd (mk k)",
+            ])),
+    ),
+    (
+      "an annotation",
+      expectEqual
+        [undecided "this expression" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "g = (k => rd (mk k)) : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+            ])),
+    ),
+    (
+      "the instance head's context",
+      expectEqual
+        [undecided "impl of `g` for `G`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "interface G k where",
+              "  g : k -> <FileRead> Int",
+              "impl G (S2 k p) requires Mk k (H p), Mk k (H \"a\") where",
+              "  g (S2 k) = rd (mk k)",
+              "data S2 k (p : Authority FileRead) = S2 k",
+            ])),
+    ),
+    (
+      "a call whose authority nothing fixes",
+      expectEqual
+        [undecided "the body of `g`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "h : (Mk k (H q), Mk k (H \"a\")) => k -> Int",
+              "h _ = 0",
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> Int",
+              "g k = h k",
+            ])),
+    ),
+    (
+      "the value's type written out",
+      expectEqual
+        []
+        (messages
+          (decls
+            ++ [
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+              "g k = rd (mk k : H \"a\")",
+            ])),
+    ),
+    (
+      "no predicate of the goal's types",
+      expectEqual
+        1
+        (length
+          (messages
+            (decls
+              ++ [
+                "g : (Mk k (H p), Mk k (H \"a\")) => k -> j -> <FileRead> Int",
+                "g _ j = rd (mk j)",
+              ]))),
+    ),
+  ]

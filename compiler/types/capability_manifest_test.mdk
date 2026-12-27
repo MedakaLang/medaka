@@ -28,6 +28,7 @@ manifest atoms = CapabilityManifest {
   request = request "entry" HostInvocation,
   atoms = atoms,
   unanswered = [],
+  answered = [],
 }
 
 atom : FrozenAuthority -> FrozenAtom

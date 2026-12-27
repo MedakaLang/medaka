@@ -120,7 +120,6 @@ findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List 
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
 functionValueHint : Mono -> Mono -> Option String
-givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
 headLabel : String -> List Ty -> String
@@ -286,6 +285,8 @@ unannotatedGradedParamMsg : String -> String -> List Kind -> String
 unannotatedRowParamMsg : String -> String -> String
 unboundVarMsg : String -> String
 uncoveredGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> String -> List Mono -> String
+undecidedGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> String -> List (List Mono) -> String
+undecidedPredicateMsg : String -> List (Int, String) -> String -> List (List Mono) -> String
 undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String

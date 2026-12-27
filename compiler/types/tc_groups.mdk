@@ -1354,7 +1354,7 @@ determineGoals : ModuleCtx ->
 determineGoals mctx unownedIds quantified obls =
   sweep ()
   let dyn = dynFor mctx
-  equateGoalIndices dyn obls
+  equateGoalIndices dyn omEmpty obls
   where
     sweep () =
       determineByUniqueInstance mctx unownedIds obls

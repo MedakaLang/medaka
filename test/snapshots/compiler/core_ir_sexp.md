@@ -1,5 +1,5 @@
 # META
-source_lines=666
+source_lines=667
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -611,9 +611,10 @@ shapeSexp shape = node "abi" [
 
 manifestSexp : CapabilityManifest -> String
 manifestSexp manifest =
-  let unanswered = match manifest.unanswered
-    [] => []
-    goals => [slist (map escStr goals)]
+  let goals = match (manifest.unanswered, manifest.answered)
+    ([], []) => []
+    (unanswered, answered) =>
+      [slist (map escStr unanswered), slist (map escStr answered)]
   node
     "manifest"
     ([
@@ -624,7 +625,7 @@ manifestSexp manifest =
           ExecutedMain => "executed",
         slist (map frozenAtomSexp manifest.atoms),
       ]
-      ++ unanswered)
+      ++ goals)
 
 frozenAtomSexp : FrozenAtom -> String
 frozenAtomSexp atom = node "atom" [
@@ -817,7 +818,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DTypeSig false "shapeSexp" (TyFun (TyCon "CallableShape") (TyCon "String")))
 (DFunDef false "shapeSexp" ((PVar "shape")) (EApp (EApp (EVar "node") (ELit (LString "abi"))) (EListLit (EApp (EVar "intToString") (EFieldAccess (EVar "shape") "writtenValueArity")) (EApp (EVar "intToString") (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EFieldAccess (EVar "shape") "parameterHeads"))) (EApp (EVar "escStr") (EFieldAccess (EVar "shape") "resultHead")) (EApp (EVar "escStr") (EFieldAccess (EVar "shape") "canonicalSignature")))))
 (DTypeSig false "manifestSexp" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
-(DFunDef false "manifestSexp" ((PVar "manifest")) (EBlock (DoLet false false (PVar "unanswered") (EMatch (EFieldAccess (EVar "manifest") "unanswered") (arm (PList) () (EListLit)) (arm (PVar "goals") () (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "goals"))))))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "manifest"))) (EBinOp "++" (EListLit (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "moduleId")) (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding")) (EMatch (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol") (arm (PCon "HostInvocation") () (ELit (LString "host"))) (arm (PCon "ExecutedMain") () (ELit (LString "executed")))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "frozenAtomSexp")) (EFieldAccess (EVar "manifest") "atoms")))) (EVar "unanswered"))))))
+(DFunDef false "manifestSexp" ((PVar "manifest")) (EBlock (DoLet false false (PVar "goals") (EMatch (ETuple (EFieldAccess (EVar "manifest") "unanswered") (EFieldAccess (EVar "manifest") "answered")) (arm (PTuple (PList) (PList)) () (EListLit)) (arm (PTuple (PVar "unanswered") (PVar "answered")) () (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "unanswered"))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "answered"))))))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "manifest"))) (EBinOp "++" (EListLit (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "moduleId")) (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding")) (EMatch (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol") (arm (PCon "HostInvocation") () (ELit (LString "host"))) (arm (PCon "ExecutedMain") () (ELit (LString "executed")))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "frozenAtomSexp")) (EFieldAccess (EVar "manifest") "atoms")))) (EVar "goals"))))))
 (DTypeSig false "frozenAtomSexp" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
 (DFunDef false "frozenAtomSexp" ((PVar "atom")) (EApp (EApp (EVar "node") (ELit (LString "atom"))) (EListLit (EApp (EVar "escStr") (EFieldAccess (EVar "atom") "label")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginBuiltin") () (ELit (LString "builtin"))) (arm (PCon "OriginUnresolved") () (ELit (LString "unresolved"))) (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EApp (EVar "node") (ELit (LString "module"))) (EListLit (EApp (EVar "escStr") (EVar "mid")))))) (EApp (EVar "manifestParamSexp") (EFieldAccess (EVar "atom") "domainTop")) (EApp (EVar "frozenAuthoritySexp") (EFieldAccess (EVar "atom") "authority")))))
 (DTypeSig false "frozenAuthoritySexp" (TyFun (TyCon "FrozenAuthority") (TyCon "String")))
@@ -983,7 +984,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DTypeSig false "shapeSexp" (TyFun (TyCon "CallableShape") (TyCon "String")))
 (DFunDef false "shapeSexp" ((PVar "shape")) (EApp (EApp (EVar "node") (ELit (LString "abi"))) (EListLit (EApp (EVar "intToString") (EFieldAccess (EVar "shape") "writtenValueArity")) (EApp (EVar "intToString") (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EFieldAccess (EVar "shape") "parameterHeads"))) (EApp (EVar "escStr") (EFieldAccess (EVar "shape") "resultHead")) (EApp (EVar "escStr") (EFieldAccess (EVar "shape") "canonicalSignature")))))
 (DTypeSig false "manifestSexp" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
-(DFunDef false "manifestSexp" ((PVar "manifest")) (EBlock (DoLet false false (PVar "unanswered") (EMatch (EFieldAccess (EVar "manifest") "unanswered") (arm (PList) () (EListLit)) (arm (PVar "goals") () (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "goals"))))))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "manifest"))) (EBinOp "++" (EListLit (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "moduleId")) (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding")) (EMatch (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol") (arm (PCon "HostInvocation") () (ELit (LString "host"))) (arm (PCon "ExecutedMain") () (ELit (LString "executed")))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "frozenAtomSexp")) (EFieldAccess (EVar "manifest") "atoms")))) (EVar "unanswered"))))))
+(DFunDef false "manifestSexp" ((PVar "manifest")) (EBlock (DoLet false false (PVar "goals") (EMatch (ETuple (EFieldAccess (EVar "manifest") "unanswered") (EFieldAccess (EVar "manifest") "answered")) (arm (PTuple (PList) (PList)) () (EListLit)) (arm (PTuple (PVar "unanswered") (PVar "answered")) () (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "unanswered"))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "answered"))))))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "manifest"))) (EBinOp "++" (EListLit (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "moduleId")) (EApp (EVar "escStr") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "manifest") "request") "entry") "binding")) (EMatch (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol") (arm (PCon "HostInvocation") () (ELit (LString "host"))) (arm (PCon "ExecutedMain") () (ELit (LString "executed")))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "frozenAtomSexp")) (EFieldAccess (EVar "manifest") "atoms")))) (EVar "goals"))))))
 (DTypeSig false "frozenAtomSexp" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
 (DFunDef false "frozenAtomSexp" ((PVar "atom")) (EApp (EApp (EVar "node") (ELit (LString "atom"))) (EListLit (EApp (EVar "escStr") (EFieldAccess (EVar "atom") "label")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginBuiltin") () (ELit (LString "builtin"))) (arm (PCon "OriginUnresolved") () (ELit (LString "unresolved"))) (arm (PCon "OriginModule" (PVar "mid")) () (EApp (EApp (EVar "node") (ELit (LString "module"))) (EListLit (EApp (EVar "escStr") (EVar "mid")))))) (EApp (EVar "manifestParamSexp") (EFieldAccess (EVar "atom") "domainTop")) (EApp (EVar "frozenAuthoritySexp") (EFieldAccess (EVar "atom") "authority")))))
 (DTypeSig false "frozenAuthoritySexp" (TyFun (TyCon "FrozenAuthority") (TyCon "String")))

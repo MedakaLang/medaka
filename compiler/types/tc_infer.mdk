@@ -3264,6 +3264,7 @@ checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0 =
         (flatMap monoUnboundIds args)
     equateGoalIndices
       env.teDyn
+      declared
       (filterList (uOblArgs mctx.mcGraph >> mentionsOwn) goals)
     checkWrittenContext
       mctx

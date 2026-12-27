@@ -1,2 +1,2 @@
-ga : a e b -> (b -> <e> a e c) -> a e c
-gb : a b e -> (b -> <e> a b e) -> a b e
+ga : GA a => a e b -> (b -> <e> a e c) -> a e c
+gb : GB a => a b e -> (b -> <e> a b e) -> a b e

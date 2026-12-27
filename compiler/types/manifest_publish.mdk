@@ -91,6 +91,7 @@ publishManifests domains resolveOps inputs =
               request = request,
               atoms = frozen,
               unanswered = reached.ivUnanswered,
+              answered = reached.ivAnswered,
             },
           ))
         M.empty

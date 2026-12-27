@@ -1,6 +1,7 @@
 # META
 source_lines=19
 stages=TYPES
+diagnostics=TYPES
 # SOURCE
 -- interface method schemes (the interface param is just a free tyvar); impls
 -- typecheck-validate but add no output bindings
@@ -22,12 +23,12 @@ mapTwice f = map2 (map2 f)
 build x y = insert2 x (insert2 y empty2)
 collect c = toL c
 # TYPES
-eq2 : a -> a -> Bool
-neq2 : a -> a -> Bool
-map2 : (a -> b) -> c a -> c b
-empty2 : a b
-insert2 : a -> b a -> b a
-toL : a b -> List b
+eq2 : Eq2 a => a -> a -> Bool
+neq2 : Eq2 a => a -> a -> Bool
+map2 : Mappable2 c => (a -> b) -> c a -> c b
+empty2 : Container a => a b
+insert2 : Container b => a -> b a -> b a
+toL : Container a => a b -> List b
 useEq : Eq2 a => a -> a -> Bool
 mapTwice : (Mappable2 c, Mappable2 d) => (a -> b) -> c (d a) -> c (d b)
 build : Container b => a -> a -> b a

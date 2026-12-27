@@ -1068,8 +1068,10 @@ slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
       && monoVecSameGiven slotArgs args
   PSArgsUnknown => False
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
-      (g => slotStates iface args g.geSlot)
-      (givensOfIface gctx iface scope)
+  find (g => givenAnswers iface args g.geSlot) (givensOfIface gctx iface scope)
+givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
+  slotStates iface args slot
+    && evidenceHolds (predicateSlotKnownArgs slot.psArgs) args
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
 goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
@@ -1693,15 +1695,15 @@ if grep -Fq 'argImplDictRoutesFor :' "$tc_union_src"; then
   exit 1
 fi
 
-# The readers of the one relation between a goal and a given are the goal lookup
-# (`givenFor`), the stated-context readers (`contextVectorsAt`, `answersAt`,
-# `annotatedTypesAt`), the written-slot test (`givenAnswers`), the givens inside an
+# The readers of the one relation between a goal and a given are the stated-context
+# readers (`contextVectorsAt`, `answersAt`, `annotatedTypesAt`), the test that a given
+# answers a goal as it stands (`givenAnswers`, which `givenFor` reads), the givens inside an
 # annotation (`statedAsWritten`) and the exact return's published-given check
 # (`methodReturnResolutionValid`).
 predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
   | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
-if [ "$predicate_relation_uses" -ne 8 ]; then
-  echo "FAIL: #1318 shared goal/given relation must serve its seven readers plus its definition (got $predicate_relation_uses)"
+if [ "$predicate_relation_uses" -ne 7 ]; then
+  echo "FAIL: #1318 shared goal/given relation must serve its six readers plus its definition (got $predicate_relation_uses)"
   exit 1
 fi
 

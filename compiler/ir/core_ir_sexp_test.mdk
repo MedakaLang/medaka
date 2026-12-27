@@ -112,7 +112,8 @@ test "manifest serialization retains protocols origins domains variables joins a
     },
   ]
   let manifest protocol = CapabilityManifest {
-    unanswered = [],
+    unanswered = ["Mk a (Job \"e\")"],
+    answered = ["Num a", "Eq b"],
     request = ManifestRequest {
       entry = EntryKey { moduleId = "source", binding = "dead" },
       protocol = protocol,
@@ -136,6 +137,7 @@ test "manifest serialization retains protocols origins domains variables joins a
         "(join (var 7 (prefix none) true (some \"path\")) (const (prefix (some \"site/*\"))))",
         "(set (some \"GET\" \"POST\"))",
         "(path (some \"cfg/*\"))",
+        r#"("Mk a (Job \"e\")") ("Num a" "Eq b"))"#,
       ]
       text,
   ]

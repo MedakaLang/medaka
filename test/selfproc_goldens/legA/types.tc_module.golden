@@ -89,6 +89,7 @@ overlayHitVisible : Int -> OverlayHit -> Bool
 overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
 overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
 overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+ownContext : ModuleCtx -> String -> List VecObl
 ownMethodSlotRows : List Decl -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot)
 placeOrderRow : Int -> (String, List String) -> List (String, List String) -> List (String, List String)
 preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
@@ -97,6 +98,9 @@ processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) ->
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 publicDataScopeDecls : List Decl -> List Decl
+publishCore : Map String (List VecObl) -> ModuleBindings -> List (String, PubScheme)
+publishOwn : ModuleCtx -> ModuleBindings -> List (String, PubScheme)
+publishedCore : Option (List (String, PubScheme)) -> Map String (List VecObl) -> ModuleBindings -> List (String, PubScheme)
 quantifyWrittenContext : ModuleCtx -> List ConstraintReg -> (String, Scheme) -> (String, Scheme)
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
 recordModuleStart : GraphCtx -> String -> Unit

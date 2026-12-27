@@ -3697,6 +3697,9 @@ public export data ModuleBindings = ModuleBindings {
   mbSchemes : List (String, Scheme),
   -- Only standalone definitions owned by this module, before method overlays.
   mbStandaloneSchemes : OrdMap Scheme,
+  -- What each interface method's scheme requires of a use, by `methodContextKey`: the
+  -- interface's own predicate, and the method's context.
+  mbMethodContexts : OrdMap (List VecObl),
 }
 
 -- [xbExtern]: the binding is a foreign declaration, which takes no grant ahead of

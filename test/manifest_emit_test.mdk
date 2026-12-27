@@ -423,21 +423,86 @@ refusedUnder source grantsOf needles = withScratchDir
 test "manifest_emit: a variable of the entry's context is charged with what an instance gives it" =
   let shows fn capabilities =
     golden "context_row_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  let open fn capabilities goal =
+    shows fn "\{capabilities}\{hostsInstance goal}"
   expectEach [
-    ("the goal writes the row", shows "written" "\nStdout = true"),
-    ("the value handed back runs it", shows "handed" "\nStdout = true"),
-    ("a signature writes the goal", shows "stated" "\nStdout = true"),
-    ("an instance's head writes it", shows "fromHead" "\nStderr = true"),
-    ("a premise's instance does", shows "fromPremise" "\nStderr = true"),
+    (
+      "the goal writes the row",
+      open "written" "\nStdout = true" "Conv a (Job <Stdout | e>) (Job e2)",
+    ),
+    (
+      "the value handed back runs it",
+      open "handed" "\nStdout = true" "Conv a (Job <Stdout | e>) b",
+    ),
+    (
+      "a signature writes the goal",
+      open
+        "stated"
+        "\nStdout = true"
+        "Conv Int (Unit -> <Stdout> Int) (a -> <e> b)",
+    ),
+    (
+      "an instance's head writes it",
+      open "fromHead" "\nStderr = true" "Pick a b (Job e)",
+    ),
+    (
+      "a premise's instance does",
+      open "fromPremise" "\nStderr = true" "Lift a (Wrap b) (Wrap (Job e))",
+    ),
     (
       "a field of what an instance gives has it",
-      shows "held" "\nStderr = true\nStdout = true",
+      open "held" "\nStderr = true\nStdout = true" "Pick a Bool b",
     ),
-    ("no instance and no goal writes one", shows "passed" ""),
+    (
+      "no instance and no goal writes one",
+      open "passed" "" "Conv a b (Job e)",
+    ),
     ("the host's callback has it", shows "called" ""),
     (
       "an authority is not known, so the label is whole",
-      shows "looked" "\nEnv = true  # unresolved: authority variable `p`",
+      open
+        "looked"
+        "\nEnv = true  # unresolved: authority variable `p`"
+        "Conv a (Key p) (Key b)",
+    ),
+  ]
+
+-- The remark that the manifest leaves an instance of the host's own for [goal] to the host.
+hostsInstance : String -> String
+hostsInstance goal =
+  "\n# open: `\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"
+
+unansweredGoal : String -> String
+unansweredGoal goal =
+  "\n# unresolved: no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
+
+-- A method's type has the predicate of its interface, which chooses the code that runs.
+test "manifest_emit: a method as the entry is charged with its instances" =
+  let shows fn =
+    golden
+      "open_goal_plugin.mdk"
+      fn
+      "[package.capabilities]\nStdout = true\{hostsInstance "Make a b"}"
+  expectEach [
+    ("the interface's predicate", shows "make"),
+    ("the method's own context", shows "remake"),
+  ]
+
+-- An instance answers a goal when its premises have answers that end.
+test "manifest_emit: an instance that needs its own answer answers nothing" =
+  let shows fn capabilities =
+    golden "open_goal_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  expectEach [
+    ("one instance", shows "looped" (unansweredGoal "Loop (Box a) b")),
+    (
+      "two instances, each through the other",
+      shows
+        "pinged"
+        "\{unansweredGoal "Ping (Box a) b"}\{unansweredGoal "Pong (Box a) b"}",
+    ),
+    (
+      "another instance ends the recursion",
+      shows "ended" "\nStderr = true\{hostsInstance "Deep (Box a) b"}",
     ),
   ]
 
@@ -445,14 +510,15 @@ test "manifest_emit: a variable of the entry's context is charged with what an i
 test "manifest_emit: a goal no instance answers is printed as unresolved" =
   let shows fn capabilities =
     golden "bare_goal_plugin.mdk" fn "[package.capabilities]\{capabilities}"
-  let unanswered goal =
-    "\n# unresolved: no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
   expectEach [
-    ("a goal over variables alone", shows "bare" "\nStdout = true"),
-    ("no instance", shows "unanswered" (unanswered "Open a (Job e)")),
+    (
+      "a goal over variables alone",
+      shows "bare" "\nStdout = true\{hostsInstance "Make a b"}",
+    ),
+    ("no instance", shows "unanswered" (unansweredGoal "Open a (Job e)")),
     (
       "no instance, over variables alone",
-      shows "unansweredBare" (unanswered "Open a b"),
+      shows "unansweredBare" (unansweredGoal "Open a b"),
     ),
     ("the context writes the row", shows "closed" ""),
     ("a goal over the argument alone", shows "compared" ""),

@@ -78,7 +78,6 @@ import types.tc_mono.{
   matchTyMono,
   matchTyMonos,
   mergeSubstPreferConcrete,
-  evidenceHolds,
   monoHasAuthority,
   monoHasQualifier,
   monoSizes,
@@ -98,7 +97,6 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   ambiguousOverlapMsg,
-  givenQualifiersDifferMsg,
   instanceQualifiersDifferMsg,
   instanceRowsDifferMsg,
   instanceHeadDiffersMsg,
@@ -110,7 +108,9 @@ import types.effect_authority.{
   authNorm,
   authTop,
   authvarId,
+  authvarLevel,
   authVars,
+  isClosedLevel,
 }
 import types.tc_env.{
   scopeRows,
@@ -146,7 +146,8 @@ import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
-  answersAt, contextVectorsAt, givenEntryRoute, givenFor, noteAssumption
+  answersAsItStands, contextVectorsAt, givenEntryRoute, givenFor,
+  noteAssumption, statedAsItStands
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
@@ -173,7 +174,6 @@ import support.util.{
   contains,
   filterList,
   isEmptyL,
-  isNonEmptyL,
   listLen,
   lookupAssoc,
   orElseOpt,
@@ -1244,18 +1244,6 @@ reportHeadQualifiers sx iface tys subst goals =
       sx.sxSite
       (instanceQualifiersDifferMsg iface.irName heads goals)
 
--- The same judgment for a goal a given answers: the given's dictionary was
--- built at the given's own vector.
-export
-reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
-reportGivenQualifiers sx iface given goals =
-  if not (evidenceHolds given goals) then
-    pushTypeErrorOnceAt
-      sx.sxModule
-      TAuthority
-      sx.sxSite
-      (givenQualifiersDifferMsg iface.irName given goals)
-
 -- Before a scope takes the least solution of its authorities, a goal it
 -- recorded gives each of its still-open qualifiers the bound its evidence
 -- requires.  A value that reaches a method through an argument has a qualifier
@@ -1267,7 +1255,9 @@ reportGivenQualifiers sx iface given goals =
 -- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
 -- Nothing is selected and nothing reported here: a debt over a written or
--- rigid authority is the checker's to judge (`reportHeadQualifiers`).
+-- rigid authority is the checker's to judge (`reportHeadQualifiers`).  A given at
+-- another authority is the evidence only where no instance has the goal's types, as one at
+-- another row is (`equateGoalIndices`).
 export
 settleGoalQualifiers : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Unit
 settleGoalQualifiers sx scope iface goals =
@@ -1281,13 +1271,15 @@ settleQualifiersWithin : SiteCtx ->
   Unit
 settleQualifiersWithin sx scope depth iface goals
   | depth <= 0 || not (anyList monoHasAuthority goals) = ()
-  | otherwise = match contextVectorsAt sx.sxModule iface goals scope
-    [] =>
-      each
-        (settleRowQualifiers sx scope depth goals)
-        (goalRows sx.sxModule iface goals)
-    [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
-    _ => ()
+  | otherwise =
+    let rows = goalRows sx.sxModule iface goals
+    match contextVectorsAt sx.sxModule iface goals scope
+      [] => each (settleRowQualifiers sx scope depth goals) rows
+      _ if not (statedAsItStands sx.sxModule iface goals scope)
+        && anyList (rowTypesMatch goals) rows =>
+        each (settleRowQualifiers sx scope depth goals) rows
+      [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
+      _ => ()
 
 -- One instance the goal can still come to select.  A goal is settled while
 -- some of its variables are open (a numeric literal is defaulted after its
@@ -1319,7 +1311,7 @@ undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
   where
     go depth iface goals
       | goalVectorClosed goals
-        || isNonEmptyL (answersAt sx.sxModule iface goals scope) = []
+        || answersAsItStands sx.sxModule iface goals scope = []
       | depth <= 0 = goals
       | otherwise =
         let rows = goalRows sx.sxModule iface goals
@@ -1384,7 +1376,9 @@ authorityOpen : ModuleCtx -> Authority -> Bool
 authorityOpen mctx q =
   anyList
     (cell =>
-      not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value))
+      not
+        (isClosedLevel (authvarLevel cell)
+          || IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value))
     (authVars (authNorm q))
 
 -- Exact prerequisite routing consumes the complete predicate vector and the row

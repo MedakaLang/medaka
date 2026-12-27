@@ -2267,7 +2267,12 @@ The rows and authorities that a written context names are its declaration's own,
 of its type are, though its type names none of them: rigid in the body, and quantified, so that
 each use answers the context at its own
 (`test/dict_fixtures/goal-stated-index-each-use.mdk`,
-`test/dict_fixtures/goal-stated-index-each-use-rejected.mdk`). That is one rule for every
+`test/dict_fixtures/goal-stated-index-each-use-rejected.mdk`), and a row of the type may name an
+authority that the context alone binds, as in `g : Cv k a (H p) => k -> a -> <Env p> Int`
+(`test/dict_fixtures/goal-context-binds-authority.mdk`,
+`test/dict_fixtures/goal-context-binds-authority-rejected.mdk`). So the type that `check` prints for
+a binding is accepted as its signature where its context names no type variable that its type lacks
+(DICT-SEMANTICS §4.1 G5, [#4121](https://github.com/MedakaLang/medaka/issues/4121)). That is one rule for every
 declaration that can write a context: the signature of a binding, the type of an interface's
 method, for the body an instance supplies and for a default body alike
 (`test/dict_fixtures/contract-method-row.mdk`,
@@ -2276,7 +2281,11 @@ method, for the body an instance supplies and for a default body alike
 each of its methods (`test/dict_fixtures/contract-requires-row.mdk`,
 `test/dict_fixtures/contract-requires-row-rejected.mdk`). An expression annotation is no such
 declaration: its type variables are its own to declare, and its rows and authorities are chosen
-at the use (§5.1).
+at the use (§5.1). While the annotated expression is checked they are the annotation's and no goal
+in it chooses them; once it is, a goal of the annotation's context takes the rows and authorities of
+the predicate of its types that the enclosing declaration states, like any other goal of that body
+(`test/dict_fixtures/goal-annotated-under-signature.mdk`,
+`test/dict_fixtures/goal-annotated-under-signature-rejected.mdk`).
 
 **Goals that are one.** Two goals an unsigned binding carries are one goal, with one dictionary
 and one instance of each index, when they are the same but for variables that are *the goal's
@@ -2411,16 +2420,28 @@ Precision, not soundness, is what the rule costs: `sort [a, b]` at
 its methods return only what they were given.
 
 A given is evidence built at one type. It answers a goal only when the goal is
-that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
+that type, rows, qualifiers and authorities included: `Runner (Unit -> Unit) =>` does not
 answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
 at `List (String @q)` is the use at `List String` an instance at that head
-gives. A row or an authority of the goal that is still a variable inference may solve is no type
+gives. Two authorities are compared as two rows are: under `g : Sz (H p) => H p -> Int` the goal
+`Sz (H q)` of an unsigned local at an authority `q` of its own is another goal than the given's, which
+the local's scheme carries or an instance answers
+(`test/dict_fixtures/goal-local-authority.mdk`,
+`test/dict_fixtures/goal-local-authority-rejected.mdk`). A row or an authority of the goal that is still a variable inference may solve is no type
 of its own yet. Where the goal and one predicate in scope agree in their types, no other
 predicate in scope and no instance does, the predicate is the evidence and the goal is at its
 rows and authorities: `g : Conv a b (Job e) => a -> b -> <e> Int` with
 `g x w = work (conv x w)` runs `e` (`test/dict_fixtures/goal-answered-by-given.mdk`,
 `test/dict_fixtures/goal-answered-by-given-rejected.mdk`,
-`test/dict_fixtures/goal-two-givens-rejected.mdk`). An annotation's context states every goal over the
+`test/dict_fixtures/goal-two-givens-rejected.mdk`,
+`test/dict_fixtures/goal-local-authority-no-instance-rejected.mdk`). The type variables that a
+signature or an annotation declares are rigid in that comparison: under
+`(Mk a (Job e), Mk b (Job f)) =>` the goal `Mk a (Job ?r)` has the one predicate `Mk a (Job e)`, since
+`b` is never `a` (`test/dict_fixtures/goal-declared-variables-rigid.mdk`,
+`test/dict_fixtures/goal-declared-variables-rigid-rejected.mdk`). Where two predicates have the
+goal's types and nothing fixes its index, the error names them both. Where an instance has the
+goal's types and the predicate of those types does not hold as the goal stands, the goal is
+the instance's. An annotation's context states every goal over the
 type variables the annotation declares that no instance answers as it stands, and is no evidence for
 one: a goal that neither covers is refused (DICT-SEMANTICS §4.1), and one whose types a single
 predicate has takes that predicate's rows and authorities. The enclosing binder discharges it where
@@ -2585,12 +2606,23 @@ declared variance (§6.4). Starting positive at the entry's type:
   authority so determined is not known, so its label is charged whole.
   `plugin k = work (conv k (Job loud))` has the manifest `Stdout`, by its
   goal, though its own row is a variable. Every goal of the entry's scheme is read so,
-  one whose arguments are all variables included.
+  one whose arguments are all variables included, and a method's scheme has the predicate of its
+  interface beside the context its signature writes: the entry `mk` of
+  `interface Mk k r where mk : k -> r` is charged with what the instances of `Mk` give.
 - a goal that names a variable in a charged position, and that no instance in the
-  program could answer, is unanswered: a module that imports these can declare its
+  program answers, is unanswered: a module that imports these can declare its
   instance, and that instance can perform any effect. No list of labels covers it, so
   `manifest` prints it as `# unresolved` under the labels, and every policy refuses the
-  entry.
+  entry. An instance whose head admits the goal answers it when each goal of its `requires` is
+  answered, and what answers is the least such set: under
+  `impl Mk (Box a) (Box b) requires Mk a b` alone nothing answers `Mk k r`, since each answer would
+  need another, and with `impl Mk Bool (Job <Stderr>)` beside it something does.
+- **the verdict speaks for the modules given.** A goal that names a variable in a charged
+  position and that the program does answer is open still: a host can declare an instance for a
+  type of its own and call the entry at that type. That instance is the host's own code, as a
+  function value the host supplies is, so what it performs is not charged and the verdict stands.
+  Both verbs say so in one line for each such goal: `manifest` as `# open`, and `check-policy`
+  under its verdict.
 
 `manifest` and `check-policy` share this summary
 (`compiler/types/effect_invocation.mdk`).

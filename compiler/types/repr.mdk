@@ -487,6 +487,12 @@ renderConstraintCtx ctx cnt xs0 = go xs0
           joinWith " " (labelOf o.voIface :: map (ppGo ctx cnt 3) o.voArgs)
       s :: go rest
 
+-- The goal [iface args] as a program writes it, its variables named in their own order.
+export
+ppGoal : IfaceRef -> List Mono -> String
+ppGoal iface args =
+  joinWith " " (iface.irName :: ppEach (Ref noTypeNames) (Ref 0) 3 args)
+
 -- [ir]'s name, qualified by its declaring module when [others] holds a different
 -- interface of the same spelling.
 export

@@ -122,7 +122,7 @@ pushIncompleteImpl : ModuleCtx -> (Option Loc, String) -> Unit
 receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
 registerMethodBodyGrants : GraphCtx -> IfaceRef -> String -> List Mono -> MethodBodyInstance -> ScopeId -> Unit
 registerReceiverGiven : GraphCtx -> IfaceRef -> List String -> MethodBodyInstance -> ScopeId -> Unit
-reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> Option Loc -> (IfaceRef, List Mono) -> Unit
+reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> List PredicateSlot -> Option Loc -> (IfaceRef, List Mono) -> Unit
 reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Unit
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool

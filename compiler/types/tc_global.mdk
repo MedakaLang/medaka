@@ -106,6 +106,7 @@ import types.tc_diag_text.{
   pinsTyvarMsg,
   superContextNoImplMsg,
   superContextUndeclaredMsg,
+  undecidedPredicateMsg,
   undeclaredImplPredicateMsg,
   undeclaredImplPrerequisiteMsg,
 }
@@ -206,6 +207,9 @@ import types.tc_decls.{
 }
 import types.tc_solve_givens.{
   givenAnswers,
+  hasIndexOutside,
+  predicateSlotKnownArgs,
+  slotHasTypes,
   knownPredicateSlot,
   methodLevelPredicateSlots,
   predicateSlotKnownSupers,
@@ -315,7 +319,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{drop, get, indexed, partition, range, reverse, zip}
+import list.{drop, get, indexed, partition, range, reverse, zip, take}
 import string.{join}
 import types.effect_authority.{Authority(..)}
 import types.effect_rows.{EffRow(..), effrowNorm}
@@ -3149,7 +3153,8 @@ checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
               sx.sxModule.mcGraph.graphRun.localAbs.lasQuantified.value)
           (flatMap monoUnboundIds (snd leaf))
     fold
-      (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
+      (_ leaf =>
+        reportImplHeadResidual sx.sxModule subject roots givens loc leaf)
       ()
       (filterList (leaf => not (ofMethod leaf || ofLocal leaf)) leaves)
 
@@ -3222,10 +3227,11 @@ constraintPredicateSlot mctx sigVars tvs (Constraint { constraintHead = h, const
 reportImplHeadResidual : ModuleCtx ->
   String ->
   List (String, Int) ->
+  List PredicateSlot ->
   Option Loc ->
   (IfaceRef, List Mono) ->
   Unit
-reportImplHeadResidual mctx subject roots loc (iface, args) =
+reportImplHeadResidual mctx subject roots givens loc (iface, args) =
   let ids = flatMap monoUnboundIds args
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
@@ -3235,7 +3241,16 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then
     ()
   else if allList (i => containsI i headIds) ids then
+    let vectorOf s = predicateSlotKnownArgs s.psArgs
+    let stating = filterList (slotHasTypes iface args) givens
     let msg = match (map normalize args, rendered)
+      _ if listLen stating > 1
+        && hasIndexOutside (flatMap vectorOf givens) args =>
+        undecidedPredicateMsg
+          subject
+          named
+          written.wiName
+          (map vectorOf (take 2 stating))
       ([TVar _], [vname]) =>
         undeclaredImplPrerequisiteMsg subject written.wiName vname
       _ => undeclaredImplPredicateMsg subject pred

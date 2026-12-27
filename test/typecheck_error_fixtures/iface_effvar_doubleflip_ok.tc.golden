@@ -1,1 +1,1 @@
-probe : a -> ((Unit -> <e> Unit) -> Int) -> Int
+probe : A4 a => a -> ((Unit -> <e> Unit) -> Int) -> Int

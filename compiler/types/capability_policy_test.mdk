@@ -36,6 +36,7 @@ judgeWith unanswered domains atoms policy = match (manifestAllowed
   (domains ++ [("Net", PPrefix None), ("FFI", PPrefix None)])
   CapabilityManifest {
     unanswered = unanswered,
+    answered = [],
     request = ManifestRequest {
       entry = EntryKey { moduleId = "entry", binding = "main" },
       protocol = HostInvocation,

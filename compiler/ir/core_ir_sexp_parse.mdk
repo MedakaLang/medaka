@@ -832,7 +832,10 @@ toManifest (SList ((SAtom "manifest") :: mid :: binding :: protocol :: (SList at
   },
   atoms = map toFrozenAtom atoms,
   unanswered = match rest
-    [SList goals] => map toStr goals
+    [SList goals, _] => map toStr goals
+    _ => [],
+  answered = match rest
+    [_, SList goals] => map toStr goals
     _ => [],
 }
 toManifest other =

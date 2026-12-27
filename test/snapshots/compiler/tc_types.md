@@ -1,5 +1,5 @@
 # META
-source_lines=4207
+source_lines=4210
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3701,6 +3701,9 @@ public export data ModuleBindings = ModuleBindings {
   mbSchemes : List (String, Scheme),
   -- Only standalone definitions owned by this module, before method overlays.
   mbStandaloneSchemes : OrdMap Scheme,
+  -- What each interface method's scheme requires of a use, by `methodContextKey`: the
+  -- interface's own predicate, and the method's context.
+  mbMethodContexts : OrdMap (List VecObl),
 }
 
 -- [xbExtern]: the binding is a foreign declaration, which takes no grant ahead of
@@ -4512,7 +4515,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())
-(DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme")))))) ())
+(DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "mbMethodContexts" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))))) ())
 (DData Public "ExportBinding" () ((variant "ExportBinding" (ConNamed (field "xbScheme" (TyCon "Scheme")) (field "xbStandalone" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "xbExtern" (TyCon "Bool")) (field "xbDictionary" (TyCon "Bool"))))) ())
 (DData Public "LocalBinder" () ((variant "LocalBinder" (ConNamed (field "lbName" (TyCon "String")) (field "lbLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "lbMono" (TyCon "Mono")) (field "lbContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DData Public "ModuleSeed" () ((variant "ModuleSeed" (ConNamed (field "msSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "msImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "msImportedNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msImportedExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msImportedDictNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msSuppliers" (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "String")))))))) ())
@@ -4850,7 +4853,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())
-(DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme")))))) ())
+(DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "mbMethodContexts" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))))) ())
 (DData Public "ExportBinding" () ((variant "ExportBinding" (ConNamed (field "xbScheme" (TyCon "Scheme")) (field "xbStandalone" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "xbExtern" (TyCon "Bool")) (field "xbDictionary" (TyCon "Bool"))))) ())
 (DData Public "LocalBinder" () ((variant "LocalBinder" (ConNamed (field "lbName" (TyCon "String")) (field "lbLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "lbMono" (TyCon "Mono")) (field "lbContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DData Public "ModuleSeed" () ((variant "ModuleSeed" (ConNamed (field "msSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "msImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "msImportedNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msImportedExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msImportedDictNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msSuppliers" (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "String")))))))) ())

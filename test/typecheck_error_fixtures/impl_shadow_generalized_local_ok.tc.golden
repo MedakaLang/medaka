@@ -1,2 +1,2 @@
-p : a -> Bool
-sel : a -> b -> b
+p : P a => a -> Bool
+sel : F a => a -> b -> b

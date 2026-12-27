@@ -1,25 +1,29 @@
 annotatedTypesAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
+answersAsItStands : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 answersAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
-contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
+contextTypesAt : ModuleCtx -> ScopeId -> List Mono
+contextVarsAt : ModuleCtx -> ScopeId -> List Int
 contextVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
+evidenceContextsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List StatedContext
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
-givenArgs : GivenEntry -> List Mono
 givenEntryRoute : GraphCtx -> GivenEntry -> (String -> Route) -> Route
 givenEvidence : GivenEntry -> SolverEvidence
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
 givenTraceKind : GivenEntry -> AssumptionTraceKind
-givenVectorAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mono)
 givensOfIface : GraphCtx -> IfaceRef -> ScopeId -> List GivenEntry
 givensOfScope : GraphCtx -> Int -> List GivenEntry
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+hasEmptyAuthority : Mono -> Bool
+hasIndexOutside : List Mono -> List Mono -> Bool
 ifaceVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
 methodLevelPredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Constraint -> PredicateSlot
 methodLevelPredicateSlots : ModuleCtx -> Ty -> SigVars -> List (String, Mono) -> List PredicateSlot
 noteAssumption : GraphCtx -> ScopeId -> GivenEntry -> Unit
+openScopes : ModuleCtx -> List Int
 predicateNodeKey : IfaceRef -> List Mono -> String
 predicateSlotIds : List PredicateSlot -> List Int
 predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
@@ -36,6 +40,7 @@ slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
 slotsGivenWithin : GraphCtx -> ScopeId -> ScopeId -> List PredicateSlot
 slotsOfContexts : ModuleCtx -> ScopeId -> List StatedContext -> List PredicateSlot
 stateContext : ModuleCtx -> ScopeId -> StatedContext -> Unit
+statedAsItStands : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 statedContextsAt : ModuleCtx -> ScopeId -> List StatedContext
 untypedVarIds : List StatedContext -> List Int
 vectorsStating : (PredicateSlot -> Bool) -> List PredicateSlot -> List (List Mono)

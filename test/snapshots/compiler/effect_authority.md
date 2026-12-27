@@ -1,5 +1,5 @@
 # META
-source_lines=1020
+source_lines=1021
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -539,6 +539,7 @@ productTerm axes =
     Some choices => AJoin (map (ax => AConst (productNorm ax)) choices)
     None => AProduct normed
 
+export
 isEmptyAuth : Authority -> Bool
 isEmptyAuth (AJoin []) = True
 isEmptyAuth _ = False
@@ -1161,7 +1162,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "collect" ((PCons (PCon "AProduct" (PVar "axes")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EApp (EVar "productTerm") (EVar "axes")) (arm (PCon "AProduct" (PVar "normed")) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EBinOp "::" (EApp (EVar "AProduct") (EVar "normed")) (EVar "tuples"))) (EVar "vars")))) (arm (PVar "other") () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "other") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars"))))))
 (DTypeSig false "productTerm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Authority")))
 (DFunDef false "productTerm" ((PVar "axes")) (EBlock (DoLet false false (PVar "normed") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "authNorm") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEmptyAuth") (EApp (EVar "snd") (EVar "a"))))) (EVar "normed")) (EApp (EVar "AJoin") (EListLit)) (EMatch (EApp (EVar "axisConstants") (EVar "normed")) (arm (PCon "Some" (PVar "choices")) () (EApp (EVar "AJoin") (EApp (EApp (EVar "map") (ELam ((PVar "ax")) (EApp (EVar "AConst") (EApp (EVar "productNorm") (EVar "ax"))))) (EVar "choices")))) (arm (PCon "None") () (EApp (EVar "AProduct") (EVar "normed"))))))))
-(DTypeSig false "isEmptyAuth" (TyFun (TyCon "Authority") (TyCon "Bool")))
+(DTypeSig true "isEmptyAuth" (TyFun (TyCon "Authority") (TyCon "Bool")))
 (DFunDef false "isEmptyAuth" ((PCon "AJoin" (PList))) (EVar "True"))
 (DFunDef false "isEmptyAuth" (PWild) (EVar "False"))
 (DTypeSig false "axisConstants" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))))
@@ -1447,7 +1448,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "collect" ((PCons (PCon "AProduct" (PVar "axes")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EApp (EVar "productTerm") (EVar "axes")) (arm (PCon "AProduct" (PVar "normed")) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EBinOp "::" (EApp (EVar "AProduct") (EVar "normed")) (EVar "tuples"))) (EVar "vars")))) (arm (PVar "other") () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "other") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars"))))))
 (DTypeSig false "productTerm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Authority")))
 (DFunDef false "productTerm" ((PVar "axes")) (EBlock (DoLet false false (PVar "normed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "authNorm") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEmptyAuth") (EApp (EVar "snd") (EVar "a"))))) (EVar "normed")) (EApp (EVar "AJoin") (EListLit)) (EMatch (EApp (EVar "axisConstants") (EVar "normed")) (arm (PCon "Some" (PVar "choices")) () (EApp (EVar "AJoin") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ax")) (EApp (EVar "AConst") (EApp (EVar "productNorm") (EVar "ax"))))) (EVar "choices")))) (arm (PCon "None") () (EApp (EVar "AProduct") (EVar "normed"))))))))
-(DTypeSig false "isEmptyAuth" (TyFun (TyCon "Authority") (TyCon "Bool")))
+(DTypeSig true "isEmptyAuth" (TyFun (TyCon "Authority") (TyCon "Bool")))
 (DFunDef false "isEmptyAuth" ((PCon "AJoin" (PList))) (EVar "True"))
 (DFunDef false "isEmptyAuth" (PWild) (EVar "False"))
 (DTypeSig false "axisConstants" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))))

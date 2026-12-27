@@ -539,6 +539,32 @@ test "diff_compiler_check_policy: a goal no instance answers is refused by every
     ("a goal over the argument alone", accepted "compared"),
   ]
 
+test "diff_compiler_check_policy: what a host answers by an instance of its own is named and not judged" =
+  let file = "test/check_policy_fixtures/open_goal_plugin.mdk"
+  let named goal =
+    "   `\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover\n"
+  let accepted fn allow goal =
+    let argv = ["check-policy", underRoot file, "--allow", allow, "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll
+          ["accepted. \{fn} requires only <\{allow}>\n\{named goal}"]
+          out,
+      ]
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  let refused fn allow words = refuseCase fn file allow fn "rejected." words
+  expectEach [
+    ("a method", accepted "make" "Stdout" "Make a b"),
+    ("a method with a context", accepted "remake" "Stdout" "Make a b"),
+    ("a recursion that ends", accepted "ended" "Stderr" "Deep (Box a) b"),
+    ("a refused method", refused "make" "Stderr" (named "Make a b")),
+    (
+      "an instance that needs its own answer",
+      refused "looped" "Stdout,Stderr" "no instance in the program answers",
+    ),
+  ]
+
 -- The #2047 control flips only entry presence and must still accept.
 test "diff_compiler_check_policy: a variable of the entry's context is what an instance gives it" =
   let file = "test/check_policy_fixtures/context_row_plugin.mdk"
