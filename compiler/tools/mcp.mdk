@@ -61,7 +61,7 @@ import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, flushStores, newSession}
 import tools.mcp_dispatch.{
-  explainDescription, explainReply, explainSchema, saysWhere
+  explainDescription, explainReply, explainSchema, isTokenOnLine, saysWhere
 }
 import tools.change_check.{Toolchain(..)}
 import tools.agent_rename.{wordMentions}
@@ -1269,14 +1269,20 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
       (Some col, Some symbol) =>
         let nearest =
           head (sortOn (c => abs (c - col)) (symbolColumns src line symbol))
-        typeAtOneCol
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          path
-          src
-          line
-          (optionOr col nearest)
+        -- An operator or a literal of the line is the place asked about, and has
+        -- no type of a name: the column is not read as another place.
+        if isNone nearest && isTokenOnLine src line symbol then
+          NoNameThere
+            "`\{symbol}` on line \{intToString (line + 1)} of '\{path}' is not a name, so it has no type here."
+        else
+          typeAtOneCol
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            path
+            src
+            line
+            (optionOr col nearest)
       (None, None) =>
         TypeRefused
           (toolArgError
@@ -1439,6 +1445,10 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
           succeeded
             (PlainText
               "\{why}\nNote: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, which medaka_check lists.")
+        (NoNameThere why, None) if refusals > 0 =>
+          succeeded
+            (PlainText
+              "\{why}\nNote: the project's target profile refuses this program, as medaka_check says.")
         (NoNameThere why, None) => succeeded (PlainText why)
         (TypeRefused reply, _) => reply
 

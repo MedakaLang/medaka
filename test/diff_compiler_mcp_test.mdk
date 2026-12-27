@@ -1837,6 +1837,17 @@ test "mcp medaka_explain says so as well when a name and a column name the place
         "the program has 1 error, so `medaka check` refuses it",
       ])
 
+-- An operator is not a name.  Asked about with a column, it is still the place:
+-- the column is not read as the name beside it, whose type would stand over the
+-- operator's dispatch.
+test "mcp medaka_explain gives an operator named with a column its dispatch, and no type of a name beside it" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      "main : <Stdout> Unit\nmain = println (1 + 2)\n"
+      [("line", JInt 2), ("symbol", JString "+"), ("col", JInt 8)]
+      ["{\"dispatch\":{\"answer\":\"dispatches\"", "\"name\":\"add\""])
+
 -- A program its target profile refuses has no error of its own: its types are
 -- those of the check, and `medaka check` exits 1 on it all the same.
 test "mcp medaka_explain says a program is refused by its target profile, beside a type or a dispatch" =

@@ -1,5 +1,5 @@
 # META
-source_lines=952
+source_lines=958
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
@@ -161,6 +161,12 @@ columnsAt index tokens line (Nearest token col) =
   match sortOn (at => abs (at - col)) named
     nearest :: _ => [nearest]
     [] => option [] (_ => [col]) (utf16PositionToOffset index line col)
+
+-- Whether [token] is a token of line [line] of [src], a name or not.
+export
+isTokenOnLine : String -> Int -> String -> Bool
+isTokenOnLine src line token =
+  not (isEmpty (columnsOf (indexSource src) (tokensOf src) line token))
 
 -- The columns of the token [token] on a line.
 columnsOf : SourceIndex -> List Tok -> Int -> String -> List Int
@@ -994,6 +1000,8 @@ implJson sources facts =
 (DFunDef false "columnsAt" ((PVar "index") PWild (PVar "line") (PCon "ByColumn" (PVar "col"))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam (PWild) (EListLit (EVar "col")))) (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EVar "index")) (EVar "line")) (EVar "col"))))
 (DFunDef false "columnsAt" ((PVar "index") (PVar "tokens") (PVar "line") (PCon "BySymbol" (PVar "token"))) (EApp (EApp (EApp (EApp (EVar "columnsOf") (EVar "index")) (EVar "tokens")) (EVar "line")) (EVar "token")))
 (DFunDef false "columnsAt" ((PVar "index") (PVar "tokens") (PVar "line") (PCon "Nearest" (PVar "token") (PVar "col"))) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EApp (EVar "columnsOf") (EVar "index")) (EVar "tokens")) (EVar "line")) (EVar "token"))) (DoExpr (EMatch (EApp (EApp (EVar "sortOn") (ELam ((PVar "at")) (EApp (EVar "abs") (EBinOp "-" (EVar "at") (EVar "col"))))) (EVar "named")) (arm (PCons (PVar "nearest") PWild) () (EListLit (EVar "nearest"))) (arm (PList) () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam (PWild) (EListLit (EVar "col")))) (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EVar "index")) (EVar "line")) (EVar "col"))))))))
+(DTypeSig true "isTokenOnLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isTokenOnLine" ((PVar "src") (PVar "line") (PVar "token")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EApp (EApp (EVar "columnsOf") (EApp (EVar "indexSource") (EVar "src"))) (EApp (EVar "tokensOf") (EVar "src"))) (EVar "line")) (EVar "token")))))
 (DTypeSig false "columnsOf" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "columnsOf" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "token")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "text"))) (EBinOp "==" (EVar "text") (EVar "token")))) (EApp (EApp (EApp (EVar "tokensOnLine") (EVar "index")) (EVar "tokens")) (EVar "line")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Place")))))))
@@ -1188,6 +1196,8 @@ implJson sources facts =
 (DFunDef false "columnsAt" ((PVar "index") PWild (PVar "line") (PCon "ByColumn" (PVar "col"))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam (PWild) (EListLit (EVar "col")))) (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EMethodRef "index")) (EVar "line")) (EVar "col"))))
 (DFunDef false "columnsAt" ((PVar "index") (PVar "tokens") (PVar "line") (PCon "BySymbol" (PVar "token"))) (EApp (EApp (EApp (EApp (EVar "columnsOf") (EMethodRef "index")) (EVar "tokens")) (EVar "line")) (EVar "token")))
 (DFunDef false "columnsAt" ((PVar "index") (PVar "tokens") (PVar "line") (PCon "Nearest" (PVar "token") (PVar "col"))) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EApp (EVar "columnsOf") (EMethodRef "index")) (EVar "tokens")) (EVar "line")) (EVar "token"))) (DoExpr (EMatch (EApp (EApp (EVar "sortOn") (ELam ((PVar "at")) (EApp (EMethodRef "abs") (EBinOp "-" (EVar "at") (EVar "col"))))) (EVar "named")) (arm (PCons (PVar "nearest") PWild) () (EListLit (EVar "nearest"))) (arm (PList) () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam (PWild) (EListLit (EVar "col")))) (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EMethodRef "index")) (EVar "line")) (EVar "col"))))))))
+(DTypeSig true "isTokenOnLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isTokenOnLine" ((PVar "src") (PVar "line") (PVar "token")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EApp (EApp (EVar "columnsOf") (EApp (EVar "indexSource") (EVar "src"))) (EApp (EVar "tokensOf") (EVar "src"))) (EVar "line")) (EVar "token")))))
 (DTypeSig false "columnsOf" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "columnsOf" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "token")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "text"))) (EBinOp "==" (EVar "text") (EVar "token")))) (EApp (EApp (EApp (EVar "tokensOnLine") (EMethodRef "index")) (EVar "tokens")) (EVar "line")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Place")))))))

@@ -377,7 +377,7 @@ answer is the type, a newline and the dispatches; it decides nothing itself. Whe
 there is no dispatch the answer is the type alone; the type is read from an analysis
 that goes on past an error, so for a program with errors a note follows it: `medaka
 check` refuses the file, and the type is not one of a program that checks. A program
-with no error that its project's target profile refuses is judged as `medaka check`
+with no error that its project's target profile refuses is judged as `medaka_check`
 judges it: a note says the profile refuses it, with every answer about it, and nothing
 is held back, its types and dispatches being those of the check (`targetRefusals`,
 `refusedBecause`). An operator or a literal is not a

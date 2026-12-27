@@ -158,6 +158,12 @@ columnsAt index tokens line (Nearest token col) =
     nearest :: _ => [nearest]
     [] => option [] (_ => [col]) (utf16PositionToOffset index line col)
 
+-- Whether [token] is a token of line [line] of [src], a name or not.
+export
+isTokenOnLine : String -> Int -> String -> Bool
+isTokenOnLine src line token =
+  not (isEmpty (columnsOf (indexSource src) (tokensOf src) line token))
+
 -- The columns of the token [token] on a line.
 columnsOf : SourceIndex -> List Tok -> Int -> String -> List Int
 columnsOf index tokens line token =
