@@ -912,6 +912,25 @@ static int call_ioPoll(const mdk_vm_word *args, mdk_vm_word *result, const struc
   return 1;
 }
 
+extern long long mdk_io_watch(long long, long long, long long);
+static int call_ioWatch(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_array(args[1], 0)) return 0;
+  if (!mdk_vm_native_word(args[2], "Int")) return 0;
+  *result = mdk_io_watch(args[0], args[1], args[2]);
+  return 1;
+}
+
+extern void mdk_io_watch_end(long long);
+static int call_ioWatchEnd(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  mdk_io_watch_end(args[0]);
+  *result = 1;
+  return 1;
+}
+
 extern long long mdk_is_symlink(long long, long long);
 static int call_isSymlink(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1880,6 +1899,8 @@ static const mdk_vm_extern externs[] = {
   {"intShiftRight", 2, call_intShiftRight, 0},
   {"intToString", 1, call_intToString, 0},
   {"ioPoll", 3, call_ioPoll, 0},
+  {"ioWatch", 3, call_ioWatch, 0},
+  {"ioWatchEnd", 1, call_ioWatchEnd, 0},
   {"isSymlink", 2, call_isSymlink, 0},
   {"isTerminalFd", 1, call_isTerminalFd, 0},
   {"listDir", 2, call_listDir, 0},

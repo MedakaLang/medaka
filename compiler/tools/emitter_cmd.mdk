@@ -42,7 +42,6 @@ import backend.llvm_emit.{
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
-import driver.diagnostics.{siblingStandInsEnv, siblingTargetEnv}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -52,15 +51,17 @@ import entries.entry_support.{
   stampSiteFiles,
   siteFilesOf,
   emitPreludeSources,
+  EmitHeads(..),
   FirstLook(..),
 }
-import support.timer.{statsEnabled, emitStats}
+import support.timer.{statsEnabled, emitStats, perfEnabled}
 import support.util.{filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
 import tools.emit_units.{
   PartPlan,
+  againUnserved,
   attemptPart,
   bodiesWanted,
   emitPart,
@@ -70,6 +71,7 @@ import tools.emit_units.{
   nothingChanged,
   partEntryText,
   partPlanOf,
+  standsIn,
   unitStoreOfEnv,
 }
 import support.stage_count.{stageCountInit, stageDump}
@@ -106,8 +108,9 @@ emitFirst : (String, String) ->
   <IO, FFI "c"> FirstLook
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
-  -- A record holds no stand-in: which modules a scratch entry reads whole is
-  -- known once the program is loaded for its drive.
+  -- A scratch program of `medaka test` leaves no record: its own modules have
+  -- no key.  So it has no part to emit from, and is forecast from the record
+  -- the tree was handed (`tools.emit_units.handedRecord`).
   let plan =
     if standsIn () then
       None
@@ -127,14 +130,17 @@ emitFirst texts mods part =
       part (partEntryText wider) (partTail dir wider))
   if emitted then
     EmittedAlready
-  else if standsIn () then
-    DriveWhole omEmpty
   else
-    DriveWhole (withoutBodiesOf texts mods)
+    DriveWhole EmitHeads {
+      ehWithout = withoutBodiesOf texts mods,
+      ehCaptured = [],
+      ehAgain = againUnserved,
+    }
 
 -- The modules of [mods] the drive of the whole program need not hold the
 -- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
--- there are any.
+-- there are any.  The emission of a test's probe says so only under
+-- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
 withoutBodiesOf : (String, String) ->
   List (String, String, List Decl) ->
   <IO> OrdMap Unit
@@ -153,16 +159,10 @@ withoutBodiesOf texts mods =
         filter
           (mid => not (omHasKey mid wanted))
           (map ((mid, _, _) => mid) mods)
-      ePutStrLn
-        "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
+      if not (standsIn ()) || perfEnabled () then
+        ePutStrLn
+          "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
       omFromNames without omEmpty
-
--- Whether this emission is of a `medaka test` scratch program, one of whose
--- modules stands for a test file under another id.
-standsIn : Unit -> <IO> Bool
-standsIn () =
-  isSome (getEnv siblingTargetEnv)
-    || optionOr "" (getEnv siblingStandInsEnv) /= ""
 
 -- The emit tail of the part of [plan]: its changed units, lowered against the
 -- record.

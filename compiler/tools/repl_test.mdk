@@ -564,6 +564,35 @@ test "a repl in a directory under the stdlib runs an internal extern" =
     Err e => fail "could not spawn medaka: \{e}"
     Ok r => ranInternalSession r
 
+-- A foreign function is refused where it is declared, at the prompt or in a module
+-- the prompt imports, and the session goes on.
+foreignSession : String
+foreignSession =
+  """extern cAbs : Int -> <FFI "c"> Int
+import foreign.{twice}
+1 + 1
+"""
+
+test "the repl refuses a foreign function by name and carries on" =
+  let refusal =
+    name =>
+      "`\{name}` is a foreign function, and the REPL calls no C or JavaScript"
+  withScratchDir
+    (dir =>
+      match (writeFile
+        "\{dir}/foreign.mdk"
+        "extern cLabs : Int -> <FFI \"c\"> Int\n  bind c \"labs\"\n\nexport\ntwice : Int -> Int\ntwice x = x * 2\n")
+        Err e => fail (display e)
+        Ok () => match replIn dir foreignSession
+          Err e => fail "could not spawn medaka: \{e}"
+          Ok (code, out, err) => expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll ["2 : Int"] out,
+            expectTextContainsAll
+              [refusal "cAbs", "./foreign.mdk: \{refusal "cLabs"}"]
+              err,
+          ])
+
 shapesModule : String
 shapesModule =
   """import list.{reverse}

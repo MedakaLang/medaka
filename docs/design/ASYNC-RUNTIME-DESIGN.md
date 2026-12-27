@@ -100,7 +100,7 @@ at 0.1.0.
 
 A **single-threaded readiness reactor**: the scheduler (pure Medaka) keeps a run queue,
 a timer heap, and an fd park table. It runs runnable tasks round-robin; when every task
-is parked or done, it makes **one** `ioPoll` call over all parked fds with the earliest
+is parked or done, it makes **one** `ioWatch` call, over a set of waits the runtime keeps, with the earliest
 timer deadline as the timeout; readied and expired tasks rejoin the queue. C contributes
 exactly the syscalls Medaka cannot make: `poll(2)`, `O_NONBLOCK`, and would-block-aware
 accept/recv/send variants. No second thread, no locks, no C-side state.
@@ -211,7 +211,7 @@ loop:
       Await w t   -> park in table/heap by w
   if everything Done -> collect in input order (G2), return
   timeout := earliest timer deadline - now      (infinite if none — G6)
-  readied := ioPoll (parked fds) timeout        (or sleepMs when fd-table empty)
+  readied := ioWatch set (changed waits) timeout   (or sleepMs when nothing waits on an fd)
   move readied + expired tasks back to runQueue
   goto loop
 ```
@@ -234,11 +234,12 @@ no capability of its own: a `Wait` carries one.
 Wait e = WaitRead  Int   (Poller e)   -- built by waitRead / waitWrite, already <Net _>
        | WaitWrite Int   (Poller e)
        | WaitUntil Float (Timer  e)   -- built by sleep / waitAt, already <Clock>
-       | WaitFlag  (Ref Bool)         -- a spawned task's completion flag: no capability
+       | WaitEvent Event              -- a spawned task's completion: no capability
+       | WaitFlags (List (Ref Bool))  -- the caller's own flags, read every round
 ```
 
-`Timer e` is a pair of closures (read "now", sleep for N ms) and `Poller e` is one
-(`ioPoll`), each built at a site that already performs the row it closes over. The
+`Timer e` is a pair of closures (read "now", sleep for N ms) and so is `Poller e`
+(`ioWatch`, `ioWatchEnd`), each built at a site that already performs the row it closes over. The
 scheduler reads "now" from the nearest parked deadline's own `Timer`, and polls through a
 parked descriptor wait's own `Poller` — so a park table holding nothing but task flags,
 or nothing at all, costs no clock read and no poll. That is what makes the row honest
@@ -280,8 +281,8 @@ works; it just doesn't overlap, and the docs say so (R4/G9).
 2. **`race`/`timeout`** — trivially expressible once cancellation exists (`race` =
    park both, first `Done` cancels the other). Deliberately absent until then (R4).
 3. **`spawn`/`Task` handles** — v1 D8's deferral stands; the run queue is the substrate.
-4. **epoll/kqueue** — swap inside the `ioPoll` shim when fd counts justify two platform
-   arms; the extern signature already speaks readiness-sets, so the API is unchanged.
+4. **kqueue** — `ioWatch` keeps sockets in an epoll set on Linux and gives them to
+   `poll(2)` elsewhere; a kqueue arm goes behind the same extern.
 5. **Blocking-op pool** (DNS, file I/O, async connect) — libuv's own answer: a small
    `GC_pthread_create`'d pool running *C shims only*, completing back to the loop via a
    self-pipe/eventfd the reactor already knows how to wait on. G5 is preserved because

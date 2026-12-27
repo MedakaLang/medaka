@@ -111,6 +111,7 @@ export
 ffiRuntimeDecls : List RuntimeDecl
 ffiRuntimeDecls = [
   fn "ptr" "mdk_ffi_array_int_out" ["i64"],
+  fn "ptr" "mdk_ffi_array_int_shared" ["i64", "ptr"],
   fn "void" "mdk_ffi_array_int_in" ["i64", "ptr"],
   fn "i64" "mdk_ffi_str_in" ["ptr"],
 ]
@@ -383,6 +384,8 @@ runtimeDecls = [
   fn "i64" "mdk_signal_pending" ["i64", "i64"],
   fn "void" "mdk_signal_unwatch" ["i64"],
   fn "i64" "mdk_io_poll" ["i64", "i64", "i64"],
+  fn "i64" "mdk_io_watch" ["i64", "i64", "i64"],
+  fn "void" "mdk_io_watch_end" ["i64"],
   fn "i64" "mdk_net_set_nonblock" ["i64", "i64"],
   fn "i64" "mdk_net_connect_start_granted" ["i64", "i64", "i64"],
   fn "i64" "mdk_net_connect_check" ["i64"],

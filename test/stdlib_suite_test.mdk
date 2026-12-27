@@ -157,7 +157,7 @@ suites = [
   -- assertions count there.
   ("array", (66, VmAndNative)),
   ("array_test", (10, VmAndNative)),
-  ("async", (16, Vm)),
+  ("async", (20, Vm)),
   ("async/cancel_token", (6, VmAndNative)),
   ("async/cancel_token_test", (8, VmAndNative)),
   ("async/channel", (3, VmAndNative)),
@@ -166,6 +166,7 @@ suites = [
   ("async/deadline_test", (11, VmAndNative)),
   ("async/task", (1, VmAndNative)),
   ("async/task_test", (5, VmAndNative)),
+  ("async_event_test", (5, VmAndNative)),
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, VmAndNative)),
   ("benchmark", (2, VmAndNative)),
@@ -602,7 +603,7 @@ test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
 test "stdlib/array_test.mdk executed >= 10 assertions" =
   floorExpectation "array_test"
 
-test "stdlib/async.mdk executed >= 16 assertions" = floorExpectation "async"
+test "stdlib/async.mdk executed >= 20 assertions" = floorExpectation "async"
 
 test "stdlib/async/cancel_token.mdk executed >= 6 assertions" =
   floorExpectation "async/cancel_token"
@@ -627,6 +628,9 @@ test "stdlib/async/task.mdk executed >= 1 assertions" =
 
 test "stdlib/async/task_test.mdk executed >= 5 assertions" =
   floorExpectation "async/task_test"
+
+test "stdlib/async_event_test.mdk executed >= 5 assertions" =
+  floorExpectation "async_event_test"
 
 test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
   floorExpectation "async_stack_test"

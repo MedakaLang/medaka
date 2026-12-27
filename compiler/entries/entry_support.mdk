@@ -1,5 +1,10 @@
 import frontend.source_sites as SourceSites
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omKeys, omLookup, omSize}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup, omSize
+}
+import frontend.decl_heads.{declHeads}
+import frontend.visibility.{useModuleIds}
+import types.serve_policy.{fileServable, headedModules, symbolSharers}
 import types.program_facts.{withSibling, withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
@@ -77,7 +82,7 @@ import driver.interface_files.{
 import driver.module_store.{
   ModuleStore, ParsedMiss, StorePending(..), moduleStoreOfEnv,
   storeModuleParser, storePreludeInputs, holdStorePrelude, seedStore,
-  persistStore, withoutFilesUnder
+  persistStore, withoutFilesUnder, savedObservedOf, storeCutsOff
 }
 import driver.front_gate.{
   JsonFront(..),
@@ -94,7 +99,7 @@ import driver.front_gate.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{
-  anyList, contains, filterList, isEmptyL, splitLast, startsWith, joinNl
+  anyList, contains, dedup, filterList, isEmptyL, splitLast, startsWith, joinNl
 }
 import types.tc_types.{
   ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
@@ -109,10 +114,11 @@ import types.typecheck.{
   elaborateModulesKeyed,
 }
 import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf, hostTextAt}
-import support.stage_count.{stageExit}
+import support.stage_count.{stageBump, stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
+  rawPassRows,
   stdlibExportsReader,
   CheckJson,
   Diag,
@@ -313,7 +319,7 @@ driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
 driveModules runEmit =
   driveModulesFor
     OracleProbe
-    (_ _ _ => DriveWhole omEmpty)
+    (_ _ _ => DriveWhole (everyBody ()))
     (ask _ _ _ modsD =>
       runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
 
@@ -342,23 +348,130 @@ public export data EmitAsk = EmitAsk {
 }
 
 -- The module store of an emit, with the parses its loader made that the store did
--- not hold and the modules the drive seeds without the bodies of their trees
--- (`FirstLook`).
+-- not hold and how the drive seeds the modules it need not hold the bodies of
+-- (`StoreHeads`).
 public export data EmitStore =
-  EmitStore ModuleStore (Ref (List ParsedMiss)) (OrdMap Unit)
+  EmitStore ModuleStore (Ref (List ParsedMiss)) StoreHeads
 
 -- What an emitter answers when it is handed the loaded program before any
 -- drive: that it has emitted the program, or that the whole of it is to be
--- driven.  The drive need not hold the bodies of the modules named with the
--- second: a unit store holds the unit of each, so the tail lowers none of them
--- (`tools.emit_units.bodiesWanted`).
+-- driven, and what the drive is told of the modules a unit store holds
+-- (`EmitHeads`).
+-- Its cases are what the emitter did and what is still to do, not a value's
+-- absence and presence.
 -- lint-disable-next-line rule-clone-type
-public export data FirstLook = EmittedAlready | DriveWhole (OrdMap Unit)
+public export data FirstLook = EmittedAlready | DriveWhole EmitHeads
 
--- [store] seeding the modules [without] names without their bodies.
-seedingWithout : OrdMap Unit -> Option EmitStore -> Option EmitStore
-seedingWithout without store =
-  map ((EmitStore held misses _) => EmitStore held misses without) store
+-- What a drive of the whole program is told of the modules it need not hold
+-- the bodies of.  [ehWithout] names them: a unit store holds the unit of
+-- each, so the tail lowers none of them (`tools.emit_units.bodiesWanted`).
+-- [ehCaptured] names the modules whose invocation views the drive captures:
+-- it checks those whatever a store holds of them.  [ehAgain] runs the emission
+-- again in a process that holds every body and ends this one as that one
+-- ended; it is handed the module the store did not give as was forecast.
+public export data EmitHeads = EmitHeads {
+  ehWithout : OrdMap Unit,
+  ehCaptured : List String,
+  ehAgain : String -> <IO> Unit,
+}
+
+-- A drive that holds every body.
+export
+everyBody : Unit -> EmitHeads
+everyBody () = EmitHeads {
+  ehWithout = omEmpty,
+  ehCaptured = [],
+  ehAgain = _ => (),
+}
+
+-- How a store seeds the modules a drive need not hold the bodies of.  Those
+-- [shWithout] names were loaded whole, and each is seeded with the bodies of
+-- its stored tree replaced.  Those [shStubbed] names were handed on as their
+-- heads before desugar (`stubbedOf`), each with the digest kept of what its
+-- importers read, and are seeded from their facts alone; the drive must serve
+-- every one of them, and [shAgain] is `EmitHeads.ehAgain` for when the store
+-- says it will not.
+public export data StoreHeads = StoreHeads {
+  shWithout : OrdMap Unit,
+  shStubbed : OrdMap String,
+  shAgain : String -> <IO> Unit,
+}
+
+-- [store] seeding as [heads] says.
+seedingHeads : StoreHeads -> Option EmitStore -> Option EmitStore
+seedingHeads heads store =
+  map ((EmitStore held misses _) => EmitStore held misses heads) store
+
+-- `MEDAKA_HEADS_FIRST=0`: no module is handed on as its heads before desugar.
+headsFirstEnv : String
+headsFirstEnv = "MEDAKA_HEADS_FIRST"
+
+-- The modules of [mods] (the loader's, entry last) a drive of the whole
+-- program is handed as their heads, each with the digest [store] keeps of what
+-- its importers read (`driver.module_store.savedObservedOf`).  Such a module is
+-- one [heads] says a unit store holds, that the drive may serve from a file
+-- ([sibling] being the program's test sibling pairs), whose digest is kept,
+-- and each of whose imports is such a module too: the drive serves a module
+-- only when it serves every module it imports (`headedModules`).  None without
+-- a store that names a module by what its importers read: the heads of a
+-- module give its imports and not that.
+stubbedOf : Option EmitStore ->
+  Option PreludeInputs ->
+  EmitHeads ->
+  List SiblingPair ->
+  List (String, String, List Decl) ->
+  <IO> OrdMap String
+stubbedOf (Some (EmitStore store _ _)) (Some inputs) heads sibling mods =
+  if omSize heads.ehWithout == 0
+    || not (storeCutsOff ())
+    || getEnv headsFirstEnv == Some "0" then
+    omEmpty
+  else
+    let among = omFromNames (map ((mid, _, _) => mid) mods) omEmpty
+    let captured = omFromNames heads.ehCaptured omEmpty
+    let sharers = symbolSharers (map ((mid, _, decls) => (mid, decls)) mods)
+    let kept =
+      omFromPairs
+        (filterMap
+          (m => match m
+            (mid, _, _) if omHasKey mid heads.ehWithout
+              && fileServable sibling captured mid
+              && not (omHasKey mid sharers) =>
+              map
+                (digest => (mid, digest))
+                (savedObservedOf store inputs among m)
+            _ => None)
+          mods)
+        omEmpty
+    let chosen =
+      headedModules
+        (mid => omHasKey mid kept)
+        (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) mods)
+    omFromPairs
+      (filterMap
+        (mid => map (digest => (mid, digest)) (omLookup mid kept))
+        (omKeys chosen))
+      omEmpty
+stubbedOf _ _ _ _ _ = omEmpty
+
+-- [mods] with each module [stubbed] names given as its heads
+-- (`frontend.decl_heads.declHeads`): every declaration keeps its name, its
+-- patterns and its place, and no function holds what it computes.
+withHeads : OrdMap String ->
+  List (String, String, List Decl) ->
+  List (String, String, List Decl)
+withHeads stubbed mods =
+  if omSize stubbed == 0 then
+    mods
+  else
+    map
+      ((mid, path, decls) =>
+        if omHasKey mid stubbed then
+          stageBump "emit.heads"
+          (mid, path, declHeads (_ => False) decls)
+        else
+          (mid, path, decls))
+      mods
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
 -- ungated run resolved it: the emitter child has refused (`refuseResolved`)
@@ -416,7 +529,7 @@ export
 driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocated runEmit =
-  driveModulesFor EmitterChild (_ _ _ => DriveWhole omEmpty) runEmit
+  driveModulesFor EmitterChild (_ _ _ => DriveWhole (everyBody ())) runEmit
 
 -- `driveModulesLocated` for an emitter that may be able to emit the program
 -- from a part of it.  [first] is asked once the program is loaded, with the
@@ -605,24 +718,42 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
                 first (rsrc, csrc) mods (text run => driven run partEntry text)
               match look
                 EmittedAlready => ()
-                DriveWhole without =>
+                DriveWhole heads =>
                   let runtimeD = desugaredPrelude rsrc
                   let coreD = desugaredPrelude csrc
-                  let modsD = desugaredWithoutPaths mods
+                  let stubbed =
+                    stubbedOf
+                      store
+                      shipped
+                      heads
+                      (siblingPairsFor
+                        (stoodFor entry)
+                        (groupStandIns ())
+                        roots
+                        mods)
+                      mods
+                  let held = withHeads stubbed mods
+                  let modsD = desugaredWithoutPaths held
                   emitLoaded
                     runEmit
                     (rsrc, csrc)
                     shipped
-                    (seedingWithout without store)
+                    (seedingHeads
+                      StoreHeads {
+                        shWithout = heads.ehWithout,
+                        shStubbed = stubbed,
+                        shAgain = heads.ehAgain,
+                      }
+                      store)
                     (sibling =>
                       let resolved =
                         resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                      refuseResolved role roots entry mods resolved
+                      refuseResolved role roots entry held resolved
                       EmitResolved resolved)
                     coreP
                     entry
                     roots
-                    mods
+                    held
                     runtimeD
                     coreD
                     modsD
@@ -633,7 +764,14 @@ emitStoreOfEnv () = match moduleStoreOfEnv ()
   Err msg =>
     refuseBuild msg
     None
-  Ok held => map (st => EmitStore st (Ref []) omEmpty) held
+  Ok held =>
+    map
+      (st => EmitStore st (Ref []) StoreHeads {
+        shWithout = omEmpty,
+        shStubbed = omEmpty,
+        shAgain = _ => (),
+      })
+      held
 
 -- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
 -- gate prints for the same program, under the same exit code.  An oracle probe
@@ -704,13 +842,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
         standsFor
         loaded
         (stdlibOwnership entry roots (dirOf coreP) loaded))
-  let sibling = match standsFor
-    Some real => siblingPairsAt real roots mods
-    None =>
-      if omSize standIns == 0 then
-        siblingPairsOf roots mods
-      else
-        siblingPairsStanding standIns roots mods
+  let sibling = siblingPairsFor standsFor standIns roots mods
   let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
@@ -729,6 +861,21 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
           foreignFiles entry roots (dirOf coreP) mods,
   }
   runEmit ask mods runtimeD coreD modsD
+
+-- The test sibling pairs of the program [mods] loaded under [roots], whose
+-- entry stands for the file [standsFor] and whose copies are [standIns]
+-- (`stoodFor`, `groupStandIns`).
+siblingPairsFor : Option String ->
+  OrdMap String ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> List SiblingPair
+siblingPairsFor (Some real) _ roots mods = siblingPairsAt real roots mods
+siblingPairsFor None standIns roots mods =
+  if omSize standIns == 0 then
+    siblingPairsOf roots mods
+  else
+    siblingPairsStanding standIns roots mods
 
 -- The file the entry [entry] stands for.  Only a `medaka test` scratch entry
 -- stands for another file: the `scratchEntryName` prefixes of
@@ -898,18 +1045,28 @@ emitTreeKeys : EmitAsk ->
   <IO> (Option StepKeys, Option StorePending)
 emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
   (Some inputs, EmitResolved _) => match ask.askStore
-    Some (EmitStore store misses headed) =>
+    Some (EmitStore store misses heads) =>
       holdStorePrelude inputs
-      let pending =
-        unscratched
+      let seeded =
+        seedStore
+          store
+          heads.shWithout
+          heads.shStubbed
+          inputs
           d.fdMods
-          (seedStore
-            store
-            headed
-            inputs
-            d.fdMods
-            (resolvedModules d.fdResolved)
-            !misses)
+          (resolvedModules d.fdResolved)
+          !misses
+      -- A module handed on as its heads has no body the drive could check:
+      -- the drive serves it when its files were seeded against the imports
+      -- it has now, and each of its imports is such a module (`stubbedOf`).
+      let unserved =
+        filter
+          (mid => not (omHasKey mid seeded.spAgreeing))
+          (omKeys heads.shStubbed)
+      match unserved
+        mid :: _ => heads.shAgain mid
+        [] => ()
+      let pending = unscratched d.fdMods seeded
       let keys =
         map
           (_ =>
@@ -1110,7 +1267,9 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           ekStore = pending,
         },
         report,
-        outputs,
+        { outputs |
+          doCarried = option omEmpty (seeded => seeded.spCarried) pending,
+        },
       )
   let (rsrc, csrc) = ask.askPreludeSrcs
   let out = match ask.askFront
@@ -1164,7 +1323,11 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       -- recorded interfaces, and while the writing collects over the smaller
       -- heap.
       match kept.ekStore
-        Some pending => persistStore pending
+        Some pending =>
+          let byPath = omFromPairs out.foDiags omEmpty
+          persistStore
+            (m => rawPassRows (optionOr [] (omLookup m.lmPath byPath)))
+            pending
         None => ()
       emitAsked ()
     (EmitJson path front, Some kept) =>
@@ -1247,7 +1410,7 @@ export
 driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveEmitLocated emitTail =
-  driveEmitLocatedFirst (_ _ _ => DriveWhole omEmpty) emitTail
+  driveEmitLocatedFirst (_ _ _ => DriveWhole (everyBody ())) emitTail
 
 -- `driveEmitLocated` for a backend that may emit the program from a part of
 -- it (`driveModulesLocatedFirst`): [first] is handed the prelude texts, the
@@ -1265,12 +1428,26 @@ driveEmitLocatedFirst first emitTail =
         (CheckedEntry
           (mainEntryKey (map ((mid, _, decls) => (mid, decls)) mods))
           ExecutedMain)
-        EntryKey { moduleId = "async", binding = "runMain" }
+        (asyncMainDriver ())
         (tail mods)
         mods
+  -- The drive captures the invocation view of the module that runs an `Async`
+  -- main, with the entry's.
+  let captured look = match look
+    DriveWhole heads =>
+      let named : EmitHeads = { heads |
+        ehCaptured = (asyncMainDriver ()).moduleId :: heads.ehCaptured,
+      }
+      DriveWhole named
+    EmittedAlready => EmittedAlready
   driveModulesLocatedFirst
-    (texts mods part => first texts mods (text tail => part text (driven tail)))
+    (texts mods part =>
+      captured (first texts mods (text tail => part text (driven tail))))
     (driven emitTail)
+
+-- The binding that runs an `Async` main on every target.
+asyncMainDriver : Unit -> EntryKey
+asyncMainDriver () = EntryKey { moduleId = "async", binding = "runMain" }
 
 -- ── shared terminal computations ─────────────────────────────────────────────
 -- Identical across the _main and _batch variants of the same stage, so they live

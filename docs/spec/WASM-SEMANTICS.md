@@ -378,16 +378,16 @@ through is never seen by a later run. Pinned by the wasm arm of
 `confine_case` in `test/native_fixtures/run.sh` (`lossy_names` for the bytes) and
 `playground/medaka_host_test.mjs` probes (k) and (q).
 
-**Not an import: `ioPoll`.** No host binds descriptor readiness, and `ioPoll`
-declares no `env.*` import. The emitter lowers it inline (`emitLeafExternRef`
-in `compiler/backend/wasm_emit.mdk`): the three arguments are evaluated left
+**Not imports: `ioPoll`, `ioWatch` and `ioWatchEnd`.** No host binds descriptor
+readiness, and these declare no `env.*` import. The emitter lowers them inline (`emitLeafExternRef`
+in `compiler/backend/wasm_emit.mdk`): the arguments are evaluated left
 to right, as native evaluates them, and the call then stops with
 `runtime error [E-WASM-NO-BINDING]: ioPoll: descriptor readiness has no wasm
 binding …` and exit 1 on every host (the `Net` and `Stdin` bindings are #3666).
 The stop is at run time, not at build time, because the async scheduler names
-`ioPoll` and a clock-only async program must still build. Pinned by the
+`ioWatch` and a clock-only async program must still build. Pinned by the
 `wasm_poll_order` and `wasm_poll_stdin` fixtures of `test/diff_async_test.mdk`;
-ledgered as the wasm `ioPoll` `TrapStub` row of `compiler/backend/extern_catalog.mdk`.
+ledgered as the wasm `TrapStub` rows of the three in `compiler/backend/extern_catalog.mdk`.
 
 ### 3.1 The `jsffi` import module: user `js` bindings
 
@@ -422,7 +422,7 @@ before anything crosses, as on native.
 | `U8` `U16` `U32` `I32` | `i32` | `i32` | a `Number` (`U32` read unsigned). The host refuses a result that is not an integer `Number` in the type's range, with a `JsBindingError` such as ``js binding `f` returned the Number 300, not U8``; it never masks or wraps |
 | `U64` `I64` | `i64` | `i64` | a `BigInt` (`U64` read unsigned) |
 | `String` | `i32`: the byte length | none | a JS string. The guest resets the path channel once per call (`mdk_path_reset`), then appends each `String` and `Array` argument in parameter order (`$mdk_push_path_more`); the host splits the channel by the lengths in the parameters and decodes each `String` as UTF-8, which a Medaka `String` always is. A `String` result goes to the result channel (`mdk_result_len`/`mdk_result_word`) after any copy-back words, encoded as UTF-8 |
-| `Array` | `i32`: the element count | refused | a `BigInt64Array` holding the elements, 8 bytes each, little-endian two's complement on the path channel. The binding may write to it. After the call the host writes every `Array` argument's elements back, in parameter order and at the same count, to the start of the result channel, and the guest copies them into the caller's array. The copy-back is unconditional, as native's is (FFI-ABI §2.4). Before it writes any element of an array, the guest checks that every element fits `Int`. If one does not, it stops with `runtime error [E-PANIC]: foreign call '<jsName>' wrote a value outside Int's range … into an Array Int argument`, as native does. An `Array Int` result is refused on wasm as it is on native (`T-FFI-NONCROSSABLE`): native has no length channel for it, and the two targets must not give one declaration two meanings |
+| `Array` | `i32`: the element count, or `-1 - k` when the argument is the same array as the `k`th `Array` argument, counted from 0 | refused | a `BigInt64Array` holding the elements, 8 bytes each, little-endian two's complement on the path channel. The binding may write to it. An array given twice crosses once, and the binding receives one `BigInt64Array` in both places, so what it writes through either stands. A binding that detaches the array's buffer ends the program with a `JsBindingError`. After the call the host writes every `Array` argument's elements back, in parameter order and at the same count, to the start of the result channel, and the guest copies them into the caller's array. The copy-back is unconditional, as native's is (FFI-ABI §2.4). Before it writes any element of an array, the guest checks that every element fits `Int`. If one does not, it stops with `runtime error [E-PANIC]: foreign call '<jsName>' wrote a value outside Int's range … into an Array Int argument`, as native does. An `Array Int` result is refused on wasm as it is on native (`T-FFI-NONCROSSABLE`): native has no length channel for it, and the two targets must not give one declaration two meanings |
 | `Unit` | none | none | nothing. A `Unit` argument is still evaluated, and the JS function receives no argument for it. The host ignores a `Unit` binding's return value when it is not a thenable. A thenable result (any non-null object or function with a function-valued `then`) is refused with a `JsBindingError`, for every result type, `Unit` included: a binding answers synchronously (TARGETS-DESIGN §7.6), and the guest cannot wait on a promise |
 
 **A `String` argument is its bytes, NUL included.** A `String` containing U+0000

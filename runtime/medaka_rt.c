@@ -267,6 +267,7 @@ MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
 #include <sys/random.h>
 #ifdef __linux__
 #include <sys/syscall.h>
+#include <sys/epoll.h>
 #if __has_include(<linux/openat2.h>)
 #include <linux/openat2.h>
 #define MDK_HAVE_OPENAT2 1
@@ -3593,6 +3594,12 @@ void *mdk_ffi_array_int_out(long long arr) {
   long long *buf = (long long *)mdk_alloc_atomic(8 * (n > 0 ? n : 1));
   for (long long i = 0; i < n; i++) buf[i] = a[i + 1] >> 1;
   return (void *)buf;
+}
+
+/* The buffer of an array argument after the first.  `shared` is the buffer of an
+ * earlier argument that is this same array, or NULL when none is. */
+void *mdk_ffi_array_int_shared(long long arr, void *shared) {
+  return shared != NULL ? shared : mdk_ffi_array_int_out(arr);
 }
 
 /* §2.4, C → Medaka: the COPY-BACK (#2164).  The mirror of mdk_ffi_array_int_out
@@ -10369,9 +10376,12 @@ typedef struct {
    * lookup writes to when it ends. Both change with the table's lock held. */
   struct mdk_lookup *lookup;
   int looking_up;
+  struct mdk_watched *watched; /* its place in each watch set that has it */
+  int nonblocking;             /* what netSetNonblock last put on `fd`, or -1 */
 } mdk_socket;
 
 static void mdk_lookup_release(struct mdk_lookup *lookup);
+static void mdk_socket_unwatch(mdk_socket *s);
 
 static mdk_handle_table mdk_sockets = MDK_HANDLE_TABLE(mdk_sockets, MDK_SOCKET_FIRST_TOKEN);
 
@@ -10391,6 +10401,8 @@ static long long mdk_socket_open_dialing(int fd, struct mdk_lookup *lookup) {
   s->fd = fd;
   s->lookup = lookup;
   s->looking_up = lookup != NULL;
+  s->watched = NULL;
+  s->nonblocking = -1;
   s->handle.token = token;
   mdk_handle_insert(&mdk_sockets, &s->handle);
   return MDK_NET_TAG(token);
@@ -10407,6 +10419,7 @@ static mdk_socket *mdk_socket_acquire(long long tagged_token) {
  * it. Answers the errno of that close, or 0. */
 static int mdk_socket_drop(mdk_socket *s, int *closed) {
   if (!mdk_handle_release(&mdk_sockets, &s->handle, closed)) return 0;
+  mdk_socket_unwatch(s);
   int err = close(s->fd) != 0 ? errno : 0;
   if (s->lookup) mdk_lookup_release(s->lookup);
   free(s);
@@ -11273,15 +11286,443 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   return err ? mdk_err_errno(err) : mdk_ok((long long)cell);
 }
 
+/* ── Watched descriptors ─────────────────────────────────────────────────────
+ * The descriptors the tasks of one `async.run` wait on, kept from one wait to
+ * the next, so that a wait costs what is ready and not what is parked.
+ *
+ * A wait belongs to a slot, a number the scheduler gives a parked task.  Waits
+ * on a socket hang on the socket's `mdk_watched`, which stays with the kernel's
+ * epoll set after its waits are over: a task that reads, parks and reads again
+ * costs no system call to register.  A readiness nobody waits for takes the
+ * registration back to what is waited for.
+ *
+ * Where there is no epoll, or none can be had, each wait gives poll(2) every
+ * watched socket.  A descriptor that is no socket is given to poll(2) in either
+ * case: another part of the program closes those, and their numbers are reused,
+ * without a word to this table.
+ *
+ * The lists change with the lock of `mdk_sockets` held. */
+enum { MDK_WAIT_GONE = -2 };
+typedef struct mdk_wait {
+  long long slot;
+  short events;
+  int fd;                    /* of a wait on no socket; -1 is never ready, and
+                                MDK_WAIT_GONE is ready both ways */
+  struct mdk_watched *on;    /* the socket, or NULL */
+  struct mdk_wait *next, **from; /* the list of `on`, or of the set's plain waits */
+  struct mdk_wait *next_of_slot;
+} mdk_wait;
+
+typedef struct mdk_watched {
+  struct mdk_watch_set *set;
+  mdk_socket *socket;        /* NULL once it is closed */
+  mdk_wait *waits;
+  short registered;          /* the events the epoll set reports, 0 for none */
+  int changed;               /* in the set's list of changed sockets */
+  struct mdk_watched *next_changed;
+  struct mdk_watched *next_of_socket;
+  struct mdk_watched *next, **from;
+} mdk_watched;
+
+typedef struct mdk_watch_set {
+  int epoll;                 /* -1 without one */
+  mdk_watched *sockets, *changed;
+  long long socket_count, plain_count;
+  mdk_wait *plain, *spare;
+#ifdef __linux__
+  struct epoll_event *events;
+  long long event_room;
+#endif
+  mdk_wait **slots;
+  long long slot_count;
+  long long *ready;
+  long long ready_count, ready_room;
+} mdk_watch_set;
+
+static mdk_watch_set **mdk_watch_sets;
+static long long mdk_watch_set_room;
+
+static short mdk_watched_events(const mdk_watched *w) {
+  short events = 0;
+  for (const mdk_wait *wait = w->waits; wait; wait = wait->next) events |= wait->events;
+  return !events ? 0 : w->socket->looking_up ? POLLIN : events;
+}
+
+/* Has the epoll set report `events` of the socket. Answers 0 when it cannot. */
+static int mdk_watched_register(mdk_watched *w, short events) {
+#ifdef __linux__
+  if (w->set->epoll < 0 || w->registered == events) return 1;
+  _Static_assert(EPOLLIN == POLLIN && EPOLLOUT == POLLOUT && EPOLLERR == POLLERR && EPOLLHUP == POLLHUP,
+                 "epoll and poll name their events alike");
+  struct epoll_event asked = {.events = (uint32_t)events, .data.ptr = w};
+  int op = !events ? EPOLL_CTL_DEL : w->registered ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
+  if (epoll_ctl(w->set->epoll, op, w->socket->fd, &asked) != 0 && events) return 0;
+  w->registered = events;
+#else
+  (void)w;
+  (void)events;
+#endif
+  return 1;
+}
+
+/* A set whose epoll set refuses a socket goes on without it. */
+static void mdk_watched_ask(mdk_watched *w, short events) {
+  if (mdk_watched_register(w, events)) return;
+  close(w->set->epoll);
+  w->set->epoll = -1;
+  for (mdk_watched *each = w->set->sockets; each; each = each->next) each->registered = 0;
+}
+
+static void mdk_watched_changed(mdk_watched *w) {
+  if (w->changed) return;
+  w->changed = 1;
+  w->next_changed = w->set->changed;
+  w->set->changed = w;
+}
+
+/* Called before the socket's descriptor is closed or stands for another file:
+ * the epoll set knows the file, not the number. */
+static void mdk_socket_descriptor_ends_locked(mdk_socket *s) {
+  for (mdk_watched *w = s->watched; w; w = w->next_of_socket) {
+    mdk_watched_register(w, 0);
+    if (w->waits) mdk_watched_changed(w);
+  }
+}
+
+static void mdk_watched_free(mdk_watched *w) {
+  *w->from = w->next;
+  if (w->next) w->next->from = w->from;
+  w->set->socket_count--;
+  free(w);
+}
+
+static void mdk_socket_unwatch(mdk_socket *s) {
+  if (!s->watched) return;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  mdk_socket_descriptor_ends_locked(s);
+  for (mdk_watched *w = s->watched, *next; w; w = next) {
+    next = w->next_of_socket;
+    w->socket = NULL;
+    if (!w->changed) mdk_watched_free(w);
+  }
+  s->watched = NULL;
+  pthread_mutex_unlock(&mdk_sockets.lock);
+}
+
+static int mdk_watch_ready(mdk_watch_set *set, long long slot) {
+  if (set->ready_count == set->ready_room) {
+    long long room = set->ready_room ? 2 * set->ready_room : 64;
+    long long *wider = (long long *)realloc(set->ready, (size_t)room * sizeof *wider);
+    if (!wider) return 0;
+    set->ready = wider;
+    set->ready_room = room;
+  }
+  set->ready[set->ready_count++] = slot;
+  return 1;
+}
+
+/* Drops the waits of a slot. Answers whether it had any. */
+static int mdk_watch_drop_slot(mdk_watch_set *set, long long slot) {
+  if (slot >= set->slot_count || !set->slots[slot]) return 0;
+  for (mdk_wait *wait = set->slots[slot], *next; wait; wait = next) {
+    next = wait->next_of_slot;
+    *wait->from = wait->next;
+    if (wait->next) wait->next->from = wait->from;
+    if (!wait->on) set->plain_count--;
+    wait->next = set->spare;
+    set->spare = wait;
+  }
+  set->slots[slot] = NULL;
+  return 1;
+}
+
+static mdk_watched *mdk_watch_socket(mdk_watch_set *set, mdk_socket *s) {
+  mdk_watched *w = s->watched;
+  while (w && w->set != set) w = w->next_of_socket;
+  if (w) return w;
+  w = (mdk_watched *)calloc(1, sizeof *w);
+  if (!w) return NULL;
+  w->set = set;
+  w->socket = s;
+  w->next_of_socket = s->watched;
+  s->watched = w;
+  w->next = set->sockets;
+  w->from = &set->sockets;
+  if (w->next) w->next->from = &w->next;
+  set->sockets = w;
+  set->socket_count++;
+  return w;
+}
+
+/* Adds a wait to a slot. Answers 0 when out of memory. */
+static int mdk_watch_add(mdk_watch_set *set, long long slot, long long fd, long long interest) {
+  if (slot >= set->slot_count) {
+    long long count = set->slot_count ? set->slot_count : 64;
+    while (count <= slot) count *= 2;
+    mdk_wait **wider = (mdk_wait **)realloc(set->slots, (size_t)count * sizeof *wider);
+    if (!wider) return 0;
+    memset(wider + set->slot_count, 0, (size_t)(count - set->slot_count) * sizeof *wider);
+    set->slots = wider;
+    set->slot_count = count;
+  }
+  mdk_socket *s = NULL;
+  if (fd >= MDK_SOCKET_FIRST_TOKEN) {
+    s = (mdk_socket *)mdk_handle_acquire_locked(&mdk_sockets, fd);
+    if (s) s->handle.users--;
+  }
+  mdk_wait *wait = set->spare;
+  if (wait) set->spare = wait->next;
+  else if (!(wait = (mdk_wait *)malloc(sizeof *wait))) return 0;
+  wait->slot = slot;
+  wait->events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
+  wait->fd = s || fd < 0 ? -1 : fd > INT_MAX ? MDK_WAIT_GONE : (int)fd;
+  wait->on = s ? mdk_watch_socket(set, s) : NULL;
+  if (s && !wait->on) { free(wait); return 0; }
+  wait->from = wait->on ? &wait->on->waits : &set->plain;
+  wait->next = *wait->from;
+  if (wait->next) wait->next->from = &wait->next;
+  *wait->from = wait;
+  wait->next_of_slot = set->slots[slot];
+  set->slots[slot] = wait;
+  if (!wait->on) set->plain_count++;
+  else if (wait->on->registered) {
+    short events = s->looking_up ? POLLIN : wait->events;
+    mdk_watched_ask(wait->on, (short)(wait->on->registered | events));
+  } else mdk_watched_changed(wait->on);
+  return 1;
+}
+
+/* Keeps the slots put in `ready` from `first` on that still had waits, each
+ * once, and drops those waits. */
+static void mdk_watch_report(mdk_watch_set *set, long long first) {
+  long long kept = first;
+  for (long long i = first; i < set->ready_count; i++)
+    if (mdk_watch_drop_slot(set, set->ready[i])) set->ready[kept++] = set->ready[i];
+  set->ready_count = kept;
+}
+
+/* Reports the slots that wait on a socket for one of `events`. Answers 0 when
+ * out of memory. */
+static int mdk_watched_happened(mdk_watched *w, int events) {
+  long long first = w->set->ready_count;
+  int looking_up = w->socket && w->socket->looking_up;
+  for (mdk_wait *wait = w->waits; wait; wait = wait->next)
+    if ((looking_up || (events & (wait->events | POLLERR | POLLHUP | POLLNVAL))) &&
+        !mdk_watch_ready(w->set, wait->slot)) return 0;
+  if (w->set->ready_count == first && w->socket) mdk_watched_ask(w, mdk_watched_events(w));
+  mdk_watch_report(w->set, first);
+  return 1;
+}
+
+/* Registers the sockets whose waits or descriptor changed, and reports the waits
+ * of those that were closed. */
+static int mdk_watch_settle_changed(mdk_watch_set *set) {
+  while (set->changed) {
+    mdk_watched *w = set->changed;
+    if (!w->socket && !mdk_watched_happened(w, POLLNVAL)) return 0;
+    set->changed = w->next_changed;
+    w->changed = 0;
+    if (w->socket) mdk_watched_ask(w, mdk_watched_events(w));
+    else mdk_watched_free(w);
+  }
+  return 1;
+}
+
+#ifdef __linux__
+/* The buffer has room for every socket, so that one call names all that are
+ * ready, and is kept, so that a call does not cost what is watched. */
+static int mdk_watch_epoll(mdk_watch_set *set, int timeout) {
+  if (set->socket_count > set->event_room || !set->event_room) {
+    long long room = set->socket_count < 16 ? 16 : 2 * set->socket_count;
+    struct epoll_event *wider =
+      (struct epoll_event *)realloc(set->events, (size_t)room * sizeof *wider);
+    if (!wider) return ENOMEM;
+    set->events = wider;
+    set->event_room = room;
+  }
+  struct epoll_event *events = set->events;
+  int most = set->event_room > INT_MAX / 16 ? INT_MAX / 16 : (int)set->event_room;
+  int count = epoll_wait(set->epoll, events, most, timeout);
+  if (count < 0) return errno == EINTR ? 0 : errno;
+  int ok = 1;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  for (int i = 0; ok && i < count; i++)
+    ok = mdk_watched_happened((mdk_watched *)events[i].data.ptr, (int)events[i].events);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  return ok ? 0 : ENOMEM;
+}
+#endif
+
+/* Waits with poll(2) on the plain waits, and on the epoll set or each socket. */
+static int mdk_watch_poll(mdk_watch_set *set, int timeout) {
+  long long sockets = set->epoll >= 0 ? 0 : set->socket_count, n = set->plain_count, count = 0;
+  struct mdk_poll_entry *entries =
+    (struct mdk_poll_entry *)mdk_alloc(sizeof *entries * (size_t)(n + 1));
+  mdk_wait **waits = (mdk_wait **)mdk_alloc(sizeof *waits * (size_t)(n + 1));
+  mdk_watched **watched = (mdk_watched **)mdk_alloc(sizeof *watched * (size_t)(sockets + 1));
+  struct pollfd *asked =
+    (struct pollfd *)mdk_alloc(sizeof *asked * (size_t)(n + sockets + 1));
+  for (mdk_wait *wait = set->plain; wait; wait = wait->next, count++) {
+    waits[count] = wait;
+    entries[count] = (struct mdk_poll_entry){.fd = wait->fd, .events = wait->events};
+    if (wait->fd == MDK_WAIT_GONE) timeout = 0;
+  }
+  nfds_t plain = mdk_poll_merge(entries, n, asked), all = plain;
+  if (set->epoll >= 0) {
+    asked[all++] = (struct pollfd){.fd = set->epoll, .events = POLLIN};
+  } else {
+    pthread_mutex_lock(&mdk_sockets.lock);
+    for (mdk_watched *w = set->sockets; w; w = w->next) {
+      if (!w->waits) continue;
+      watched[all - plain] = w;
+      asked[all++] = (struct pollfd){.fd = w->socket->fd, .events = mdk_watched_events(w)};
+    }
+    pthread_mutex_unlock(&mdk_sockets.lock);
+  }
+  if (poll(asked, all, timeout) < 0 && errno != EINTR) return errno;
+  int ok = 1;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  long long first = set->ready_count;
+  for (long long i = 0; ok && i < n; i++) {
+    int fd = entries[i].fd;
+    if (fd == MDK_WAIT_GONE ||
+        (fd >= 0 && (asked[entries[i].at].revents &
+                     (entries[i].events | POLLERR | POLLHUP | POLLNVAL))))
+      ok = mdk_watch_ready(set, waits[i]->slot);
+  }
+  /* A socket's record outlives the waits this drops. */
+  mdk_watch_report(set, first);
+  if (set->epoll < 0)
+    for (nfds_t i = plain; ok && i < all; i++)
+      if (asked[i].revents) ok = mdk_watched_happened(watched[i - plain], asked[i].revents);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (!ok) return ENOMEM;
+#ifdef __linux__
+  if (set->epoll >= 0 && asked[plain].revents) return mdk_watch_epoll(set, 0);
+#endif
+  return 0;
+}
+
+/* Asks the kernel what is ready, on every call: the scheduler's order must not
+ * depend on how much time went by since the last one. */
+static int mdk_watch_ask(mdk_watch_set *set, int timeout) {
+#ifdef __linux__
+  if (set->epoll >= 0 && !set->plain_count) return mdk_watch_epoll(set, timeout);
+#endif
+  return mdk_watch_poll(set, timeout);
+}
+
+/* The number of a new set, or 0 when out of memory. */
+static long long mdk_watch_set_open(void) {
+  long long number = 0;
+  while (number < mdk_watch_set_room && mdk_watch_sets[number]) number++;
+  if (number == mdk_watch_set_room) {
+    long long room = number ? 2 * number : 4;
+    mdk_watch_set **wider =
+      (mdk_watch_set **)realloc(mdk_watch_sets, (size_t)room * sizeof *wider);
+    if (!wider) return 0;
+    memset(wider + number, 0, (size_t)(room - number) * sizeof *wider);
+    mdk_watch_sets = wider;
+    mdk_watch_set_room = room;
+  }
+  mdk_watch_set *set = (mdk_watch_set *)calloc(1, sizeof *set);
+  if (!set) return 0;
+#ifdef __linux__
+  set->epoll = epoll_create1(EPOLL_CLOEXEC);
+#else
+  set->epoll = -1;
+#endif
+  mdk_watch_sets[number] = set;
+  return number + 1;
+}
+
+static mdk_watch_set *mdk_watch_set_of(long long number) {
+  return number > 0 && number <= mdk_watch_set_room ? mdk_watch_sets[number - 1] : NULL;
+}
+
+/* ioWatch : Int -> Array Int -> Int -> Result String (Array Int)
+ * One wait on the descriptors of a set, 0 for a new one.  `changes` holds three
+ * words for each change, in order: a slot, a descriptor and an interest (bit 1 =
+ * readable, bit 2 = writable), or an interest of 0 to end the slot's waits.
+ * Answers the set's number, then each slot one of whose waits is satisfied; the
+ * waits of those are over.  The timeout, the descriptors, and a socket that is
+ * closed are as `ioPoll` has them; a wait can also end early with no slot.
+ */
+long long mdk_io_watch(long long set_tagged, long long changes_arr, long long timeout_tagged) {
+  mdk_performed_extern("ioWatch", 0);
+  mdk_stdout_sync();
+  const long long *changes = (const long long *)changes_arr;
+  long long number = set_tagged >> 1, words = changes[0], limit = timeout_tagged >> 1;
+  if (number == 0 && !(number = mdk_watch_set_open())) return mdk_err_errno(ENOMEM);
+  mdk_watch_set *set = mdk_watch_set_of(number);
+  if (!set) return mdk_err_token("EINVAL", mdk_str_cstr("ioWatch: no such set"));
+  if (words % 3) return mdk_err_token("EINVAL", mdk_str_cstr("ioWatch: a change is three words"));
+  int timeout = limit < 0 ? -1 : limit > INT_MAX ? INT_MAX : (int)limit, ok = 1;
+  set->ready_count = 0;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  for (long long i = 1; ok && i <= words; i += 3) {
+    long long slot = changes[i] >> 1, fd = changes[i + 1] >> 1, interest = changes[i + 2] >> 1;
+    if (slot < 0 || slot > INT_MAX) continue;
+    if (interest) ok = mdk_watch_add(set, slot, fd, interest);
+    else mdk_watch_drop_slot(set, slot);
+  }
+  ok = ok && mdk_watch_settle_changed(set);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (!ok) return mdk_err_errno(ENOMEM);
+  if (set->ready_count) timeout = 0;
+  int err = mdk_watch_ask(set, timeout);
+  if (err) return mdk_err_errno(err);
+  long long *cell = (long long *)mdk_alloc(8 * (set->ready_count + 2));
+  cell[0] = set->ready_count + 1;
+  cell[1] = number << 1 | 1;
+  for (long long i = 0; i < set->ready_count; i++) cell[i + 2] = set->ready[i] << 1 | 1;
+  return mdk_ok((long long)cell);
+}
+
+/* ioWatchEnd : Int -> Unit — frees a set and what it holds. The number may be
+ * given to a later set. */
+void mdk_io_watch_end(long long set_tagged) {
+  mdk_performed_extern("ioWatchEnd", 0);
+  mdk_watch_set *set = mdk_watch_set_of(set_tagged >> 1);
+  if (!set) return;
+  mdk_watch_sets[(set_tagged >> 1) - 1] = NULL;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  for (long long slot = 0; slot < set->slot_count; slot++) mdk_watch_drop_slot(set, slot);
+  for (mdk_watched *w = set->sockets, *next; w; w = next) {
+    next = w->next;
+    if (w->socket) {
+      mdk_watched **link = &w->socket->watched;
+      while (*link != w) link = &(*link)->next_of_socket;
+      *link = w->next_of_socket;
+    }
+    free(w);
+  }
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  for (mdk_wait *wait = set->spare, *next; wait; wait = next) {
+    next = wait->next;
+    free(wait);
+  }
+  if (set->epoll >= 0) close(set->epoll);
+#ifdef __linux__
+  free(set->events);
+#endif
+  free(set->slots);
+  free(set->ready);
+  free(set);
+}
+
 /* netSetNonblock : fd -> Bool -> Result String Unit — fcntl O_NONBLOCK on/off. */
 long long mdk_net_set_nonblock(long long fd_tagged, long long on_tagged) {
   mdk_performed_extern("netSetNonblock", 0);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  int on = (int)(on_tagged >> 1);
-  int flags = fcntl(s->fd, F_GETFL, 0);
-  int err = flags < 0 ||
-            fcntl(s->fd, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) < 0 ? errno : 0;
+  int on = (int)(on_tagged >> 1), err = 0;
+  if (s->nonblocking != on) {
+    int flags = fcntl(s->fd, F_GETFL, 0);
+    err = flags < 0 ||
+          fcntl(s->fd, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) < 0 ? errno : 0;
+    if (!err) s->nonblocking = on;
+  }
   err = mdk_socket_release(s, err);
   if (err) return mdk_err_errno(err);
   return mdk_ok(1);  /* Ok () */
@@ -11459,6 +11900,8 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
 static int mdk_dial_next_locked(mdk_socket *s) {
   int fd = mdk_dial_addresses(&s->lookup->next);
   if (fd < 0) return errno;
+  mdk_socket_descriptor_ends_locked(s);
+  s->nonblocking = -1;
 #ifdef __linux__
   int err = dup3(fd, s->fd, O_CLOEXEC) < 0 ? errno : 0;
 #else

@@ -392,11 +392,54 @@ bytes left
 module's surface digest read from the last record where it was computed from the parsed
 bodies, which no forecast is needed for.
 
-**Not done yet, in order of size.** The bodies of a module the emitter will not hold are
-still parsed, desugared and resolved (about a fifth of what is left), and its checked
-tree is still decoded whole (about an eighth). The first needs the module seeded before
-it is desugared: the digest of what its importers read kept beside its text
-(`module_store.savedObserved` does this for `check`), binder ordinals reserved for the
-stored tree in place of the desugared tree's own (`reserveBinderOrdinals`), and a module
-that is then not served sending the emission round again where `refuseHeads` panics
-today. The second needs the tree's heads stored beside the tree.
+### 10.1 Heads before desugar
+
+The forecast alone still had every body parsed, desugared and resolved, and every
+checked tree decoded whole, before the bodies were dropped. Under a module store that
+names a module by what its importers read (`MEDAKA_STORE_CUTOFF=1`, which a build of
+units sets) the emitter now replaces a module's bodies before it desugars anything
+(`entries.entry_support.stubbedOf`, `withHeads`).
+
+**Which modules.** One the forecast says no unit is lowered of, that the drive may serve
+from a file (not the entry, not a test's subject, not the module whose invocation views
+the drive captures), that binds no C symbol another module of the program binds
+(`serve_policy.symbolSharers`: such a module is checked when the other owns the symbol
+at another signature, and its heads leave nothing to check; `check`'s store follows the
+same rule), for which the store kept the digest of what its importers read
+beside its source text (`module_store.savedObservedOf`), and each of whose imports is
+such a module. The last clause is the drive's own rule: it serves a module only when it
+serves every module that one imports (`serve_policy.headedModules`).
+
+**What such a module is seeded from** is its facts file alone, found by the kept digest:
+its parsed heads give its imports and not what an importer reads of it, so the digest
+cannot be computed again. No tree file is read. The heads stand for the tree
+(`serve_policy.servedTrees`): a later stage reads of a module it lowers no body of only
+its types, its interfaces and its names, which the heads hold as they were parsed.
+
+**When the store does not serve one** (its facts file is gone, or an import is no longer
+what the file was checked against) the drive would have to check a module it holds no
+body of. The emission ends before the drive starts and runs again with every body
+(`emit_units.againUnserved`), as it does for a unit that is missing. Nothing but time
+depends on the choice. `MEDAKA_HEADS_FIRST=0` reads every module whole.
+
+**What a module's file says of its own body.** The guard and clause warnings are computed
+from a module's raw tree, which a module read as its heads does not have. A module's
+stored files therefore carry those rows (`module_store.persistStore`,
+`diagnostics.rawPassRows`), and the fold reads them for every module the drive served
+from a file (`DriveOutputs.doCarried`), as `check`'s store does. An emission says what it
+said before of a module it did not read.
+
+**What must hold** is what §10 holds the forecast to: the same entry IR, manifest, unit
+store files and diagnostics either way. `test/build_cmd_test.mdk` holds a small program
+with a guard warning to it, and has the store lose a facts file. On the compiler's own
+source, with one module added under `tools/fmt`, the two emissions were compared file by
+file.
+
+**Measured**: that case, one lowering process, 46.8 G instructions to 27.8 G and 14.7 to
+8.4 CPU-seconds; 484 of the 487 modules the store holds are read as heads. A test run
+costs 7% to 17% fewer instructions
+(`archive/perf/2026-12-27-emit-heads-first.rRQ0ic/REPORT.md`).
+
+**Not done yet.** The source of a module read as its heads is still read and its saved
+syntax decoded whole (the loader, about an eighth of what is left); its heads alone
+would do. The forecast is made after the load for the same reason.

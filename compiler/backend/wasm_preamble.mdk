@@ -2860,14 +2860,15 @@ jsffiWrapperLines : (String -> Int -> String) ->
   List String ->
   List String
 jsffiWrapperLines callW tailW imp intTrap charTrap copyTrap =
-  let ps = zipHeads imp.params 0
+  let ps = zipOrdinals imp.params 0
   let params =
     joinWith "" (map (p => " (param $p\{intToString (snd p)} (ref eq))") ps)
   let held = jsWireResult imp.result /= ""
   let rLocal = if held then " (local $r \{jsWireTy imp.result})" else ""
   let push =
     if anyList (p => isChannelHead (fst p)) ps then
-      "    (\{callW "mdk_path_reset" 0})" :: flatMap (jsPushArg callW tailW) ps
+      "    (\{callW "mdk_path_reset" 0})"
+        :: flatMap (jsPushArg callW tailW ps) ps
     else
       []
   [
@@ -2875,7 +2876,7 @@ jsffiWrapperLines callW tailW imp intTrap charTrap copyTrap =
       "    (local $off i32)\{rLocal}",
     ]
     ++ push
-    ++ flatMap (jsWireArg callW tailW) ps
+    ++ flatMap (jsWireArg callW tailW ps) ps
     ++ [
       "    \{callW (jsffiImportId imp.medakaName) (listLen (filterList (/= "") (map jsWireParam imp.params)))}",
     ]
@@ -2884,29 +2885,45 @@ jsffiWrapperLines callW tailW imp intTrap charTrap copyTrap =
     ++ jsUnwire callW tailW imp.result intTrap charTrap
     ++ ["  )"]
 
-zipHeads : List String -> Int -> List (String, Int)
-zipHeads [] _ = []
-zipHeads (h :: rest) i = (h, i) :: zipHeads rest (i + 1)
+-- The parameters of the `Array` arguments before parameter [i], in order.
+earlierArrays : List (String, Int) -> Int -> List Int
+earlierArrays ps i = map snd (filterList ((h, j) => h == "Array" && j < i) ps)
 
--- a `String` or `Array` argument's contents, appended to the path channel
+-- Whether parameters [i] and [j] are one array.
+sameParam : Int -> Int -> String
+sameParam i j =
+  "(ref.eq (local.get $p\{intToString i}) (local.get $p\{intToString j}))"
+
+-- a `String` or `Array` argument's contents, appended to the path channel.  An
+-- array an earlier argument is too is there already.
 jsPushArg : (String -> Int -> String) ->
   (String -> Int -> String) ->
+  List (String, Int) ->
   (String, Int) ->
   List String
-jsPushArg callW _tailW ("String", i) = [
+jsPushArg callW _tailW _ ("String", i) = [
   "    (\{callW "mdk_push_path_more" 1} (ref.cast (ref $str) (local.get $p\{intToString i})))",
 ]
-jsPushArg callW _tailW ("Array", i) = [
-  "    (\{callW "mdk_jsffi_push_ints" 1} (ref.cast (ref $arr) (local.get $p\{intToString i})))",
-]
-jsPushArg _callW _tailW _ = []
+jsPushArg callW _tailW ps ("Array", i) =
+  let push =
+    "(\{callW "mdk_jsffi_push_ints" 1} (ref.cast (ref $arr) (local.get $p\{intToString i})))"
+  [
+    "    "
+      ++ fold
+        (inner j => "(if \{sameParam i j} (then) (else \{inner}))")
+        push
+        (earlierArrays ps i),
+  ]
+jsPushArg _callW _tailW _ _ = []
 
--- an argument's wasm value (`jsWireParam`)
+-- an argument's wasm value (`jsWireParam`).  An `Array` that is the `k`th `Array`
+-- argument again, counted from 0, is `-1 - k` in place of its length.
 jsWireArg : (String -> Int -> String) ->
   (String -> Int -> String) ->
+  List (String, Int) ->
   (String, Int) ->
   List String
-jsWireArg callW _tailW (head, i) =
+jsWireArg callW _tailW ps (head, i) =
   let p = "(local.get $p\{intToString i})"
   match head
     "Unit" => []
@@ -2918,8 +2935,19 @@ jsWireArg callW _tailW (head, i) =
     "I64" => ["    (struct.get $i64 0 (ref.cast (ref $i64) \{p}))"]
     "String" =>
       ["    (array.len (struct.get $str $bytes (ref.cast (ref $str) \{p})))"]
-    "Array" => ["    (array.len (ref.cast (ref $arr) \{p}))"]
+    "Array" => [
+      "    "
+        ++ foldRight
+          ((j, k) inner =>
+            "(if (result i32) \{sameParam i j} (then (i32.const \{intToString (-1 - k)})) (else \{inner}))")
+          "(array.len (ref.cast (ref $arr) \{p}))"
+          (zipOrdinals (earlierArrays ps i) 0),
+    ]
     _ => ["    (i32.wrap_i64 (\{callW "mdk_unbox_int" 1} \{p}))"]
+
+zipOrdinals : List a -> Int -> List (a, Int)
+zipOrdinals [] _ = []
+zipOrdinals (x :: rest) k = (x, k) :: zipOrdinals rest (k + 1)
 
 -- an `Array` argument's copy-back from the result channel, at `$off`
 jsCopyBack : (String -> Int -> String) ->

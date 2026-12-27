@@ -199,6 +199,8 @@ signalWatchRaw	EXACT	<Signal>	(internal) Installs the runtime's handler for thos
 signalPendingRaw	EXACT	<Signal>	(internal) Reads the set of signals a watch holds, and empties it and its pipe when asked. A descriptor that is no open watch's answers the empty set.
 signalUnwatchRaw	EXACT	<Signal>	(internal) Ends a watch and gives its signals their default effect back. A descriptor that is no open watch's is ignored.
 ioPoll	LISTED	<Clock>	Waits until a descriptor is ready or the time is up, which is a timed wait (EFFECTS-SEMANTICS, the paragraph before "The invocation summary"). It takes descriptors as numbers and does not check the caller holds them, so a program with Clock alone can learn which numbers are open and whether stdin or another descriptor is ready, though not read one.
+ioWatch	LISTED	<Clock>	(internal) The wait of `async.run`: `ioPoll` over a set the runtime keeps between calls, so what `ioPoll` says of descriptor numbers and of what is learned holds here too. A set is named by a number that is not checked to be the caller's.
+ioWatchEnd	EXACT	<Clock>	(internal) Frees a set of `ioWatch` and closes the epoll descriptor the runtime made for it, nothing a program opened.
 wallTimeSec	EXACT	<Clock>	Reads the wall clock.
 monotonicSec	EXACT	<Clock>	Reads the monotonic clock.
 sleepMs	EXACT	<Clock>	Sleeps. Stdout bytes the program already wrote are flushed first, so the streams keep their order.

@@ -1103,6 +1103,27 @@ runtimeAbiRows = [
     },
   ),
   (
+    "ioWatch",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["Int", "Array", "Int"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:Int -> Array Int -> Int -> <Clock> Result String (Array Int)",
+    },
+  ),
+  (
+    "ioWatchEnd",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Int"],
+      resultHead = "Unit",
+      canonicalSignature = "v1:Int -> <Clock> Unit",
+    },
+  ),
+  (
     "netSetNonblock",
     CallableShape {
       writtenValueArity = 2,

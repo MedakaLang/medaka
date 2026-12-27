@@ -1,0 +1,10 @@
+-- A binding that transfers its array argument's buffer away ends the program at
+-- the call: the elements are copied back after it, and there are none.
+extern jsDetach : Array Int -> <FFI "js"> Unit
+  bind js "jsDetach"
+
+main =
+  let xs = [|1, 2, 3|]
+  let _ = println "before"
+  let _ = jsDetach xs
+  println xs

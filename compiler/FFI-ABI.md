@@ -149,10 +149,19 @@ There is nothing to allocate and nothing to free on either side.
 
 - **Medaka → C:** the tagged word is untagged to a plain C scalar at the call
   boundary (`ashr 1` for `Int`; same for `Bool`/`Char`'s codepoint/0-1 payload).
-  The C function receives a plain `int64_t`/`int32_t`/etc, never the tagged
-  representation. No ownership question arises.
+  The C function receives a plain `int64_t`, never the tagged representation. No
+  ownership question arises.
 - **C → Medaka:** the returned C scalar is tagged (`(x << 1) | 1`) on the way
   back in. Same non-issue: nothing was allocated, nothing to free.
+
+**`Int`, `Bool` and `Char` are `int64_t`, in both directions.** The emitted
+prototype is `i64`, so a C function of a narrower return type is not one of them. The C
+calling conventions leave the return register's upper bits undefined for a narrower
+type: a `_Bool` result sets 8 bits and an `int` result 32, and the call reads 64. An
+optimised `bool f(void)` bound as `Bool` answers `True` for `false` whenever the
+register held something, at exit 0, and nothing in a declaration shows it. Bind such a
+function at its own width (§2.1b): `_Bool` as `U8`, `int` as `I32`, and compare the
+result with `0`.
 
 #### 2.1a Inbound `Bool` and `Char` are NORMALISED, not merely tagged
 
@@ -346,8 +355,12 @@ element would need its own crossing rule).
   which arguments a C function writes would require knowing its body, which the
   compiler never does.
 
-  Lowering: `mdk_ffi_array_int_out` / `mdk_ffi_array_int_in`
-  (`runtime/medaka_rt.c`), emitted by `ffiMarshalOut` / `ffiArrayCopyBack`
+  **An array given twice in one call is one buffer.** C sees the aliasing the
+  caller wrote, and a write through either pointer comes back. With a buffer each,
+  the second copy-back would write the old elements over the first's.
+
+  Lowering: `mdk_ffi_array_int_out` / `mdk_ffi_array_int_shared` /
+  `mdk_ffi_array_int_in` (`runtime/medaka_rt.c`), emitted by `ffiMarshalOut` / `ffiArrayCopyBack`
   (`compiler/backend/llvm_emit.mdk`). The buffer pointer stays live across the
   call in an ordinary SSA register, which Boehm's conservative stack scan covers
   like any other local referenced after a call — no new rooting mechanism, and

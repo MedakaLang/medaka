@@ -49,8 +49,8 @@ async_source = mutants / "stdlib/async.mdk"
 process_source = mutants / "stdlib/process_async.mdk"
 tests = mutants / "stdlib/process_async_test.mdk"
 original_async = async_source.read_text()
-replace(async_source, "stepTask (Suspend k) = k ()",
-        "stepTask (Suspend k) = stepTask (k ())")
+replace(async_source, "stepTask (Next k) = k ()",
+        "stepTask (Next k) = stepTask (k ())")
 run([compiler, "check", tests], "yieldSteps", True, mutant_env)
 run([compiler, "test", tests], "continuous writable progress yields to cancellation", False, mutant_env)
 async_source.write_text(original_async)
