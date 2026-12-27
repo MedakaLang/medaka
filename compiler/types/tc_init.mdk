@@ -190,7 +190,7 @@ data LocalImpl = LocalImpl {
 -- from the value back to itself.
 public export data InitViolation =
   | ImpureValue String String (Option Loc)
-  | CyclicValue String (List String) (Option Loc)
+  | CyclicValue String (List String) (List String) (Option Loc)
 
 -- The rules over every initialised value node (not a function, an impl, `main` or a
 -- constrained nullary binding), purity before cycles for each.
@@ -264,9 +264,36 @@ rulesOver inputs g values valueNames reach =
           acc)
       omEmpty
       g.igraphNodes
-  flatMap
-    (n => purityViolation inputs n ++ cycleViolation reach valueNames labels n)
-    values
+  let violations =
+    flatMap
+      (n =>
+        purityViolation inputs n ++ cycleViolation reach valueNames labels n)
+      values
+  match reach
+    Some r => joinCycles r violations
+    None => violations
+
+-- One violation for each component: of the values of one component that evaluate
+-- themselves, the first carries the names of the rest.
+joinCycles : MayReach -> List InitViolation -> List InitViolation
+joinCycles reach violations =
+  let cycleOf name = option name intToString (omLookup name reach.mrComp)
+  let members =
+    fold
+      (acc v => match v
+        CyclicValue name _ _ _ =>
+          let key = cycleOf name
+          omInsert key (name :: optionOr [] (omLookup key acc)) acc
+        ImpureValue _ _ _ => acc)
+      omEmpty
+      (reverseL violations)
+  let joined v = match v
+    CyclicValue name path _ loc =>
+      match optionOr [] (omLookup (cycleOf name) members)
+        first :: rest if first == name => Some (CyclicValue name path rest loc)
+        _ => None
+    ImpureValue _ _ _ => Some v
+  filterMap joined violations
 
 -- Whether a mention reads its target while the node initialises: an evaluation, or a stored
 -- value.  [values] holds every value node's name.
@@ -351,6 +378,7 @@ cycleViolation reach valueNames labels n =
         CyclicValue
           n.inodeName
           (map (x => optionOr x (omLookup x labels)) (n.inodeName :: path))
+          []
           n.inodeLoc,
       ]
 

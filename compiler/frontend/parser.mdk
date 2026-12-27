@@ -4,7 +4,9 @@ import frontend.parse_hints.{
   rawStringEndedEarly, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
   isBracketCloseTok
 }
-import frontend.parse_foreign.{foreignSyntax, recordNeedsCtorMsg}
+import frontend.parse_foreign.{
+  foreignSyntax, recordNeedsCtorMsg, unitTypeMsg, unnamedDefinitionMsg
+}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
   ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
@@ -3381,8 +3383,7 @@ parseTyParenAt s t _ = parseTyParenBody s t
 -- path.
 parseTyParenBody : Int -> Token -> Parser Ty
 parseTyParenBody s TComma = parseTupleCtorTail s 0
-parseTyParenBody _ TRParen =
-  failP "`()` is a value, not a type; its type is written `Unit`"
+parseTyParenBody _ TRParen = failP unitTypeMsg
 -- `(e | e2)` in an Effect-kinded type-ARGUMENT slot is a bare row whose tail
 -- is a join (#821), the parenthesised spelling of `<e | e2>`: `f (e | e2) b`.
 -- Only a `|` right after the ident selects it, so `(e)` and `(e, f)` keep
@@ -3527,10 +3528,6 @@ parseDecl = defer
     TAt => parseAttrib
     TLParen => fatalP (GenericParse unnamedDefinitionMsg)
     _ => parseFunOrSig False
-
-unnamedDefinitionMsg : String
-unnamedDefinitionMsg =
-  "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern"
 
 -- `default` prefixes an interface (marks its default methods).  `default impl`
 -- has been removed — afterDefaultFor surfaces a located hint for it.

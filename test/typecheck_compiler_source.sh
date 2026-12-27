@@ -858,9 +858,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     module's type is answered with `expectAll`. It READS the origin against a
 #     literal, as `mainIsAsyncNow` does, so a program's own `Expectation` keeps the
 #     general help; it only chooses the wording of an error already raised.
-#   `TCon "Option" o => isPreludeOrUnstamped o && ppMono x == ppMono plain`  —
-#     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
-#     mismatch is the prelude's `Option` of the other. A READER of the origin that
+#   `TCon n o => n == name && isPreludeOrUnstamped o`  —
+#     `preludeHeadIs` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
+#     mismatch is the prelude's `Option` or `Result`. A READER of the origin that
 #     words a hint; it decides nothing about acceptance.
 #   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
 #     type names a message must qualify, and the qualified spelling.
@@ -895,7 +895,7 @@ TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True
-TCon \"Option\" o => isPreludeOrUnstamped o && ppMono x == ppMono plain
+TCon n o => n == name && isPreludeOrUnstamped o
 (Some (TCon x ox), Some (TCon y oy)) => not (sameTyConHead x ox y oy)
 unifyN dyn (ta@(TCon a oa)) (tb@(TCon b ob)) =
 cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob

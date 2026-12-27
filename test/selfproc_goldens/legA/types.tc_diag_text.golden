@@ -3,6 +3,7 @@ aliasArityMsg : String -> Int -> Int -> String
 aliasesHeadRowMsg : String -> Ty -> String
 allDigits : String -> Bool
 allDigitsFrom : Array Char -> Int -> Bool
+alsoCyclic : List String -> String
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
 ambiguousAliasUseMsg : String -> Int -> List String -> String
@@ -75,7 +76,8 @@ contextOverExpansiveMsg : String -> Ty -> String
 contraRowMsg : String -> List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
 cyclicSuperIfaceMsg : List String -> String
-cyclicValueMsg : String -> List String -> String
+cyclicValueHelp : String -> Option Mono -> String
+cyclicValueMsg : String -> List String -> List String -> String
 declareRemedy : String -> String -> String
 defaultEffectLaunderMsg : String -> List Atom -> String
 defaultSubject : String -> String -> String
@@ -85,8 +87,8 @@ deferredTwinAdvice : String -> String -> String
 derivableIface : String -> Bool
 discardedValueFix : Option Loc -> Option (Loc, String)
 discardedValueMsg : String -> String
-doBindArgHint : String -> String
-doBindArgMsg : String -> String
+doBindArgHint : Bool -> String -> String
+doBindArgMsg : Bool -> String -> String
 doRequiresMonadMsg : String
 dropAmbiguity : List TcDiag -> List TcDiag
 dropRenameSuffixes : List String -> String
@@ -166,7 +168,7 @@ listElementHint : Mono -> Option String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
 locWithin : Loc -> Loc -> Bool
-localCyclicValueMsg : String -> List String -> String
+localCyclicValueMsg : String -> List String -> List String -> String
 lowerTypeNote : List String -> String
 lowerTypes : List (String, String)
 mainContextMsg : Ty -> String
@@ -175,7 +177,7 @@ methodBodySubject : MethodBodyKind -> String -> String -> String
 mismatchSides : TypeScope -> Mono -> Mono -> (String, String)
 missingArgNames : List String
 missingFieldMsg : String -> String -> String
-missingImplMethodMsg : String -> List Ty -> String -> String
+missingImplMethodMsg : String -> List Ty -> List String -> String
 mixedVariableMsg : String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
@@ -195,6 +197,7 @@ notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
 optionOfOtherHint : Mono -> Mono -> Option String
+optionResultHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 orderRefusal : Authority -> Authority -> Option Param
 orderRefusalMsg : String -> String -> Param -> Param -> String
@@ -208,6 +211,7 @@ overAppliedMsg : String -> Int -> Int -> String
 ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : String -> List Atom -> List Atom -> String
 parameterCount : Int -> String
+parserHead : HeadKey
 partialExistentialUpdateMsg : String -> List String -> String
 pathRefusalClause : List Atom -> List Atom -> String
 pathRefusalText : PathRefusal -> String
@@ -218,6 +222,7 @@ performingLocalHelp : String -> String
 phantomExportMsg : String -> String -> String -> Bool -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
 ppHeadArg : Ty -> String
+preludeHeadIs : String -> Mono -> Bool
 prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
@@ -262,6 +267,8 @@ startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 storedFunctionHelp : String -> String
 strayRowMsg : ShownRow -> String
+stringCharsHelp : String
+stringContainerHint : Mono -> Mono -> Option String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
 takesRow : List Kind -> Bool
@@ -290,6 +297,7 @@ undeclaredImplPrerequisiteMsg : String -> String -> String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
+unknownValueClause : List Atom -> List Atom -> String
 unplacedParam : String -> String -> String
 unplacedParamMsg : String -> String -> String
 unplacedParamProblem : String -> Option String

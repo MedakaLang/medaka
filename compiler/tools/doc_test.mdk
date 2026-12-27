@@ -342,3 +342,24 @@ test "a method the page re-exports by name is listed once" =
     expectEqual 1 (countOccurrences "\"name\":\"walk\"" inventory),
     expectEqual 1 (countOccurrences "\"name\":\"size\"" inventory),
   ]
+
+test "the index gives a type's constructors, by name where they are long" =
+  let declared name sig = DocEntry name sig "" "" KTypeDecl 3
+  let page =
+    ModuleDoc
+      ProjectPage
+      "m"
+      ""
+      [
+        declared "Os" "data Os\n  = Linux\n  | Other String",
+        declared
+          "Shape"
+          "data Shape\n  = Point\n  | Polygon (List (Float, Float))\n  | Circle { centre : (Float, Float), radius : Float, filled : Bool }",
+      ]
+      ["Os", "Shape"]
+  expectTextContainsAll
+    [
+      ": `data Os = Linux | Other String`\n",
+      ": `data Shape = Point | Polygon … | Circle …`\n",
+    ]
+    (renderIndex [page])

@@ -353,7 +353,8 @@ isDir p
 ```
 
 Whether a path is a directory, or `Err` when the path cannot be
-examined, for instance because it does not exist.
+examined, for instance because it does not exist: `fileExists` asks
+that.
 
 ### `isFile`
 
@@ -363,7 +364,8 @@ isFile p
 ```
 
 Whether a path is a regular file, or `Err` when the path cannot be
-examined, for instance because it does not exist.
+examined, for instance because it does not exist: `fileExists` asks
+that.
 
 ### `fileSize`
 

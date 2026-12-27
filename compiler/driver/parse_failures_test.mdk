@@ -1,0 +1,47 @@
+-- Tests of `driver.parse_failures`: which declarations of a source that does not
+-- parse get an error, and where each stands.
+
+import driver.diagnostic_value.{Diag(..)}
+import driver.parse_failures.{parseFailureDiags}
+import frontend.ast.{Loc(..)}
+import frontend.parser.{parseResult}
+import list.{replicate}
+import string.{join}
+import test.{expectAll, expectEqual, expectTrue}
+
+places : String -> List (Int, Int)
+places src = match parseResult src
+  Ok _ => []
+  Err e => do
+    (Diag _ _ _ at _ _ _) <- parseFailureDiags "a.mdk" src e
+    (Loc _ line col _ _) <- toList at
+    [(line, col)]
+
+test "a source with one mistake has one error, and one with none has none" = expectAll
+  [
+    expectEqual [] (places "f x = x\n"),
+    expectEqual [(1, 6)] (places "f x = \\y -> y\n\ng = 1\n"),
+    expectEqual [(1, 7)] (places "f = [x | x <- xs]\n\ng = 1\n"),
+  ]
+
+test "each bad declaration has its error, in the order of the source" = expectAll
+  [
+    expectEqual
+      [(1, 7), (5, 7)]
+      (places "f = [x | x <- xs]\n\ng = 1\n\nh = [x | x <- xs]\n"),
+    -- The lexer stops at the `$`, and what follows is read afresh.
+    expectEqual [(1, 6), (3, 6)] (places "f = f $ x\n\ng = f $ x\n"),
+  ]
+
+test "a bracket left open is one error, where the next declaration cannot continue it" =
+  expectEqual [(4, 2)] (places "f = (1 +\n\n\ng = 1\n\nh = 2\n")
+
+test "the rest of a bad declaration is not a second error" =
+  expectEqual [(1, 4)] (places "f = )\n)\n")
+
+test "a text of several lines keeps what follows it from being read as code" =
+  expectEqual [(1, 6)] (places "f = 1 $ \"\"\"\nclass A\n\"\"\"\nclass B\n")
+
+test "many mistakes are reported to a bound" =
+  let src = join "\n" (replicate 40 "f = f $ x")
+  expectTrue (length (places src) <= 32)

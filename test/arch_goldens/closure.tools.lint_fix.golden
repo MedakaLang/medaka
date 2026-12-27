@@ -7,6 +7,7 @@ driver.main_autoprint
 driver.manifest_keys
 driver.package_graph
 driver.parse_diag_adapter
+driver.parse_failures
 driver.version
 frontend.ast
 frontend.ast_codec

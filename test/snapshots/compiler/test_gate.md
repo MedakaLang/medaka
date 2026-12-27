@@ -19,7 +19,7 @@ import driver.loader.{
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
 import driver.diagnostics.{
-  loadErrorDiag, ppDiagOrBare, ppDiagCliLines, srcLinesArr, Diag(..),
+  loadErrorDiags, ppDiagOrBare, ppDiagCliLines, srcLinesArr, Diag(..),
   diagIsError, diagIdKind, diagOfResError, hintResErrorPairs,
   stdlibExportsReader
 }
@@ -63,15 +63,15 @@ graphTrust target roots stdlibDir mods = match !testPolicyRef
   Some _ => heldTrust target roots stdlibDir mods
   None => projectTrust target roots stdlibDir mods
 
--- A load failure as the diagnostic `analyzeProject` attributes to it: a parse
+-- A load failure as the diagnostics `analyzeProject` attributes to it: a parse
 -- failure to the module that owns it, anything else (unknown module, cycle,
 -- unreadable file, package fault) to the entry.
 export
 loadFailure : String -> String -> LoadError -> <IO> TestReportError
 loadFailure stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
-  let (file, src, d) = loadErrorDiag (Some stdlibDir) tsrc target le
-  TestDiagnosticError [(file, src, [d])]
+  let (file, src, ds) = loadErrorDiags (Some stdlibDir) tsrc target le
+  TestDiagnosticError [(file, src, ds)]
 
 export
 diagnosticGate : OrdMap String ->
@@ -162,7 +162,7 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseGroup ("driver" "loader") ((mem "modIdToPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiag" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "isNonEmptyL" false))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig true "renderTestReportError" (TyFun (TyCon "TestReportError") (TyCon "String")))
@@ -175,7 +175,7 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DTypeSig true "graphTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
 (DFunDef false "graphTrust" ((PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "mods")) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods")))))
 (DTypeSig true "loadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "TestReportError"))))))
-(DFunDef false "loadFailure" ((PVar "stdlibDir") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PVar "tsrc") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "target")))) (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))
+(DFunDef false "loadFailure" ((PVar "stdlibDir") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PVar "tsrc") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "target")))) (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "ds")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "file") (EVar "src") (EVar "ds")))))))
 (DTypeSig true "diagnosticGate" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "Option") (TyCon "TestReportError")))))
 (DFunDef false "diagnosticGate" ((PVar "sources") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "ds"))) (ETuple (EVar "path") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "identity")) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))) (EVar "ds")))) (EVar "results"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild PWild (PVar "ds"))) (EVar "ds"))) (EVar "triples")))) (EApp (EVar "Some") (EApp (EVar "TestDiagnosticError") (EVar "triples"))) (EVar "None")))))
 (DTypeSig true "resolveGate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestReportError"))))))))
@@ -203,7 +203,7 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseGroup ("driver" "loader") ((mem "modIdToPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiag" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "isNonEmptyL" false))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig true "renderTestReportError" (TyFun (TyCon "TestReportError") (TyCon "String")))
@@ -216,7 +216,7 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DTypeSig true "graphTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
 (DFunDef false "graphTrust" ((PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "mods")) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods")))))
 (DTypeSig true "loadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "TestReportError"))))))
-(DFunDef false "loadFailure" ((PVar "stdlibDir") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PVar "tsrc") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "target")))) (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))
+(DFunDef false "loadFailure" ((PVar "stdlibDir") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PVar "tsrc") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "target")))) (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "ds")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "file") (EVar "src") (EVar "ds")))))))
 (DTypeSig true "diagnosticGate" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "Option") (TyCon "TestReportError")))))
 (DFunDef false "diagnosticGate" ((PVar "sources") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "ds"))) (ETuple (EVar "path") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "identity")) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))) (EVar "ds")))) (EVar "results"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild PWild (PVar "ds"))) (EVar "ds"))) (EVar "triples")))) (EApp (EVar "Some") (EApp (EVar "TestDiagnosticError") (EVar "triples"))) (EVar "None")))))
 (DTypeSig true "resolveGate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestReportError"))))))))

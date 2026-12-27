@@ -93,6 +93,7 @@ import support.util.{
   contains,
   dedupBy,
   typoWithin,
+  fieldsHelp,
   filterList,
   isEmptyL,
   isNonEmptyL,
@@ -817,11 +818,15 @@ resolveFieldByOwners mctx te fname =
         _ => resolveFieldOwnersNarrowed mctx te fname owners
 
 -- `xs.map f` on a value that is no record is a method call of another language.
+-- `f . g` on a function leaves what `f` was to be used at unsaid, and the refusal
+-- of the field covers that.
 pushUndeclaredField : ModuleCtx -> String -> Mono -> Unit
 pushUndeclaredField mctx fname te =
   let msg = noOwnerFieldMsg mctx fname te
   match te
-    TFun _ _ _ => pushTypeError mctx TUnknownField msg
+    TFun _ _ _ =>
+      pushTypeError mctx TUnknownField msg
+      poisonMismatchVars mctx te te
     TVar _ => pushTypeError mctx TUnknownField msg
     _ => pushTypeErrorHelp mctx TUnknownField msg (noMethodsHelp fname)
 
@@ -1077,7 +1082,12 @@ resolveFieldOwnersNarrowed mctx te fname owners =
     [pair] => Some pair
     _ => match te
       TFun _ _ _ =>
-        refuseUnknownField mctx (fieldOfFunctionMsg fname (ppTypeHere mctx te))
+        let refused =
+          refuseUnknownField
+            mctx
+            (fieldOfFunctionMsg fname (ppTypeHere mctx te))
+        poisonMismatchVars mctx te te
+        refused
       _ if isSome rk => match find (sameSpelledRecord te) declaring
         Some pair => Some pair
         None =>
@@ -1224,14 +1234,19 @@ pushUnknownFieldMaybeSuggest : ModuleCtx ->
   Unit
 pushUnknownFieldMaybeSuggest mctx fname rname declared =
   match suggestField fname declared
-    None => pushTypeError mctx TUnknownField (unknownFieldMsg fname rname)
+    None =>
+      pushTypeErrorHelp
+        mctx
+        TUnknownField
+        (unknownFieldMsg fname rname)
+        (fieldsHelp rname None declared)
     Some sug =>
       pushTypeErrorHelpFixAt
         mctx
         TUnknownField
         mctx.mcLoc
         (unknownFieldMsg fname rname)
-        "did you mean `\{sug}`?"
+        (fieldsHelp rname (Some sug) declared)
         (fieldFixFrom mctx.mcLoc fname sug)
 
 -- "did you mean" for a record field: nearest declared field name by

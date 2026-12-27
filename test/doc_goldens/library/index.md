@@ -22,7 +22,7 @@
 
 ## [`gamma`](gamma.md)
 
-- [`Widget`](gamma.md#widget): `data Widget`
+- [`Widget`](gamma.md#widget): `data Widget = Widget Int`
 - [`Sizeish`](gamma.md#sizeish): `interface Sizeish a`
   - [`sizeOf`](gamma.md#sizeish): `Sizeish a => a -> Int`
 

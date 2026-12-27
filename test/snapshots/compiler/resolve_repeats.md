@@ -1,5 +1,5 @@
 # META
-source_lines=168
+source_lines=171
 stages=DESUGAR,MARK
 # SOURCE
 -- resolve_repeats: one report for one mistake among a file's resolve errors.  A name
@@ -76,6 +76,9 @@ foldNames errs = merged unboundKey Repeated errs
 -- a name that stands for nothing has one mistake elsewhere, a misspelt or missing
 -- declaration or import, behind errors at several places.
 unboundKey : ResError -> Option String
+-- An abstract export withholds every constructor and field of the type: one mistake.
+unboundKey (AbstractCtorImport _ t m _) = Some "abstract \{t} \{m}"
+unboundKey (AbstractFieldUse _ t m _) = Some "abstract \{t} \{m}"
 unboundKey e =
   if namesNothing e then
     Some "\{ppResError e}\n\{optionOr "" (resErrorHelp e)}"
@@ -203,6 +206,8 @@ start e = match resErrorLoc e
 (DTypeSig false "foldNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "foldNames" ((PVar "errs")) (EApp (EApp (EApp (EVar "merged") (EVar "unboundKey")) (EVar "Repeated")) (EVar "errs")))
 (DTypeSig false "unboundKey" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unboundKey" ((PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
+(DFunDef false "unboundKey" ((PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PVar "e")) (EIf (EApp (EVar "namesNothing") (EVar "e")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString "")))) (EVar "None")))
 (DTypeSig false "namesNothing" (TyFun (TyCon "ResError") (TyCon "Bool")))
 (DFunDef false "namesNothing" ((PCon "Repeated" PWild PWild)) (EVar "False"))
@@ -276,6 +281,8 @@ start e = match resErrorLoc e
 (DTypeSig false "foldNames" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "foldNames" ((PVar "errs")) (EApp (EApp (EApp (EVar "merged") (EVar "unboundKey")) (EVar "Repeated")) (EVar "errs")))
 (DTypeSig false "unboundKey" (TyFun (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unboundKey" ((PCon "AbstractCtorImport" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
+(DFunDef false "unboundKey" ((PCon "AbstractFieldUse" PWild (PVar "t") (PVar "m") PWild)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "abstract ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))
 (DFunDef false "unboundKey" ((PVar "e")) (EIf (EApp (EVar "namesNothing") (EVar "e")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "resErrorHelp") (EVar "e"))))) (ELit (LString "")))) (EVar "None")))
 (DTypeSig false "namesNothing" (TyFun (TyCon "ResError") (TyCon "Bool")))
 (DFunDef false "namesNothing" ((PCon "Repeated" PWild PWild)) (EVar "False"))

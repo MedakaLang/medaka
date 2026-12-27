@@ -219,3 +219,31 @@ test "a declaration after a block stands at the column of the first one" = expec
     expectEqual "parsed" (verdict " x =\n   1\n y = 2\n"),
     expectEqual "parsed" (verdict "x =\n  1\ny = 2\n"),
   ]
+
+test "a bar where this layout takes none is told so" = saysAt [
+  ("data T = A Int\n  | B\n", "2:2", "start on the line below its `=`"),
+  (
+    "public export data T = A\n  | B\n",
+    "2:2",
+    "start on the line below its `=`",
+  ),
+  (
+    "f x = match x\n  | Some a => a\n",
+    "2:2",
+    "delete it, as in `Some x => ...`",
+  ),
+]
+
+test "a `where` of a method is judged as any other, and the header's own is not" = expectAll
+  [
+    saysAt [
+      (
+        "impl C Int where\n  c x = go x\n    where go y = y\n",
+        "3:10",
+        "start on the line below it",
+      ),
+    ],
+    expectEqual
+      "parsed"
+      (verdict "impl C Int where\n  c x = go x\n    where\n      go y = y\n"),
+  ]

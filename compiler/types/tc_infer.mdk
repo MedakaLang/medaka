@@ -2615,17 +2615,18 @@ inferApp env appExpr ft xt =
         -- placed on the exact node `lowerDo` builds.
         let isDoBind = isDoLoweredAndThenCallee appExpr
         let isUnitDo = isDoBind && scalarTy == "Unit"
+        let isDeferred = isDoBind && doChainIsDeferred appExpr
         let isThenable = containerParamIsThenable env ft
         let msg =
           if isDoBind then
-            doBindArgMsg scalarTy
+            doBindArgMsg isDeferred scalarTy
           else if isThenable then
             thenableArgMsg (appSpineName appExpr) scalarTy
           else
             containerArgMsg (appSpineName appExpr) scalarTy
         let hint =
           if isDoBind then
-            doBindArgHint scalarTy
+            doBindArgHint isDeferred scalarTy
           else if isThenable then
             thenableArgHint scalarTy
           else
