@@ -1006,6 +1006,9 @@ singleOp ctx src len pos _depth _id '$' =
   lexErrorTok ctx pos (pos + 1) (dollarProblem src len pos)
 singleOp ctx _src _len pos _depth _id '^' =
   lexErrorTok ctx pos (pos + 1) (HsOperator "^" "pow x y")
+singleOp ctx src len pos _depth _id '?'
+  | pos + 1 < len && at src (pos + 1) == '?' =
+    lexErrorTok ctx pos (pos + 2) (HsOperator "??" "optionOr default x")
 singleOp ctx _src _len pos _depth _id c =
   lexErrorTok ctx pos (pos + 1) (UnexpectedCharacter (charToStr c))
 
