@@ -1946,3 +1946,9 @@ test "an entry of a container literal outside the declared bound is refused at t
     "literal_entry_bound_reject.mdk:31:27: `argument` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
     "literal_entry_bound_reject.mdk:34:17: type mismatch: Int vs String",
   ]
+
+test "a refusal of a map literal's entry names the entry" = expectCheckReject
+  (fixture "map_entry_function_bound_reject.mdk")
+  [
+    "map_entry_function_bound_reject.mdk:16:27: a function's bound cannot change inside a container or a function's parameter",
+  ]

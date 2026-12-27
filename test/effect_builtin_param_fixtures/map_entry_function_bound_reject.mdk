@@ -1,0 +1,17 @@
+-- The entries of a map literal are pairs the literal's lowering builds.  A
+-- refusal of one names the entry, as a refusal of a written pair names the pair.
+import map.{Map}
+
+type H = Unit -> <FileRead "cfg/*"> Unit
+
+noop : H
+noop _ = ()
+
+reader : Unit -> <FileRead "cfg/a"> Unit
+reader _ =
+  let _ = readFile "cfg/a"
+  ()
+
+main =
+  let t = Map { 1 => noop, 2 => reader }
+  println (debug 1)
