@@ -1,0 +1,10 @@
+# stack_in.pl PATTERN DEPTH < demangled perf-script: of the samples whose stack holds a frame matching PATTERN,
+# count by leaf kind (collector, runtime, Medaka) and by the innermost DEPTH Medaka frames.
+my ($pat, $depth) = @ARGV; my (%n, %kind, $total, $hits, @st);
+sub flush { return unless @st; $total++; if (grep { /$pat/ } @st) { $hits++;
+    my $leaf = $st[0]; my $k = $leaf =~ /^GC_/ ? "collector" : $leaf =~ /^(user:|impl:)/ ? "medaka" : $leaf =~ /^mdk_/ ? "runtime" : "other"; $kind{$k}++;
+    my @up = grep { /^(user:|impl:)/ } @st; my $m = $depth - 1 < $#up ? $depth - 1 : $#up; $n{join(" < ", @up[0..$m])}++; } @st = (); }
+while (<STDIN>) { chomp; if (/^\s*$/) { flush(); next; } if (/^\s+[0-9a-f]+\s+(.*)$/) { push @st, $1; } }
+flush(); printf "%d of %d samples (%.1f%%)\n", $hits, $total, 100*$hits/$total;
+for my $k (sort { $kind{$b} <=> $kind{$a} } keys %kind) { printf "  leaf %-10s %5.1f%% of all\n", $k, 100*$kind{$k}/$total; }
+my $shown = 0; for my $k (sort { $n{$b} <=> $n{$a} } keys %n) { printf "%5.1f%%  %s\n", 100*$n{$k}/$total, $k; last if ++$shown >= 22; }

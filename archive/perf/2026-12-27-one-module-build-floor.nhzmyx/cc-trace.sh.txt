@@ -1,0 +1,6 @@
+#!/bin/sh
+# clang, with lld's time trace asked for on the link of ./medaka (the one call that names -flto=thin and medaka.new).
+case " $* " in
+  *" -flto=thin "*medaka.new*) exec clang "$@" -Wl,--time-trace=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/small/lk/link.trace.json -Wl,--time-trace-granularity=5000 ;;
+esac
+exec clang "$@"

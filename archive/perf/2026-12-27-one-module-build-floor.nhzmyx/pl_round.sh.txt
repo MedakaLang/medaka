@@ -1,0 +1,24 @@
+#!/bin/sh
+# pl_round.sh COUNT...: for each COUNT, a private function is appended to the first COUNT modules of the list below
+# in the ld tree, and the program is emitted over two copies of the populated private stores: arm W whole
+# (MEDAKA_UNIT_PART=0), arm P as a part with the caps lifted. What the two arms leave is compared; the tree is restored.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+P=$S/small/pa; R=$S/ld
+MODS="types/tc_unify types/tc_infer types/tc_env types/tc_decls types/tc_effects types/tc_solve types/tc_groups frontend/parser frontend/desugar frontend/resolve backend/llvm_emit backend/emit_plan backend/core_validate ir/core_ir_lower ir/core_walk tools/lsp tools/fmt tools/lint tools/mcp driver/loader driver/build_cmd driver/diagnostics types/repr types/tc_mark types/tc_global types/effect_solver types/tc_grants types/tc_module tools/test_cmd tools/run_cmd eval/eval backend/wasm_emit frontend/lexer frontend/exhaust support/path support/util driver/package_graph tools/doctest ir/core_ir types/typecheck tools/emit_units tools/emitter_cmd backend/llvm_preamble backend/llvm_symbols"
+cd "$R" || exit 1
+[ -z "$(git -C "$R" status --short | grep -v emit_units.mdk)" ] || { echo "tree not clean"; exit 1; }
+[ -d "$P/ms0" ] || { echo "no populated stores"; exit 1; }
+for count in "$@"; do
+  case "$count" in *[!0-9]*) set_=$(echo "$count" | tr "+" " ") ;; *) set_=$(echo $MODS | tr ' ' '\n' | head -$count) ;; esac
+  echo "=== $count changed"
+  for m in $set_; do printf '\nemPartProbe : Int -> Int\nemPartProbe n = n + 41\n' >> "compiler/$m.mdk"; done
+  rm -rf "$P/msA" "$P/usA" "$P/msB" "$P/usB"
+  cp -a "$P/ms0" "$P/msA"; cp -a "$P/us0" "$P/usA"; cp -a "$P/ms0" "$P/msB"; cp -a "$P/us0" "$P/usB"
+  sh "$S/imp/pa_emit.sh" "$P/msA" "$P/usA" A MEDAKA_UNIT_PART=0 ${ARM_JOBS:+MEDAKA_UNIT_JOBS=$ARM_JOBS} | cut -c1-200
+  sh "$S/imp/pa_emit.sh" "$P/msB" "$P/usB" B MEDAKA_X_PART_LIMIT=100 MEDAKA_X_PART_WIDEST=100 ${ARM_JOBS:+MEDAKA_UNIT_JOBS=$ARM_JOBS} | cut -c1-200
+  cmp -s "$P/emit.A/out.ll" "$P/emit.B/out.ll" && echo "entry IR: same ($(wc -c < "$P/emit.A/out.ll") bytes)" || echo "entry IR: DIFFERS"
+  sed "s|$P/usA|US|" "$P/emit.A/units/manifest" > "$P/man.A"; sed "s|$P/usB|US|" "$P/emit.B/units/manifest" > "$P/man.B"
+  cmp -s "$P/man.A" "$P/man.B" && echo "manifest: same ($(wc -l < "$P/man.A") lines)" || echo "manifest: DIFFERS"
+  for m in $set_; do git -C "$R" checkout -q -- "compiler/$m.mdk"; done
+done
+git -C "$R" status --short

@@ -1,0 +1,9 @@
+# stack_phase.pl PATTERN < demangled perf-script: count samples by the Medaka frame called directly from the
+# outermost frame matching PATTERN (the phase), and those with no such frame by thread name.
+my ($pat) = @ARGV; my (%n, $total, @st, $comm);
+sub flush { return unless @st; $total++; my @up = grep { /^(user:|impl:)/ } @st; my $i = -1;
+  for my $k (0..$#up) { $i = $k if $up[$k] =~ /$pat/; }
+  my $key = $i > 0 ? $up[$i-1] : $i == 0 ? "(in $up[0] itself)" : "(no phase frame: $comm, depth " . (@st > 60 ? "60+" : "<60") . ")";
+  $n{$key}++; @st = (); }
+while (<STDIN>) { chomp; if (/^\s*$/) { flush(); next; } if (/^(\S+)\s+\d+/ && !/^\s/) { $comm = $1; next; } if (/^\s+[0-9a-f]+\s+(.*)$/) { push @st, $1; } }
+flush(); for my $k (sort { $n{$b} <=> $n{$a} } keys %n) { printf "%5.1f%%  %s\n", 100*$n{$k}/$total, $k; }
