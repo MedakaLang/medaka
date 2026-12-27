@@ -62,9 +62,12 @@ import types.effect_rows.{
   Effvar(..),
   atomAuth,
   atomKey,
+  atomLabelOf,
+  effvarId,
   narrowFileAtom,
   pureRow,
   rowFlat,
+  runtimeBoundLabels,
 }
 import types.repr.{
   AuthResidual(..),
@@ -97,7 +100,7 @@ import support.util.{
   anyList, fallthroughName, filterList, isEmptyL, isNonEmptyL, listLen,
   lookupAssoc, reverseL
 }
-import list.{reverse}
+import list.{elemIndex, reverse}
 import types.route_key.{ifaceWordOf}
 import frontend.ast_walk.{mapChildExprs}
 import frontend.desugar.{mapExpr}
@@ -146,7 +149,8 @@ externCallee name =
 
 -- Whether the marker gives a use of [n] a grant identity: the binding [n] denotes
 -- in [env] is a value, not an interface method (whose uses are method
--- occurrences), that takes grants, and its own scheme quantifies an authority.
+-- occurrences), that takes grants, and its own scheme quantifies an authority or,
+-- for a source binding, takes a tail grant.
 export
 grantNameIn : TcEnv -> String -> Bool
 grantNameIn env n
@@ -154,26 +158,108 @@ grantNameIn env n
   | otherwise = match lookupBinding env n
     Some b => match b.ebMethodRow
       Some _ => False
-      None =>
-        calleeTakesGrants (grantCalleeOf env.teDyn.dcModule n)
-          && isNonEmptyL (schemeAuthIds b.ebValue.vsScheme)
+      None => match grantCalleeOf env.teDyn.dcModule n
+        SourceCallee =>
+          isNonEmptyL (schemeAuthIds b.ebValue.vsScheme)
+            || isNonEmptyL (tailGrantPairs b.ebValue.vsScheme)
+        FileExternCallee => isNonEmptyL (schemeAuthIds b.ebValue.vsScheme)
+        NoGrantCallee => False
     None => False
-
-calleeTakesGrants : GrantCallee -> Bool
-calleeTakesGrants SourceCallee = True
-calleeTakesGrants FileExternCallee = True
-calleeTakesGrants NoGrantCallee = False
 
 -- A scheme's quantified authorities in grant order: first occurrence in the
 -- type read left to right (an arrow's domain, its row, its result), so a
 -- scheme and every copy of it list them alike whatever ids they carry.
 export
-grantOrder : Scheme -> List Int
-grantOrder (Forall _ _ [] _ _ _) = []
-grantOrder (Forall _ _ avars _ force body) =
+authGrantOrder : Scheme -> List Int
+authGrantOrder (Forall _ _ [] _ _ _) = []
+authGrantOrder (Forall _ _ avars _ force body) =
   let seen = reverseL (authOrderRow force (authOrderIn body []))
   let quantified = filterList (i => containsI i avars) seen
   quantified ++ filterList (i => not (containsI i quantified)) avars
+
+-- The ids of the grants a source binding of this scheme takes, in order: its
+-- authorities', then its tail grants'.
+export
+grantOrder : Scheme -> List Int
+grantOrder scheme =
+  authGrantOrder scheme
+    ++ map
+      ((cell, label) => tailGrantId (effvarId cell) label)
+      (tailGrantPairs scheme)
+
+-- A scheme's tail grants: each row variable it quantifies, with each label the
+-- runtime bounds that some row of its type names beside that variable, in the
+-- order the type is read.  A body holds a bound of the label beside the variable
+-- only inside a row that covers both, so these are all a binding of the scheme can
+-- need (EFFECTS-SEMANTICS §2.3).
+export
+tailGrantPairs : Scheme -> List (Ref Effvar, String)
+tailGrantPairs (Forall _ [] _ _ _ _) = []
+tailGrantPairs (Forall _ evars _ _ _ body) =
+  reverseL (tailPairsIn evars body [])
+
+tailPairsIn : List Int ->
+  Mono ->
+  List (Ref Effvar, String) ->
+  List (Ref Effvar, String)
+tailPairsIn evars t acc = match normalize t
+  TFun a row b =>
+    tailPairsIn evars b (tailPairsRow evars row (tailPairsIn evars a acc))
+  TApp a b => tailPairsIn evars b (tailPairsIn evars a acc)
+  TEff row => tailPairsRow evars row acc
+  TQual inner _ => tailPairsIn evars inner acc
+  _ => acc
+
+tailPairsRow : List Int ->
+  EffRow ->
+  List (Ref Effvar, String) ->
+  List (Ref Effvar, String)
+tailPairsRow _ (EffRow _ None) acc = acc
+tailPairsRow evars row acc =
+  let (atoms, tails) = rowFlat row
+  match filterMap boundLabelOf atoms
+    [] => acc
+    labels =>
+      fold
+        (held cell =>
+          if containsI (effvarId cell) evars then
+            fold (addTailPair cell) held labels
+          else
+            held)
+        acc
+        tails
+
+addTailPair : Ref Effvar ->
+  List (Ref Effvar, String) ->
+  String ->
+  List (Ref Effvar, String)
+addTailPair cell held label =
+  let i = effvarId cell
+  -- Bound: a scheme's tail grants are a handful.
+  -- lint-disable-next-line rule-list-as-set
+  if any ((c, l) => l == label && effvarId c == i) held then
+    held
+  else
+    (cell, label) :: held
+
+-- The label of an atom the runtime holds calls to, whatever its authority.
+export
+boundLabelOf : Atom -> Option String
+boundLabelOf atom = match atomLabelOf atom
+  EffLabel label OriginBuiltin =>
+    if elem label runtimeBoundLabels then Some label else None
+  _ => None
+
+-- The grant id of the pair of a row variable and a bounded label.  An authority
+-- variable's id is not negative, and -1 stands for none.
+export
+tailGrantId : Int -> String -> Int
+tailGrantId effvar label =
+  0 - (effvar * 4 + optionOr 0 (elemIndex label runtimeBoundLabels) + 2)
+
+export
+isTailGrantId : Int -> Bool
+isTailGrantId i = i < 0 - 1
 
 export
 grantOccOf : GraphCtx -> EvId -> Option GrantOcc
@@ -200,13 +286,26 @@ recordGrantOcc : ModuleCtx ->
   EvId ->
   Scheme ->
   List (Int, Authority) ->
+  List (Int, Ref Effvar) ->
   Unit
-recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
+recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst rows =
   match grantCalleeOf mctx name
     NoGrantCallee => ()
-    SourceCallee => recordOccWith mctx name ev scheme subst None
+    SourceCallee =>
+      recordOccWith mctx name ev scheme subst (tailCells scheme rows) None
     FileExternCallee =>
-      recordOccWith mctx name ev scheme subst (Some (arrowArity body))
+      recordOccWith mctx name ev scheme subst [] (Some (arrowArity body))
+
+-- The row each tail grant of [scheme] was instantiated with by [rows].  A variable
+-- [rows] has no cell for stands for itself.
+tailCells : Scheme -> List (Int, Ref Effvar) -> List (String, EffRow)
+tailCells scheme rows =
+  map
+    ((cell, label) => (
+      label,
+      EffRow [] (Some (optionOr cell (lookupAssocI (effvarId cell) rows))),
+    ))
+    (tailGrantPairs scheme)
 
 -- A method candidate's use: its grants lead its value arguments.  [name] is
 -- the method's declared name, which `methodGrantTerms` looks its grants up by.
@@ -218,23 +317,28 @@ recordMethodGrantOcc : ModuleCtx ->
   List (Int, Authority) ->
   Unit
 recordMethodGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
-  recordOccWith mctx name ev scheme subst (Some (arrowArity body))
+  recordOccWith mctx name ev scheme subst [] (Some (arrowArity body))
 
 recordOccWith : ModuleCtx ->
   String ->
   EvId ->
   Scheme ->
   List (Int, Authority) ->
+  List (String, EffRow) ->
   Option Int ->
   Unit
-recordOccWith mctx name ev scheme subst trailing = match grantOrder scheme
-  [] => ()
-  ids => setGrantOcc mctx.mcGraph ev GrantOcc {
+recordOccWith mctx name ev scheme subst tails trailing = match (
+  authGrantOrder scheme,
+  tails,
+)
+  ([], []) => ()
+  (ids, _) => setGrantOcc mctx.mcGraph ev GrantOcc {
     goCallee = name,
     goCells = map (i => optionOr (AJoin []) (lookupAssocI i subst)) ids,
     goRecIds = [],
     goTrailing = trailing,
     goChain = grantChainAt mctx.mcGraph (captureScope mctx ()),
+    goTails = tails,
   }
 
 export
@@ -266,7 +370,7 @@ recordMethodGrants gctx rows =
 
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 methodGrantOfRow row = match row.msrScheme
-  Forall _ _ _ _ force body => match grantOrder row.msrScheme
+  Forall _ _ _ _ force body => match authGrantOrder row.msrScheme
     [] => None
     ids =>
       let cells = authCellsIn body (authRowCells force Map.empty)
@@ -350,6 +454,7 @@ recordRecursiveGrants gctx mid m taking body =
             goRecIds = ids,
             goTrailing = None,
             goChain = [TopGrantBinder mid m],
+            goTails = [],
           }
           e
         _ => e
@@ -375,6 +480,7 @@ registerLocalGrants gctx name sch = match grantOrder sch
         goRecIds = ids,
         goTrailing = None,
         goChain = grantChainAt gctx scope,
+        goTails = [],
       })
       recOccs
 
@@ -638,8 +744,7 @@ export
 hasFileBoundValue : Mono -> Bool
 hasFileBoundValue t = match normalize t
   TFun _ row result =>
-    let (atoms, tails) = rowFlat row
-    isEmptyL tails && anyList narrowFileAtom atoms || hasFileBoundValue result
+    anyList narrowFileAtom (fst (rowFlat row)) || hasFileBoundValue result
   TQual inner _ => hasFileBoundValue inner
   _ => False
 
@@ -940,8 +1045,7 @@ recordFileBound mctx body row =
 
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
-  let (atoms, tails) = rowFlat row
-  if isEmptyL tails && anyList narrowFileAtom atoms then
+  if anyList narrowFileAtom (fst (rowFlat row)) then
     let st = mctx.mcGraph.graphRun.grants
     let mid =
       (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId

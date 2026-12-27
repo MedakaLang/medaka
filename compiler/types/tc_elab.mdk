@@ -80,7 +80,10 @@ import types.tc_shadow.{
   methodCellOf,
 }
 import types.tc_grants.{
+  boundLabelOf,
   evOrdinal,
+  isTailGrantId,
+  tailGrantId,
   refuseLostFileBounds,
   refuseUnplacedFileBounds,
   fileValueKey,
@@ -141,7 +144,8 @@ import types.effect_authority.{
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.effect_rows.{
-  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
+  Atom, EffRow(..), Effvar, atomAuth, atomLabel, effvarId, narrowFileAtom,
+  rowFlat
 }
 import types.route_key.{
   evDictRoutesIn,
@@ -175,7 +179,6 @@ import support.util.{
   filterList,
   int64Halves,
   isEmptyL,
-  isNonEmptyL,
   listLen,
   splitOnChar,
   preludeModuleId,
@@ -1244,21 +1247,124 @@ grantBody gctx pe body =
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundExpr gctx chain row body =
   let (atoms, tails) = rowFlat row
-  if isNonEmptyL tails then
+  fold
+    (result atom =>
+      if narrowFileAtom atom then match boundGrant gctx chain atom tails
+        Some grant => applyExprs (EVar ("$with" ++ atomLabel atom ++ "Bound")) [
+          grant,
+          ELam [PWild] result,
+        ]
+        None => result
+      else
+        result)
     body
-  else
-    fold
-      (result atom =>
-        let label = atomLabel atom
-        if narrowFileAtom atom then
-          applyExprs (EVar ("$with" ++ label ++ "Bound")) [
-            grantTerm gctx chain (atomAuth atom),
-            ELam [PWild] result,
-          ]
-        else
-          result)
-      body
-      atoms
+    atoms
+
+-- The bound of the narrow [atom] in a row whose tails are [tails]: its own grant,
+-- joined with what each tail stands for at this call, of the atom's label
+-- (EFFECTS-SEMANTICS §2.3).  None: no binder around the row takes a tail's
+-- share, or the join is the whole domain, and nothing is held.
+boundGrant : GraphCtx ->
+  List GrantBinder ->
+  Atom ->
+  List (Ref Effvar) ->
+  Option Expr
+boundGrant gctx chain atom [] = Some (grantTerm gctx chain (atomAuth atom))
+boundGrant gctx chain atom tails = do
+  params <- tailParams gctx chain (atomLabel atom) tails
+  let parts = grantTerm gctx chain (atomAuth atom) :: map EVar params
+  match joinBounds gctx.graphRun.grants parts
+    EListLit [] => None
+    grant => Some grant
+
+-- The parameters that hold the share of [label] of each of [tails], or None when
+-- one of them is the tail of no enclosing binder that takes it.
+tailParams : GraphCtx ->
+  List GrantBinder ->
+  String ->
+  List (Ref Effvar) ->
+  Option (List String)
+tailParams gctx chain label tails0 = go tails0 []
+  where
+    go [] acc = Some (dedup (reverse acc))
+    go (t :: rest) acc =
+      match grantParamFor gctx chain (tailGrantId (effvarId t) label)
+        Some p => go rest (p :: acc)
+        None => None
+
+-- The tail grant of one use: the authority of [label] in the row the tail was
+-- instantiated with.  Its atoms' grants are joined with the shares of the row's
+-- own tails; a tail whose share no enclosing binder takes is the whole domain,
+-- which leaves the callee as it is with no tail grant.
+tailTerm : GraphCtx -> List GrantBinder -> (String, EffRow) -> Expr
+tailTerm gctx chain (label, row) =
+  let (atoms, tails) = rowFlat row
+  let own = filterList (atom => boundLabelOf atom == Some label) atoms
+  match tailParams gctx chain label tails
+    None => EListLit []
+    Some params =>
+      joinBounds
+        gctx.graphRun.grants
+        (map (atom => grantTerm gctx chain (atomAuth atom)) own
+          ++ map EVar params)
+
+-- The join of grants, each of which may be the whole domain when the program
+-- runs: the whole domain if one of them is, the empty authority if there are
+-- none.
+joinBounds : GrantState -> List Expr -> Expr
+joinBounds st parts
+  | any isWholeGrant parts = EListLit []
+  | otherwise = match parts
+    [] => bottomGrant
+    [p] => p
+    _ =>
+      let named = map (namedPart st) parts
+      let operands = map fst named
+      let union = match operands
+        first :: rest => fold (joinShare st) first rest
+        [] => bottomGrant
+      let guarded =
+        fold
+          (acc operand => match operand
+            EVar x => topAbsorbs x acc
+            _ => acc)
+          union
+          operands
+      fold
+        (body (operand, rhs) => match (operand, rhs)
+          (EVar x, Some e) => letFirst x e body
+          _ => body)
+        guarded
+        (reverse named)
+
+isWholeGrant : Expr -> Bool
+isWholeGrant (EListLit []) = True
+isWholeGrant _ = False
+
+-- [held] joined with [more], a part of a bound.  A named part is most often the
+-- empty authority, the share of a callback that performs nothing of the label,
+-- and then the join is [held] as it stands: that case walks no list.
+joinShare : GrantState -> Expr -> Expr -> Expr
+joinShare st held (more@(EVar _)) =
+  let kept = freshGrantName st ()
+  let h = freshGrantName st ()
+  let isEmptyH =
+    EAnnot (EBinOp "==" (EVar h) (ELit (LString "")) unwrittenOp) stringTag
+  letFirst
+    kept
+    held
+    (EMatch more [
+      Arm (PCons (grantPat h) (PList [])) [GBool isEmptyH] (EVar kept),
+      Arm PWild [] (joinGrantsWith True st (EVar kept) more),
+    ])
+joinShare st held more = joinGrantsWith True st held more
+
+-- A part of a join as its operand, and the expression to bind the operand to
+-- first when the part is neither a name nor a list of elements.
+namedPart : GrantState -> Expr -> (Expr, Option Expr)
+namedPart _ (e@(EVar _)) = (e, None)
+namedPart _ (e@(EListLit _)) = (e, None)
+namedPart st e = (EVar (freshGrantName st ()), Some e)
 
 -- [body] with every answer it can give put through [answer].  A clause whose guards
 -- can all fail ends in a call that leaves for the next clause, and it has to stay in the
@@ -1313,7 +1419,9 @@ boundAnswers part answer body = optionOrElse (_ => answer body) (go body)
 -- The grant terms of one use, one per authority the callee quantifies.
 grantTerms : GraphCtx -> GrantOcc -> List Expr
 grantTerms gctx occ = match occ.goRecIds
-  [] => map (grantTerm gctx occ.goChain) occ.goCells
+  [] =>
+    map (grantTerm gctx occ.goChain) occ.goCells
+      ++ map (tailTerm gctx occ.goChain) occ.goTails
   ids => map (i => grantIdTerm gctx occ.goChain i) ids
 
 -- The whole domain is the empty list, the empty authority a list holding only the
@@ -1351,7 +1459,12 @@ grantTerm gctx chain a = match authGrantShape a
 -- function can hand a join of its parameters to itself, so a repeated member would
 -- grow the grant on every turn.
 joinGrants : GrantState -> Expr -> Expr -> Expr
-joinGrants st held more =
+joinGrants st held more = joinGrantsWith False st held more
+
+-- [dropEmpty]: the empty element is left out of [more]'s members.  It admits no
+-- path, and stands in a tail grant for a row that names nothing of the label.
+joinGrantsWith : Bool -> GrantState -> Expr -> Expr -> Expr
+joinGrantsWith dropEmpty st held more =
   let keep = freshGrantName st ()
   let has = freshGrantName st ()
   let missing = freshGrantName st ()
@@ -1368,16 +1481,19 @@ joinGrants st held more =
       (ELit (LBool False))
       (EIf isX (ELit (LBool True)) (EApp (call has (EVar x)) (EVar rest)))
   let missingRest = call missing (EVar rest)
-  let missingClause =
-    listWalk
-      []
-      x
-      rest
-      (EListLit [])
-      (EIf
-        (EApp (call has (EVar x)) (EVar keep))
-        missingRest
-        (EBinOp "::" (EVar x) missingRest unwrittenOp))
+  let isEmptyX =
+    EAnnot (EBinOp "==" (EVar x) (ELit (LString "")) unwrittenOp) stringTag
+  let kept =
+    EIf
+      (EApp (call has (EVar x)) (EVar keep))
+      missingRest
+      (EBinOp "::" (EVar x) missingRest unwrittenOp)
+  let missingClause = listWalk
+    []
+    x
+    rest
+    (EListLit [])
+    (if dropEmpty then EIf isEmptyX missingRest kept else kept)
   -- Generated after inference: the list identity supplies the operand
   -- representation that a hidden grant parameter alone cannot carry.
   let union =
@@ -1435,12 +1551,13 @@ topAbsorbs : String -> Expr -> Expr
 topAbsorbs param join =
   EMatch (EVar param) [Arm (PList []) [] (EListLit []), Arm PWild [] join]
 
--- A recursive use forwards its enclosing binder's parameters; one whose binder is
--- not found is the empty authority, as in `grantTerm`.
+-- A recursive use forwards its enclosing binder's parameters; an authority whose
+-- binder is not found is the empty authority, as in `grantTerm`, and a tail grant
+-- whose binder is not found the whole domain, as in `tailTerm`.
 grantIdTerm : GraphCtx -> List GrantBinder -> Int -> Expr
 grantIdTerm gctx chain i = match grantParamFor gctx chain i
   Some p => EVar p
-  None => bottomGrant
+  None => if isTailGrantId i then EListLit [] else bottomGrant
 
 -- The parameter of the innermost enclosing binder that quantifies authority [i].
 grantParamFor : GraphCtx -> List GrantBinder -> Int -> Option String

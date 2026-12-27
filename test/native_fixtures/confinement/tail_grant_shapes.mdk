@@ -1,0 +1,91 @@
+-- The shapes a tail grant passes through (EFFECTS-SEMANTICS §2.3): a write, a
+-- function value at an open slot, two labels in one row, a mutual pair, a
+-- local with a row variable of its own, and an interface's method.
+-- run.sh installs cfg/link -> ../outdir/sub.
+shown : Result String a -> String
+shown (Ok _) = "Ok"
+shown (Err e) = "Err \{e}"
+
+-- A write: `cfg/link/stolen.txt` would land in outdir/sub/.
+put : (Unit -> <e> String) -> <FileWrite "cfg/*" | e> String
+put f = shown (writeFile "cfg/link/stolen.txt" "x") ++ " | " ++ f ()
+
+viaPut : (Unit -> <e> String) -> <FileWrite | e> String
+viaPut f = put f
+
+-- A function used at an open slot row is bounded at that row.
+slot : ((Unit -> <FileRead "cfg/*" | e> String) -> <e> String) ->
+  <FileRead "cfg/*" | e> String
+slot run = run (() => shown (readFile "cfg/link/a.txt"))
+
+call : (Unit -> <r> String) -> <r> String
+call k = k ()
+
+viaSlot : ((Unit -> <FileRead "cfg/*" | e> String) -> <e> String) ->
+  <FileRead | e> String
+viaSlot run = slot run
+
+-- Two labels: each is judged by itself.
+both : (Unit -> <e> String) -> <FileRead "cfg/*", FileWrite "cfg/*" | e> String
+both f =
+  shown (readFile "cfg/link/a.txt")
+    ++ " | "
+    ++ shown (writeFile "cfg/link/stolen.txt" "x")
+    ++ " | "
+    ++ f ()
+
+viaBoth : (Unit -> <e> String) -> <FileRead, FileWrite | e> String
+viaBoth f = both f
+
+-- A mutual pair forwards its tail grant to each other.
+ping : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+ping n f =
+  if n <= 0 then
+    shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+  else
+    pong (n - 1) f
+
+pong : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+pong n f =
+  if n <= 0 then
+    shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+  else
+    ping (n - 1) f
+
+viaPing : (Unit -> <e> String) -> <FileRead | e> String
+viaPing f = ping 3 f
+
+-- A local that is generalized over its own row takes its own tail grant.
+viaLocal : (Unit -> <e> String) -> <FileRead | e> String
+viaLocal f =
+  let held : (Unit -> <r> String) -> <FileRead "cfg/*" | r> String =
+    g => shown (readFile "cfg/link/a.txt") ++ " | " ++ g ()
+  held f ++ " | " ++ held none
+
+-- A method has no tail grant of its own: the call is bounded by its caller's.
+interface Source a where
+  pull : a -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+
+data Linked = Linked
+
+impl Source Linked where
+  pull _ f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+viaPull : Source a => a -> (Unit -> <e> String) -> <FileRead | e> String
+viaPull x f = pull x f
+
+other : Unit -> <FileRead "other/*"> String
+other () = shown (readFile "other/cfg/a.txt")
+
+none : Unit -> String
+none () = "none"
+
+main : <FileRead, FileWrite, Stdout> Unit
+main =
+  println ("put: " ++ viaPut none)
+  println ("put, other: " ++ viaPut other)
+  println ("slot: " ++ viaSlot call)
+  println ("both: " ++ viaBoth other)
+  println ("pair: " ++ viaPing other)
+  println ("local: " ++ viaLocal other)
+  println ("method: " ++ viaPull Linked other)

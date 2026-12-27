@@ -6,6 +6,7 @@ binopRouteSplit : Route -> (Route, List Route)
 bottomGrant : Expr
 boundAnswers : (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr
 boundCalleeOutrunsArgument : GraphCtx -> Expr -> Bool
+boundGrant : GraphCtx -> List GrantBinder -> Atom -> List (Ref Effvar) -> Option Expr
 boundSpine : GraphCtx -> PassEvidence -> Expr -> (List (String, Expr), Expr)
 builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodRef : GraphCtx -> String -> NameRef
@@ -68,7 +69,11 @@ isOperation : Expr -> Bool
 isReference : Expr -> Bool
 isSourceless : GraphCtx -> Int -> Bool
 isSpine : Expr -> Bool
+isWholeGrant : Expr -> Bool
+joinBounds : GrantState -> List Expr -> Expr
 joinGrants : GrantState -> Expr -> Expr -> Expr
+joinGrantsWith : Bool -> GrantState -> Expr -> Expr -> Expr
+joinShare : GrantState -> Expr -> Expr -> Expr
 letBindDictSites : PassEvidence -> LetBind -> List String
 letFirst : String -> Expr -> Expr -> Expr
 listWalk : List Pat -> String -> String -> Expr -> Expr -> FunClause
@@ -82,6 +87,7 @@ methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr
 mintMethodCellWith : ModuleCtx -> PassEvidence -> String -> Int -> Route -> List Route -> EvId
 nameArgument : GrantState -> Expr -> (List (String, Expr), Expr)
 nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
+namedPart : GrantState -> Expr -> (Expr, Option Expr)
 negatedI32Lit : Expr -> Option Int
 negatedInI32 : Int -> Option Int
 operatorGoalKind : GraphCtx -> Bool -> String -> Mono -> EntailKind
@@ -120,6 +126,8 @@ siteRDictName : Route -> List String
 siteRDictNamesL : List Route -> List String
 spineNode : Expr -> SpineNode
 stringTag : Ty
+tailParams : GraphCtx -> List GrantBinder -> String -> List (Ref Effvar) -> Option (List String)
+tailTerm : GraphCtx -> List GrantBinder -> (String, EffRow) -> Expr
 topAbsorbs : String -> Expr -> Expr
 topGrantIds : GraphCtx -> String -> String -> List Int
 u64LiteralFits : Route -> Int -> Bool

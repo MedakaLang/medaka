@@ -620,8 +620,9 @@ the physical target. Thus `"data/link/" ++ name` under `<FileWrite "data/*">`
 cannot follow a symlink from `data/link` to a directory outside `data`, even
 though the call's own grant is `"data/link/*"`. A bound remains active through
 helpers and callbacks; a function value checked against a bounded arrow retains
-that bound when it is applied later. A row with an open tail does not impose a
-closed file bound, since the tail can admit additional authority.
+that bound when it is applied later. A row with an open tail is bounded by its
+file elements joined with those its tail stands for at the call, which the
+caller supplies (below).
 
 A row bounds a run by the authority it has at each file label, and a written
 `IO` stands for the labels the target grants, each whole (§7). So
@@ -680,6 +681,46 @@ function that takes a `(Unit -> <e> a, b)`, `cfgReader` reads what its own row a
 A clause whose guards all fail goes on to the next clause: the bound holds the guards, the
 clause's `where` values and its answers, and not the step to the next clause.
 
+**A row with a tail is bounded by its elements joined with what the tail stands for.** In
+`withConfig : (String -> <e> a) -> <FileRead "cfg/*" | e> a` the body performs its own reads
+and the callback's, and the callback's are whatever a caller chose `e` to be. The body runs
+inside the join of the two: the `FileRead` elements its row writes, and the `FileRead`
+elements `e` stands for at the call. The caller passes those, as it passes a named
+authority's (§8). A use at a closed row passes that row's elements of the label; a caller
+whose own row has a tail passes them joined with what its own tail stands for; a function
+that calls itself, or a member of its group, passes on what it was given. So the bound a
+function runs inside does not depend on how many functions stand between it and the closed
+row the call began at. Each file label of the row is joined by itself, and each tail the
+scheme quantifies beside such a label is supplied by itself.
+
+- A tail that stands for no element of the label adds nothing: the bound is the row's own
+  elements.
+- A tail that stands for the whole label leaves no bound of that label, as `IO` beside a
+  narrow atom leaves none (above). An `Effect` index is one row for everything composed
+  at it, so a function used at `Async <FileRead | e> a` has its tail stand for that whole
+  index, whatever its own callback's row is.
+- The elements a caller passes are joined as a union, and are not reduced as the checker
+  reduces a row: a function handed on with a callback at `"cfg/link/*"` runs inside
+  `"cfg/*"` and `"cfg/link/*"`, and so admits what `cfg/link` leads to. A row the checker
+  has reduced is not expanded again. Where the same callback is wrapped in a lambda, or
+  the call is made at a closed row, the call's own row is `<FileRead "cfg/*" | e>`, with
+  `"cfg/link/*"` joined into `"cfg/*"`, and the call is bounded by that row (below): the
+  callback's read through a `cfg/link` that leads out of `cfg/` is refused.
+- A tail no caller supplies stands for the whole label. An instance's method body, and a
+  default's, is the case: a method is passed no elements for its tail. Its body is held
+  by the bound of the call that reached it (below) and has none of its own, and a
+  function the body calls is given the whole label for the tail the method's own tail
+  instantiates, so under a method whose row has the whole label that function has no
+  bound either. A top-level value is not that case: its row's tail is instantiated by
+  nothing, and its bound is the row's elements (below).
+
+The join does not tell the function's own calls from its callback's. `withConfig`'s own
+read of `cfg/link/a.txt`, where `cfg/link` leads out of `cfg/`, is refused when the callback
+may read `"other/*"` and the link does not lead there, and is admitted when the callback
+may read every file. A file call that must stay inside `"cfg/*"` whatever the callback is
+belongs in a function whose row is `<FileRead "cfg/*">` alone, called before the callback
+runs.
+
 **A row no body has is bounded where it is made.** Two expressions make one. A name's
 instance does when its declared row leaves something for the use to join:
 
@@ -724,8 +765,10 @@ arrow the callee is applied at, read when the scope around the call closes. This
 holds whatever the function was stored in or passed through on the way, so
 `reader`, taken back out of a `Pair <FileRead "cfg/*">` and called, reaches only
 what `"cfg/*"` admits, although `half` stored it before that row was known. A
-tail still open at the call belongs to the caller of the function around it, and
-that caller's own call is bounded in turn. A call made while a top-level value
+tail still open at the call is one of the function around it, and the call runs
+inside the row's elements joined with what that function's caller supplied for
+the tail (above); where nothing was supplied the tail stands for the whole
+label, and the call is held by the bounds around it. A call made while a top-level value
 is forced has no such caller, so the row's atoms are all it performs and they
 are its bound; a `test` or `prop` body has none either and is bounded the same
 way. In a composition `g >> h` each function is called at its own arrow's row,
@@ -2867,6 +2910,9 @@ fact is not the runtime contract. The contract has three parts:
 - **The grant.** The authority the type checker grants a parameterized file extern
   at a call reaches the runtime as a hidden argument, for confinement only (§2.3).
   It can refuse the call, and cannot otherwise change a value a program computes.
+  What a row's tail stands for at a call, for each file, `Exec` or `Net` label the
+  scheme names beside that tail, reaches a declared function the same way and
+  for the same purpose only (§2.3).
   The grant at a join of authorities is the union of their grants, each element
   once and the whole domain if one of them is, so a function that calls itself at a
   join of its own parameters keeps grants of a fixed size.

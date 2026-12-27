@@ -582,7 +582,7 @@ checkGradedImplHeadKinds mctx iface n loc nApplied want got
 -- A method body's own authority binders, bound by the body's grant parameters.
 -- The instance head's cells are no caller's to supply.  Every other authority
 -- variable of the instantiated type is the method's own, and they occur in the
--- order `grantOrder` reads the method's scheme in, since both are the one written
+-- order `authGrantOrder` reads the method's scheme in, since both are the one written
 -- type read left to right: the k-th of them is the k-th grant, whatever it is
 -- called.
 registerMethodBodyGrants : GraphCtx ->

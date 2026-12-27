@@ -44,13 +44,16 @@ localNode la =
   ]
 
 grantOccNode : GrantOcc -> SExp
-grantOccNode (GrantOcc callee cells recIds trailing chain) = tagged "occ" [
-  SAtom callee,
-  listSExp authoritySExp cells,
-  listSExp intNode recIds,
-  optionSExp intNode trailing,
-  listSExp grantBinderNode chain,
-]
+grantOccNode (GrantOcc callee cells recIds trailing chain tails) = tagged
+  "occ"
+  [
+    SAtom callee,
+    listSExp authoritySExp cells,
+    listSExp intNode recIds,
+    optionSExp intNode trailing,
+    listSExp grantBinderNode chain,
+    listSExp (pairSExp SAtom effRowSExp) tails,
+  ]
 
 metadata : ModuleTrees -> SExp
 metadata t = tagged "trees" [
@@ -108,20 +111,22 @@ decLocal path (SList [SAtom "local-abs", scope, slots, params]) = do
 decLocal path node = misfit path [("local-abs", 3)] node
 
 decOcc : Reader GrantOcc
-decOcc path (SList [SAtom "occ", name, cells, ids, trailing, chain]) = do
+decOcc path (SList [SAtom "occ", name, cells, ids, trailing, chain, tails]) = do
   callee <- expectAtom (at path "occ" 1) name
   cs <- listOfSExp authorityUnder (at path "occ" 2) cells
   rs <- listOfSExp atomInt (at path "occ" 3) ids
   arity <- optionOfSExp atomInt (at path "occ" 4) trailing
   enclosing <- listOfSExp decGrantBinder (at path "occ" 5) chain
+  ts <- listOfSExp (pairOfSExp expectAtom effRowUnder) (at path "occ" 6) tails
   Ok GrantOcc {
     goCallee = callee,
     goCells = cs,
     goRecIds = rs,
     goTrailing = arity,
     goChain = enclosing,
+    goTails = ts,
   }
-decOcc path node = misfit path [("occ", 5)] node
+decOcc path node = misfit path [("occ", 6)] node
 
 decMetadata : List Decl -> EvTable -> Reader ModuleTrees
 decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grants, sources, bounds, values, promoted, mainS, init, occs, only, first, count]) =

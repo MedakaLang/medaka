@@ -1,5 +1,5 @@
 # META
-source_lines=4314
+source_lines=4317
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -3434,8 +3434,11 @@ instantiateValueTracked : ModuleCtx ->
 instantiateValueTracked mctx name scheme =
   let inst = instantiateMethodTracked mctx scheme
   let _ = forceInstantiation mctx name inst
-  mctx.mcGraph.graphRun.grants.gsLastInst :=
-    Some (scheme, inst.mtiSubstitution.misAuthSubst)
+  mctx.mcGraph.graphRun.grants.gsLastInst := Some (
+    scheme,
+    inst.mtiSubstitution.misAuthSubst,
+    inst.mtiSubstitution.misEffectSubst,
+  )
   inst
 
 -- pair each declared slot with the argument vector its signature recorded.  The vector
@@ -4901,7 +4904,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "forceInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyCon "Mono")))))
 (DFunDef false "forceInstantiation" ((PVar "mctx") (PVar "name") (PVar "inst")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "performEffect") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "curEffect")) (EFieldAccess (EVar "inst") "mtiForce"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EApp (EVar "Some") (EVar "name"))) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))) (ELit LUnit)) (EFieldAccess (EVar "inst") "mtiResidual"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateValueTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation")))))
-(DFunDef false "instantiateValueTracked" ((PVar "mctx") (PVar "name") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false PWild (EApp (EApp (EApp (EVar "forceInstantiation") (EVar "mctx")) (EVar "name")) (EVar "inst"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants") "gsLastInst")) (EApp (EVar "Some") (ETuple (EVar "scheme") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst"))))) (DoExpr (EVar "inst"))))
+(DFunDef false "instantiateValueTracked" ((PVar "mctx") (PVar "name") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false PWild (EApp (EApp (EApp (EVar "forceInstantiation") (EVar "mctx")) (EVar "name")) (EVar "inst"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants") "gsLastInst")) (EApp (EVar "Some") (ETuple (EVar "scheme") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst"))))) (DoExpr (EVar "inst"))))
 (DTypeSig true "zipSlotVecs" (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "CSlot") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "zipSlotVecs" ((PList) PWild) (EListLit))
 (DFunDef false "zipSlotVecs" ((PCons (PVar "s") (PVar "rest")) (PList)) (EBinOp "::" (ETuple (EVar "s") (EListLit)) (EApp (EApp (EVar "zipSlotVecs") (EVar "rest")) (EListLit))))
@@ -5649,7 +5652,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "forceInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyCon "Mono")))))
 (DFunDef false "forceInstantiation" ((PVar "mctx") (PVar "name") (PVar "inst")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "performEffect") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "curEffect")) (EFieldAccess (EVar "inst") "mtiForce"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EApp (EVar "Some") (EVar "name"))) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))) (ELit LUnit)) (EFieldAccess (EVar "inst") "mtiResidual"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateValueTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation")))))
-(DFunDef false "instantiateValueTracked" ((PVar "mctx") (PVar "name") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false PWild (EApp (EApp (EApp (EVar "forceInstantiation") (EVar "mctx")) (EVar "name")) (EVar "inst"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants") "gsLastInst")) (EApp (EVar "Some") (ETuple (EVar "scheme") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst"))))) (DoExpr (EVar "inst"))))
+(DFunDef false "instantiateValueTracked" ((PVar "mctx") (PVar "name") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoLet false false PWild (EApp (EApp (EApp (EVar "forceInstantiation") (EVar "mctx")) (EVar "name")) (EVar "inst"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants") "gsLastInst")) (EApp (EVar "Some") (ETuple (EVar "scheme") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst"))))) (DoExpr (EVar "inst"))))
 (DTypeSig true "zipSlotVecs" (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "CSlot") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "zipSlotVecs" ((PList) PWild) (EListLit))
 (DFunDef false "zipSlotVecs" ((PCons (PVar "s") (PVar "rest")) (PList)) (EBinOp "::" (ETuple (EVar "s") (EListLit)) (EApp (EApp (EVar "zipSlotVecs") (EVar "rest")) (EListLit))))

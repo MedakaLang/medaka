@@ -1,0 +1,14 @@
+-- A library's function with a narrow file row beside a row variable, and a
+-- caller of it at a wider row.
+export
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+export
+own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+export
+viaOwn : (Unit -> <e> String) -> <FileRead | e> String
+viaOwn f = own f

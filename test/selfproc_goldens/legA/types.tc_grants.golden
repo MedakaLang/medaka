@@ -1,7 +1,9 @@
+addTailPair : Ref Effvar -> List (Ref Effvar, String) -> String -> List (Ref Effvar, String)
 appSpineArgCount : Expr -> Int
 arrowOpen : Mono -> Bool
+authGrantOrder : Scheme -> List Int
+boundLabelOf : Atom -> Option String
 callBoundRow : Bool -> EffRow -> EffRow
-calleeTakesGrants : GrantCallee -> Bool
 candidateOpen : FileBoundCandidate -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
 changesFileRow : EffRow -> EffRow -> Bool
@@ -32,6 +34,7 @@ holdForModule : ModuleCtx -> FileBoundCandidate -> Unit
 isFallthrough : Expr -> Bool
 isLambda : Expr -> Bool
 isOneAuthority : Atom -> Bool
+isTailGrantId : Int -> Bool
 madeByInstance : Mono -> Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
@@ -54,12 +57,12 @@ recordForcedBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordForcedBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFunctionBoundAt : ModuleCtx -> ScopeId -> Expr -> Int -> Mono -> Unit
-recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
+recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> List (Int, Ref Effvar) -> Unit
 recordInstanceBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
 recordInstanceFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
-recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Option Int -> Unit
+recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> List (String, EffRow) -> Option Int -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
 recordSlotBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
@@ -78,6 +81,11 @@ sameRows : Mono -> Mono -> Bool
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 settleModuleFileBounds : ModuleCtx -> Unit
+tailCells : Scheme -> List (Int, Ref Effvar) -> List (String, EffRow)
+tailGrantId : Int -> String -> Int
+tailGrantPairs : Scheme -> List (Ref Effvar, String)
+tailPairsIn : List Int -> Mono -> List (Ref Effvar, String) -> List (Ref Effvar, String)
+tailPairsRow : List Int -> EffRow -> List (Ref Effvar, String) -> List (Ref Effvar, String)
 unplacedFileBound : ModuleCtx -> String -> Unit
 unplacedSites : Map String Unit -> Map String a -> List (String, a)
 unsettledFileRow : EffRow -> EffRow -> Bool
