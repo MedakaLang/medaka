@@ -1,5 +1,5 @@
 # META
-source_lines=2449
+source_lines=2452
 stages=DESUGAR,MARK
 # SOURCE
 {- | HTTP/1.1 message framing: request parsing, response building, and
@@ -1168,9 +1168,11 @@ parseBody ChunkedBody input pos headerBytes =
 parseBody UntilCloseBody input pos _ =
   Ok (ParsedBody (slice input pos (B.length input)) [] (B.length input))
 
--- The diagnostic each body mode reports for bytes past its own frame.
+-- The diagnostic each body mode reports for bytes past its own frame. A request
+-- has no body that runs until the connection closes, only a response has.
 trailingMessage : BodyMode -> String
-trailingMessage NoBody = "http: unframed or trailing request bytes"
+trailingMessage (NoBody | UntilCloseBody) =
+  "http: unframed or trailing request bytes"
 trailingMessage (FixedBody _) = "http: bytes after framed fixed-length request"
 trailingMessage ChunkedBody = "http: bytes after framed chunked request"
 
@@ -1233,7 +1235,8 @@ buildHead line headers bodyPos headerBytes = do
   Ok (FrameHead line headers mode keepAlive bodyPos headerBytes)
 
 headBodyPhase : FrameHead -> BodyPhase
-headBodyPhase (FrameHead _ _ NoBody _ bodyPos _) = BodyUntil bodyPos
+headBodyPhase (FrameHead _ _ (NoBody | UntilCloseBody) _ bodyPos _) =
+  BodyUntil bodyPos
 headBodyPhase (FrameHead _ _ (FixedBody size) _ bodyPos _) =
   BodyUntil (bodyPos + size)
 headBodyPhase (FrameHead _ _ ChunkedBody _ bodyPos _) =
@@ -2677,7 +2680,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "parseBody" ((PCon "ChunkedBody") (PVar "input") (PVar "pos") (PVar "headerBytes")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseChunkedChecked") (EVar "input")) (EVar "pos")) (EVar "headerBytes")) (EApp (EVar "new") (ELit LUnit))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DFunDef false "parseBody" ((PCon "UntilCloseBody") (PVar "input") (PVar "pos") PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ParsedBody") (EApp (EApp (EApp (EVar "slice") (EVar "input")) (EVar "pos")) (EApp (EVar "B.length") (EVar "input")))) (EListLit)) (EApp (EVar "B.length") (EVar "input")))))
 (DTypeSig false "trailingMessage" (TyFun (TyCon "BodyMode") (TyCon "String")))
-(DFunDef false "trailingMessage" ((PCon "NoBody")) (ELit (LString "http: unframed or trailing request bytes")))
+(DFunDef false "trailingMessage" ((POr (PCon "NoBody") (PCon "UntilCloseBody"))) (ELit (LString "http: unframed or trailing request bytes")))
 (DFunDef false "trailingMessage" ((PCon "FixedBody" PWild)) (ELit (LString "http: bytes after framed fixed-length request")))
 (DFunDef false "trailingMessage" ((PCon "ChunkedBody")) (ELit (LString "http: bytes after framed chunked request")))
 (DData Private "FramedRequest" () ((variant "FramedRequest" (ConPos (TyCon "Request") (TyCon "BodyMode") (TyCon "Int")))) ())
@@ -2695,7 +2698,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DTypeSig false "buildHead" (TyFun (TyCon "RequestLine") (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "FrameHead")))))))
 (DFunDef false "buildHead" ((PVar "line") (PVar "headers") (PVar "bodyPos") (PVar "headerBytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "validateHost") (EVar "headers"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "selectBodyMode") (EVar "headers"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keepAliveFromHeaders") (EVar "headers"))) (ELam ((PVar "keepAlive")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FrameHead") (EVar "line")) (EVar "headers")) (EVar "mode")) (EVar "keepAlive")) (EVar "bodyPos")) (EVar "headerBytes"))))))))))))
 (DTypeSig false "headBodyPhase" (TyFun (TyCon "FrameHead") (TyCon "BodyPhase")))
-(DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "NoBody") PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EVar "bodyPos")))
+(DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (POr (PCon "NoBody") (PCon "UntilCloseBody")) PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EVar "bodyPos")))
 (DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "FixedBody" (PVar "size")) PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EBinOp "+" (EVar "bodyPos") (EVar "size"))))
 (DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "ChunkedBody") PWild (PVar "bodyPos") PWild)) (EApp (EApp (EApp (EApp (EVar "BodyChunkSize") (EVar "bodyPos")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "bodyPos")))
 (DTypeSig false "scanBody" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "FrameHead") (TyFun (TyCon "BodyPhase") (TyCon "ScanOutcome"))))))
@@ -3109,7 +3112,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "parseBody" ((PCon "ChunkedBody") (PVar "input") (PVar "pos") (PVar "headerBytes")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseChunkedChecked") (EVar "input")) (EVar "pos")) (EVar "headerBytes")) (EApp (EVar "new") (ELit LUnit))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DFunDef false "parseBody" ((PCon "UntilCloseBody") (PVar "input") (PVar "pos") PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ParsedBody") (EApp (EApp (EApp (EMethodRef "slice") (EVar "input")) (EVar "pos")) (EApp (EVar "B.length") (EVar "input")))) (EListLit)) (EApp (EVar "B.length") (EVar "input")))))
 (DTypeSig false "trailingMessage" (TyFun (TyCon "BodyMode") (TyCon "String")))
-(DFunDef false "trailingMessage" ((PCon "NoBody")) (ELit (LString "http: unframed or trailing request bytes")))
+(DFunDef false "trailingMessage" ((POr (PCon "NoBody") (PCon "UntilCloseBody"))) (ELit (LString "http: unframed or trailing request bytes")))
 (DFunDef false "trailingMessage" ((PCon "FixedBody" PWild)) (ELit (LString "http: bytes after framed fixed-length request")))
 (DFunDef false "trailingMessage" ((PCon "ChunkedBody")) (ELit (LString "http: bytes after framed chunked request")))
 (DData Private "FramedRequest" () ((variant "FramedRequest" (ConPos (TyCon "Request") (TyCon "BodyMode") (TyCon "Int")))) ())
@@ -3127,7 +3130,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DTypeSig false "buildHead" (TyFun (TyCon "RequestLine") (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "FrameHead")))))))
 (DFunDef false "buildHead" ((PVar "line") (PVar "headers") (PVar "bodyPos") (PVar "headerBytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "validateHost") (EVar "headers"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "selectBodyMode") (EVar "headers"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "keepAliveFromHeaders") (EVar "headers"))) (ELam ((PVar "keepAlive")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FrameHead") (EVar "line")) (EVar "headers")) (EVar "mode")) (EVar "keepAlive")) (EVar "bodyPos")) (EVar "headerBytes"))))))))))))
 (DTypeSig false "headBodyPhase" (TyFun (TyCon "FrameHead") (TyCon "BodyPhase")))
-(DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "NoBody") PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EVar "bodyPos")))
+(DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (POr (PCon "NoBody") (PCon "UntilCloseBody")) PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EVar "bodyPos")))
 (DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "FixedBody" (PVar "size")) PWild (PVar "bodyPos") PWild)) (EApp (EVar "BodyUntil") (EBinOp "+" (EVar "bodyPos") (EVar "size"))))
 (DFunDef false "headBodyPhase" ((PCon "FrameHead" PWild PWild (PCon "ChunkedBody") PWild (PVar "bodyPos") PWild)) (EApp (EApp (EApp (EApp (EVar "BodyChunkSize") (EVar "bodyPos")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "bodyPos")))
 (DTypeSig false "scanBody" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "FrameHead") (TyFun (TyCon "BodyPhase") (TyCon "ScanOutcome"))))))
