@@ -36,10 +36,12 @@ UNEXECUTED = ['endpoint directions/types/flags/shared identities/distinct stderr
 # The grader's own copy of the runtime's opening calls: the probe that rewrote them
 # does not vouch for its own list.
 OPEN_SITES = {'mdk_performed_on': ['open'], 'mdk_confine_rule': ['open'], 'mdk_confine_temp_empty': ['openat'],
-              'mdk_confine_temp_make': ['open', 'openat'], 'mdk_temp_file': ['open'], 'mdk_open_held': ['open', 'open'],
-              'mdk_entry_hold': ['open'], 'mdk_object_hold': ['open'], 'mdk_create_private_entry': ['openat'],
-              'mdk_set_file_mode': ['openat'], 'mdk_read_temp': ['fopen'], 'mdk_unit_try': ['open', 'open'],
-              'mdk_file_open_stream': ['open']}
+              'mdk_confine_temp_make': ['open', 'openat'], 'mdk_temp_file': ['open'], 'mdk_open_dir_at': ['openat'],
+              'mdk_open_plain_dir': ['openat2', 'open'], 'mdk_path_is_file': ['openat2'],
+              'mdk_open_held': ['open', 'open'], 'mdk_place_open': ['open', 'openat'], 'mdk_entry_hold': ['open'],
+              'mdk_object_hold': ['open'], 'mdk_place_object': ['openat'], 'mdk_create_private_entry': ['openat'],
+              'mdk_chmod_at': ['openat'], 'mdk_read_temp': ['fopen'], 'mdk_standard_descriptors_init': ['open'],
+              'mdk_unit_try': ['open', 'open']}
 
 
 def qualification(summary, observed):
@@ -141,7 +143,7 @@ def grade(rows, pins, patches, out, root):
     require(intact(directory) and value(directory, 'content_ok') == 0 and
             any(r['name'] == 'type_denied' and r['value'] == 0o40000 for r in directory['reports']), 'directory refusal')
     require(intact(by_name['directory_control']) and value(by_name['directory_control'], 'content_ok') == 1, 'directory control')
-    for name in ('compiled_legacy_reader_excluded', 'compiled_partial_loss_observed', 'compiled_utf8_loss_observed', 'nested_and_concurrent_denied', 'ambient_leak_detected', 'sticky_authority_detected', 'setup_failure_rolls_back', 'rollback_injection_control', 'rollback_cleanup_disabling_detected', 'directory_fsync_disposition', 'directory_mutation_observed', 'exact_case_matrix'):
+    for name in ('compiled_legacy_reader_excluded', 'compiled_partial_read_waited', 'compiled_utf8_loss_observed', 'nested_and_concurrent_denied', 'ambient_leak_detected', 'sticky_authority_detected', 'setup_failure_rolls_back', 'rollback_injection_control', 'rollback_cleanup_disabling_detected', 'directory_fsync_disposition', 'directory_mutation_observed', 'exact_case_matrix'):
         require(by_name[name]['status'] == 'PASS', name)
     guard = by_name['compiled_legacy_guard']
     for name in ('compiled_legacy_guard', 'compiled_partial_read_control', 'compiled_lossy_read_control'):
@@ -152,7 +154,11 @@ def grade(rows, pins, patches, out, root):
                 row['endpoint_hex'] == '', name + ' raw receipt/lifecycle')
     require(guard['first_remaining_hex'] == '80' and guard['second_remaining_hex'] == 'ff', 'guard bytes')
     partial = by_name['compiled_partial_read_control']
-    require(partial['first_remaining_hex'] == '' and partial['second_remaining_hex'] == '' and [r['hex'] for r in partial['reports'] if r['name'] == 'read_result'] == ['', 'efbfbd'], 'partial loss')
+    order = [(p['event'], p.get('call')) for p in partial['phases']]
+    require(partial['first_remaining_hex'] == '' and partial['second_remaining_hex'] == '' and
+            [r['hex'] for r in partial['reports'] if r['name'] == 'read_result'] == ['efbfbdefbfbd', 'efbfbd'] and
+            partial['first_sent_hex'] == '80' and partial['rest_sent_hex'] == 'ff' and
+            order.index(('first_taken', None)) < order.index(('producer_rest', None)) < order.index(('read_returned', 1)), 'partial read')
     lossy = by_name['compiled_lossy_read_control']
     require([r['hex'] for r in lossy['reports'] if r['name'] == 'read_result'][0] == 'efbfbdefbfbd', 'UTF-8 replacement')
     q = by_name['qualification']
@@ -252,7 +258,8 @@ def verify_lease(root, out):
                  ('rollback', 'setup_rollback', 'owner_roots_after_failure', 1),
                  ('cleanup', 'cleanup_control', 'mutation_leak_reclaimed', 0),
                  ('directory', 'directory_fsync', 'content_ok', 1),
-                 ('compiled raw report', 'compiled_legacy_guard', 'legacy_read_denied', 0)]
+                 ('compiled raw report', 'compiled_legacy_guard', 'legacy_read_denied', 0),
+                 ('partial read', 'compiled_partial_read_control', 'rest_sent_hex', '')]
     altered = copy.deepcopy(rows)
     next(r for r in altered if r['name'] == 'qualification')['unexecuted_requirements'][0] = 'substituted requirement'
     try:
