@@ -196,33 +196,58 @@ export
 tailGrantPairs : Scheme -> List (Ref Effvar, String)
 tailGrantPairs (Forall _ [] _ _ _ _) = []
 tailGrantPairs (Forall _ evars _ _ _ body) =
-  reverseL (tailPairsIn evars body [])
+  reverseL (tailPairsIn (i => containsI i evars) body [])
 
-tailPairsIn : List Int ->
+-- The ids of the tail grants of a method body checked against [expected], the
+-- method's type at an instance: the pairs of every row variable but the
+-- instance head's, [heads], which no caller supplies.  They occur in the order
+-- `tailGrantPairs` reads the method's scheme in, since both are the one written
+-- type read left to right.
+export
+ownTailIds : List Mono -> Mono -> List Int
+ownTailIds heads expected =
+  let headIds = fold (acc h => effvarIdsIn h acc) [] heads
+  map
+    (pair => tailGrantId (effvarId (fst pair)) (snd pair))
+    (reverseL (tailPairsIn (i => not (containsI i headIds)) expected []))
+
+-- Bound: an instance head names a handful of row variables.
+effvarIdsIn : Mono -> List Int -> List Int
+effvarIdsIn t acc = match normalize t
+  TFun a row b => effvarIdsIn b (rowEffvarIds row (effvarIdsIn a acc))
+  TApp a b => effvarIdsIn b (effvarIdsIn a acc)
+  TEff row => rowEffvarIds row acc
+  TQual inner _ => effvarIdsIn inner acc
+  _ => acc
+
+rowEffvarIds : EffRow -> List Int -> List Int
+rowEffvarIds row acc = map effvarId (snd (rowFlat row)) ++ acc
+
+tailPairsIn : (Int -> Bool) ->
   Mono ->
   List (Ref Effvar, String) ->
   List (Ref Effvar, String)
-tailPairsIn evars t acc = match normalize t
+tailPairsIn own t acc = match normalize t
   TFun a row b =>
-    tailPairsIn evars b (tailPairsRow evars row (tailPairsIn evars a acc))
-  TApp a b => tailPairsIn evars b (tailPairsIn evars a acc)
-  TEff row => tailPairsRow evars row acc
-  TQual inner _ => tailPairsIn evars inner acc
+    tailPairsIn own b (tailPairsRow own row (tailPairsIn own a acc))
+  TApp a b => tailPairsIn own b (tailPairsIn own a acc)
+  TEff row => tailPairsRow own row acc
+  TQual inner _ => tailPairsIn own inner acc
   _ => acc
 
-tailPairsRow : List Int ->
+tailPairsRow : (Int -> Bool) ->
   EffRow ->
   List (Ref Effvar, String) ->
   List (Ref Effvar, String)
 tailPairsRow _ (EffRow _ None) acc = acc
-tailPairsRow evars row acc =
+tailPairsRow own row acc =
   let (atoms, tails) = rowFlat row
   match filterMap boundLabelOf atoms
     [] => acc
     labels =>
       fold
         (held cell =>
-          if containsI (effvarId cell) evars then
+          if own (effvarId cell) then
             fold (addTailPair cell) held labels
           else
             held)
@@ -315,9 +340,17 @@ recordMethodGrantOcc : ModuleCtx ->
   EvId ->
   Scheme ->
   List (Int, Authority) ->
+  List (Int, Ref Effvar) ->
   Unit
-recordMethodGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
-  recordOccWith mctx name ev scheme subst [] (Some (arrowArity body))
+recordMethodGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst rows =
+  recordOccWith
+    mctx
+    name
+    ev
+    scheme
+    subst
+    (tailCells scheme rows)
+    (Some (arrowArity body))
 
 recordOccWith : ModuleCtx ->
   String ->
@@ -348,9 +381,9 @@ methodGrantOf gctx ifaceWord method =
     (methodGrantKey ifaceWord method)
     gctx.graphRun.grants.gsMethods.value
 
--- The interface methods a module declares whose type quantifies authorities; any
--- other method it declares has no row, whatever an earlier check of the module id
--- left.
+-- The interface methods a module declares that take grants, an authority's or a
+-- tail's; any other method it declares has no row, whatever an earlier check of
+-- the module id left.
 export
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordMethodGrants gctx rows =
@@ -370,9 +403,12 @@ recordMethodGrants gctx rows =
 
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 methodGrantOfRow row = match row.msrScheme
-  Forall _ _ _ _ force body => match authGrantOrder row.msrScheme
-    [] => None
-    ids =>
+  Forall _ _ _ _ force body => match (
+    authGrantOrder row.msrScheme,
+    tailGrantPairs row.msrScheme,
+  )
+    ([], []) => None
+    (ids, tails) =>
       let cells = authCellsIn body (authRowCells force Map.empty)
       Some MethodGrant {
         mgArity = tyArrowCount row.msrType,
@@ -382,7 +418,13 @@ methodGrantOfRow row = match row.msrScheme
               Some cell => optionOr "" (authvarName cell)
               None => "")
             ids,
+        mgTails = listLen tails,
       }
+
+-- The grants a method takes: its authorities', then its tail grants'.
+export
+methodGrantCount : MethodGrant -> Int
+methodGrantCount mg = listLen mg.mgNames + mg.mgTails
 
 -- Authority variables no caller supplies, whose grant is the whole domain: the
 -- escape check has already held every declaration they reach to its label's top.

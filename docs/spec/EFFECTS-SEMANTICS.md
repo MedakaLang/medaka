@@ -706,13 +706,12 @@ scheme quantifies beside such a label is supplied by itself.
   the call is made at a closed row, the call's own row is `<FileRead "cfg/*" | e>`, with
   `"cfg/link/*"` joined into `"cfg/*"`, and the call is bounded by that row (below): the
   callback's read through a `cfg/link` that leads out of `cfg/` is refused.
-- A tail no caller supplies stands for the whole label. An instance's method body, and a
-  default's, is the case: a method is passed no elements for its tail. Its body is held
-  by the bound of the call that reached it (below) and has none of its own, and a
-  function the body calls is given the whole label for the tail the method's own tail
-  instantiates, so under a method whose row has the whole label that function has no
-  bound either. A top-level value is not that case: its row's tail is instantiated by
-  nothing, and its bound is the row's elements (below).
+- An interface's method is supplied like a function: a use passes what each of the
+  method's tails stands for, to whichever instance's body runs, or to the default's.
+- A tail no caller supplies stands for the whole label. A row variable of an instance's
+  head is the case inside the instance's method bodies. A top-level value is not that
+  case: its row's tail is instantiated by nothing, and its bound is the row's elements
+  (below).
 
 The join does not tell the function's own calls from its callback's. `withConfig`'s own
 read of `cfg/link/a.txt`, where `cfg/link` leads out of `cfg/`, is refused when the callback

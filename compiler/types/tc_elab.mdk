@@ -83,6 +83,7 @@ import types.tc_grants.{
   boundLabelOf,
   evOrdinal,
   isTailGrantId,
+  methodGrantCount,
   tailGrantId,
   refuseLostFileBounds,
   refuseUnplacedFileBounds,
@@ -771,7 +772,7 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
     Some mg =>
       IfaceMethod
         n
-        (insertGrantArrows (listLen mg.mgNames) ty)
+        (insertGrantArrows (methodGrantCount mg) ty)
         (map
           (d => match d
             MethodDefault cs =>
@@ -794,7 +795,8 @@ grantImplMethod gctx pe word (ImplMethod n ps e) =
 
 -- A method clause's parameters: its grants, then the ones it was written with.
 grantMethodParams : MethodGrant -> String -> List Pat -> List Pat
-grantMethodParams mg n ps = grantParamPats mg.mgNames n ++ ps
+grantMethodParams mg n ps =
+  grantParamPats (range 0 (methodGrantCount mg)) n ++ ps
 
 -- [g] `List String` arguments ahead of a method's own.
 insertGrantArrows : Int -> Ty -> Ty
@@ -1134,7 +1136,9 @@ methodGrantTerms gctx pe n ev =
     Some mg =>
       let grants = match recorded
         Some occ => methodTerms gctx n mg occ
-        None => map (_ => bottomGrant) mg.mgNames
+        None =>
+          map (_ => bottomGrant) mg.mgNames
+            ++ map (_ => EListLit []) (range 0 mg.mgTails)
       setOccurrenceArity gctx pe ev (mg.mgArity + listLen grants)
       grants
 
@@ -1147,15 +1151,16 @@ setOccurrenceArity gctx pe ev arity
     let cell = methodCellOf gctx ev
     cell.ecArity := Some arity
 
--- A recorded method use's grants, one per authority the method quantifies.
+-- A recorded method use's grants, one per authority the method quantifies and
+-- then one per tail grant.
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr
 methodTerms gctx n mg occ =
   let terms = grantTerms gctx occ
-  if listLen terms == listLen mg.mgNames then
+  if listLen terms == methodGrantCount mg then
     terms
   else
     panic
-      "grant pass: a use of method '\{n}' instantiated \{intToString (listLen terms)} authorities, but the method takes \{intToString (listLen mg.mgNames)} grants"
+      "grant pass: a use of method '\{n}' passes \{intToString (listLen terms)} grants, but the method takes \{intToString (methodGrantCount mg)}"
 
 -- The empty authority: a grant that admits no path.
 bottomGrant : Expr

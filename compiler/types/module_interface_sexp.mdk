@@ -46,7 +46,7 @@
 --   (export <pub> <alt> <extern> <dictionary>)   `FrozenExport`
 --   none | (some <pub>) | same                the <alt>: `same` is the standalone
 --                                             alternative that renders as <pub>
---   (grant <arity> (<name> ...))              `MethodGrant`
+--   (grant <arity> (<name> ...) <tails>)      `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
 -- A file whose key the reader's gate calls stale is refused before its digest
@@ -227,6 +227,7 @@ grantNode : MethodGrant -> SExp
 grantNode g = tagged "grant" [
   intNode g.mgArity,
   listSExp SAtom g.mgNames,
+  intNode g.mgTails,
 ]
 
 binderNode : BinderRow -> SExp
@@ -485,11 +486,12 @@ decExport path node = misfit path [("export", 4)] node
 
 export
 decGrant : Reader MethodGrant
-decGrant path (SList [SAtom "grant", a, ns]) = do
+decGrant path (SList [SAtom "grant", a, ns, t]) = do
   arity <- atomInt (at path "grant" 1) a
   names <- listOfSExp expectAtom (at path "grant" 2) ns
-  Ok MethodGrant { mgArity = arity, mgNames = names }
-decGrant path node = misfit path [("grant", 2)] node
+  tails <- atomInt (at path "grant" 3) t
+  Ok MethodGrant { mgArity = arity, mgNames = names, mgTails = tails }
+decGrant path node = misfit path [("grant", 3)] node
 
 decBinderId : Reader BinderId
 decBinderId path (SAtom n) = map (BinderId "") (atomInt path (SAtom n))

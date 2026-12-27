@@ -1,0 +1,69 @@
+-- An interface's method is supplied what its row variable stands for, as a
+-- function is (EFFECTS-SEMANTICS §2.3): an instance's body, a default's, and
+-- the functions they call run inside the join.
+-- run.sh installs cfg/link -> ../outdir/sub.
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+-- A method whose row has the whole label: its bodies call a narrower function.
+interface Runner a where
+  go : a -> (Unit -> <e> String) -> <FileRead | e> String
+  goDefault : a -> (Unit -> <e> String) -> <FileRead | e> String
+  goDefault _ f = own f
+
+-- A method whose own row is narrow.
+interface Source a where
+  pull : a -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+
+-- An authority parameter and a row variable in one method.
+interface Named a where
+  readAt : a -> (p : String) -> (Unit -> <e> String) -> <FileRead p | e> String
+
+data R = R
+
+data Wrap a = Wrap a
+
+impl Runner R where
+  go _ f = own f
+
+impl Source R where
+  pull _ f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+impl Named R where
+  readAt _ p f = shown (readFile p) ++ " | " ++ f ()
+
+-- An instance with a constraint of its own takes a dictionary as well.
+impl Runner (Wrap a) requires Runner a where
+  go (Wrap x) f = go x f
+
+generic : Runner a => a -> (Unit -> <e> String) -> <FileRead | e> String
+generic x f = go x f
+
+viaPull : Source a => a -> (Unit -> <e> String) -> <FileRead | e> String
+viaPull x f = pull x f
+
+other : Unit -> <FileRead "other/*"> String
+other () = shown (readFile "other/cfg/a.txt")
+
+none : Unit -> String
+none () = "none"
+
+whole : Unit -> <FileRead> String
+whole () = shown (readFile "other/cfg/a.txt")
+
+main : <FileRead, Stdout> Unit
+main =
+  println ("method body: " ++ go R other)
+  println ("method body, none: " ++ go R none)
+  println ("default body: " ++ goDefault R other)
+  println ("generic: " ++ generic R other)
+  println ("wrapped: " ++ go (Wrap (Wrap R)) other)
+  println ("partial: " ++ debug (map (go R) [none]))
+  println ("narrow method: " ++ pull R other)
+  println ("narrow method, forwarded: " ++ viaPull R other)
+  println ("named, inside: " ++ readAt R "cfg/a.txt" other)
+  println ("whole callback: " ++ go R whole)

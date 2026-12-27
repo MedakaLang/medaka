@@ -265,7 +265,11 @@ import types.tc_effects.{
   performSiteIn,
 }
 import types.tc_grants.{
-  markSourceless, methodGrantOf, recordClauseFileBound, recordFileBound
+  markSourceless,
+  methodGrantOf,
+  ownTailIds,
+  recordClauseFileBound,
+  recordFileBound,
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{
@@ -580,7 +584,8 @@ checkGradedImplHeadKinds mctx iface n loc nApplied want got
 -- variable of the instantiated type is the method's own, and they occur in the
 -- order `authGrantOrder` reads the method's scheme in, since both are the one written
 -- type read left to right: the k-th of them is the k-th grant, whatever it is
--- called.
+-- called.  The method's tail grants follow, bound the same way to the row
+-- variables of the instantiated type that are not the head's.
 registerMethodBodyGrants : GraphCtx ->
   IfaceRef ->
   String ->
@@ -601,8 +606,10 @@ registerMethodBodyGrants gctx iface mname heads inst (ScopeId sid) =
             (authOrderRow
               inst.mbiContractForce
               (authOrderIn inst.mbiExpected [])))
+      let ownTails = ownTailIds heads inst.mbiExpected
       let ids =
         map (k => optionOr (0 - 1) (get k own)) (range 0 (listLen mg.mgNames))
+          ++ map (k => optionOr (0 - 1) (get k ownTails)) (range 0 mg.mgTails)
       let st = gctx.graphRun.grants
       st.gsBodies :=
         IdMap.insert sid (BodyGrantBinder mname ids) st.gsBodies.value
