@@ -1520,6 +1520,98 @@ test "a call constrained on a sub-interface reaching a super impl is rejected" =
     ["total: total -> impl Sup Box -> total"]
     (cyclesOf [("lib", lib), ("main", main)] ["viaSub"])
 
+test "storing a definition without parameters runs its body" =
+  let boxed =
+    """
+      data T = N | T Int T | F (Unit -> T)
+
+      size : T -> Int
+      size _ = 0
+
+      interface Def a where
+        def : a
+        size2 : a -> Int
+
+      """
+  expectEach [
+    (
+      "a method that reads the value",
+      expectEqual
+        ["total: total -> impl Def T -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = total
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a method that stores the value",
+      expectEqual
+        ["total: total -> impl Def T -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = T 2 total
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a constrained binding that reads the value",
+      expectEqual
+        ["total: total -> pair -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              data P a = P a T
+
+              pair : Def a => P a
+              pair = P def total
+
+              total : P T
+              total = P N pair
+              """)),
+    ),
+    (
+      "another method of the impl reads the value",
+      expectEqual
+        []
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = N
+                size2 _ = size total
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a method that keeps the value under a lambda",
+      expectEqual
+        []
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = F (_ => total)
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+  ]
+
 test "an operator reaching its impl is rejected" =
   expectEqual
     ["total: total -> impl Eq Box -> total"]

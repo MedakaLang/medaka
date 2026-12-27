@@ -1,5 +1,5 @@
 # META
-source_lines=697
+source_lines=702
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{reverse, sortBy, zip}
+import list.{last, reverse, sortBy, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -156,6 +156,11 @@ splitOnChar sep s = split (charToStr sep) s
 export
 joinDot : List String -> String
 joinDot xs = joinWith "." xs
+
+-- A name without the alias or module it is spelled through.
+export
+lastSegment : String -> String
+lastSegment n = optionOr n (last (split "." n))
 
 -- canonical for #242/#243: order-preserving dedup keeping the FIRST occurrence
 -- (NOT sorted), generalized over a String key projection.  Uses the shared
@@ -703,7 +708,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -745,6 +750,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "splitOnChar" ((PVar "sep") (PVar "s")) (EApp (EApp (EVar "split") (EApp (EVar "charToStr") (EVar "sep"))) (EVar "s")))
 (DTypeSig true "joinDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDot" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "xs")))
+(DTypeSig true "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "lastSegment" ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n")))))
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "dedupBy" (PWild (PList)) (EListLit))
 (DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
@@ -890,7 +897,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -932,6 +939,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "splitOnChar" ((PVar "sep") (PVar "s")) (EApp (EApp (EVar "split") (EApp (EVar "charToStr") (EVar "sep"))) (EVar "s")))
 (DTypeSig true "joinDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDot" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "xs")))
+(DTypeSig true "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "lastSegment" ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n")))))
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "dedupBy" (PWild (PList)) (EListLit))
 (DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
