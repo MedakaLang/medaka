@@ -5,9 +5,10 @@
 -- The interpreter's rows come from the worker child (`tools/test_worker.mdk`),
 -- which plans with the functions here.
 
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
+import list.{findMap, zipWith}
 import tools.target_parse.{TestTarget}
-import types.publish.{TcDiag(..), eachReport}
+import types.publish.{TcDiag(..), eachReport, tcLoc}
 import tools.doctest.{Engine(..), engineName}
 import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
@@ -23,6 +24,7 @@ import tools.prop_runner.{
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{EvalWorkerRows(..)}
 import tools.test_pins.{TargetPins}
+import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{filterList, reverseL, anyList}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -34,15 +36,28 @@ import tools.test_trees.{
 
 -- What came of elaborating the bridges custom `Arbitrary` parameters need, a
 -- second graph elaboration beside the program's own: the graph with the accepted
--- [helpers] in its last module, the message for each route word whose bridge
--- the typechecker rejected, and a [fault] when a bridge changed a diagnostic
+-- [helpers] in its last module, why the typechecker rejected the bridge of each
+-- route word it rejected, and a [fault] when a bridge changed a diagnostic
 -- outside its own source, which leaves no helper in use.
 public export data HelperValidation = HelperValidation {
   trees : ProgramTrees,
   helpers : List PropHelper,
-  rejected : OrdMap String,
+  rejected : OrdMap BridgeRefusal,
   fault : Option String,
 }
+
+-- Why no bridge for a carrier typechecks, in the words of the property.
+public export data BridgeRefusal = BridgeRefusal PlanErrorReason String
+
+-- A bridge names bindings the program does not have, so its report is repeated only
+-- where the report is of a goal, whose text is made of the carrier's types.  The
+-- instance's own methods are checked at their declaration, so what a bridge can
+-- still break is a bound the carrier is written at.
+bridgeRefusal : TcDiag -> BridgeRefusal
+bridgeRefusal (TcDiag code _ _ message _ _ _) = match code
+  TNoImpl | TAmbiguousInstance => BridgeRefusal PEUnusableArbitrary message
+  TAuthority => BridgeRefusal PEBounded ""
+  _ => BridgeRefusal PEUnusableArbitrary ""
 
 -- [requests] planned against the program's root module, under the `prop-plan`
 -- row.
@@ -233,9 +248,9 @@ helperFileIndex ((PropHelper word _ _) :: rest) i acc =
 
 helperDiagFailures : OrdMap String ->
   List (String, TcDiag) ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   Bool ->
-  (OrdMap String, Bool)
+  (OrdMap BridgeRefusal, Bool)
 helperDiagFailures files diags bad unexpected =
   placedHelperFailures
     files
@@ -245,43 +260,54 @@ helperDiagFailures files diags bad unexpected =
 
 placedHelperFailures : OrdMap String ->
   List (String, TcDiag) ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   Bool ->
-  (OrdMap String, Bool)
+  (OrdMap BridgeRefusal, Bool)
 placedHelperFailures _ [] bad unexpected = (bad, unexpected)
-placedHelperFailures files ((_, TcDiag _ _ loc message _ _ _) :: rest) bad unexpected =
-  match loc
-    Some (Loc file _ _ _ _) => match omLookup file files
-      Some word =>
-        placedHelperFailures files rest (omInsert word message bad) unexpected
-      None => placedHelperFailures files rest bad True
+placedHelperFailures files ((_, diag) :: rest) bad unexpected = match tcLoc diag
+  Some (Loc file _ _ _ _) => match omLookup file files
+    Some word =>
+      placedHelperFailures
+        files
+        rest
+        (omInsert word (bridgeRefusal diag) bad)
+        unexpected
     None => placedHelperFailures files rest bad True
+  None => placedHelperFailures files rest bad True
 
-mergeHelperFailures : OrdMap String -> OrdMap String -> OrdMap String
+mergeHelperFailures : OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal
 mergeHelperFailures prior next = mergeHelperFailureKeys (omKeys next) prior next
 
 mergeHelperFailureKeys : List String ->
-  OrdMap String ->
-  OrdMap String ->
-  OrdMap String
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal
 mergeHelperFailureKeys [] acc _ = acc
 mergeHelperFailureKeys (word :: rest) acc next = match omLookup word next
   None => mergeHelperFailureKeys rest acc next
-  Some message => mergeHelperFailureKeys rest (omInsert word message acc) next
+  Some refusal => mergeHelperFailureKeys rest (omInsert word refusal acc) next
 
-filterHelperPlans : PlanEnv -> OrdMap String -> List GenPlan -> List GenPlan
+filterHelperPlans : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List GenPlan ->
+  List GenPlan
 filterHelperPlans env rejected =
   filterList (planHasNoRejectedCarrier env rejected)
 
-planHasNoRejectedCarrier : PlanEnv -> OrdMap String -> GenPlan -> Bool
+planHasNoRejectedCarrier : PlanEnv -> OrdMap BridgeRefusal -> GenPlan -> Bool
 planHasNoRejectedCarrier env rejected plan =
   not (anyList (customRejected rejected) (customPlansReachable env [plan]))
 
-plansHaveNoRejectedCarrier : PlanEnv -> OrdMap String -> List GenPlan -> Bool
+plansHaveNoRejectedCarrier : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List GenPlan ->
+  Bool
 plansHaveNoRejectedCarrier env rejected plans =
   not (anyList (customRejected rejected) (customPlansReachable env plans))
 
-customRejected : OrdMap String -> CustomPlan -> Bool
+customRejected : OrdMap BridgeRefusal -> CustomPlan -> Bool
 customRejected rejected (CustomPlan _ _ word) = omHasKey word rejected
 
 -- One compiled engine's properties over the graph [validation] elaborated.  A
@@ -373,20 +399,20 @@ preparedPlanError engine err (PropRequest name seed cases) =
 
 rejectPreparedHelpers : PlanEnv ->
   String ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   List PreparedPropRequest ->
   List PreparedPropRequest
 rejectPreparedHelpers env engine rejected requests = go requests
   where
     go [] = []
     go ((row@(PreparedResult _)) :: rest) = row :: go rest
-    go ((row@(PreparedRun request _ plans)) :: rest) =
+    go ((row@(PreparedRun request decl plans)) :: rest) =
       let next = go rest
       if plansHaveNoRejectedCarrier env rejected plans then
         row :: next
       else
         PreparedResult
-            (helperCapabilityResult env engine request rejected plans)
+            (helperCapabilityResult env engine request decl rejected plans)
           :: next
 
 rejectPreparedProtocolCustom : PlanEnv ->
@@ -420,16 +446,14 @@ helperProtocolResult engine message (PropRequest name seed cases) =
 helperCapabilityResult : PlanEnv ->
   String ->
   PropRequest ->
-  OrdMap String ->
+  Decl ->
+  OrdMap BridgeRefusal ->
   List GenPlan ->
   PropResult
-helperCapabilityResult env engine (PropRequest name seed cases) rejected plans =
-  match firstRejectedCarrier rejected (customPlansReachable env plans)
-    Some (CustomPlan _ carrier word) =>
-      let detail =
-        optionOr "typed helper could not be elaborated" (omLookup word rejected)
-      let err =
-        PlanError name "$property-helper" carrier PEUnusableArbitrary detail
+helperCapabilityResult env engine (PropRequest name seed cases) decl rejected plans =
+  match firstRejectedParam env rejected (propParamNames decl) plans
+    Some (param, carrier, BridgeRefusal reason detail) =>
+      let err = PlanError name param carrier reason detail
       PropResult
         engine
         name
@@ -448,11 +472,25 @@ helperCapabilityResult env engine (PropRequest name seed cases) rejected plans =
         seed
         cases
 
-firstRejectedCarrier : OrdMap String -> List CustomPlan -> Option CustomPlan
-firstRejectedCarrier _ [] = None
-firstRejectedCarrier rejected ((custom@(CustomPlan _ _ word)) :: rest)
-  | omHasKey word rejected = Some custom
-  | otherwise = firstRejectedCarrier rejected rest
+propParamNames : Decl -> List String
+propParamNames (DProp _ _ params _ _) = map ((PropParam n _ _ _) => n) params
+propParamNames _ = []
+
+-- The first of the parameters [names] whose plan needs a bridge that was rejected,
+-- with the carrier of that bridge.
+firstRejectedParam : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List String ->
+  List GenPlan ->
+  Option (String, Ty, BridgeRefusal)
+firstRejectedParam env rejected names plans =
+  let refusalOf (CustomPlan _ carrier word) =
+    map (refusal => (carrier, refusal)) (omLookup word rejected)
+  let refused name plan =
+    customPlansReachable env [plan]
+      |> findMap refusalOf
+      |> map ((carrier, refusal) => (name, carrier, refusal))
+  findMap identity (zipWith refused names plans)
 
 nativeProtocolResult : String -> PropRequest -> PropResult
 nativeProtocolResult engine (PropRequest name seed cases) =
