@@ -33,6 +33,31 @@ hash_stream() {
   esac
 }
 
+# What a fingerprint hashes of the files named on stdin, one a line: each file's
+# name on a line of its own, then its bytes. Every fingerprint here and in
+# test/build_native_medaka.sh is a hash of this stream, and a build takes five of
+# them over some 1,300 files before it does anything else.
+#
+# One `cat` writes the stream, where a `cat` a file cost a build over a second. The
+# shell writes each name line to a file of its own, which needs no process, and
+# `cat` reads those in turn with the sources. The bytes are those of
+#   printf '%s\n' "$f"; cat "$f"
+# for each name, so no fingerprint moved when this replaced that loop. A file that
+# cannot be read adds its name and no bytes, as it did.
+named_contents() {
+  (
+    _nc_dir="$(mktemp -d)" || exit 1
+    trap 'rm -rf "$_nc_dir"' EXIT
+    trap 'exit 130' HUP INT TERM
+    _nc_i=0
+    while IFS= read -r _nc_f; do
+      _nc_i=$(( _nc_i + 1 ))
+      printf '%s\n' "$_nc_f" > "$_nc_dir/$_nc_i"
+      printf '%s\000%s\000' "$_nc_dir/$_nc_i" "$_nc_f"
+    done | xargs -0 cat
+  )
+}
+
 # The FP_FULL file set, one repo-relative path per line, LC_ALL=C sorted.
 # Run with $ROOT as cwd.
 #
@@ -56,8 +81,5 @@ fp_full_file_list() {
 }
 
 src_fingerprint_full() {
-  ( cd "$ROOT" && fp_full_file_list | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done ) | hash_stream | cut -d' ' -f1
+  ( cd "$ROOT" && fp_full_file_list | named_contents ) | hash_stream | cut -d' ' -f1
 }

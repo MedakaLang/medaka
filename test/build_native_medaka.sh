@@ -597,10 +597,7 @@ promote_binary() {
 src_fingerprint_compiler() {
   ( cd "$ROOT" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print
       find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
-    } | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done ) | hash_stream | cut -d' ' -f1
+    } | LC_ALL=C sort | named_contents ) | hash_stream | cut -d' ' -f1
 }
 
 # Runtime C sources and headers are separate from FP_COMPILER, because
@@ -611,10 +608,7 @@ src_fingerprint_compiler() {
 # Keying the CLI on $FP_FULL instead would be correct but over-broad: the CLI cache
 # would then miss on every compiler edit outside the emitter's own closure.
 src_fingerprint_runtime() {
-  ( cd "$ROOT" && find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done ) | hash_stream | cut -d' ' -f1
+  ( cd "$ROOT" && find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print | LC_ALL=C sort | named_contents ) | hash_stream | cut -d' ' -f1
 }
 
 # Both fingerprints are computed HERE — above the cold-start bootstrap — because the
@@ -644,10 +638,7 @@ if [ -z "${CI:-}" ] && builder_sources_on_main "$ROOT"; then SOURCES_ON_MAIN=1; 
 # for this tree's own emitter when either is its own (see ONE STAGE).
 backend_sources() {
   ( cd "$ROOT" && find -H compiler/backend compiler/ir -name '*.mdk' -not -name '*_test.mdk' -print \
-    | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done )
+    | LC_ALL=C sort | named_contents )
 }
 FP_BACKEND="$(backend_sources | hash_stream | cut -d' ' -f1)"
 FP_CODEGEN="$( ( backend_sources; printf 'runtime %s\n' "$FP_RUNTIME" ) | hash_stream | cut -d' ' -f1 )"
@@ -1547,8 +1538,14 @@ pcg_cached_compile() {
 # Least recently used first: a hit touches its object. Sorting the directory costs
 # time proportional to its size and every build ends here, so the sort waits until
 # the count is an eighth over the cap, and then trims back to the cap.
+#
+# Counting costs time proportional to its size too (0.4 s of every build at 70,000
+# objects), so the directory is looked at once an hour: .counted is when. The cache
+# can then pass the cap by what an hour's builds add, until the next look trims it.
 pcg_evict_objects() {
   [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
+  [ -z "$(find "$PCG_OBJECT_CACHE_DIR/.counted" -mmin -60 2>/dev/null)" ] || return 0
+  : > "$PCG_OBJECT_CACHE_DIR/.counted" 2>/dev/null || return 0
   find "$PCG_OBJECT_CACHE_DIR" -name '.pcg.*' -type f -mtime +1 -delete 2>/dev/null || true
   _pcg_count="$(ls -f "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | grep -c '\.o$')"
   [ "$_pcg_count" -gt $(( PCG_OBJECT_CACHE_MAX + PCG_OBJECT_CACHE_MAX / 8 )) ] || return 0
@@ -2174,10 +2171,7 @@ pkg_emit() {
 # is what pcg_cached_compile keys its object on.
 pkg_key() {
   _pk_emitter="$(pcg_digest < "$EMITTER")" || return 1
-  _pk_stdlib="$( ( cd "$ROOT" && find -H stdlib \( -name '*.mdk' -not -name '*_test.mdk' -o -name medaka.toml \) -print | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done ) | pcg_digest)" || return 1
+  _pk_stdlib="$( ( cd "$ROOT" && find -H stdlib \( -name '*.mdk' -not -name '*_test.mdk' -o -name medaka.toml \) -print | LC_ALL=C sort | named_contents ) | pcg_digest)" || return 1
   _pk_env="$(env | grep -E '^(MEDAKA|MDK)_' \
     | grep -vE '^MEDAKA_(SCRATCH|BUILD_CACHE_DIR|BUILD_CACHE_MAX|PARTITION_CACHE|PARTITION_CACHE_MAX|CODEGEN_JOBS|CODEGEN_PARTS|PARALLEL_CODEGEN|LLVM_BINDIR|TWO_STAGE|EMIT_HALF|MODULE_STORE)=' \
     | LC_ALL=C sort)"
