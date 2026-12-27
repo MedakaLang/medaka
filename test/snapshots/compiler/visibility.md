@@ -1,5 +1,5 @@
 # META
-source_lines=2060
+source_lines=2062
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -1475,9 +1475,11 @@ valueNamesUnder view prog =
     prog
 
 scanDecls : (Decl -> List a) -> List Decl -> List a
-scanDecls _ [] = []
-scanDecls f ((DAttrib _ d) :: rest) = scanDecls f (d :: rest)
-scanDecls f (d :: rest) = f d ++ scanDecls f rest
+scanDecls f prog = flatMap (scanDecl f) prog
+
+scanDecl : (Decl -> List a) -> Decl -> List a
+scanDecl f (DAttrib _ d) = scanDecl f d
+scanDecl f d = f d
 
 -- ── the two views ──────────────────────────────────────────────────────────
 -- What an importer sees of a module: the module's exports, or, for the
@@ -2343,9 +2345,10 @@ reexportSource coreExp known path = match useModId path
 (DTypeSig true "valueNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "valueNamesUnder" ((PVar "view") (PVar "prog")) (EApp (EApp (EVar "scanDecls") (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EApp (EVar "ruleOf") (EVar "view")) (EVar "nsValues")) (EVar "d")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "ruleOf") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "d")))))) (EVar "prog")))
 (DTypeSig false "scanDecls" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "scanDecls" (PWild (PList)) (EListLit))
-(DFunDef false "scanDecls" ((PVar "f") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "scanDecls") (EVar "f")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "scanDecls" ((PVar "f") (PCons (PVar "d") (PVar "rest"))) (EBinOp "++" (EApp (EVar "f") (EVar "d")) (EApp (EApp (EVar "scanDecls") (EVar "f")) (EVar "rest"))))
+(DFunDef false "scanDecls" ((PVar "f") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "scanDecl") (EVar "f"))) (EVar "prog")))
+(DTypeSig false "scanDecl" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "scanDecl" ((PVar "f") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "scanDecl") (EVar "f")) (EVar "d")))
+(DFunDef false "scanDecl" ((PVar "f") (PVar "d")) (EApp (EVar "f") (EVar "d")))
 (DData Public "ExportView" () ((variant "ExportedView" (ConPos)) (variant "FullView" (ConPos))) ())
 (DTypeSig true "viewOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "ExportView"))))
 (DFunDef false "viewOf" ((PVar "subject") (PVar "mid")) (EIf (EBinOp "==" (EVar "subject") (EApp (EVar "Some") (EVar "mid"))) (EVar "FullView") (EVar "ExportedView")))
@@ -2733,9 +2736,10 @@ reexportSource coreExp known path = match useModId path
 (DTypeSig true "valueNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "valueNamesUnder" ((PVar "view") (PVar "prog")) (EApp (EApp (EVar "scanDecls") (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EApp (EVar "ruleOf") (EVar "view")) (EVar "nsValues")) (EVar "d")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "ruleOf") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "d")))))) (EVar "prog")))
 (DTypeSig false "scanDecls" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "scanDecls" (PWild (PList)) (EListLit))
-(DFunDef false "scanDecls" ((PVar "f") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "scanDecls") (EVar "f")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "scanDecls" ((PVar "f") (PCons (PVar "d") (PVar "rest"))) (EBinOp "++" (EApp (EVar "f") (EVar "d")) (EApp (EApp (EVar "scanDecls") (EVar "f")) (EVar "rest"))))
+(DFunDef false "scanDecls" ((PVar "f") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "scanDecl") (EVar "f"))) (EVar "prog")))
+(DTypeSig false "scanDecl" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "scanDecl" ((PVar "f") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "scanDecl") (EVar "f")) (EVar "d")))
+(DFunDef false "scanDecl" ((PVar "f") (PVar "d")) (EApp (EVar "f") (EVar "d")))
 (DData Public "ExportView" () ((variant "ExportedView" (ConPos)) (variant "FullView" (ConPos))) ())
 (DTypeSig true "viewOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "ExportView"))))
 (DFunDef false "viewOf" ((PVar "subject") (PVar "mid")) (EIf (EBinOp "==" (EVar "subject") (EApp (EVar "Some") (EVar "mid"))) (EVar "FullView") (EVar "ExportedView")))

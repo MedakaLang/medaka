@@ -32,7 +32,6 @@ conArity : Variant -> Int
 conBindPat : Variant -> List String -> Pat
 conNamedCtorNames : List Variant -> List String
 concatLeft : Expr -> List Expr -> Expr
-concatLists : List (List a) -> List a
 concatMapDecl : (Decl -> List Decl) -> List Decl -> List Decl
 concatStrings : List Expr -> Expr
 condition : Guard -> Option Expr
