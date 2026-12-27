@@ -6,7 +6,7 @@
 import list.{
   Down(..), adjustAt, combinations, drop, dropEnd, endsWith, findLast, head,
   isSorted, isSortedBy, last, mapWithIndex, maximumBy, maximumOn, minimumBy,
-  minimumOn, reverse, sort, sortBy, sortOn, startsWith, stripPrefix,
+  minimumOn, partition, reverse, sort, sortBy, sortOn, startsWith, stripPrefix,
   stripSuffix, subsequences, take, takeEnd, unique, uniqueBy, uniqueOn, unsnoc,
   unzip, windows, zip, zipExact, zipLongest, zipWithExact
 }
@@ -668,3 +668,11 @@ prop "adjustAt agrees with mapping over the index" (i : Int) (xs : List Int) =
   eq
     (adjustAt (+ 7) i xs)
     (mapWithIndex (j x => if j == i then x + 7 else x) xs)
+
+test "partition asks the predicate of the elements from first to last" =
+  let asked : Ref (List Int) = Ref []
+  let p x =
+    asked := x :: !asked
+    x > 1
+  let parts = partition p [1, 2, 3]
+  expectEqual (([2, 3], [1]), [3, 2, 1]) (parts, !asked)

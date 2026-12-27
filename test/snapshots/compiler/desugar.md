@@ -1,5 +1,5 @@
 # META
-source_lines=1879
+source_lines=1875
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1436,11 +1436,7 @@ methodName : IfaceMethod -> String
 methodName (IfaceMethod n _ _ _) = n
 
 concatMapDecl : (Decl -> List Decl) -> List Decl -> List Decl
-concatMapDecl f prog = concatLists (map f prog)
-
-concatLists : List (List a) -> List a
-concatLists [] = []
-concatLists (xs :: rest) = xs ++ concatLists rest
+concatMapDecl f prog = flatMap f prog
 
 -- ── Pass: desugar_record_puns ────────────────────────────────────────────
 -- `Name { a, b }` (all bare vars, no `=`) parses as ESetLit; when Name is a
@@ -2366,10 +2362,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "methodName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "methodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "concatMapDecl" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "concatMapDecl" ((PVar "f") (PVar "prog")) (EApp (EVar "concatLists") (EApp (EApp (EVar "map") (EVar "f")) (EVar "prog"))))
-(DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "concatLists" ((PList)) (EListLit))
-(DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
+(DFunDef false "concatMapDecl" ((PVar "f") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "f")) (EVar "prog")))
 (DTypeSig true "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))
@@ -3034,10 +3027,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "methodName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "methodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "concatMapDecl" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "concatMapDecl" ((PVar "f") (PVar "prog")) (EApp (EVar "concatLists") (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "prog"))))
-(DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "concatLists" ((PList)) (EListLit))
-(DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
+(DFunDef false "concatMapDecl" ((PVar "f") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "f")) (EVar "prog")))
 (DTypeSig true "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))

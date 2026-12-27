@@ -1432,11 +1432,7 @@ methodName : IfaceMethod -> String
 methodName (IfaceMethod n _ _ _) = n
 
 concatMapDecl : (Decl -> List Decl) -> List Decl -> List Decl
-concatMapDecl f prog = concatLists (map f prog)
-
-concatLists : List (List a) -> List a
-concatLists [] = []
-concatLists (xs :: rest) = xs ++ concatLists rest
+concatMapDecl f prog = flatMap f prog
 
 -- ── Pass: desugar_record_puns ────────────────────────────────────────────
 -- `Name { a, b }` (all bare vars, no `=`) parses as ESetLit; when Name is a

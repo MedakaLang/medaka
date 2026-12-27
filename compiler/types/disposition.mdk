@@ -213,17 +213,18 @@ ifaceRefSameSpelling a b = a.irName == b.irName
 dispositionProblems : List (InstId, IfaceRef, String) ->
   DispositionTable ->
   List String
-dispositionProblems [] _ = []
-dispositionProblems ((inst, iface, method) :: rest) table =
+dispositionProblems expected table = flatMap (slotProblems table) expected
+
+slotProblems : DispositionTable -> (InstId, IfaceRef, String) -> List String
+slotProblems table (inst, iface, method) =
   let key = dispositionKey inst method
-  let here = match dispositionLookup inst method table
+  match dispositionLookup inst method table
     None => ["missing disposition for \{key}"]
     Some row =>
       if ifaceRefSameSpelling iface (dispositionIface row) then
         []
       else
         ["\{key} answered by a different interface"]
-  here ++ dispositionProblems rest table
 
 -- Refuse a table that leaves an [expected] slot without its one disposition.  The
 -- producer calls this on every table it publishes, so a consumer never meets a

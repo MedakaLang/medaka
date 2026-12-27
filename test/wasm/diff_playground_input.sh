@@ -47,6 +47,16 @@ JS
 command -v wasm-tools >/dev/null 2>&1 || bad "wasm-tools unavailable"
 command -v node >/dev/null 2>&1 || bad "node unavailable"
 bash "$ROOT/playground/build_playground_wasm.sh" >"$WORK/build.out" 2>"$WORK/build.err" || bad "fresh playground build failed"
+# A phone's browser gives a worker a small stack, and its quick compile tier several times
+# V8's frame size. The compiler walks the prelude's declarations on every compile, so a
+# walk that takes a frame for each one fails there on any program: 90 KB in V8's baseline
+# tier is half as much again as a short program needs and less than such a walk takes.
+checks=$((checks + 1))
+node --liftoff-only --stack-size=90 "$ROOT/playground/dev_compile_node.mjs" \
+  --interface "$ROOT/playground/dist/core.mdki" \
+  --fingerprint "$ROOT/playground/dist/compiler_fingerprint.txt" \
+  "$PLAYGROUND" "$RUNTIME" "$CORE" "$WORK/input.mdk" >"$WORK/stack.wat" 2>"$WORK/stack.err" \
+  || bad "the playground compiler needs more than 90 KB of stack for a short program"
 # Compile scratch entry copies that report the plan retained after successful
 # gateway validation. The comments are stripped before comparing renderer text.
 cp -R "$ROOT/compiler" "$WORK/compiler"
