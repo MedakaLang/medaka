@@ -351,6 +351,33 @@ normalizeLink cell t = match t
       r
   _ => t
 
+-- [onRows] and [onAuthorities] of the rows and authorities that stand at one place in two
+-- types of one shape, a value's qualifier among them where both types have one.
+export
+eachIndexPair : (EffRow -> EffRow -> Unit) ->
+  (Authority -> Authority -> Unit) ->
+  Mono ->
+  Mono ->
+  Unit
+eachIndexPair onRows onAuthorities a b = go a b
+  where
+    go s t = match (normalize s, normalize t)
+      (TQual x p, TQual y q) =>
+        onAuthorities p q
+        go x y
+      (TQual x _, y) => go x y
+      (x, TQual y _) => go x y
+      (TApp f x, TApp g y) =>
+        go f g
+        go x y
+      (TFun x r y, TFun z q w) =>
+        go x z
+        onRows r q
+        go y w
+      (TEff r, TEff q) => onRows r q
+      (TAuth p, TAuth q) => onAuthorities p q
+      _ => ()
+
 -- ── rendering ─────────────────────────────────────────────────────────────
 export
 ppScheme : Scheme -> String
