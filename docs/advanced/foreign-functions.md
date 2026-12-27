@@ -97,6 +97,11 @@ directory relative to the project root. `tally = "vendor"` links
 `vendor/libtally.a`. For a library the system linker already knows how to find,
 leave the value empty: `curl = ""`.
 
+A directory given here is where the linker looks, not where the finished program does. A
+shared library (`.so`) found only there links, and then the program stops at startup
+because the system cannot find the library. Use a static library (`.a`), or name the
+directory in `LD_LIBRARY_PATH` when you run the program.
+
 A package your project depends on may declare libraries of its own. They are linked
 under the same names, whether or not you import that package, but only your project's
 `[foreign-libraries]` says where to look: a dependency's directory is never searched. If
@@ -161,8 +166,8 @@ the other side:
 |---|---|---|
 | `Int` | `int64_t` | an `Int` holds 63 bits |
 | `Float` | `double` | |
-| `Bool` | an integer | `0` is `False`, anything else is `True` |
-| `Char` | an integer codepoint | |
+| `Bool` | `int64_t` | `0` is `False`, anything else is `True`; not C's `bool` or `int` |
+| `Char` | `int64_t` | the codepoint |
 | `String` | `const char *` | UTF-8, NUL-terminated |
 | `Array Int` | `int64_t *` | arguments only |
 | `Unit` | `void`, or no argument | |
@@ -173,13 +178,35 @@ Lists, tuples, records, your own data types, and functions do not cross. A
 signature that mentions one is refused when the program is checked. To pass
 structured data, flatten it into arguments or into an `Array Int`.
 
+The C type in the table has to be the one the C function has. Nothing checks it, and a
+narrower one gives wrong answers without an error: C leaves the rest of the
+register undefined when it returns a `bool` or an `int`, and Medaka reads all of it. Many C
+predicates return one of those two. Bind a `bool` result as `U8` and an `int` result as
+`I32`, and compare with zero:
+
+```medaka
+import i32
+
+extern cIsDigit : I32 -> <FFI "c/libc"> I32
+  bind c "isdigit"
+
+isDigitCode : I32 -> <FFI "c/libc"> Bool
+isDigitCode c = cIsDigit c /= 0
+
+main = println (isDigitCode 55)
+```
+
+`import i32` is what lets a literal such as `0` be an `I32`. Each fixed-width type has a
+module of its name.
+
 Values are converted at the call, in both directions, and C never sees a Medaka
 value as Medaka stores it. A few of the conversions have consequences.
 
 **A string argument is lent for the duration of the call.** C receives a pointer
 to the string's bytes, which is valid until the function returns. A C function
 that needs the text afterwards has to copy it. Keeping the pointer is an error
-that nothing will report.
+that nothing will report. A string that contains `\0` looks shorter to C, which stops at
+the first one, unless the function also takes the length.
 
 **A string result is copied.** Medaka copies the bytes C returns into a string of
 its own and never takes over the C buffer. If C allocated that buffer, C still
@@ -190,7 +217,8 @@ error at the call if they are not.
 elements, and when the call returns, the copy is written back into the Medaka
 array. That is what lets `tally_double` above modify its argument, and it is the
 way to get an array out of C: allocate it in Medaka, pass it in, and let C fill
-it. An array cannot be a foreign function's result, because a returned pointer
+it. An array passed twice in one call is one copy, so C may write through either
+pointer. An array cannot be a foreign function's result, because a returned pointer
 carries no length.
 
 **An array carries no length.** C gets a bare pointer, so pass the length as a
@@ -303,6 +331,6 @@ binding for each, as
 - C symbols that begin with `mdk_` belong to the runtime and cannot be bound.
 - A C symbol has one signature in a program. Two declarations may bind the same
   symbol when their types agree, and are refused when they do not.
-- The names in the [`runtime` reference](../stdlib/runtime.md) are built in. A
-  declaration that reuses one of them is checked against the built-in and never
-  reaches a C function of yours, so pick another name.
+- A declaration may reuse a name in the [`runtime` reference](../stdlib/runtime.md).
+  It is your foreign function in your module, and every other module keeps the
+  built-in.
