@@ -1,0 +1,14 @@
+-- A constraint at another type of the same name is no constraint at the goal's
+-- types: the report does not name it.
+import one as A
+import two as B
+
+interface Ry a where
+  ry : a -> Int
+
+data Cell a = Cell (Ref a)
+
+otherModule : Ry (Cell A.T) => Cell B.T -> Int
+otherModule c = ry c
+
+main = println "x"

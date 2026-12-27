@@ -169,6 +169,7 @@ settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligat
 slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
 standingAnnotation : WrittenContext -> Option WrittenContext
 statedAsWritten : ModuleCtx -> WrittenContext -> UObligation -> IfaceRef -> List Mono -> Bool
+statedElsewhere : ModuleCtx -> ScopeId -> List (IfaceRef, List Mono) -> Option String
 statedForSome : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> ScopeId -> Bool
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)

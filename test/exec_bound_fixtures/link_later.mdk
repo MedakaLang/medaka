@@ -1,0 +1,13 @@
+import fs.{errCode}
+
+-- A read element that is a link to a file the run writes: the link leads to
+-- nothing when the kernel's rules are made, and the run reads through it once
+-- it has written the file.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+main =
+  println "read the link before: \{shown (readFile "l/latest")}"
+  println "write where it points: \{shown (writeFile "s/v1" "1")}"
+  println "read through the link: \{shown (readFile "l/latest")}"

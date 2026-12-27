@@ -1,0 +1,23 @@
+-- A reader opened at a link whose target was made after the bound was entered
+-- reads it: the bound admits the place the link pointed at when it was fixed.
+import file.{closeReader, openReader, readLine}
+import io_error.{IoError(..)}
+import string.{join}
+
+code : Result IoError a -> String
+code (Ok _) = "Ok"
+code (Err e) = e.code
+
+through : Unit -> <FileRead "dl/c2", FileWrite "dl/made2"> List String
+through () = match writeFile "dl/made2" "line\n"
+  Err e => [e]
+  Ok _ => match openReader "dl/c2"
+    Err e => ["Ok", e.code]
+    Ok reader =>
+      let line = code (readLine reader)
+      ["Ok", "Ok", line, code (closeReader reader)]
+
+main : <FileRead, FileWrite, Stdout> Unit
+main =
+  println
+    "a reader at the link, its target made since: \{join ", " (through ())}"

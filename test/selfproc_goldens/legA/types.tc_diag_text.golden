@@ -73,6 +73,7 @@ cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : String -> String -> List String -> String
+constraintElsewhereHelp : String -> List Mono -> List Mono -> String
 containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contextOverExpansiveMsg : String -> Ty -> String

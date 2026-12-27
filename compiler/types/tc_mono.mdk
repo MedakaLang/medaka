@@ -2436,6 +2436,23 @@ monoVecSameGiven (a :: arest) (b :: brest) =
   monoSameGiven a b && monoVecSameGiven arest brest
 monoVecSameGiven _ _ = False
 
+-- Whether two argument vectors are the same types where `monoSameGiven` compares
+-- them, with every row, qualifier and index left out of the comparison.
+export
+monoVecSameTypes : List Mono -> List Mono -> Bool
+monoVecSameTypes [] [] = True
+monoVecSameTypes (a :: arest) (b :: brest) =
+  monoSameTypes a b && monoVecSameTypes arest brest
+monoVecSameTypes _ _ = False
+
+monoSameTypes : Mono -> Mono -> Bool
+monoSameTypes a b = match (peelQual a, peelQual b)
+  (TApp a1 b1, TApp a2 b2) => monoSameTypes a1 a2 && monoSameTypes b1 b2
+  (TFun a1 _ b1, TFun a2 _ b2) => monoSameTypes a1 a2 && monoSameTypes b1 b2
+  (TEff _, TEff _) => True
+  -- a variable or a head, which holds no row: the given comparison's answer
+  (x, y) => monoSameGiven x y
+
 -- the tyvar ids in a (normalized) mono — single var for a bare constraint arg
 export
 monoTyvarIds : Mono -> List Int

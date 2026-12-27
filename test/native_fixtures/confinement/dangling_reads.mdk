@@ -1,0 +1,80 @@
+-- A read, or a question whether a file exists, at a link that leads to no
+-- file is judged by where the link points: inside the bound nothing is there,
+-- and outside it the call is refused.  A write through such a link is
+-- refused.  An exact grant at such a link is at the place the link pointed at
+-- when the bound was entered, so a read finds the file once it is made.  An
+-- exact grant at a link that leads nowhere for another reason (to itself,
+-- through a file) admits no read.
+import fs.{errCode}
+
+-- A refusal reads the same on every engine; a failure of the host is told by
+-- its code, since each engine words it its own way.
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if errCode e == "ENOTCAPABLE" then "Err \{e}" else "Err \{errCode e}"
+
+yes : Bool -> String
+yes b = if b then "yes" else "no"
+
+inside : Unit -> <FileRead "dl/in/*"> List String
+inside () = [
+  "exists: \{yes (fileExists "dl/in/inside")}, entry: \{yes (pathEntryExists "dl/in/inside")}",
+  "read: \{said (readFile "dl/in/inside")}",
+  "through a second link: \{said (readFile "dl/in/chain")}",
+  "as a directory: \{said (listDir "dl/in/inside/")}, exists: \{yes (fileExists "dl/in/inside/.")}",
+  "mode: \{said (fileMode "dl/in/inside")}",
+  "no directory for the target: \{said (readFile "dl/in/nodir")}",
+  "target outside, absent: \{said (readFile "dl/in/out")}",
+  "target outside, present: \{said (readFile "dl/in/real")}",
+  "target outside, through a second link: \{said (readFile "dl/in/chainout")}",
+  "a link to itself: \{said (readFile "dl/in/loop")}",
+]
+
+-- A path that is no literal has no row of its own: the pattern alone judges
+-- it, and its walk gives the system's answer for a link to itself.
+built : String -> <FileRead "dl/in/*"> String
+built name = said (readFile "dl/in/\{name}")
+
+written : Unit -> <FileWrite "dl/in/*"> List String
+written () = [
+  "write: \{said (writeFile "dl/in/inside" "x")}",
+  "append: \{said (appendFile "dl/in/inside" "x")}",
+]
+
+after : Unit -> <FileRead "dl/in/*"> String
+after () = "nothing was made: \{yes (not (fileExists "dl/in/nowhere"))}"
+
+exactly : Unit -> <FileRead "dl/exact", FileWrite "dl/later.txt"> List String
+exactly () =
+  let before =
+    "exists: \{yes (fileExists "dl/exact")}, read: \{said (readFile "dl/exact")}"
+  let made = said (writeFile "dl/later.txt" "made")
+  [
+    "an exact grant, \{before}",
+    "its target made: \{made}",
+    "an exact grant, after: exists: \{yes (fileExists "dl/exact")}, read: \{said (readFile "dl/exact")}",
+  ]
+
+toItself : Unit -> <FileRead "dl/loop"> String
+toItself () = "an exact grant at a link to itself: \{said (readFile "dl/loop")}"
+
+throughAFile : Unit -> <FileRead "dl/thru"> String
+throughAFile () =
+  "an exact grant at a link through a file: \{said (readFile "dl/thru")}"
+
+exactWrite : Unit -> <FileWrite "dl/wexact"> String
+exactWrite () = "an exact grant, write: \{said (writeFile "dl/wexact" "x")}"
+
+main : <FileRead, FileWrite, Stdout> Unit
+main =
+  let _ = map println (inside ())
+  println "by a built path: \{built "inside"}, \{built "out"}, \{built "loop"}"
+  let _ = map println (written ())
+  println (after ())
+  let _ = map println (exactly ())
+  println (exactWrite ())
+  println (toItself ())
+  println (throughAFile ())
+  println
+    "under no bound: exists: \{yes (fileExists "dl/in/out")}, read: \{said (readFile "dl/in/out")}, write: \{said (writeFile "dl/in/out" "x")}"

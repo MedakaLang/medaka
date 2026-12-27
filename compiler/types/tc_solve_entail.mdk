@@ -243,6 +243,11 @@ reqWalkSeed gctx iface args =
     requiresNonShrinkingFuel
     (newWalkMemo gctx)
 
+-- The goals [walk] is under, innermost first.
+export
+reqWalkGoals : ReqWalk -> List (IfaceRef, List Mono)
+reqWalkGoals (ReqWalk path _ _) = map ((iface, args, _) => (iface, args)) path
+
 -- A walk with no goal on it yet: the first goal entered is its seed.
 export
 reqWalkStart : GraphCtx -> ReqWalk

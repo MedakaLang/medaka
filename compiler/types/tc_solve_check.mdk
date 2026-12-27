@@ -124,6 +124,7 @@ import types.tc_diag_text.{
   helpText,
   unqualified,
   ambiguousImplMsg,
+  constraintElsewhereHelp,
   elselessIfHelp,
   appendsNumber,
   interpolateHelp,
@@ -169,6 +170,7 @@ import types.tc_diag.{
   pushBoundaryAmbiguity,
   pushNamingIface,
   pushNoImplError,
+  pushNoImplErrorHelp,
   pushTypeErrorOncePerSite,
   pushUndeterminedNoImpl,
   writtenIfaceHere,
@@ -183,6 +185,7 @@ import types.tc_solve_givens.{
   givensOnChain,
   knownPredicateSlot,
   givenAnswers,
+  givenAtOtherIndex,
   goalGivenAt,
   slotsGivenWithin,
   contextTypesAt,
@@ -203,6 +206,7 @@ import types.tc_solve_entail.{
   noteNumericPredicateTrace,
   requiresNonShrinkingFuel,
   reqWalkEnter,
+  reqWalkGoals,
   reqWalkStart,
   rowCountsFor,
   rowHeadMatches,
@@ -304,7 +308,7 @@ import support.util.{
   lenKey,
   listLen,
 }
-import list.{indexed, reverse}
+import list.{findMap, indexed, reverse}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -1537,8 +1541,9 @@ consumeExactReturnOutcome mctx univ request resolution =
       let args = map normalize wanted.predicate.predicateArguments
       if goalIsAmbiguous mctx iface args request.mrrScope then
         reportRefusedGoal mctx iface args request.mrrLoc request.mrrScope
-      else
-        pushNoImplError mctx iface request.mrrLoc args
+      else match statedElsewhere mctx request.mrrScope [(iface, args)]
+        Some help => pushNoImplErrorHelp mctx iface request.mrrLoc args help
+        None => pushNoImplError mctx iface request.mrrLoc args
     Insoluble _ (AmbiguousInstances _) =>
       panic "ordinary return solver produced an unrendered ambiguity"
     Insoluble _ (ResolutionCycle _) =>
@@ -1850,7 +1855,26 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
     -- degrades to pushNoImplError verbatim for any non-literal (every call obligation) —
     -- so this restores the impl channel's literal-mismatch diagnostic quality byte-for-byte.
 
-    reportNumOrNoImpl mctx iface args loc
+    match statedElsewhere mctx scope [(iface, args)]
+      Some help if not (iface.irName == "Num" && numlitReframeLoc mctx loc) =>
+        pushNoImplErrorHelp mctx iface loc args help
+      _ => reportNumOrNoImpl mctx iface args loc
+
+-- The help for a goal with no instance, when a constraint in scope has the types of one
+-- of [goals], the goal and those it was posed for, at another row or authority
+-- (DICT-SEMANTICS §3, the assumption rule): the constraint is what the program wrote for it.
+statedElsewhere : ModuleCtx ->
+  ScopeId ->
+  List (IfaceRef, List Mono) ->
+  Option String
+statedElsewhere mctx scope goals =
+  findMap
+    ((iface, args) =>
+      map
+        (stated =>
+          constraintElsewhereHelp (ifaceLabelHere mctx iface) stated args)
+        (givenAtOtherIndex mctx.mcGraph iface args scope))
+    goals
 
 -- #1867 + PERF (#1974): the ONE call-obligation verdict, answered from ONE pair of
 -- bucket lookups.  It fuses two questions over THE SAME buckets, the truncation test
@@ -3139,7 +3163,10 @@ checkUngivenReq sx univ walk iface args loc scope
   | any (isPoisoned sx.sxModule) (flatMap monoUnboundIds args) = ()
   | goalIsAmbiguous sx.sxModule iface args scope =
     reportRefusedGoal sx.sxModule iface args loc scope
-  | otherwise = pushNoImplError sx.sxModule iface loc args
+  | otherwise =
+    match statedElsewhere sx.sxModule scope ((iface, args) :: reqWalkGoals walk)
+      Some help => pushNoImplErrorHelp sx.sxModule iface loc args help
+      None => pushNoImplError sx.sxModule iface loc args
 
 -- A mono no `Num` impl can ever match: an application whose spine head is still an
 -- unbound tyvar (a literal forced into `m a` monad position).  An arrow is not one: it is

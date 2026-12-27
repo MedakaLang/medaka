@@ -470,13 +470,13 @@ test "an element too long to be a path names no place" =
       (_ _ => Some "/w/cfg/a.txt")
       (Some "/w")
       "cfg/\{repeat 2044 "./"}a.tx")
-      HeldExact None None None => "no place"
+      HeldExact None None None None => "no place"
       _ => "a place"
   let short =
     match (heldElement
       (_ _ => Some "/w/cfg/a.txt")
       (Some "/w")
       "cfg/\{repeat 2044 "./"}a.t")
-      HeldExact (Some text) _ _ => text
+      HeldExact (Some text) _ _ _ => text
       _ => "no place"
   expectAll [expectEqual "no place" named, expectEqual "/w/cfg/a.t" short]

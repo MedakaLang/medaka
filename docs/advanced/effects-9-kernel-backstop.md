@@ -129,7 +129,9 @@ to the elements, by the runtime.
   file the link led to.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name, or put in that file's place,
-  is refused to started programs, and to the run.
+  is refused to started programs, and to the run. A `FileRead` element that
+  is a symbolic link leading to no file when the run starts is the place the
+  link points at, by this rule and the next.
 - The exception is a `FileRead` element, or an `Exec` element that is a
   path, that a `FileWrite` element also admits, by the same name or by a
   pattern. The run may make that file or put another in its place, so the
