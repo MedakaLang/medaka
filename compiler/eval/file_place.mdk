@@ -185,7 +185,10 @@ heldElement : (Bool -> String -> <FileRead | e> Option String) ->
   String ->
   <FileRead | e> Held
 heldElement canon cwd el =
-  if endsWith "*" el then
+  if stringByteLength el >= pathMax then
+    -- `mdk_element_parse`: an element too long to be a path names no place.
+    HeldExact None None None
+  else if endsWith "*" el then
     let concrete = stringSlice 0 (stringLength el - 1) el
     match reverseL (splitOnChar '/' concrete)
       [""] => HeldAll

@@ -396,7 +396,9 @@ made and returns that error, and `fileExists` and `pathEntryExists` answer
 `False`. So is a path that leads more than 127 directories below its
 element's (`ENAMETOOLONG`), and a path of 4096 bytes or more, however short
 the place it names: it is judged by that place first, so one that leads out
-is refused. The whole domain confines nothing.
+is refused. An element of 4096 bytes or more names no place and admits no
+path, so a path that long written as a literal is refused. The whole domain
+confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so

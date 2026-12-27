@@ -8663,6 +8663,14 @@ long long mdk_canonicalize_path(long long path, long long grant) {
     if (mdk_realpath(p, canonical)) return mdk_ok(mdk_str_cstr(canonical));
     return mdk_err_errno_path(errno, path);
   }
+  /* The file is there, so what is left to say of a path the system cannot
+   * read is its length.  It is said before the file's path is asked for:
+   * where the system gives none for a file it holds, the name is read
+   * again by the path as written, which it cannot read. */
+  if (strlen(p) >= PATH_MAX) {
+    mdk_object_release(&obj);
+    return mdk_err_errno_path(ENAMETOOLONG, path);
+  }
   /* The answer is the path of the file taken, and it is text, so the
    * canonical check judges it: a file that left its bound while the call
    * walked to it has a path outside.  Where the system gives no path for a
@@ -8696,9 +8704,7 @@ long long mdk_canonicalize_path(long long path, long long grant) {
     mdk_held_refusal(verdict, path, refusing, 0, &refused);
     return mdk_err_token("ENOTCAPABLE", refused);
   }
-  if (!placed) return mdk_err_errno_path(ENOENT, path);
-  if (strlen(p) >= PATH_MAX) return mdk_err_errno_path(ENAMETOOLONG, path);
-  return mdk_ok(mdk_str_cstr(canonical));
+  return placed ? mdk_ok(mdk_str_cstr(canonical)) : mdk_err_errno_path(ENOENT, path);
 }
 
 /* listDir : String -> Result String (List String).

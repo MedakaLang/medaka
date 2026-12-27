@@ -1044,7 +1044,15 @@ Each is reviewed before merge by an agent that did not write it.
    and answered by the fourth, and answers that differed between engines or
    from the system and were not named: `rename` from a link with a `/` after
    it, and `canonicalizePath` of a path too long to read. Each is closed or
-   named below and pinned (`late_answers`).
+   named below and pinned (`late_answers`). A fourth review, of those
+   answers, made every system call of the runtime a step, where the earlier
+   ones had begun after the calls that read an authority's element, and ran
+   four million changes of name more with no call outside its bound. It
+   found `canonicalizePath` of a path too long to read answering `EIO` where
+   the system has no `O_PATH` (closed), and answers this section had not
+   named: `rename` on a file system that is read-only or is not the
+   destination's, and a path written as a literal too long to read. They
+   are named below.
 3. macOS confirmed in CI; what §10 built that nothing calls any more is
    removed; a faster walk where it is measured to matter.
 
@@ -1131,22 +1139,30 @@ does. An empty target is `ENOENT` and one longer than the system takes is
 place for it. A refusal comes before both, and so does a walk that failed.
 
 `rename` judges both paths, the source's and then the destination's, and
-then looks at the source, so once both are judged a source that is absent is
-`ENOENT` whatever is at the destination. A path the walk placed and where
-the call then cannot be made is one the move itself would fail on: one that
-names a directory by itself and leads to none (`cfg/a.txt/.`), or one longer
-than the system reads. Its answer waits until both are judged, so a refusal
-of the destination comes before it; then the source's comes first, and the
-destination's after the look at the source: `ENOENT` for a source that is
-absent, the refusal for one that is a link, and then `ENOTDIR`. `rename` of
-a link is a refusal, as before, and of a
-link with a `/` after it `ENOTDIR`, which is the system's answer to the
-spelling. The system gives that answer last where the link leads to a
-directory, after its answers for the destination (`EBUSY` for one that names
-a directory by itself, `ENOENT`, `ENAMETOOLONG`), and so does the runtime:
-what the path leads to is looked at where the walk placed it, with no link
-followed. A source that ends in `/` and leads to a file is `ENOTDIR` when
-the source is looked at, on every engine (`late_answers`). `renameLink` of a path that names a directory by its spelling
+then looks at the source. A path the walk placed and where the call then
+cannot be made is one the move itself would fail on: one that names a
+directory by itself and leads to none (`cfg/a.txt/.`), or one longer than
+the system reads. Its answer waits. The answers come in this order:
+
+1. A refusal of the source, or a failure of its walk; then the same of the
+   destination. So a refusal of the destination, and a failure of its walk,
+   come before any answer that waits.
+2. The source's answer that waited.
+3. What the look at the source says: `ENOENT` for one that is absent,
+   `ENOTDIR` for one that ends in `/` and leads to a file, the refusal for
+   one that is a link, and `ENOTDIR` for what is no directory and is moved
+   to a path that ends in `/`.
+4. The destination's answer that waited.
+5. `ENOTDIR` for a source that is a link to a directory with a `/` after
+   it, unless the destination names a directory by itself. The system gives
+   this answer after its own for the destination, and so does the runtime:
+   what the path leads to is looked at where the walk placed it, with no
+   link followed.
+6. The system's answer to the move, made on the two names in the
+   directories held: `EBUSY` for a destination that names a directory by
+   itself, and whatever else it says.
+
+`rename` of a link is a refusal, as before (`late_answers`). `renameLink` of a path that names a directory by its spelling
 follows the last name, so what it leads to is no link: `EINVAL`, or the
 error of leading there. The look and the move are two calls on the same
 name in the same directory. An entry replaced by a link between them is
@@ -1218,12 +1234,20 @@ fails.
   `EISDIR`. The runtime makes its call on the entry and could say the same.
   The two ports make theirs by path, and a system that follows a link before
   a `/` can follow what the walk gave up on, so no engine makes the call.
-- The source of a `rename` is looked at before the move is asked for, so
-  what the look says comes before the system's answers for the destination's
-  last name and length. An absent source is `ENOENT`, and a source that ends
-  in `/` and leads to a file is `ENOTDIR`, where Linux says `ENOTDIR` of a
-  destination such as `cfg/a.txt/.` first, `EBUSY` of one that names a
-  directory by itself, and `ENAMETOOLONG` of one too long to read.
+- `rename` answers in the order given above, which is not the system's in
+  three ways. The source is looked at before the move is asked for, so what
+  the look says (`ENOENT` for an absent source, `ENOTDIR` for one that ends
+  in `/` and leads to a file) comes before the system's answers for the
+  destination: `ENOTDIR` of one such as `cfg/a.txt/.`, `ENOENT` of one in an
+  absent directory, `EBUSY` of one that names a directory by itself,
+  `ENAMETOOLONG` of one too long to read. A failure of the destination's
+  walk comes before a source's answer that waited, where the system reads
+  the source first. And the system says `EXDEV` of a move between two file
+  systems, and `EROFS` on one that is read-only, before it looks at either
+  name. Every engine says what the look at the source says before those two.
+  The runtime also gives its own `ENOTDIR` for a `/` (steps 3 and 5) before
+  them, where the two ports, which make the call by path, give the system's
+  `EXDEV` or `EROFS`.
 - The links of an authority's own spelling are not counted. The walk
   follows forty links beneath an element's directory, and an element spelt
   through a link (`lnk/*`) had that link followed when it was read. A path
@@ -1238,7 +1262,11 @@ authorities admit is `ENAMETOOLONG`, however short the place it names, as it
 is to every system call; a refusal comes first, and so does a walk that
 failed. What is written can be of any length, and is judged by the place it
 names: one of 9000 bytes that names a place inside its bound is
-`ENAMETOOLONG` and no refusal. `canonicalizePath` walks the names itself
+`ENAMETOOLONG` and no refusal. An authority's element is not read so: one of
+4096 bytes or more names no place and admits nothing, its own text included,
+so a path that long written as a literal, which is its own grant, is
+refused. So is one that keeps §5's check (`/proc`), which the system must
+read. `canonicalizePath` walks the names itself
 before the system is asked of the whole path, so there a name that is absent
 or a file on the way is answered for first (`late_answers`). `spellings` holds the built binary, `medaka run`, the
 tree evaluator and the wasm host to one table of seven kinds of entry by
