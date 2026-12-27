@@ -1247,7 +1247,8 @@ funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef
 funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
 heldLiveGoalsRef W -- list of goals; not keyed
-heldWrittenGoalsRef W -- list of goals; not keyed
+heldWrittenGoals - -- windowed list of goals; not keyed
+annotatedGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed
 importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s own imports (a per-module projection)
 indexDiscardsHeld W -- list of statements awaiting their container`s type; not keyed

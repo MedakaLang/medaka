@@ -1,0 +1,14 @@
+-- The twin of `opened-row-of-let.mdk` whose bound is one name.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+data Any = Any (p : Authority Env) (H p)
+data Read (e : Effect) = Read (Unit -> <e> String)
+read : Read e -> <e> String
+read (Read f) = f ()
+f : Any -> <Env {"MDK_A"}> String
+f a =
+  let r = match a
+    Any z => Read (u => un z)
+  read r
+main = println (f (Any (H "MDK_B")))

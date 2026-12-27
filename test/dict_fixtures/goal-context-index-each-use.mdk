@@ -1,0 +1,19 @@
+-- EFFECTS §6.9: the authority of the inner `conv` is only in the context of `outer`, and
+-- each use answers the context at an authority of its own.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+idH : H p -> H p
+idH h = h
+outer x y = conv x (idH (conv x y))
+qa : Unit -> <Env "A"> String
+qa () = un (outer 1 (H "A"))
+qb : Unit -> <Env "B"> String
+qb () = un (outer 1 (H "B"))
+main =
+  println (qa ())
+  println (qb ())

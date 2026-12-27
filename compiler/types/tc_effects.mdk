@@ -13,7 +13,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  PredicateSlot,
+  PredicateSlot(..),
   WholeLabelRead(..),
   BindingRole(..),
   AbsorptionEvent(..),
@@ -21,15 +21,18 @@ import types.tc_types.{
   GrantCallee(..),
   GrantOcc(..),
   MethodGrant(..),
+  DeclaredIndices(..),
   DynCtx,
   GraphCtx,
   GroupCtx,
   PendingEscape(..),
   Kind,
   ModuleCtx,
+  NumBoundaryDisposition,
   ObligationSite,
   OpenEffectScope(..),
   ScopedMember,
+  StatedContext(..),
   TcEnv,
 }
 import types.tc_mono.{
@@ -78,6 +81,8 @@ import types.tc_diag_text.{
   indexEagerMsg,
   locWithin,
 }
+import types.tc_carried.{goalRoles, goalsReachingOut}
+import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
 import types.tc_state.{mctxAt, wMark, wSnapshot}
 import types.tc_env.{
   appliedKinds,
@@ -108,6 +113,8 @@ import types.tc_unify.{
   wholeLabelCause,
   effectLeakMsg,
   effectSiteKey,
+  enterLevel,
+  exitLevel,
   freshEffvarAt,
   freshVar,
   producedSlotCovariants,
@@ -123,7 +130,7 @@ import types.tc_decls_types.{
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleScopeQualifiers
+  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
 }
 import types.effect_authority.{
   Authority(..),
@@ -262,6 +269,7 @@ beginEffectSummaryScope mctx _ =
         oesFlows = wSnapshot mctx.mcCells.fileValueFlows,
         oesImplObls = wMark mctx.mcCells.implObls,
         oesObls = wMark mctx.mcCells.obls,
+        oesHeld = wMark mctx.mcCells.heldWrittenGoals,
       }
       :: mctx.mcCells.openEffectScopes.value
   EffectSolver.openSummaryScope
@@ -450,6 +458,7 @@ scopeRolesOf members = ScopeRoles {
   rlBindsMembers = True,
   rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
   rlRigidAfter = None,
+  rlCarriedRows = Map.empty,
 }
 
 -- Each authority with the indices of the members that quantify it, ascending.
@@ -471,13 +480,16 @@ quantifyingMembers members =
 -- its type.  Joins recorded in the scope are decided first when a member
 -- generalizes, since its type must not generalize over an undecided join;
 -- otherwise they belong to the enclosing scope, where later uses of the
--- alternatives can still shape them.  Everything the close reads (roots,
--- quantifiable authorities) is taken after that.
+-- alternatives can still shape them.  The scope's goals are settled next, with
+-- [disposition] for its numeric variables: an instance fixes rows and authorities, which
+-- the close solves.  Everything the close reads (roots, quantifiable authorities) is
+-- taken after that, and after its goals are placed (`goalRoles`).
 export
 finishValueEffectsKeeping : DynCtx ->
+  (Int -> NumBoundaryDisposition) ->
   List (Bool, Mono) ->
   Map Int (List AuthResidual)
-finishValueEffectsKeeping dyn generalizing =
+finishValueEffectsKeeping dyn disposition generalizing =
   let members =
     map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
   let level = dyn.dcModule.mcCells.currentLevel.value
@@ -486,15 +498,46 @@ finishValueEffectsKeeping dyn generalizing =
   else
     postponePendingJoins dyn.dcModule level
   let monos = map snd members
+  let quantifying = map snd (filterList fst generalizing)
+  settleOpenLocal dyn disposition monos
+  let retained = fold (acc mono => effectRoots mono acc) Map.empty monos
+  let contextual =
+    filterMap
+      ((index, (generalizes, _)) => if generalizes then Some index else None)
+      (indexed generalizing)
+  let roles =
+    goalRoles
+      dyn.dcModule
+      (_ _ goals => goals)
+      quantifying
+      quantifying
+      contextual
+      (scopeRolesOf members)
   finishEffectSummaryScopeKeeping
     dyn.dcModule
     dyn.dcGroup
-    (scopeRolesOf members)
-    (fold (acc mono => effectRoots mono acc) Map.empty monos)
+    roles
+    retained
     (fold
       (acc mono => borrowedEffectCells dyn.dcModule mono acc)
       Map.empty
       monos)
+
+-- `settleLocalBoundary` over the goals of a local binding whose effect scope is still
+-- open.
+settleOpenLocal : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Unit
+settleOpenLocal dyn disposition members =
+  match dyn.dcModule.mcCells.openEffectScopes.value
+    scope :: _ =>
+      exitLevel dyn.dcModule ()
+      settleLocalBoundary
+        dyn
+        disposition
+        members
+        scope.oesImplObls
+        scope.oesObls
+      enterLevel dyn.dcModule ()
+    [] => ()
 
 -- A local binding carries no signature of its own.
 localRole : Bool -> BindingRole
@@ -744,51 +787,145 @@ borrowedEffectCells mctx mono cells =
     cells
     (producedInputTypes (producedSlotCovariants mctx) mono)
 
--- A contract's effect variables are universal throughout its body judgment.
--- The same boundary is used for supplied methods and generic default bodies.
+-- Which rows and authorities of a contract the body may not choose.  A use of a signed
+-- binding or of a method chooses them; those of an annotation are chosen where the
+-- annotated expression is used (EFFECTS-SEMANTICS §5.1), which can be one place.
+-- lint-disable-next-line rule-clone-type
+public export data DeclaredBy = ByDeclaration | ByAnnotation
+
+-- What the declaration of a body writes, at the instance the body is checked at.  A caller
+-- chooses every variable it names, wherever it names it, so the body may fix none of them
+-- (EFFECTS-SEMANTICS §6.9, DICT-SEMANTICS §4), and may assume its context.
+public export data DeclaredContract = DeclaredContract {
+  dclBy : DeclaredBy,
+  -- the scope of the body
+  dclScope : ScopeId,
+  -- the types of the impl head the declaration stands under
+  dclHeads : List Mono,
+  dclType : Mono,
+  -- what evaluating the binding performs
+  dclForce : EffRow,
+  dclContext : List PredicateSlot,
+}
+
+-- The declared rows and authorities of [contract], whose context its scope is given.
+-- Every body with a declared type is opened through here, whatever kind of declaration
+-- writes it.
+export
+declareContract : ModuleCtx -> DeclaredContract -> DeclaredIndices
+declareContract mctx contract =
+  let gives = match contract.dclBy
+    ByDeclaration => True
+    ByAnnotation => False
+  stateContext mctx contract.dclScope StatedContext {
+    scSlots = contract.dclContext,
+    scTypes = contract.dclType :: contract.dclHeads,
+    scGives = gives,
+  }
+  if gives then
+    declaredIndices contract
+  else
+    DeclaredIndices { dxRows = IdMap.empty, dxAuths = IdMap.empty }
+
+declaredIndices : DeclaredContract -> DeclaredIndices
+declaredIndices contract =
+  let named = instantiatedIndices contract
+  DeclaredIndices {
+    dxRows = effectRowRoots contract.dclForce named.dxRows,
+    dxAuths = authRowRoots contract.dclForce named.dxAuths,
+  }
+
+-- Those of [contract] that a use instantiates: a variable that only the row a signature
+-- leads with names is not one (`sigVarsIn`).
+export
+instantiatedIndices : DeclaredContract -> DeclaredIndices
+instantiatedIndices contract =
+  let types = declaredTypes contract
+  DeclaredIndices {
+    dxRows = fold (acc t => effectRoots t acc) IdMap.empty types,
+    dxAuths = fold (acc t => authRoots t acc) IdMap.empty types,
+  }
+
+-- The type, the heads and the arguments of the context of [contract].
+declaredTypes : DeclaredContract -> List Mono
+declaredTypes contract =
+  contract.dclType
+    :: contract.dclHeads
+      ++ flatMap
+        (slot => predicateSlotKnownArgs slot.psArgs)
+        contract.dclContext
+
+-- Holds [declared] rigid until `releaseDeclared` is given the result.
+export
+holdDeclared : ModuleCtx -> List DeclaredIndices -> DeclaredIndices
+holdDeclared mctx declared =
+  let saved = DeclaredIndices {
+    dxRows = mctx.mcCells.rigidEffvarsRef.value,
+    dxAuths = mctx.mcCells.rigidAuthvarsRef.value,
+  }
+  mctx.mcCells.rigidEffvarsRef :=
+    fold (acc d => IdMap.union d.dxRows acc) saved.dxRows declared
+  mctx.mcCells.rigidAuthvarsRef :=
+    fold (acc d => IdMap.union d.dxAuths acc) saved.dxAuths declared
+  saved
+
+export
+releaseDeclared : ModuleCtx -> DeclaredIndices -> Unit
+releaseDeclared mctx saved =
+  mctx.mcCells.rigidEffvarsRef := saved.dxRows
+  mctx.mcCells.rigidAuthvarsRef := saved.dxAuths
+
+-- The open judgment of one body against its contract: a supplied method, a default one, a
+-- test or a property.
 export data EffectContract = EffectContract {
-  ecRigidRows : Map Int Unit,
-  ecRigidAuths : Map Int Unit,
-  ecForce : EffRow,
-  ecValue : Mono,
+  ecSaved : DeclaredIndices,
+  ecDeclared : DeclaredContract,
 }
 
 export
-beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
-beginEffectContract mctx force value =
-  let saved = mctx.mcCells.rigidEffvarsRef.value
-  let savedAuths = mctx.mcCells.rigidAuthvarsRef.value
+beginEffectContract : ModuleCtx -> DeclaredContract -> EffectContract
+beginEffectContract mctx contract =
   beginEffectSummaryScope mctx ()
-  mctx.mcCells.rigidEffvarsRef := effectRoots value (effectRowRoots force saved)
-  mctx.mcCells.rigidAuthvarsRef :=
-    authRoots value (authRowRoots force savedAuths)
+  let declared = declareContract mctx contract
   EffectContract {
-    ecRigidRows = saved,
-    ecRigidAuths = savedAuths,
-    ecForce = force,
-    ecValue = value,
+    ecSaved = holdDeclared mctx [declared],
+    ecDeclared = contract,
   }
 
--- An authority the body made that the contract's type and forced row do not
--- mention is internal to the body, as one outside a signed binding's type is
--- to its group: nothing outside can bound it, so it takes the empty authority
--- when nothing bounds it below (the element of the `[]` beside a bounded list
--- in an `if`).
+-- An authority the body made that the contract does not mention is internal to the
+-- body, as one outside a signed binding's type is to its group: nothing outside can
+-- bound it, so it takes the empty authority when nothing bounds it below (the element
+-- of the `[]` beside a bounded list in an `if`).
+-- The body's goals are settled by now, and one it leaves undecided is the module's.
 export
 finishEffectContract : DynCtx -> EffectContract -> Unit
 finishEffectContract dyn contract =
   resolvePendingJoins dyn dyn.dcModule.mcCells.currentLevel.value
+  let declared = contract.ecDeclared
+  let typed =
+    fold
+      (acc t => authIdsIn t acc)
+      (authIdsIn (TEff declared.dclForce) Map.empty)
+      (declaredTypes declared)
+  let contractRoles = { valueScopeRoles typed |
+    rlRigidAfter = Some contract.ecSaved.dxAuths,
+  }
+  let roles =
+    goalRoles
+      dyn.dcModule
+      (goalsReachingOut declared.dclHeads)
+      []
+      []
+      []
+      contractRoles
   let _ =
     finishEffectSummaryScopeKeeping
       dyn.dcModule
       dyn.dcGroup
-      { valueScopeRoles (authIdsIn contract.ecValue (authIdsIn (TEff contract.ecForce) Map.empty)) |
-        rlRigidAfter = Some contract.ecRigidAuths,
-      }
+      roles
       Map.empty
       Map.empty
-  dyn.dcModule.mcCells.rigidEffvarsRef := contract.ecRigidRows
-  dyn.dcModule.mcCells.rigidAuthvarsRef := contract.ecRigidAuths
+  releaseDeclared dyn.dcModule contract.ecSaved
 
 -- #784 (Option A): reject an interface method whose signature has a free effect
 -- tail var in RETURN position but in NO ROW-KINDED argument position — it is
@@ -1892,7 +2029,7 @@ memberEffectRoots member roots =
   IdMap.foldWithKey
     (acc id _ => IdMap.insert id () acc)
     inputs
-    member.smDeclaredRoots.value
+    member.smDeclared.value.dxRows
 
 -- a signatured binding's body must not perform a concrete effect its signature
 -- doesn't declare; effect *variables* (polymorphic `<e>`) carry no labels and so

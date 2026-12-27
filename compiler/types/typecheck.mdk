@@ -167,9 +167,6 @@ import types.publish.{
   freezeModDiags,
   graphReportWithOutcome,
   publishSelected,
-  publishCore,
-  publishWithContexts,
-  publishedCore,
   publishedEntrySchemes,
   schemeLines,
 }
@@ -399,9 +396,7 @@ import types.tc_solve_entail.{
   directSuperGoals,
 }
 import types.tc_solve.{
-  goalsMark,
-  returnPosMethodNames,
-  routesOfMonosTopV,
+  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
 }
 import types.tc_solve_check.{
   checkCallObligationsU,
@@ -427,6 +422,9 @@ import types.tc_global.{
   graphCoherenceConflict,
 }
 import types.tc_module.{
+  publishCore,
+  publishOwn,
+  publishedCore,
   claimModuleSymbols,
   checkBodyImpl,
   checkGraphFinish,
@@ -579,23 +577,6 @@ lastInvocationOps o = match o.doInvocationView
             (optionOr [] (omLookup (invocationHeadKey h) byHead)),
       headKey = invocationHeadKey,
     }
-
--- The context the module last checked recorded for its binding [n].
-ownContext : ModuleCtx -> String -> List VecObl
-ownContext mctx n =
-  -- #837: key the obligation lookup by (name, binding-id), exactly as the check-path
-  -- reader does — recovering the id from schemeDefIdsRef (top-level binders of the
-  -- module last checked).  With the leak-guard windows retired this is what stops a
-  -- where-helper `g`'s obligation rendering on an unrelated top-level `g`; a binder
-  -- absent from schemeDefIdsRef (id 0) falls to the bare-name scan (today's path).
-  let id = optionOr 0 (omLookup n mctx.mcCells.schemeDefIdsRef.value)
-  optionOr [] (lookupSchemeObls n id mctx.mcCells.schemeObligationsRef.value)
-
--- A module's own schemes, each with its context, taken when the module closes:
--- [mctx] still holds that module's tables, and the next module's check
--- mints its own record.
-publishOwn : ModuleCtx -> List (String, Scheme) -> List (String, PubScheme)
-publishOwn mctx = publishWithContexts (ownContext mctx)
 
 -- Core's own obligations, keyed by bare name (#837: the binding-id half of each
 -- key is dropped, as every cross-module reader looks a prelude name up by name).
@@ -1261,7 +1242,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
           gctx.crossRun
           gctx.graphRun
           (addExternNames runtimeDecls omEmpty)
-          (publishCore (coreOwnContexts coreCtx) coreSchemes.mbSchemes)
+          (publishCore (coreOwnContexts coreCtx) coreSchemes)
           (omMapValues (_ => ()) coreSchemes.mbStandaloneSchemes)
           (invocationViewOf coreCtx)
       match key
@@ -1571,7 +1552,7 @@ cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- interface prefix and would re-solve the whole graph per hover.
   let (schemes, _, mctx) =
     checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid None prog
-  (schemes, publishOwn mctx schemes.mbSchemes, mctx)
+  (schemes, publishOwn mctx schemes, mctx)
 
 -- check every module in dependency order against a shared prelude + runtime.
 -- The `ResolvedProgram`'s modules are (moduleId, desugared program) in
@@ -1616,7 +1597,7 @@ checkModulesPartialLast inputs resolved =
   (
     partialAnalysis
       rows
-      (publishedCore coreClosed coreContexts coreSchemes.mbSchemes)
+      (publishedCore coreClosed coreContexts coreSchemes)
       (captureEntryTables lastCtx coreContexts modules),
     lastCtx,
   )
@@ -1706,7 +1687,7 @@ graphModuleWorker : OrdMap Unit ->
 graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
   let (schemes, marked, errs, warns, mctx) =
     checkModuleFullDiags prev.mcGraph mid seed oracleAcc priorIfaces prog
-  let published = publishOwn mctx schemes.mbSchemes
+  let published = publishOwn mctx schemes
   let tree = match sel
     GOutTrees =>
       match lookupAssoc "main" schemes.mbSchemes
@@ -2233,10 +2214,10 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
           perModRaw))
   -- Before the tree arm's `dictPass`, which writes the record's slot tables.
   let entryTables = captureEntryTables lastCtx coreContexts modules
-  let corePub = publishedCore coreClosed coreContexts coreSchemes.mbSchemes
+  let corePub = publishedCore coreClosed coreContexts coreSchemes
   let (requests, manifests, manifestDiags) =
     publishSelected
-      lastCtx.mcGraph.effectDomains.value
+      (publicationFacts lastCtx)
       (invocationResolver
         (frozenInvocationOps
           lastInvocationOps
@@ -2517,7 +2498,7 @@ judgeMainUse mctx pose scheme =
   pose tau
   recordSchemeCallObligations mctx id (optionOr [] context) subst
   exitLevel mctx ()
-  settleClosedBody mctx (tconBuiltin "Unit") oblMark callMark dictMark
+  settleClosedBody mctx (tconBuiltin "Unit") oblMark callMark dictMark (_ => ())
   checkCallObligationsU
     mctx
     False

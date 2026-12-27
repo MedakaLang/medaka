@@ -1,0 +1,18 @@
+-- EFFECTS §6.9: a goal of a local's body whose types are closed and whose row is not is
+-- answered before the local's scope solves the row.
+data Rec (e : Effect) = R { run : Unit -> <e> Int, key : Bool }
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+q : Unit -> <Stdout> Int
+q () =
+  let g a = conv (1 : Int) (R { run = conv (1 : Int) loud, key = a })
+  (g True).run ()
+main = println (q ())

@@ -1,0 +1,12 @@
+-- EFFECTS §6.8: the row of `h` belongs to `f`, which alone can hold it to the pure callback
+-- `g` is also applied to.  Hand-derived: `quiet ()` is 7.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+f h =
+  let g d a = if d == 0 then h else g (d - 1) (g (d - 1) quiet)
+  g 1 quiet ()
+main = println (f quiet + (0 : Int))

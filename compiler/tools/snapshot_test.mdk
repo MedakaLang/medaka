@@ -66,5 +66,5 @@ test "the prelude-free TYPES section of the prelude, a file of its shape or a pl
 
 test "the TYPES section of the prelude lists its schemes" =
   expectEqual
-    "foldl : (a -> b -> a) -> a -> c b -> a\nf : Ordering"
+    "foldl : Foldable c => (a -> b -> a) -> a -> c b -> a\nf : Ordering"
     (fst (typesOf [] preludeModuleId (desugarPrelude (parse coreShaped))))

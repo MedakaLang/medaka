@@ -1,8 +1,8 @@
+load : Loader a => a -> (p : String) -> <FileRead p> Result String String
+fetch : Reader a => a -> (p : String) -> <FileRead p> Result String String
+lam : (p : String) -> <FileRead p> Result String String
+idp : (p : String) -> <FileRead p> String @p
+viaId : (p : String) -> <FileRead p> Result String String
 cfg : Unit -> <FileRead "config/*"> Result String String
 dflt : Unit -> <FileRead "config/*"> Result String String
-fetch : a -> (p : String) -> <FileRead p> Result String String
-idp : (p : String) -> <FileRead p> String @p
-lam : (p : String) -> <FileRead p> Result String String
-load : a -> (p : String) -> <FileRead p> Result String String
 main : <Stdout> Unit
-viaId : (p : String) -> <FileRead p> Result String String

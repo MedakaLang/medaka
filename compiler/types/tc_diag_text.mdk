@@ -685,16 +685,6 @@ instanceQualifiersDifferMsg iface heads goals =
     _ => "use it at `\{head}`, where an annotation forgets its authority"
   "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
 
--- The same report for a goal a constraint in scope answers.
-export
-givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
-givenQualifiersDifferMsg iface given goals =
-  let ctx = Ref noTypeNames
-  let cnt = Ref 0
-  let held = joinWith " " (ppEach ctx cnt 3 given)
-  let goal = joinWith " " (ppEach ctx cnt 3 goals)
-  "the constraint `\{iface} \{held}` answers `\{iface} \{goal}`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `\{held}` or write the constraint at this type"
-
 export
 elselessIfHelp : String
 elselessIfHelp =
@@ -1741,6 +1731,18 @@ existentialEscapeMsg name =
   "the existential authority `\{optionOr "?" name}` escapes the arm or clause that opened it; consume the value inside it, or return it repacked in its existential constructor"
 
 export
+openedGoalMsg : Option String -> String
+openedGoalMsg name =
+  "this call is at the existential authority `\{optionOr "?" name}`, and which instance it uses is left to the callers of the enclosing binding, which cannot name that authority; fix the types that choose the instance inside the arm or clause that opened it"
+
+-- An equation made after a binding generalized gives an older value a type that names
+-- one of the variables it quantifies.
+export
+closedVariableMsg : Option String -> String
+closedVariableMsg name =
+  "the type settled here gives a value defined outside the enclosing binding a type that names \{option "a variable" (n => "`\{n}`") name} that binding leaves to its callers, and that value has one type; fix the types of this expression inside the binding, or return the value instead of storing it"
+
+export
 partialExistentialUpdateMsg : String -> List String -> String
 partialExistentialUpdateMsg rname names =
   "updating `\{rname}` replaces a field under an existential authority binder, but the binder's fields \{quotedNames names} must change together; replace them all, or rebuild the record"
@@ -2094,6 +2096,38 @@ uncoveredGoalMsg binder varMaps iface args =
         "\{subject} requires `\{iface}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
       _ =>
         "\{subject} requires `\{pred}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
+
+-- A goal over an index that nothing fixes, where the written context states its interface
+-- at the goal's types more than once: [vectors] are two of those predicates.
+export
+undecidedGoalMsg : DeclaringBinder ->
+  List (String, Ty, List (String, Mono)) ->
+  String ->
+  List (List Mono) ->
+  String
+undecidedGoalMsg binder varMaps iface vectors =
+  let owners =
+    flatMap
+      (sigVarOwner varMaps)
+      (dedupI (flatMap (flatMap monoUnboundIds) vectors))
+  let subject = match (binder, owners)
+    (DeclaredByAnnotation _, _) => "this expression"
+    (DeclaredByMethod subject _, _) => subject
+    (DeclaredBySignature, (member, _) :: _) => "the body of `\{member}`"
+    (DeclaredBySignature, []) => "the body"
+  undecidedPredicateMsg subject (map snd owners) iface vectors
+
+export
+undecidedPredicateMsg : String ->
+  List (Int, String) ->
+  String ->
+  List (List Mono) ->
+  String
+undecidedPredicateMsg subject named iface vectors =
+  let names = Ref (typeNamesOf named)
+  let fresh = Ref 0
+  let rendered args = joinWith " " (iface :: ppEach names fresh 3 args)
+  "\{subject} can be answered by \{joinWith " and by " (map (v => "`\{rendered v}`") vectors)}, which differ only in an effect row or an authority, and nothing here says which one is meant; state only one of them, or give the value a type that writes that row or authority out"
 
 export
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String

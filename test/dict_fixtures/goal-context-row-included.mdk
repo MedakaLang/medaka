@@ -1,0 +1,30 @@
+-- EFFECTS §6.9: the row of `Job loud` is included in the goal's, not equal to it, so each
+-- scheme takes a use at a wider row, as the call it stands for does.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+both : Job <Stdout, Env>
+both = Job (u => work (g 1))
+g k = conv k (Job loud)
+h n k = if n == 0 then loud else conv k (h (n - 1) k)
+two : a -> a -> a
+two x _ = x
+env : Unit -> <Env> Int
+env () = match getEnv "UNSET_A"
+  None => 5
+  Some _ => 6
+wide k = two (conv k (Job loud)) (Job env)
+main =
+  println (work both)
+  println (h 1 1 ())
+  println (work (wide 1))

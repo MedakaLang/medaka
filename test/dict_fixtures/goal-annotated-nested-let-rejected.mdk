@@ -1,0 +1,14 @@
+-- EFFECTS §6.9: a goal at an authority that no predicate of the annotation has is not stated.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+xs : List (String @"UNSET_A")
+xs = ["UNSET_A"]
+ys : List (String @"UNSET_B")
+ys = ["UNSET_B"]
+main =
+  let f : Conv k (List (String @"UNSET_A")) (List (String @"UNSET_A")) => k -> List (String @"UNSET_A") -> List (String @"UNSET_A") = k w =>
+    let n u = conv k ys
+    n ()
+  println (length (f 1 xs))

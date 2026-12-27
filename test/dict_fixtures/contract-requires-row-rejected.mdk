@@ -1,0 +1,24 @@
+-- EFFECTS §6.9: a method of an instance performs no row that only its requires names.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Make k r where
+  make : k -> r
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+impl Make Int (Job <>) where
+  make _ = Job quiet
+data Key k (e : Effect) = Key k
+interface G s where
+  g : s -> Int
+impl G (Key k e) requires Make k (Job e) where
+  g (Key k) = run (make k)
+loudKey : Key Bool <Stdout>
+loudKey = Key True
+main = println (g loudKey)

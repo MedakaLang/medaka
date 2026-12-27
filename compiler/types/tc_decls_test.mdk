@@ -576,6 +576,7 @@ test "a private constrained function cannot give its dictionary to an exported m
       omEmpty) prog ModuleBindings {
       mbSchemes = schemes,
       mbStandaloneSchemes = omFromPairs schemes omEmpty,
+      mbMethodContexts = omEmpty,
     }
     let flagged name = map (b => b.xbDictionary) (lookupAssoc name exports)
     expectAll [

@@ -1,2 +1,2 @@
+gandThen : GThenable a => a e b -> (b -> <e> a e c) -> a e c
 chain : Async e a -> (a -> <e> Async e b) -> Async e b
-gandThen : a e b -> (b -> <e> a e c) -> a e c

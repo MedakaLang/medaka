@@ -86,7 +86,11 @@ samplePlan = FoldPlan {
   fpAccumulate = AccumulateBoth,
   fpWorker =
     prev _ _ _ _ _ => (
-      ModuleBindings { mbSchemes = [], mbStandaloneSchemes = omEmpty },
+      ModuleBindings {
+        mbSchemes = [],
+        mbStandaloneSchemes = omEmpty,
+        mbMethodContexts = omEmpty,
+      },
       0,
       prev,
     ),

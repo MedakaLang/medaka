@@ -1,0 +1,21 @@
+-- EFFECTS §6.9: two goals at one row are one, and the instance equates that row with each of
+-- its arguments', of which one prints.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+two : a -> a -> a
+two x _ = x
+g k = two (conv k (Job quiet)) (conv k (Job loud))
+top : Unit -> <> Int
+top () = work (g 1)
+main = println (top ())

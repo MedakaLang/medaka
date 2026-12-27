@@ -1,0 +1,35 @@
+-- EFFECTS §6.9: an annotation's predicate has its rows and authorities chosen where the
+-- expression is used, by the predicate of its types that the enclosing signature states.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+data H (p : Authority Env) = H (String @p)
+run : Job e -> <e> Int
+run (Job f) = f ()
+rd : H p -> <Env p> Int
+rd (H s) = if optionOr "" (getEnv s) == "" then 1 else 2
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Mk k r where
+  mk : k -> r
+impl Mk Bool (Job <Stdout>) where
+  mk _ = Job loud
+interface Cv k a b where
+  cv : k -> a -> b
+impl Cv Int a a where
+  cv _ x = x
+f : Mk k (Job e) => k -> <e> Int
+f k =
+  let h : Mk k (Job e) => k -> <e> Int = x => run (mk x)
+  h k
+g : Cv k (Job e) (Job e2) => k -> Job e -> <e2> Int
+g k x = ((k => x => run (cv k x)) : (Cv k (Job e) (Job f), Mk k Int) => k -> Job e -> <f> Int) k x
+nested : Cv k (H p) (H p) => k -> H p -> <Env p> Int
+nested k x =
+  let h : Cv k (H p) (H p) => k -> H p -> <Env p> Int = k => x =>
+    let i : Cv k (H p) (H p) => k -> H p -> <Env p> Int = k => x => rd (cv k x)
+    i k x
+  h k x
+main =
+  println (f True)
+  println (nested 1 (H "MEDAKA_NO_SUCH_VARIABLE"))

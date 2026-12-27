@@ -1,5 +1,5 @@
 # META
-source_lines=898
+source_lines=904
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -826,7 +826,7 @@ toShape (SList ((SAtom "abi") :: [written, core, SList params, result, signature
 toShape _ = panic "core_ir_sexp_parse: bad extern ABI"
 
 toManifest : SExp -> CapabilityManifest
-toManifest (SList [SAtom "manifest", mid, binding, protocol, SList atoms]) = CapabilityManifest {
+toManifest (SList ((SAtom "manifest") :: mid :: binding :: protocol :: (SList atoms) :: rest)) = CapabilityManifest {
   request = ManifestRequest {
     entry = EntryKey { moduleId = toStr mid, binding = toStr binding },
     protocol = match protocol
@@ -835,6 +835,12 @@ toManifest (SList [SAtom "manifest", mid, binding, protocol, SList atoms]) = Cap
       _ => panic "core_ir_sexp_parse: bad manifest protocol",
   },
   atoms = map toFrozenAtom atoms,
+  unanswered = match rest
+    [SList goals, _] => map toStr goals
+    _ => [],
+  answered = match rest
+    [_, SList goals] => map toStr goals
+    _ => [],
 }
 toManifest other =
   panic ("core_ir_sexp_parse: bad manifest: " ++ sexprToStr other)
@@ -1202,7 +1208,7 @@ toManifestString other =
 (DFunDef false "toShape" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "abi"))) (PList (PVar "written") (PVar "core") (PCon "SList" (PVar "params")) (PVar "result") (PVar "signature"))))) (EApp (EVar "Some") (ERecordCreate "CallableShape" ((fa "writtenValueArity" (EApp (EVar "toInt") (EVar "written"))) (fa "loweredCoreArity" (EApp (EVar "toInt") (EVar "core"))) (fa "parameterHeads" (EApp (EApp (EVar "map") (EVar "toStr")) (EVar "params"))) (fa "resultHead" (EApp (EVar "toStr") (EVar "result"))) (fa "canonicalSignature" (EApp (EVar "toStr") (EVar "signature")))))))
 (DFunDef false "toShape" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad extern ABI"))))
 (DTypeSig false "toManifest" (TyFun (TyCon "SExp") (TyCon "CapabilityManifest")))
-(DFunDef false "toManifest" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "manifest"))) (PVar "mid") (PVar "binding") (PVar "protocol") (PCon "SList" (PVar "atoms"))))) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (EApp (EVar "toStr") (EVar "mid"))) (fa "binding" (EApp (EVar "toStr") (EVar "binding")))))) (fa "protocol" (EMatch (EVar "protocol") (arm (PCon "SAtom" (PLit (LString "host"))) () (EVar "HostInvocation")) (arm (PCon "SAtom" (PLit (LString "executed"))) () (EVar "ExecutedMain")) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest protocol"))))))))) (fa "atoms" (EApp (EApp (EVar "map") (EVar "toFrozenAtom")) (EVar "atoms"))))))
+(DFunDef false "toManifest" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "manifest"))) (PCons (PVar "mid") (PCons (PVar "binding") (PCons (PVar "protocol") (PCons (PCon "SList" (PVar "atoms")) (PVar "rest")))))))) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (EApp (EVar "toStr") (EVar "mid"))) (fa "binding" (EApp (EVar "toStr") (EVar "binding")))))) (fa "protocol" (EMatch (EVar "protocol") (arm (PCon "SAtom" (PLit (LString "host"))) () (EVar "HostInvocation")) (arm (PCon "SAtom" (PLit (LString "executed"))) () (EVar "ExecutedMain")) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest protocol"))))))))) (fa "atoms" (EApp (EApp (EVar "map") (EVar "toFrozenAtom")) (EVar "atoms"))) (fa "unanswered" (EMatch (EVar "rest") (arm (PList (PCon "SList" (PVar "goals")) PWild) () (EApp (EApp (EVar "map") (EVar "toStr")) (EVar "goals"))) (arm PWild () (EListLit)))) (fa "answered" (EMatch (EVar "rest") (arm (PList PWild (PCon "SList" (PVar "goals"))) () (EApp (EApp (EVar "map") (EVar "toStr")) (EVar "goals"))) (arm PWild () (EListLit)))))))
 (DFunDef false "toManifest" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad manifest: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toFrozenAtom" (TyFun (TyCon "SExp") (TyCon "FrozenAtom")))
 (DFunDef false "toFrozenAtom" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "atom"))) (PVar "label") (PVar "origin") (PVar "top") (PVar "authority")))) (ERecordCreate "FrozenAtom" ((fa "label" (EApp (EVar "toStr") (EVar "label"))) (fa "origin" (EMatch (EVar "origin") (arm (PCon "SAtom" (PLit (LString "builtin"))) () (EVar "OriginBuiltin")) (arm (PCon "SAtom" (PLit (LString "unresolved"))) () (EVar "OriginUnresolved")) (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "mid"))) () (EApp (EVar "OriginModule") (EApp (EVar "toStr") (EVar "mid")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest origin")))))) (fa "domainTop" (EApp (EVar "toManifestParam") (EVar "top"))) (fa "authority" (EApp (EVar "toFrozenAuthority") (EVar "authority"))))))
@@ -1528,7 +1534,7 @@ toManifestString other =
 (DFunDef false "toShape" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "abi"))) (PList (PVar "written") (PVar "core") (PCon "SList" (PVar "params")) (PVar "result") (PVar "signature"))))) (EApp (EVar "Some") (ERecordCreate "CallableShape" ((fa "writtenValueArity" (EApp (EVar "toInt") (EVar "written"))) (fa "loweredCoreArity" (EApp (EVar "toInt") (EVar "core"))) (fa "parameterHeads" (EApp (EApp (EMethodRef "map") (EVar "toStr")) (EVar "params"))) (fa "resultHead" (EApp (EVar "toStr") (EVar "result"))) (fa "canonicalSignature" (EApp (EVar "toStr") (EVar "signature")))))))
 (DFunDef false "toShape" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad extern ABI"))))
 (DTypeSig false "toManifest" (TyFun (TyCon "SExp") (TyCon "CapabilityManifest")))
-(DFunDef false "toManifest" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "manifest"))) (PVar "mid") (PVar "binding") (PVar "protocol") (PCon "SList" (PVar "atoms"))))) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (EApp (EVar "toStr") (EVar "mid"))) (fa "binding" (EApp (EVar "toStr") (EVar "binding")))))) (fa "protocol" (EMatch (EVar "protocol") (arm (PCon "SAtom" (PLit (LString "host"))) () (EVar "HostInvocation")) (arm (PCon "SAtom" (PLit (LString "executed"))) () (EVar "ExecutedMain")) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest protocol"))))))))) (fa "atoms" (EApp (EApp (EMethodRef "map") (EVar "toFrozenAtom")) (EVar "atoms"))))))
+(DFunDef false "toManifest" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "manifest"))) (PCons (PVar "mid") (PCons (PVar "binding") (PCons (PVar "protocol") (PCons (PCon "SList" (PVar "atoms")) (PVar "rest")))))))) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (EApp (EVar "toStr") (EVar "mid"))) (fa "binding" (EApp (EVar "toStr") (EVar "binding")))))) (fa "protocol" (EMatch (EVar "protocol") (arm (PCon "SAtom" (PLit (LString "host"))) () (EVar "HostInvocation")) (arm (PCon "SAtom" (PLit (LString "executed"))) () (EVar "ExecutedMain")) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest protocol"))))))))) (fa "atoms" (EApp (EApp (EMethodRef "map") (EVar "toFrozenAtom")) (EVar "atoms"))) (fa "unanswered" (EMatch (EVar "rest") (arm (PList (PCon "SList" (PVar "goals")) PWild) () (EApp (EApp (EMethodRef "map") (EVar "toStr")) (EVar "goals"))) (arm PWild () (EListLit)))) (fa "answered" (EMatch (EVar "rest") (arm (PList PWild (PCon "SList" (PVar "goals"))) () (EApp (EApp (EMethodRef "map") (EVar "toStr")) (EVar "goals"))) (arm PWild () (EListLit)))))))
 (DFunDef false "toManifest" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad manifest: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toFrozenAtom" (TyFun (TyCon "SExp") (TyCon "FrozenAtom")))
 (DFunDef false "toFrozenAtom" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "atom"))) (PVar "label") (PVar "origin") (PVar "top") (PVar "authority")))) (ERecordCreate "FrozenAtom" ((fa "label" (EApp (EVar "toStr") (EVar "label"))) (fa "origin" (EMatch (EVar "origin") (arm (PCon "SAtom" (PLit (LString "builtin"))) () (EVar "OriginBuiltin")) (arm (PCon "SAtom" (PLit (LString "unresolved"))) () (EVar "OriginUnresolved")) (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "mid"))) () (EApp (EVar "OriginModule") (EApp (EVar "toStr") (EVar "mid")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest origin")))))) (fa "domainTop" (EApp (EVar "toManifestParam") (EVar "top"))) (fa "authority" (EApp (EVar "toFrozenAuthority") (EVar "authority"))))))

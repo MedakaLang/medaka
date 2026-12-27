@@ -1,0 +1,15 @@
+-- EFFECTS §4.1: the row of the `Job` that `r` names is older than the arm and solved from
+-- what the arm performs, so it holds the opened authority as the whole of `Env`.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+data Any = Any (p : Authority Env) (H p)
+data Read (e : Effect) = Read (Unit -> <e> String)
+read : Read e -> <e> String
+read (Read f) = f ()
+f : Any -> <Env> String
+f a =
+  let r = match a
+    Any z => Read (u => un z)
+  read r
+main = println (f (Any (H "MDK_B")))

@@ -41,13 +41,29 @@ manifestAllowedBy domains manifest granted =
         Permitted => False
         _ => True)
       judgments
-  match refused
-    [] => PolicyAdmitted
+  match (refused, manifest.unanswered)
+    ([], []) => PolicyAdmitted
     _ =>
       PolicyRefused
         (map (j => (fst j).label) refused)
         (flatMap malformedLine judgments
-          ++ flatMap (notProvenLine granted) judgments)
+          ++ flatMap (notProvenLine granted) judgments
+          ++ map unansweredLine manifest.unanswered)
+
+unansweredLine : String -> String
+unansweredLine goal = "   \{unansweredWhy goal}\n"
+
+-- Why no row and no grant covers an entry whose context has [goal] unanswered.
+export
+unansweredWhy : String -> String
+unansweredWhy goal =
+  "no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
+
+-- What a verdict on an entry whose context has the answered [goal] leaves to the host.
+export
+answeredWhy : String -> String
+answeredWhy goal =
+  "`\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"
 
 malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =

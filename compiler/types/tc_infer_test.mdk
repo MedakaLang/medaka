@@ -111,6 +111,7 @@ import types.tc_types.{
   MarkCtx(..),
   ModuleCtx(..),
   ModuleMarking(..),
+  DeclaredIndices(..),
   ScopedMember(..),
   TcEnv,
 }
@@ -1283,8 +1284,8 @@ memberOf m name = ScopedMember {
   smName = name,
   smMono = freshVar m (),
   smOwned = summaryOf m 1,
-  smDeclaredRoots = Ref IdMap.empty,
-  smDeclaredAuths = Ref IdMap.empty,
+  smDeclared =
+    Ref DeclaredIndices { dxRows = IdMap.empty, dxAuths = IdMap.empty },
   smDeclaredVars = Ref [],
   smSigned = Ref False,
   smRecursive = Ref None,

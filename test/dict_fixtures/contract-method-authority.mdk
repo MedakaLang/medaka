@@ -1,0 +1,17 @@
+-- EFFECTS §6.9: an authority the context of a method names is the caller's too.
+data H (p : Authority Env) = H (String @p)
+rd : H p -> <Env p> Int
+rd (H s) = match getEnv s
+  None => 5
+  Some _ => 6
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+interface G s where
+  g : Conv k (H p) (H p) => s -> k -> H p -> <Env p> Int
+impl G Unit where
+  g _ k x = rd (conv k x)
+narrow : Unit -> <Env "UNSET_A"> Int
+narrow () = g () 1 (H "UNSET_A")
+main = println (narrow ())

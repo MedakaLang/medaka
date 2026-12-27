@@ -1,0 +1,15 @@
+-- EFFECTS §6.9: the goals over an annotation's variables are the annotation's to state, so
+-- the predicate it writes answers the one of its types, at its row.
+interface Cv a b where
+  cv : a -> b -> Int
+impl Cv Bool (Unit -> Int) where
+  cv _ g = g ()
+impl Cv Bool (Unit -> Int, Int) where
+  cv _ (g, n) = g () + n
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+main =
+  let f : Cv a (Unit -> <e> Int) => a -> Int = x => call x (() => length [True, False])
+  println (f True)
+  let g : Cv a (Unit -> Int, Int) => a -> Int = x => call x (_ => 3, 4)
+  println (g True)

@@ -1,0 +1,14 @@
+-- EFFECTS §6.9: an authority that the context writes is the signature's own, so the row it
+-- leads may name it.
+data H (p : Authority Env) = H (String @p)
+rd : H p -> <Env p> Int
+rd (H s) = if optionOr "" (getEnv s) == "" then 1 else 2
+interface Cv k a r where
+  cv : k -> a -> r
+impl Cv Int a a where
+  cv _ x = x
+g : Cv k a (H p) => k -> a -> <Env p> Int
+g k x = rd (cv k x)
+top : Unit -> <Env "MEDAKA_NO_SUCH_VARIABLE"> Int
+top () = g 1 (H "MEDAKA_NO_SUCH_VARIABLE")
+main = println (top ())

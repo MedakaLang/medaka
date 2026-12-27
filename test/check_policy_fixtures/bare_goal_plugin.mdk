@@ -1,0 +1,37 @@
+-- Entries whose context has a goal over variables alone, and entries whose goal no instance of
+-- this program answers.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+
+work : Job e -> <e> Int
+work (Job f) = f ()
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+
+interface Make k r where
+  make : k -> r
+
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+
+interface Open k r where
+  open : k -> r
+
+-- the host runs what an instance makes, and the type of the result says nothing of it
+bare k = make k
+
+-- no instance answers the goal, and an importer can declare one
+unanswered k = work (open k)
+
+unansweredBare k = open k
+
+-- the goal is answered at every use
+closed : Open k (Job <>) => k -> Int
+closed k = work (open k)
+
+-- a goal over the argument alone gives the host nothing
+compared x y = x == y
+
+main = println (work (bare True))

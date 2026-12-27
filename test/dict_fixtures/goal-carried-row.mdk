@@ -1,0 +1,36 @@
+-- The goal of `conv` names a row its instance would solve, and `top` carries it: each use
+-- poses it at a row of its own.
+data Job (e : Effect) a = Job (Unit -> <e> a)
+
+two : a -> a -> a
+two x _ = x
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quiet : Unit -> <> Int
+quiet () = 7
+
+interface Conv k a b where
+  conv : k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+impl Conv Bool a a where
+  conv _ x = x
+
+run1 : (Unit -> <e> Int) -> <e> Int
+run1 f = f ()
+
+top u = Job (conv True quiet)
+
+work : Job e a -> <e> a
+work (Job f) = f ()
+
+p : Unit -> <> Int
+p () = work (top ())
+
+main = println (p ())

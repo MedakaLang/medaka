@@ -1,5 +1,5 @@
 # META
-source_lines=322
+source_lines=324
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/types/effect_policy.mdk — does an entry's invocation summary fit a
@@ -64,6 +64,8 @@ policyRefusals domains atoms policy =
         protocol = HostInvocation,
       },
       atoms = freezeAtoms domains atoms,
+      unanswered = [],
+      answered = [],
     }
     policy
 
@@ -339,7 +341,7 @@ fst3 (a, _, _) = a
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DTypeSig true "policyRefusals" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms")))))) (EVar "policy")))
+(DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms"))) (fa "unanswered" (EListLit)) (fa "answered" (EListLit))))) (EVar "policy")))
 (DTypeSig true "permitOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
 (DFunDef false "permitOf" ((PVar "domains") (PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EListLit (EVar "atom"))) (arm (PList (PVar "frozen")) () (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "frozen")) (EVar "policy"))) (arm PWild () (EVar "Forbidden"))))
 (DTypeSig true "unresolvedWhy" (TyFun (TyCon "Atom") (TyCon "String")))
@@ -453,7 +455,7 @@ fst3 (a, _, _) = a
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DTypeSig true "policyRefusals" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms")))))) (EVar "policy")))
+(DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms"))) (fa "unanswered" (EListLit)) (fa "answered" (EListLit))))) (EVar "policy")))
 (DTypeSig true "permitOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
 (DFunDef false "permitOf" ((PVar "domains") (PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EListLit (EVar "atom"))) (arm (PList (PVar "frozen")) () (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "frozen")) (EVar "policy"))) (arm PWild () (EVar "Forbidden"))))
 (DTypeSig true "unresolvedWhy" (TyFun (TyCon "Atom") (TyCon "String")))

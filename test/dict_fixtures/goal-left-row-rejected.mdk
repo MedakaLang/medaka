@@ -1,0 +1,24 @@
+-- EFFECTS §6.9: `conv x y` is decided once `x` is known to be an Int, so the row of the
+-- `Job` belongs to `outer`.  A scheme of `g` that quantified it would give `work` a row
+-- `y` has no part in, and `p` would print under `<>`.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+outer x y = work (g ()) + (x - (1 : Int))
+  where
+    g () = Job (conv x y)
+p : Unit -> <> Int
+p () = outer 1 loud
+main = println (p ())

@@ -16,6 +16,7 @@ import types.tc_types.{
   BuiltinClass(..),
   CohSweep(..),
   DeclaringBinder(..),
+  DynCtx(..),
   WrittenContext(..),
   GrantBinder(..),
   HeadVarRoot(..),
@@ -105,6 +106,7 @@ import types.tc_diag_text.{
   pinsTyvarMsg,
   superContextNoImplMsg,
   superContextUndeclaredMsg,
+  undecidedPredicateMsg,
   undeclaredImplPredicateMsg,
   undeclaredImplPrerequisiteMsg,
 }
@@ -171,11 +173,13 @@ import types.tc_unify.{
   captureScope,
   closeScope,
   enterLevel,
+  closeDeclared,
   escapedVariables,
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
   poisonVars,
+  resolvePendingJoins,
   rowInto,
   settlePatLitsDeclared,
   unifyInto,
@@ -203,12 +207,14 @@ import types.tc_decls.{
 }
 import types.tc_solve_givens.{
   givenAnswers,
+  hasIndexOutside,
+  predicateSlotKnownArgs,
+  slotHasTypes,
   knownPredicateSlot,
   methodLevelPredicateSlots,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerSlotPredGivens,
-  stateContext,
 }
 import types.tc_solve_entail.{
   goalCandidates,
@@ -246,6 +252,8 @@ import types.tc_solve_check.{
   reqWalkReported,
 }
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
   EffectContract,
   beginEffectContract,
   checkMethodEffVarRigidity,
@@ -311,7 +319,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{drop, get, indexed, partition, range, reverse, zip}
+import list.{drop, get, indexed, partition, range, reverse, zip, take}
 import string.{join}
 import types.effect_authority.{Authority(..)}
 import types.effect_rows.{EffRow(..), effrowNorm}
@@ -2169,13 +2177,12 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 --     disconnect force-only variables from the body being checked (guard fixture:
 --     test/run_check_agreement_fixtures/reject_offspine_closed_row_launder_crossmodule.mdk).
 --   * cascade suppression: `gatesBodyCascade`, default bodies only.
---   * where the forcing row is checked and the effect contract closes, and the
---     launder message: `checkMethodBodyAgainst`.
---   * effect-variable rigidity: one call, `checkMethodEffVarRigidity`.  An impl body
---     runs it after the type-variable half, with the launder query's verdict and its
---     index-only variables; a default body runs it before, with False and [], and
---     skips it when the body erred.  The two halves' diagnostics print in the order
---     they are pushed.
+--   * where the forcing row is checked: `checkMethodBodyAgainst`.
+--   * where the effect contract closes, and the launder message: `closeMethodBody`.
+--   * effect-variable rigidity: one call, `checkMethodEffVarRigidity`, after the
+--     type-variable half and once the effect contract is closed.  An impl body gives it
+--     the launder query's verdict and its index-only variables; a default body gives it
+--     False and [], and skips it when the body erred.
 --   * the numeric channel: an impl body intersects the head and declared-dictionary
 --     roots and checks its head's numeric prerequisites; a default body's surviving
 --     roots are its declared type's.
@@ -2207,11 +2214,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let inst = instantiateMethodBody env.teDyn.dcModule kind params mty gscope
-  stateContext
-    env.teDyn.dcModule
-    bodyScope
-    (inst.mbiExpected :: methodBodyHeadMonos kind)
-    (methodBodyContext env.teDyn.dcModule kind mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
@@ -2236,11 +2238,16 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let subject = methodBodySubject kind iface.irName mname
   -- #821: the method's effect variables are RIGID for the body — two of them
   -- meeting in an ambient row join rather than being identified.
-  let contract =
-    beginEffectContract
-      env.teDyn.dcModule
-      inst.mbiContractForce
-      inst.mbiExpected
+  let contract = beginEffectContract
+    env.teDyn.dcModule
+    DeclaredContract {
+      dclBy = ByDeclaration,
+      dclScope = bodyScope,
+      dclHeads = methodBodyHeadMonos kind,
+      dclType = inst.mbiExpected,
+      dclForce = inst.mbiContractForce,
+      dclContext = methodBodyContext env.teDyn.dcModule kind mty inst,
+    }
   -- issue 1146: "did the body DETECT an error" is a CONTROL judgment, so it is read
   -- off the occurrence counter, not off `listLen typeErrors`.  The region is the
   -- whole body check, which also pushes T-EFFECT-LAUNDER and contains its own gated
@@ -2254,42 +2261,8 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   }
   let bodyEnv = { env | teDyn = { env.teDyn | dcPins = Some pins } }
   let (bodyErred, check) = erredDuring env.teDyn.dcModule (_ =>
-    checkMethodBodyAgainst
-      bodyEnv
-      iface
-      kind
-      mname
-      mty
-      gscope
-      inst
-      contract
-      loc
-      pats
-      body)
+    checkMethodBodyAgainst bodyEnv kind mname mty gscope inst pats body)
   let headMonos = methodBodyHeadMonos kind
-  -- The launder query's verdict silences the atom half of an impl body's
-  -- effect-variable check (same defect, one report).  A default body passes False,
-  -- so a default body that launders can be reported by both.
-  let launderFlagged = match kind
-    ImplBody _ => check.mbcLaunderFlagged
-    DefaultBody => False
-  let effVarRigidity =
-    _ =>
-      checkMethodEffVarRigidity
-        env.teDyn.dcModule
-        subject
-        headMonos
-        gscope
-        mty
-        inst.mbiSigVars.svRows
-        launderFlagged
-        check.mbcEagerIndexed
-        (orElseLoc loc check.mbcPerformedAt)
-  -- Cascade gate S1 (ERROR-QUALITY.md §6): a default body that detected an error
-  -- skips its effect-variable check.
-  match kind
-    DefaultBody => if bodyErred then () else effVarRigidity ()
-    ImplBody _ => ()
   -- #814 (S0): W3 method-scheme fidelity (DICT-SEMANTICS §3).  The method's
   -- non-head quantified variables — type AND effect — belong to the CALLER
   -- (every use site re-instantiates them freshly), so the body must be checked
@@ -2336,6 +2309,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- receiver's variables too.  It runs before the rigidity and head-prerequisite
   -- checks so that a predicate determination moves onto a head variable is read
   -- by them, and before the surviving roots are snapshotted.
+  resolvePendingJoins env.teDyn bodyLevel
   let bodyRigidIds = heldIds ()
   let bodyObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
@@ -2360,9 +2334,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         pins
         (orElseLoc (firstExprLoc body) loc)
     DefaultBody => ()
-  match kind
-    ImplBody _ => effVarRigidity ()
-    DefaultBody => ()
   -- The rigidity read above can normalize/alias union-find roots. Snapshot
   -- channels only afterward so this set and every obligation use the same
   -- final root identities.
@@ -2378,12 +2349,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let methodSig = [(mname, mty, inst.mbiSurvivors)]
   let methodVarIds = sccProtectedSignatureIds methodSig
   exitLevel env.teDyn.dcModule ()
-  checkMethodVarsEscaped
-    env.teDyn.dcModule
-    subject
-    mty
-    inst
-    (orElseLoc (firstExprLoc body) loc)
   -- #518 (S0, silent wrongness): PLAN.md #11 Num defaulting NEVER RAN over a method
   -- body — this path is not a let-group, so nothing grounded its ambiguous
   -- Num vars.  A literal consumed entirely inside the body (`t _ = s [1, 2]`) left
@@ -2433,6 +2398,32 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
+  -- The body's goals are settled, so what they give its rows is there to be judged.
+  enterLevel env.teDyn.dcModule ()
+  let (closeErred, launderFlagged) = erredDuring
+    env.teDyn.dcModule
+    (_ => closeMethodBody env.teDyn iface kind mname contract check loc)
+  -- Cascade gate S1 (ERROR-QUALITY.md §6): a default body that detected an error
+  -- skips its effect-variable check.
+  if not (gatesBodyCascade kind && (bodyErred || closeErred)) then
+    checkMethodEffVarRigidity
+      env.teDyn.dcModule
+      subject
+      headMonos
+      gscope
+      mty
+      inst.mbiSigVars.svRows
+      launderFlagged
+      check.mbcEagerIndexed
+      (orElseLoc loc check.mbcPerformedAt)
+  exitLevel env.teDyn.dcModule ()
+  -- What a goal determined can give an older binding a declared variable.
+  checkMethodVarsEscaped
+    env.teDyn.dcModule
+    subject
+    mty
+    inst
+    (orElseLoc (firstExprLoc body) loc)
   match kind
     ImplBody site =>
       checkImplHeadPrerequisites
@@ -2684,11 +2675,8 @@ gatesBodyCascade DefaultBody = True
 -- seam itself — see launderEscapeFromLog.
 --
 -- Where the two kinds differ:
---   * an impl body checks its forcing row before the launder window opens and
---     closes the effect contract before the launder query; a default body checks
---     its forcing row inside the unify's error region and closes the contract
---     last.  Either order moves absorption events and diagnostics relative to the
---     other kind's, so each keeps its own.
+--   * an impl body checks its forcing row before the launder window opens; a default
+--     body checks it inside the unify's error region.
 --   * D-3 (#1095): an impl body reads its index-only effect variables BEFORE the
 --     unify closes the declared-pure arrows.
 --   * cascade gates S2/S3 (`gatesBodyCascade`), on a default body: when inferring
@@ -2705,18 +2693,15 @@ gatesBodyCascade DefaultBody = True
 --     NON-deduped: `dcMethodMismatch` is `Some mname` across the whole region,
 --     which selects typeMismatchReport's first arm.
 checkMethodBodyAgainst : TcEnv ->
-  IfaceRef ->
   MethodBodyKind ->
   String ->
   Ty ->
   List (String, List Kind) ->
   MethodBodyInstance ->
-  EffectContract ->
-  Option Loc ->
   List Pat ->
   Expr ->
   MethodBodyCheck
-checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats body =
+checkMethodBodyAgainst env kind mname mty gscope inst pats body =
   let oblSnapshot = wSnapshot env.teDyn.dcModule.mcCells.implObls
   let indexOnly = match kind
     ImplBody _ => indexOnlyEffVars env.teDyn.dcModule gscope mty
@@ -2737,7 +2722,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
   let check =
     if inferErred && gatesBodyCascade kind then
       MethodBodyCheck {
-        mbcLaunderFlagged = False,
+        mbcLaundered = _ => [],
         mbcEagerIndexed = [],
         mbcPerformedAt = None,
       }
@@ -2784,37 +2769,55 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
                   (effrowNorm (snd inferred))
               ImplBody _ => ()
             unifyInto unifyDyn True inst.mbiExpected actual))
-      match kind
-        DefaultBody => ()
-        ImplBody _ => finishEffectContract env.teDyn contract
-      let escaping =
+      let laundered _ =
         launderEscapeFromLog
           env.teDyn.dcModule.mcGraph
           declArrows
           actualArrows
           (wWindow env.teDyn.dcModule.mcCells.absorptions launderMark)
-      -- `.irName`: a DIAGNOSTIC wants the spelling, not the identity (the
-      -- rule — `irName` is kept alongside `irOrigin` for exactly this).
-      match escaping
-        [] => ()
-        _ =>
-          pushTypeErrorOnceAt
-            env.teDyn.dcModule
-            TEffectLaunder
-            loc
-            (methodBodyLaunderMsg kind iface.irName mname escaping)
       if unifyErred && gatesBodyCascade kind then
         wRestore env.teDyn.dcModule.mcCells.implObls oblSnapshot
       MethodBodyCheck {
-        mbcLaunderFlagged = isNonEmptyL escaping,
+        mbcLaundered = laundered,
         mbcEagerIndexed = eager,
         mbcPerformedAt = performedAt,
       }
-  match kind
-    DefaultBody => finishEffectContract env.teDyn contract
-    ImplBody _ => ()
   settlePatLitsDeclared env.teDyn [inst.mbiExpected]
   check
+
+-- Closes the effect contract of a method body whose goals are settled, and reports the
+-- atoms it launders.  The answer silences the atom half of an impl body's
+-- effect-variable check (same defect, one report); a default body that launders can be
+-- reported by both.  An impl body's contract closes before the launder query and a
+-- default body's after it, since a close adds absorption events.
+closeMethodBody : DynCtx ->
+  IfaceRef ->
+  MethodBodyKind ->
+  String ->
+  EffectContract ->
+  MethodBodyCheck ->
+  Option Loc ->
+  Bool
+closeMethodBody dyn iface kind mname contract check loc =
+  let report _ = match check.mbcLaundered ()
+    [] => False
+    escaping =>
+      -- `.irName`: a DIAGNOSTIC wants the spelling, not the identity (the
+      -- rule — `irName` is kept alongside `irOrigin` for exactly this).
+      pushTypeErrorOnceAt
+        dyn.dcModule
+        TEffectLaunder
+        loc
+        (methodBodyLaunderMsg kind iface.irName mname escaping)
+      True
+  match kind
+    ImplBody _ =>
+      finishEffectContract dyn contract
+      report ()
+    DefaultBody =>
+      let _ = report ()
+      finishEffectContract dyn contract
+      False
 
 -- A default body answers for whichever instance inherits it, so a sibling or superclass
 -- call inside it is discharged by the receiver's evidence (directly, or projected onto a
@@ -3035,7 +3038,7 @@ checkMethodVarsEscaped : ModuleCtx ->
   Unit
 checkMethodVarsEscaped mctx subject mty inst loc =
   match escapedVariables mctx inst.mbiDeclared
-    [] => ()
+    [] => closeDeclared mctx inst.mbiDeclared
     escaped =>
       pushTypeErrorOnceAt
         mctx
@@ -3051,8 +3054,9 @@ checkHeadVarsEscaped : ModuleCtx ->
   SigVars ->
   Unit
 checkHeadVarsEscaped mctx iface implTvMap headSig =
-  match escapedVariables mctx (declaredVarMonos implTvMap headSig)
-    [] => ()
+  let declared = declaredVarMonos implTvMap headSig
+  match escapedVariables mctx declared
+    [] => closeDeclared mctx declared
     escaped =>
       pushTypeErrorOnceAt
         mctx
@@ -3151,7 +3155,8 @@ checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
               sx.sxModule.mcGraph.graphRun.localAbs.lasQuantified.value)
           (flatMap monoUnboundIds (snd leaf))
     fold
-      (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
+      (_ leaf =>
+        reportImplHeadResidual sx.sxModule subject roots givens loc leaf)
       ()
       (filterList (leaf => not (ofMethod leaf || ofLocal leaf)) leaves)
 
@@ -3224,10 +3229,11 @@ constraintPredicateSlot mctx sigVars tvs (Constraint { constraintHead = h, const
 reportImplHeadResidual : ModuleCtx ->
   String ->
   List (String, Int) ->
+  List PredicateSlot ->
   Option Loc ->
   (IfaceRef, List Mono) ->
   Unit
-reportImplHeadResidual mctx subject roots loc (iface, args) =
+reportImplHeadResidual mctx subject roots givens loc (iface, args) =
   let ids = flatMap monoUnboundIds args
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
@@ -3237,7 +3243,16 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then
     ()
   else if allList (i => containsI i headIds) ids then
+    let vectorOf s = predicateSlotKnownArgs s.psArgs
+    let stating = filterList (slotHasTypes iface args) givens
     let msg = match (map normalize args, rendered)
+      _ if listLen stating > 1
+        && hasIndexOutside (flatMap vectorOf givens) args =>
+        undecidedPredicateMsg
+          subject
+          named
+          written.wiName
+          (map vectorOf (take 2 stating))
       ([TVar _], [vname]) =>
         undeclaredImplPrerequisiteMsg subject written.wiName vname
       _ => undeclaredImplPredicateMsg subject pred

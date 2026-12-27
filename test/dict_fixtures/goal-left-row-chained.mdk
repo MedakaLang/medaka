@@ -1,0 +1,29 @@
+-- The twin of `goal-left-row-chained-rejected.mdk` at a callback that performs nothing.
+-- Hand-derived: 7 + (1 - 1) = 7.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+interface Key k v where
+  key : k -> v
+impl Key Int Int where
+  key x = x
+impl Key Bool Bool where
+  key x = x
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+outer x y = work (g ()) + (x - (1 : Int))
+  where
+    g () = Job (conv (key x) y)
+p : Unit -> <> Int
+p () = outer 1 quiet
+main = println (p ())

@@ -90,6 +90,7 @@ overlayHitVisible : Int -> OverlayHit -> Bool
 overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
 overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
 overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+ownContext : ModuleCtx -> String -> List VecObl
 ownMethodSlotRows : List Decl -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot) -> List (String, List MethodPredicateSlot)
 placeOrderRow : Int -> (String, List String) -> List (String, List String) -> List (String, List String)
 preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
@@ -98,6 +99,10 @@ processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) ->
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 publicDataScopeDecls : List Decl -> List Decl
+publishCore : Map String (List VecObl) -> ModuleBindings -> List (String, PubScheme)
+publishOwn : ModuleCtx -> ModuleBindings -> List (String, PubScheme)
+publishedCore : Option (List (String, PubScheme)) -> Map String (List VecObl) -> ModuleBindings -> List (String, PubScheme)
+quantifyWrittenContext : ModuleCtx -> List ConstraintReg -> (String, Scheme) -> (String, Scheme)
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
 recordModuleStart : GraphCtx -> String -> Unit
 recordTopBinderTypes : GraphCtx -> Map String Scheme -> List Decl -> Unit
@@ -121,7 +126,7 @@ seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> L
 seedRows : ModuleCtx -> String -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
-settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
+settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> (Unit -> Unit) -> Unit
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleRoot : TcEnv -> Map String Unit -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit

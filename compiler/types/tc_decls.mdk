@@ -64,9 +64,11 @@ import types.tc_mono.{
   collectTyIds,
   effvarIdOf,
   foldrFun,
+  isUnboundTvar,
   monoTyvarId,
   schemeBodyOf,
   schemeIds,
+  sourcesBeside,
   tconFrom,
   tyAppSpine,
   tyVarNames,
@@ -227,7 +229,8 @@ import frontend.ast.{
   tabKeyEq,
   tabKeyName,
 }
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono, ppTy}
+import types.publish.{methodContextKey}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), ppMono, ppTy}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -1171,14 +1174,18 @@ sigToSchemeTvsIn outer scope ty = atSignature
     -- A rejected occurrence's variable is quantified, not returned: no written
     -- name or constraint refers to it.
     let (written, quantified) = recoveredScope mctx tvs ty
+    let force = bindingForceFromAst mctx etbl tvs ty
+    let body = fromAstTypeE mctx etbl quantified written
+    let binders =
+      IdMap.fromList (map (b => (authvarIdOf b, snd b)) etbl.svAuths)
     (
       Forall
         (map (snd >> monoTyvarId) quantified)
         (map effvarIdOf etbl.svRows)
         (map authvarIdOf etbl.svAuths)
-        []
-        (bindingForceFromAst mctx etbl tvs ty)
-        (fromAstTypeE mctx etbl quantified written),
+        (sourcesBeside force body binders)
+        force
+        body,
       tvs,
       etbl,
     ))
@@ -2134,6 +2141,32 @@ methodSchemeRows mctx scope iface typarams xs0 = go xs0
           msrMethodSlots = slots,
         }
         :: go rest
+
+-- The context of each method of [rows]: the interface's predicate at the method's own
+-- variables, then what the method's type writes.  A parameter of the interface that the
+-- method's type never mentions is a variable of its own.
+export
+methodContexts : ModuleCtx -> List MethodSchemeRow -> OrdMap (List VecObl)
+methodContexts mctx rows = omFromPairs (map (row => (methodContextKey row.msrName row.msrScheme, contextOf row)) rows) omEmpty
+  where
+    contextOf row =
+      let own =
+        map
+          (optionOrElse (_ => freshVar mctx ()))
+          row.msrPredicateTemplate.mptArguments
+      vecOblAt row.msrIface own
+        :: map
+          (s => vecOblAt s.mpsPredicate.psIface (match s.mpsPredicate.psArgs
+            PSArgsKnown args => args
+            PSArgsUnknown => []))
+          row.msrMethodSlots
+
+vecOblAt : IfaceRef -> List Mono -> VecObl
+vecOblAt iface args = VecObl {
+  voIface = iface,
+  voIds = map monoTyvarId (filterList isUnboundTvar args),
+  voArgs = args,
+}
 
 methodInterfacePredicateTemplate : List String ->
   List (String, Mono) ->

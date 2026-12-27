@@ -1,0 +1,22 @@
+-- EFFECTS §4.1 (existential authorities): `conv True z` has the type its instance gives it
+-- only once the arm has ended, and the cell older than the arm would then hold a value at
+-- the authority the arm opened.
+data H (p : Authority Env) = H (String @p)
+data Any = Any (p : Authority Env) (H p)
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+cell = Ref None
+keep : Any -> <> Unit
+keep a = match a
+  Any z => cell := Some (conv True z)
+main =
+  keep (Any (H "MEDAKA_NO_SUCH_NAME"))
+  match !cell
+    Some h => println (un h)
+    None => println "none"

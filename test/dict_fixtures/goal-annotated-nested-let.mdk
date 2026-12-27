@@ -1,0 +1,19 @@
+-- EFFECTS §6.9: a goal of an unsigned local inside an annotated one is at the authority, and at
+-- the row, the annotation's predicate of its types has.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+xs : List (String @"UNSET_A")
+xs = ["UNSET_A"]
+main =
+  let f : Conv k (List (String @"UNSET_A")) (List (String @"UNSET_A")) => k -> List (String @"UNSET_A") -> List (String @"UNSET_A") = k w =>
+    let n u = conv k w
+    n ()
+  let g : (Conv k (Job e) (Job e), Conv k (Job e) (Job <>)) => k -> Job e -> <e> Int = k w =>
+    let n u = if True then conv k w else conv k w
+    run (n ())
+  println (length (f 1 xs) + g 1 (Job (_ => 4)))

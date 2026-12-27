@@ -1,4 +1,4 @@
-contextsOf : List (String, PubScheme) -> Map String (List VecObl)
+contextsOf : Map String Unit -> List (String, PubScheme) -> Map String (List VecObl)
 currentPreludeInterface : Unit -> List (List (List Atom), PreludeInterface)
 freezeInterface : CrossRun -> GraphRun -> Map String Unit -> List (String, PubScheme) -> Map String Unit -> InvocationView -> PreludeInterface
 freezeScheme : Scheme -> PubScheme

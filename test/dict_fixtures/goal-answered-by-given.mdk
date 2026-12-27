@@ -1,0 +1,24 @@
+-- EFFECTS §6.9: the row of the goal `conv x w` poses is the goal's alone, so the one
+-- predicate of its types in the written context answers it, at the row that predicate has.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g : Conv a b (Job e) => a -> b -> <e> Int
+g x w = work (conv x w)
+top : Unit -> <Stdout> Int
+top () = g 1 (Job loud)
+pure : Unit -> <> Int
+pure () = g 1 (Job quiet)
+main =
+  println (top ())
+  println (pure ())

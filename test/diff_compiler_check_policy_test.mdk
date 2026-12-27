@@ -10,8 +10,8 @@ import test_process.{
   medakaBin, underRoot, boundedVerb, scratchDir, withScratchDir
 }
 import test.{
-  Expectation, expectAll, expectEach, expectGolden, expectEqualText,
-  expectTextContainsAll, expectTrue, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectGolden,
+  expectEqualText, expectTextContainsAll, expectTrue, fail, pass
 }
 import string.{contains, join, lines, replaceAll, trim}
 
@@ -510,7 +510,84 @@ test "diff_compiler_check_policy: the route leaves a recursion for the function 
     Ok (code, out, err) =>
       fail "recursive route: exited \{intToString code}, want 1: \{out}\{err}"
 
+-- An importer can declare the instance no module here has, so no policy covers what it performs.
+test "diff_compiler_check_policy: a goal no instance answers is refused by every policy" =
+  let file = "test/check_policy_fixtures/bare_goal_plugin.mdk"
+  let everything =
+    "Clock,Env,Exec,FileLink,FileRead,FileWrite,Net,Rand,Signal,Stderr,Stdin,Stdout"
+  let refused fn allow words = refuseCase fn file allow fn "rejected." words
+  let accepted fn =
+    let argv = ["check-policy", underRoot file, "--allow", "Clock", "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) =>
+        expectEqual (0, True) (code, contains "accepted." out)
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  expectEach [
+    (
+      "a goal over variables alone",
+      refused "bare" "Clock" "Not permitted by policy {Clock}",
+    ),
+    (
+      "no instance",
+      refused "unanswered" everything "no instance in the program answers",
+    ),
+    (
+      "no instance, over variables alone",
+      refused "unansweredBare" everything "no instance in the program answers",
+    ),
+    ("the context writes the row", accepted "closed"),
+    ("a goal over the argument alone", accepted "compared"),
+  ]
+
+test "diff_compiler_check_policy: what a host answers by an instance of its own is named and not judged" =
+  let file = "test/check_policy_fixtures/open_goal_plugin.mdk"
+  let named goal =
+    "   `\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover\n"
+  let accepted fn allow goal =
+    let argv = ["check-policy", underRoot file, "--allow", allow, "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll
+          ["accepted. \{fn} requires only <\{allow}>\n\{named goal}"]
+          out,
+      ]
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  let refused fn allow words = refuseCase fn file allow fn "rejected." words
+  expectEach [
+    ("a method", accepted "make" "Stdout" "Make a b"),
+    ("a method with a context", accepted "remake" "Stdout" "Make a b"),
+    ("a recursion that ends", accepted "ended" "Stderr" "Deep (Box a) b"),
+    ("a refused method", refused "make" "Stderr" (named "Make a b")),
+    (
+      "an instance that needs its own answer",
+      refused "looped" "Stdout,Stderr" "no instance in the program answers",
+    ),
+  ]
+
 -- The #2047 control flips only entry presence and must still accept.
+test "diff_compiler_check_policy: a variable of the entry's context is what an instance gives it" =
+  let file = "test/check_policy_fixtures/context_row_plugin.mdk"
+  let refused fn =
+    refuseCase fn file "Clock" fn "rejected." "Not permitted by policy {Clock}"
+  let accepted fn allow =
+    let argv = ["check-policy", underRoot file, "--allow", allow, "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) =>
+        expectEqual (0, True) (code, contains "accepted." out)
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  expectEach [
+    ("written", refused "written"),
+    ("handed", refused "handed"),
+    ("stated", refused "stated"),
+    ("fromHead", refused "fromHead"),
+    ("fromPremise", refused "fromPremise"),
+    ("looked", refused "looked"),
+    ("written, allowed", accepted "written" "Stdout"),
+    ("passed", accepted "passed" "Clock"),
+    ("called", accepted "called" "Clock"),
+  ]
+
 test "diff_compiler_check_policy: missing-entry control accepts" =
   match boundedVerb (medakaBin ()) [
     "check-policy",

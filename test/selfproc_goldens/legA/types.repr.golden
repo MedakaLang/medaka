@@ -1,6 +1,7 @@
 assignName : Ref TypeNames -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
+eachIndexPair : (EffRow -> EffRow -> Unit) -> (Authority -> Authority -> Unit) -> Mono -> Mono -> Unit
 effStr : List Atom -> String
 effectNameOf : Ref TypeNames -> Int -> String
 effvarNameKey : Int -> Int
@@ -34,6 +35,7 @@ ppEffectPrefix : Ref TypeNames -> Ref Int -> (List Atom, List (Ref Effvar)) -> S
 ppEffvarName : Ref TypeNames -> Ref Effvar -> String
 ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppGo : Ref TypeNames -> Ref Int -> Int -> Mono -> String
+ppGoal : IfaceRef -> List Mono -> String
 ppMono : Mono -> String
 ppMonosShared : List Mono -> String
 ppPredArgsShared : List Mono -> String
@@ -59,5 +61,6 @@ tupleTagArity : String -> Option Int
 tupleTagArityGo : String -> Int -> Option Int
 typeNameOf : Int -> TypeNames -> Option String
 typeNamesOf : List (Int, String) -> TypeNames
+vecOblTypes : VecObl -> List Mono
 withTypeName : Int -> String -> TypeNames -> TypeNames
 wrapIf : Bool -> String -> String

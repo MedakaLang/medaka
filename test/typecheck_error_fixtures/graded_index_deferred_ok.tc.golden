@@ -1,6 +1,6 @@
-built : Box <Stdout> Int
-gmap : (a -> <e> b) -> c e a -> c e b
-loud : Int -> <Stdout> Int
-main : <Stdout> Unit
-pureInt : Int
+gmap : GMap c => (a -> <e> b) -> c e a -> c e b
 runBox : Box e a -> <e> a
+loud : Int -> <Stdout> Int
+built : Box <Stdout> Int
+pureInt : Int
+main : <Stdout> Unit

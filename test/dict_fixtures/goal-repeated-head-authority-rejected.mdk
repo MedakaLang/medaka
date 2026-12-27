@@ -1,0 +1,14 @@
+-- The twin of `goal-repeated-head-authority.mdk` whose bound names another variable.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+twice a = (un (conv True a), un (conv True a))
+p : Unit -> <Env {"MDK_A"}> String
+p () = fst (twice (H "MDK_B"))
+main = println (p ())
