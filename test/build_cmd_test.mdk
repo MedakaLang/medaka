@@ -3756,3 +3756,32 @@ test "unit emit: a tree's first emission reads the record another tree left" = w
     ),
     ("trees without one", treesRow work "bare" [] False),
   ])
+
+test "build_cmd: a program linked by the system's linker prints what one linked by the default prints" = withScratchDir
+  (work => match writeFile "\{work}/main.mdk" "main = println \"linked\"\n"
+    Err e => fail e
+    Ok _ =>
+      let plain = "\{work}/plain"
+      let system = "\{work}/system"
+      let builds = (
+        buildWith ["MEDAKA_NO_LTO=1"] "\{work}/main.mdk" plain,
+        buildWith
+          ["MEDAKA_NO_LTO=1", "MEDAKA_NO_LLD=1"]
+          "\{work}/main.mdk"
+          system,
+      )
+      match builds
+        (Ok (), Ok ()) => expectAll
+          [
+            expectEqual (Ok "linked\n") (printed plain),
+            expectEqual (Ok "linked\n") (printed system),
+            -- lld names itself in the `.comment` section of what it links.
+            match boundedVerbSeconds 60 "grep" ["-c", "Linker: LLD", system]
+              Ok (1, _, _) => pass
+              Ok (code, _, err) =>
+                fail
+                  "lld linked the program built under MEDAKA_NO_LLD (grep \{debug code}) \{err}"
+              Err e => fail "could not run grep: \{e}",
+          ]
+        (Err e, _) => fail e
+        (_, Err e) => fail e)

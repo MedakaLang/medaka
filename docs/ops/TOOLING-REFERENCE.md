@@ -111,6 +111,12 @@ and prunes the directory itself (entries unused for 48 hours, and the oldest
 past 1 GB). `MEDAKA_NO_OBJ_CACHE=1` turns it off with the runtime object cache.
 It applies to an lld link only, so not on macOS.
 
+A link that is not ThinLTO's (`MEDAKA_NO_LTO`, a profile without LTO, the probe
+of `medaka test`) takes the lld that stands beside clang when one does, as the
+ThinLTO link does: lld links the 190 objects of a compiler test's probe in a
+quarter of GNU ld's CPU time. `MEDAKA_NO_LLD=1` (any non-empty value) keeps the
+system's linker. macOS links with its own either way.
+
 A binary `medaka build` makes carries the manifest of its `main` and, on Linux,
 gives it to the kernel before `main` runs
 ([What the kernel holds](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)).

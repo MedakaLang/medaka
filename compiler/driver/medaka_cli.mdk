@@ -177,12 +177,12 @@ import driver.diagnostics.{
   errorsOfRows, FrontProgram(..), FrontInput(..), FrontPolicy(..),
   FrontOutput(..), StoredModules(..), noStoredModules, FrontDriveIn(..),
   ppDiagCliSrc, ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe,
-  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..), DiagId(..),
-  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
-  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
-  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
-  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
-  residualOrGeneric, mainShapeWarnings
+  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..),
+  DiagId(..), diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson,
+  pendingStaleNotice, sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts,
+  emitOverrideNotes, siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError,
+  diagIsWarn, joinedOrNone, readDiagSrc, renderTripleErrors,
+  renderTripleWarnings, residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -2408,6 +2408,10 @@ buildUsage _ =
       "  test/diff_compiler_llvm_ffi.sh and the memcheck probe in\n",
       "  pds/test/constant_time_signing.sh. Set it for both the build that emits\n",
       "  the object and the build that links it.\n",
+      "\n",
+      "MEDAKA_NO_LLD=1 (any non-empty value): a link that is not ThinLTO's is the\n",
+      "  system linker's. Without it such a link takes the lld that stands beside\n",
+      "  clang, when one does (not on macOS).\n",
     ])
 
 -- Default output path per target: native drops the extension (a bare exe name);

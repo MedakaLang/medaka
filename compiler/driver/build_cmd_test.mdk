@@ -11,7 +11,7 @@ import driver.build_cmd.{
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
   detectGCPrefix, outputPathFault, keptBySystem, lldBeside, makeScratchIn,
-  isBuilderSetting, ltoCacheFlags
+  isBuilderSetting, ltoCacheFlags, plainLinkFlags
 }
 import driver.cc_version.{installedDir}
 import string.{contains}
@@ -446,4 +446,12 @@ test "only an assignment of one of the compiler's variables is taken from the bu
         "MEDAKA_unit=1",
         "-u MEDAKA_X=1",
       ]),
+  ]
+
+test "a link that is not ThinLTO's takes lld when one stands beside clang, off Darwin, unless the system's is asked for" = expectAll
+  [
+    expectEqual ["-fuse-ld=lld"] (plainLinkFlags False True (_ => False)),
+    expectEqual [] (plainLinkFlags True True (_ => False)),
+    expectEqual [] (plainLinkFlags False False (_ => False)),
+    expectEqual [] (plainLinkFlags False True (_ => True)),
   ]
