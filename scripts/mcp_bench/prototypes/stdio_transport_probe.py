@@ -200,7 +200,7 @@ def main():
     save('scratch_toolchain_pins', sha256={p: digest(scratch / p) for p in (
         'medaka', 'medaka_emitter', '.medaka.srcstamp', '.medaka_emitter.srcstamp') if (scratch / p).exists()})
 
-    # Reuse all fixed-site owner and separate partial/UTF-8 legacy-loss controls.
+    # Reuse all fixed-site owner controls and the legacy reader's partial-read and UTF-8 controls.
     legacy_command = [sys.executable, str(root / (PREFIX + 'stdio_lease_probe.py')),
                       '--root', str(root), '--out', str(out / 'legacy')]
     legacy = subprocess.run(legacy_command, cwd=root, capture_output=True, timeout=240,
