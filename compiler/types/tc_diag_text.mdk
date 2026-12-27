@@ -166,7 +166,7 @@ export
 patternIndexMsg : Authority -> String
 patternIndexMsg term =
   let t = authorityTermTextIn (Ref noTypeNames) (Ref 0) term
-  "a pattern-ranging `Authority L*` index is equated with \{t}, which is not a pattern; write a pattern there, such as `\"data/*\"` or `*`"
+  "a pattern-ranging `Authority L*` index is equated with \{t}, which is not a pattern; write a pattern there, a text that ends in `*`"
 
 export
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
@@ -545,7 +545,7 @@ authorityIndexMsg a b =
   let sa = authorityTermTextIn ctx cnt a
   let sb = authorityTermTextIn ctx cnt b
   let (x, y) = if sa <= sb then (sa, sb) else (sb, sa)
-  "authority index mismatch: \{x} vs \{y}; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"
+  "authority index mismatch: \{x} vs \{y}; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both"
 
 -- Two indices that an equation would make one authority, of different orders.
 -- [orders]: the order key of each (`orderKey`), in the terms' own order.
