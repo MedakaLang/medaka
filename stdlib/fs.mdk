@@ -199,11 +199,17 @@ moveError src dst e =
   else
     fromHostTextAt src e
 
--- Whether the host's message is the refusal of `path` by the granted authority.
+-- Whether the host's message is the refusal of `path` by the granted authority,
+-- in one of the wordings an engine gives it.
 refuses : String -> String -> Bool
 refuses path message =
-  startsWith "\{path} is outside the granted authority" message
-    || startsWith "\{path} cannot be resolved to a real path" message
+  any
+    (said => startsWith "\{path} \{said}" message)
+    [
+      "is outside the granted authority",
+      "cannot be resolved to a real path",
+      "resolves through a name that is not UTF-8",
+    ]
 
 {- | The absolute path with `.`, `..` and symbolic links resolved.
 

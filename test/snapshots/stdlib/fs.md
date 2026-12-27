@@ -1,5 +1,5 @@
 # META
-source_lines=1574
+source_lines=1580
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
@@ -203,11 +203,17 @@ moveError src dst e =
   else
     fromHostTextAt src e
 
--- Whether the host's message is the refusal of `path` by the granted authority.
+-- Whether the host's message is the refusal of `path` by the granted authority,
+-- in one of the wordings an engine gives it.
 refuses : String -> String -> Bool
 refuses path message =
-  startsWith "\{path} is outside the granted authority" message
-    || startsWith "\{path} cannot be resolved to a real path" message
+  any
+    (said => startsWith "\{path} \{said}" message)
+    [
+      "is outside the granted authority",
+      "cannot be resolved to a real path",
+      "resolves through a name that is not UTF-8",
+    ]
 
 {- | The absolute path with `.`, `..` and symbolic links resolved.
 
@@ -1614,7 +1620,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "moveError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
 (DFunDef false "moveError" ((PVar "src") (PVar "dst") (PVar "e")) (EIf (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EApp (EVar "fromHostText") (EVar "e")) "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e"))))
 (DTypeSig false "refuses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority")))) (EVar "message")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path")))) (EVar "message"))))
+(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EApp (EApp (EVar "any") (ELam ((PVar "said")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))) (EVar "message")))) (EListLit (ELit (LString "is outside the granted authority")) (ELit (LString "cannot be resolved to a real path")) (ELit (LString "resolves through a name that is not UTF-8")))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
@@ -1866,7 +1872,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "moveError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
 (DFunDef false "moveError" ((PVar "src") (PVar "dst") (PVar "e")) (EIf (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EApp (EVar "fromHostText") (EVar "e")) "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e"))))
 (DTypeSig false "refuses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority")))) (EVar "message")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path")))) (EVar "message"))))
+(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EApp (EApp (EDictApp "any") (ELam ((PVar "said")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))) (EVar "message")))) (EListLit (ELit (LString "is outside the granted authority")) (ELit (LString "cannot be resolved to a real path")) (ELit (LString "resolves through a name that is not UTF-8")))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))

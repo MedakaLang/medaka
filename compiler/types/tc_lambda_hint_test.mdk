@@ -140,6 +140,18 @@ test "a leak of a bound the function called writes says nothing of the parameter
     ]
     [(5, False)]
 
+-- The two set bounds share an element, and neither is the whole label.
+test "a leak of a set bound the function called writes says nothing of the parameter" =
+  hinted
+    [
+      "fixed : String -> <Env {\"A\", \"Z\"}> Int",
+      "fixed _ = 2",
+      "",
+      "g : List String -> <Env {\"B\", \"Z\"}> List Int",
+      "g ps = map (p => fixed p) ps",
+    ]
+    [(5, False)]
+
 -- The leak is of `Stdout`, which the row does not hold: no type of `p` changes it.
 test "a leak of a label the row does not hold says nothing of the parameter" =
   hinted

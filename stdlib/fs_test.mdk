@@ -921,6 +921,7 @@ test "a refused path of a copy or a move is the subject of the error" =
       Some "in/a",
       Some "out/b",
       Some "in/a",
+      Some "out/b",
     ]
     (map
       (e => e.subject)
@@ -931,6 +932,10 @@ test "a refused path of a copy or a move is the subject of the error" =
         moveError "in/a" "out/b" (outside "in/a"),
         moveError "in/a" "out/b" (outside "out/b"),
         moveError "in/a" "out/b" "ENOENT: No such file or directory",
+        moveError
+          "in/a"
+          "out/b"
+          "ENOTCAPABLE: out/b resolves through a name that is not UTF-8 or holds U+FFFD",
       ])
 
 test "errCode reads the token that opens a message" = expectAll [
