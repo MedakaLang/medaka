@@ -1,0 +1,59 @@
+-- A value that exists already, whose type holds a function beside a `Ref` or
+-- an array, meets a declared type whose function slot has a wider row: the
+-- function's slot is covariant, and the cell's type is the same on both sides.
+-- A constructor applied at such a type still pins its own type variable.
+type Plain = Int -> Int
+
+type Loud = Int -> <Stdout> Int
+
+inc : Int -> Int
+inc x = x + 1
+
+loud : Int -> <Stdout> Int
+loud x =
+  println "loud"
+  x
+
+made : Unit -> (Plain, Ref Int)
+made _ = (inc, Ref 0)
+
+listed : Unit -> (List Plain, Array Int)
+listed _ = ([inc], [|1|])
+
+use : (Loud, Ref Int) -> <Stdout> Unit
+use (f, r) = println (debug (f !r))
+
+each2 : List (Loud, Ref Int) -> <Stdout> Unit
+each2 xs = each use xs
+
+start : (List Loud, Array Int) -> <Stdout> Unit
+start (hs, _) = each (h => println (debug (h 1))) hs
+
+both : (Int -> <e> Int, Ref Int) -> (Int -> <e> Int) -> <e> Unit
+both (f, _) g =
+  let x = f 1
+  let y = g x
+  ()
+
+signed : (Loud, Ref Int)
+signed = made ()
+
+wrapped : Option (Loud, Ref Int)
+wrapped = Some (made ())
+
+cell : Ref Loud
+cell = Ref inc
+
+picked : Bool -> (Loud, Ref Int)
+picked yes = if yes then made () else (loud, Ref 5)
+
+main =
+  use (made ())
+  each2 [made (), signed]
+  start (listed ())
+  both (made ()) loud
+  use (picked False)
+  println (debug ((!cell) 41))
+  match wrapped
+    Some v => use v
+    None => println "none"

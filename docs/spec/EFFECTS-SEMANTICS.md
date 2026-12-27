@@ -1047,7 +1047,8 @@ expressions); past the bound it is taken to show a `..` and a `/`. What the
 checker does not see stays the runtime's to judge.
 
 **A new value meets the bound declared for its parts.** A list (`[a, b]`,
-`a :: rest`), a tuple and an application, of a constructor or of a function,
+`a :: rest`), an array (`[|a, b|]`), a tuple and an application, of a
+constructor or of a function,
 build a value nothing else holds yet, so the type it is written against gives
 each part its slot, and a
 part that is text with no type of its own (a literal, an append, a plain
@@ -1067,11 +1068,18 @@ its text to it, as a literal passed directly does.
 A container literal (`Map { 1 => "cfg/x" }`, `Set { … }`, a user type's
 `Name { … }`) builds a new value too. Its entries are stored at the type the
 container's `FromEntries` instance gives them, so where the type it is written
-against writes a bound and the container has one such instance, that instance
+against writes a bound or has a function in a slot, and the container has one
+such instance, that instance
 is taken before the entries are read (`DICT-SEMANTICS.md` §3, "At a container
 literal"), and each entry meets its slot as a member of a list does: under
 `Map Int (String @"cfg/*")`, `Map { 1 => "cfg/x" }` is accepted and
-`Map { 1 => "etc/x" }` is refused at the entry. Where two of the container's
+`Map { 1 => "etc/x" }` is refused at the entry. A slot that is a function
+is met the same way: under `Map Int (String -> <Stdout> Unit)`, an entry of
+type `String -> Unit` is stored at the slot's type, and one that reads a file
+is refused at the entry. An array's element is no covariant slot, so what its
+members join at flows into the declared element type where the literal is
+written, and the array has the declared type: `[|quiet|]` is an
+`Array (String -> <Stdout> Unit)` there. Where two of the container's
 `FromEntries` instances can still answer, neither is taken, and the entries
 are read first, as parts with a type of their own.
 
