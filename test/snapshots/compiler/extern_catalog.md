@@ -267,7 +267,7 @@ wasmHostKeys name = match omLookup name (memoGet wasmHostKeyIndex)
 -- Calls that give a result for every argument of their type and do nothing
 -- else: none stops the program, calls back into it, or reads or writes anything
 -- but its arguments and the cell it returns. The VM may run one with no call
--- site of its own, and may run one again.
+-- site of its own.
 export
 totalCalls : List String
 totalCalls = [

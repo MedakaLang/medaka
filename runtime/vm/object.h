@@ -32,7 +32,7 @@ typedef struct {
   /* Of a function a leaf run may finish (`leaf.h`), the words that needs and a
      bound on its steps. Zero for any other function. */
   uint16_t leaf_words, leaf_steps;
-  /* How often a leaf run of this gave up, less how often one finished. Threads
+  /* How often a leaf run of this did not finish, less how often one did. Threads
      that lose an update to it lose some speed. */
   uint16_t leaf_misses;
   /* Zero inside an instruction. At its start, subtract one to get the

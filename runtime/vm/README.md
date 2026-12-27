@@ -172,11 +172,11 @@ words of every stack are zero, so the collector sees no stale pointer in them.
 
 The loader marks every function with some path to a return that calls nothing but
 total externs, writes nothing and only jumps forward (`leaf.h`). Such a callback is
-first tried on the C stack of the library function, without an execution. Where it
-meets a call, a loop, a trap or a limit it gives up before any effect, and the
-callback starts over as an ordinary execution, which reports a fault where it
-always did. A function whose tries keep giving up is no longer tried. Steps and
-peaks are charged alike on both paths.
+first run on the C stack of the library function, without an execution. Where it
+meets a call, a loop or a trap it stops before that instruction, and an ordinary
+execution goes on from there with its locals and operands, so no work is done
+twice and a fault is reported where it always was. A function whose runs keep
+stopping is no longer tried. Steps and peaks are charged alike on both paths.
 
 Every other callback whose native caller has work left holds C stack: an `execute`
 frame, its entry and the library function's own, under 1 KiB together. On the

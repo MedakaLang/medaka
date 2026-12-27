@@ -80,12 +80,38 @@ What changed, largest gain first:
   cached run does not read are built on demand. `path.join` no longer scans a segment
   that has no slash to strip.
 - A library callback is tried as a leaf when any path through it can finish as one,
-  total externs included, and falls back to an execution otherwise.
+  total externs included. One that cannot finish hands its frame to an execution,
+  which goes on at the instruction where the leaf stopped (below).
 - A saturated constrained call of a library function is an exact call, its arguments
   stay on the operand stack, and a total extern runs in place of its wrapper.
 - Native closures and dictionaries proven since the last collection are not proven
   again; constructor arities are a hash table.
 - `mdk_string_compare` compares eight bytes at a time.
+
+### Callbacks that stop part of the way
+
+The first form of the leaf dropped its work when it met an instruction it does not
+run, and an execution began the callback again. A callback that calls a costly total
+extern and then prints ran the extern twice. The leaf now hands over its locals, its
+operands and its place. Five programs of that shape are `evidence/scripts/cb_*`; the
+table has M user instructions, the least of three runs, start-up included, and
+`evidence/callbacks.txt` has the raw numbers with peak memory.
+
+| Program | Baseline | Leaf that restarts | Leaf that goes on | Against the baseline |
+|---|---:|---:|---:|---:|
+| cb_g1, reverses a long string, then prints | 1373.8 | 2395.8 | 1267.4 | -7.7% |
+| cb_g2, joins and searches lines, then prints | 432.7 | 637.9 | 356.6 | -17.6% |
+| cb_g3, searches a text, prints now and then | 440.8 | 437.0 | 303.0 | -31.3% |
+| cb_d1, one call in six stops | 2132.4 | 2431.5 | 2088.4 | -2.1% |
+| cb_m1, joins 600 MB of text | 288.5 | 402.2 | 248.5 | -13.9% |
+
+The twelve scripts keep their gains: measured again, they take 4% to 42% fewer
+instructions than the baseline (`evidence/callbacks.txt`). `stop_test` in
+`test/vm/callback_test.c` counts the calls of an extern that comes before the stop and
+wants exactly one for each element.
+
+Peak memory of `cb_m1` is 1.20 GB in some runs and 2.38 GB in others, on the baseline
+and on the leaf that goes on; the leaf that restarts took 2.37 GB in all three.
 
 Rejected:
 
