@@ -2544,8 +2544,8 @@ public export data MintMarks = MintMarks { mmTyvars : Int, mmEffvars : Int }
 -- A walk that unifies an instance's head with an open goal mints a variable for each
 -- part of the head the goal does not fix, afresh on every path.  Nothing binds one while
 -- the walk runs, so two goals that differ only in the variables minted since the walk
--- started ([wmMarks]) are judged alike and have the same goals below them: the judged and
--- followed tables hold one entry for both (`walkGoalRenamed`).
+-- started ([wmMarks]) are judged alike, have the same goals below them and the same routes: the judged,
+-- followed and route tables hold one entry for both (`walkGoalRenamed`, `routeWalkRecorded`).
 --
 -- An entry is keyed on the whole goal (`sameIfaceDecl` and `monoVecSameGiven`, in a
 -- bucket named by `enteredGoalKey`) and on the fuel left after entering it.  What a walk does below

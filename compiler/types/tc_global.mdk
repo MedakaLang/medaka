@@ -186,8 +186,10 @@ import types.tc_decls_types.{
   KindScope,
   bindingForceFromAst,
   fromAstTypeE,
+  kindScopeOf,
   kindsEq,
   recoveredScope,
+  refuseImplHeadRows,
   reportIfaceArity,
   reportMixedVariables,
   reportWrittenKinds,
@@ -388,20 +390,37 @@ checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
       if reportIfaceArity mctx sc o iface site (listLen tys) then
         ()
       else
-        checkGradedImplTys mctx ce cur o iface 0 tys
-        reportMixedVariables
-          mctx
-          []
-          site
-          (tys ++ flatMap (r => r.requireArgs) wellFormed)
-        reportWrittenKinds
+        checkImplHeadKinds
           mctx
           sc
-          []
+          ce
+          cur
+          IfaceRef { irName = iface, irOrigin = o }
           site
-          (implSlotKinds ce cur o iface 0 tys
-            ++ flatMap (requireSlotKinds sc) wellFormed)
+          tys
+          wellFormed
     go _ = ()
+
+-- The kinds of the head [tys] of an impl of [iface], and of the arguments of its `requires`
+-- clauses [reqs].
+checkImplHeadKinds : ModuleCtx ->
+  KindScope ->
+  ClassEnv ->
+  Int ->
+  IfaceRef ->
+  Option Loc ->
+  List Ty ->
+  List Require ->
+  Unit
+checkImplHeadKinds mctx sc ce cur (IfaceRef { irName = iface, irOrigin = o }) site tys reqs =
+  checkGradedImplTys mctx ce cur o iface 0 tys
+  reportMixedVariables mctx [] site (tys ++ flatMap (r => r.requireArgs) reqs)
+  reportWrittenKinds
+    mctx
+    sc
+    []
+    site
+    (implSlotKinds ce cur o iface 0 tys ++ flatMap (requireSlotKinds sc) reqs)
 
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
 requireArityWrong mctx sc (Require { requireHead = n, requireArgs = args, requireOrigin = o, requireLoc = loc }) =
@@ -1293,7 +1312,8 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- leaf that is no given is reported at the impl.  A super goal no given answers and
 -- no impl row covers (`superRowExists`) is a missing super impl, reported at the impl
 -- whether its head is concrete or parametric.  Direct supers suffice because every
--- impl is checked, the super's own impl included.
+-- impl is checked, the super's own impl included.  An impl whose head is refused is not
+-- checked: a super goal at that head asks for an impl no program may write.
 --
 -- A finding is at the interface name of a written `impl`; a derived one is reported at the `data`/`newtype` declaration that produced it, and
 -- its remedies are a `deriving` clause or a hand-written impl, since a `deriving`
@@ -1316,7 +1336,16 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
     WrittenImpl at => (False, at)
     DerivedImpl _ => (True, derivedImplDeclLoc declLocs tys)
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
-    Some r if listLen (ceRowTyparams r) == listLen tys =>
+    Some r if listLen (ceRowTyparams r) == listLen tys
+      && isNonEmptyL (ceRowSupers r)
+      && not
+        (implHeadRefused
+          mctx
+          ce
+          cur
+          IfaceRef { irName = iface, irOrigin = o }
+          implSource
+          tys) =>
       let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
       let roots = implHeadTypeVarRoots implTvMap
       let headIds = omFromNames (map (p => intToString (snd p)) roots) omEmpty
@@ -1358,6 +1387,25 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
         (ceRowSupers r)
     _ => ()
 checkImplSuperContexts _mctx _ _ _ _ _ = ()
+
+-- Whether the declaration checks refuse the head [tys] of an impl of [iface]: the same
+-- judgments again, read off the detection counter, which a report already made still moves.
+-- Those made for every impl before this one are asked again only in a program that has an
+-- error.
+implHeadRefused : ModuleCtx ->
+  ClassEnv ->
+  Int ->
+  IfaceRef ->
+  ImplSource ->
+  List Ty ->
+  Bool
+implHeadRefused mctx ce cur iface source tys =
+  let site = implIfaceLoc source
+  let judged _ =
+    refuseImplHeadRows mctx site tys
+    checkImplHeadKinds mctx (kindScopeOf mctx) ce cur iface site tys []
+  fst (erredDuring mctx (_ => implHeadMonos mctx tys))
+    || mctx.mcGraph.typeErrorsSticky.value && fst (erredDuring mctx judged)
 
 -- The span of the `data`/`newtype` declaration a derived impl's head names.
 derivedImplDeclLoc : OrdMap Loc -> List Ty -> Option Loc

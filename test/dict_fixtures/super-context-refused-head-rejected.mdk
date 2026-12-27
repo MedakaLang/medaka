@@ -1,0 +1,26 @@
+-- §3 W-super: an impl whose head is itself refused has that one error.  Its super goal at that
+-- head asks for an impl no program may write.
+data P (e : Effect) a = P (Unit -> <e> a)
+interface Base a where
+  base : a -> Int
+interface Named a requires Base a where
+  nm : a -> Int
+interface GBase (f : Effect -> Type -> Type) where
+  gb : f e a -> f e a
+interface GNamed (f : Effect -> Type -> Type) requires GBase f where
+  gn : f e a -> f e a
+impl Base String where
+  base _ = 1
+impl GBase P where
+  gb x = x
+impl Named (String @FileRead "a/*") where
+  nm _ = 1
+impl Named <Stdout> where
+  nm _ = 2
+impl Named (<Stdout> Int) where
+  nm _ = 3
+impl Named Option where
+  nm _ = 4
+impl GNamed (P e) where
+  gn x = x
+main = println 1

@@ -22,7 +22,7 @@ import test.{
 import frontend.ast.{ImplSource(..), Route(..), Ty, TyConOrigin(..)}
 import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
-import support.util.{joinNl, splitOnChar}
+import support.util.{allList, joinNl, splitOnChar}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.tc_solve_entail.{
   enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
@@ -34,6 +34,7 @@ import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
 import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
 import types.tc_state.{probeGraphCtx}
+import types.tc_unify.{freshEffvar}
 import types.tc_types.{
   HeadScope(..),
   ImplRow(..),
@@ -429,4 +430,34 @@ test "a recorded walk gives a second destination the routes and the note of the 
     expectEqual (["scalar:Int"], True, False) first,
     expectEqual first second,
     expectEqual 1 builds.value,
+  ]
+
+-- An instance head's row variable is a fresh one on each path of a walk, and no route names
+-- it.  One that stood before the walk is a goal's own.
+test "goals that differ only in a row the walk minted share their routes, and no others do" =
+  let mctx = fresh ()
+  let arrowAt row = [TFun intM row intM]
+  let open = _ => EffRow [] (Some (freshEffvar mctx ()))
+  let before1 = open ()
+  let before2 = open ()
+  let walk = reqWalkSeed mctx.mcGraph (ifaceOf "Sz") [boxOf intM]
+  let builds = Ref 0
+  let walked row = routeWalkMemoized (siteFor mctx) "" (ScopeId 0) (arrowAt
+    row) (rowOf 0 "Sz" "x : Box a") walk (_ =>
+    builds := builds.value + 1
+    [RScalar "Int"])
+  let built rows =
+    let start = builds.value
+    let routes = map walked rows
+    if allList (r => map routeTag r == ["scalar:Int"]) routes then
+      builds.value - start
+    else
+      0 - 1
+  let minted = built [open (), open (), open ()]
+  let standing = built [before1, before2, before1]
+  let closed = built [EffRow [atomBuiltin "Stdout" PUnit] None]
+  expectAll [
+    expectEqual 1 minted,
+    expectEqual 2 standing,
+    expectEqual 1 closed,
   ]

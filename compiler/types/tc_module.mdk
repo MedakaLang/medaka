@@ -1918,6 +1918,9 @@ holdsCellOf name ids (other, scheme) =
 -- (`reportUnsolvedExport`), and the signature that asks for settles all of them.  An input of
 -- a REPL session is not judged: the session holds the bindings it keeps to a closed type
 -- itself (`savedBindings`, compiler/tools/repl_session.mdk).
+--
+-- `main` is the program body: no binding reads it, so it is not judged, and what its type
+-- leaves open (`main = exit 0`) is published settled (`settledBody`).
 closeExports : ModuleCtx ->
   OrdMap Unit ->
   OrdMap (List (List Pat, Expr)) ->
@@ -1940,13 +1943,19 @@ closeExports mctx exported grouped schemes
       published
     else
       let bindings = map (openBindingOf liveIds fixedRows contexts) published
-      let (types, rows) = refuseOpen mctx exported grouped bindings
+      let judged = omDelete "main" exported
+      let (types, rows) = refuseOpen mctx judged grouped bindings
       let refused = RefusedParts {
         rpTypes = idSetOf types Map.empty,
         rpRows = rows,
         rpAuthorities = authorities,
       }
-      map (b => (b.obName, quantifyingRefused refused b)) bindings
+      let publishedAs b =
+        if b.obName == "main" && omHasKey "main" exported then
+          settledBody mctx refused b
+        else
+          quantifyingRefused refused b
+      map (b => (b.obName, publishedAs b)) bindings
 
 -- The inferred context of each top-level binding.  A local binding's is kept under the
 -- binding id 0, in the same table.
@@ -2183,6 +2192,28 @@ quantifyingRefused refused b =
     force
     mono
 
+-- The scheme of the program body [b]: `Unit` for each type variable and the pure row for each
+-- row it leaves open, so that it reads the same to every importer.  The module's own variables
+-- stay open, and a goal on one still has its own error.
+settledBody : ModuleCtx -> RefusedParts -> OpenBinding -> Scheme
+settledBody mctx refused b =
+  let (Forall ids rows auths residual force mono) = quantifyingRefused refused b
+  let types =
+    map
+      (cell => (tyvarId cell, tconBuiltin "Unit"))
+      (filterList (c => not (isPoisoned mctx (tyvarId c))) b.obTypes)
+  let effects =
+    map
+      (i => (i, Ref (ELink 0 pureRow)))
+      (filterList (i => not (IdMap.has i refused.rpRows)) b.obRows)
+  Forall
+    ids
+    rows
+    auths
+    residual
+    force
+    (substMono mctx.mcGraph types effects [] mono)
+
 -- [owner] is the value the open part is of, which the annotation goes on: one on a
 -- function that reads the value would leave it open.
 reportOpenExport : ModuleCtx ->
@@ -2201,7 +2232,10 @@ reportOpenExport mctx grouped owner b =
     (openExportMsg b.obName (withBlanks mctx b.obContext b) owner.obName)
     (openExportHelp
       owner.obName
-      (withBlanks mctx [] owner)
+      (if owner.obName == b.obName then
+        None
+      else
+        Some (withBlanks mctx [] owner))
       (functionScheme owner.obScheme))
     None
 

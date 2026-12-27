@@ -152,14 +152,14 @@ test "nothing an importer builds on an open cell is a second error" = expectAll
       (codesOf (relayed "cell : Ref (Option Int)\ncell = Ref None")),
   ]
 
-test "the error names the binding and its help the signature to write" =
+test "the error names the binding, and its help writes no signature with a blank in it" =
   expectEqual
     (Ok [
       (
         "lib",
         open,
         "exported binding `cell` has the type `Ref (List _)`, and nothing in this module determines the part shown as `_`; an importing module cannot determine it",
-        "give `cell` a type signature, `cell : Ref (List _)` with what you mean in place of each `_`",
+        "give `cell` a type signature that says what stands at each `_`",
       ),
     ])
     (errorsOf [("lib", "export\ncell = Ref []\n")])
@@ -171,7 +171,7 @@ test "a function that reads a private open cell is refused, and the help names t
         "lib",
         open,
         "exported binding `get` has the type `Unit -> List _`, and nothing in this module determines the part shown as `_`, which belongs to the value `cell`; an importing module cannot determine it",
-        "give `cell` a type signature, `cell : Ref (List _)` with what you mean in place of each `_`",
+        "give `cell`, whose type here is `Ref (List _)`, a type signature that says what stands at each `_`",
       ),
     ])
     (errorsOf [
@@ -259,7 +259,7 @@ test "an open authority or row in the context alone is refused, and no importer 
 test "a function made by application may take a parameter instead" =
   expectEqual
     (Ok [
-      "give `total` a type signature, `total : _ Int -> Int` with what you mean in place of each `_`. If `total` should work at every type, give it a parameter instead",
+      "give `total` a type signature that says what stands at each `_`. If `total` should work at every type, give it a parameter instead",
     ])
     (map
       (map ((_, _, _, help) => help))
@@ -448,6 +448,40 @@ test "a test sibling may use a private open cell" =
           """,
       ),
     ])
+
+-- `main` is the program body, which no binding may read.
+test "an exported main is accepted whatever its type leaves open" =
+  expectAll
+    (map
+      (body => expectEqual (Ok []) (libCodes "export\nmain = \{body}\n"))
+      ["exit 0", "panic \"x\"", "\n  println \"a\"\n  exit 1", "Ref None"])
+
+test "a value beside main that it reads is still refused" =
+  expectEqual
+    (Ok [open])
+    (libCodes "export\ncell = Ref []\nexport\nmain = cell\n")
+
+test "an importer reads an open main at Unit whichever importer comes first" =
+  let lib = ("lib", "export\nmain = panic \"x\"\n")
+  let user mid ty = (
+    mid,
+    "import lib.{main as body}\nexport\nuse : \{ty}\nuse = body\n",
+  )
+  let mismatches modules =
+    map
+      (filter ((_, code) => code == "T-TYPE-MISMATCH"))
+      (codesOf (lib :: modules))
+  let int = user "int" "Int"
+  let unit = user "unit" "Unit"
+  let text = user "text" "String"
+  expectAll [
+    expectEqual
+      (Ok [("int", "T-TYPE-MISMATCH"), ("text", "T-TYPE-MISMATCH")])
+      (mismatches [unit, int, text]),
+    expectEqual
+      (Ok [("text", "T-TYPE-MISMATCH"), ("int", "T-TYPE-MISMATCH")])
+      (mismatches [text, int, unit]),
+  ]
 
 test "an input of a session is left to the session" =
   let inputs = { defaultDriveInputs |

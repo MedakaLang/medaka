@@ -119,6 +119,9 @@ Six clauses make the rule total, each the site of a measured defect:
      `public export`. An `export import` adds nothing to judge, since the source module's
      own exports were judged there. A module is judged alike whether it is an entry or is
      imported, so checking one file and building the program that loads it agree.
+   - An exported `main` is not judged. It is the program body, which no other binding may
+     read, so `export main = exit 0` is accepted; what its type leaves open is published at
+     `Unit`, and an open row at the pure row, so its type does not depend on an importer.
    - A variable only private bindings hold is accepted. The module's test sibling may use
      such a binding, and its use fixes the variable: the sibling is the one module that sees
      private names, so no second module can disagree with it.

@@ -1,5 +1,5 @@
 # META
-source_lines=15797
+source_lines=15773
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -3421,19 +3421,23 @@ ffiCrossableHead n =
     || n == "Array"
     || isFixedIntHead n
 
--- The fixed-width integers cross as their C twins (FFI-ABI.md §2.1b): the
--- tagged ones as the narrow C type, with the extension C's ABI expects written
--- as the LLVM attribute so the platform's rule applies, and `U64`/`I64` as the
--- 64-bit payload of their cell.
+-- The parameter type of a head that crosses as a C type narrower than 64 bits:
+-- `Bool` as C's `bool` (FFI-ABI.md §2.1a) and the tagged fixed-width integers as
+-- their C twins (§2.1b).  The attribute is the extension C's ABI expects of a
+-- caller.  A runtime extern never comes here: `ffiSigOf` answers only for a
+-- `ForeignBinding`, and the runtime's own C returns a `Bool` as a full word.
 ffiNarrowTy : String -> Option String
+ffiNarrowTy "Bool" = Some "i8 zeroext"
 ffiNarrowTy "U8" = Some "i8 zeroext"
 ffiNarrowTy "U16" = Some "i16 zeroext"
 ffiNarrowTy "U32" = Some "i32 zeroext"
 ffiNarrowTy "I32" = Some "i32 signext"
 ffiNarrowTy _ = None
 
--- The bare LLVM type of a narrow head.
+-- The bare LLVM type of a narrow head.  A `Bool` is `i8`, not `i1`: an `i1`
+-- result is the byte's low bit, which reads a C byte of 2 as false.
 ffiNarrowBits : String -> String
+ffiNarrowBits "Bool" = "i8"
 ffiNarrowBits "U8" = "i8"
 ffiNarrowBits "U16" = "i16"
 ffiNarrowBits "U32" = "i32"
@@ -3441,7 +3445,7 @@ ffiNarrowBits "I32" = "i32"
 ffiNarrowBits _ = "i64"
 
 -- ── the C types, per FFI-ABI.md §2 ──────────────────────────────────────────
--- §2.1 immediates cross as plain `int64_t` (untagged); §2.2 `Float` crosses as an
+-- §2.1 `Int` and `Char` cross as plain `int64_t` (untagged); §2.2 `Float` crosses as an
 -- unboxed `double`, never as the cell pointer; §2.3/§2.4 `String`/`Array Int`
 -- cross as a `ptr`.  §2.6 `Unit` has no C type at all — see `ffiValueParams`.
 ffiCParamTy : String -> String
@@ -3450,19 +3454,14 @@ ffiCParamTy "String" = "ptr"
 ffiCParamTy "Array" = "ptr"
 ffiCParamTy t = optionOr "i64" (ffiNarrowTy t)
 
--- A return attribute precedes its type (`zeroext i8`), where a parameter's
--- follows it.
+-- A narrow result carries no `zeroext` or `signext`: on a return the attribute
+-- states that the callee extended the register, and AAPCS64 (Linux on AArch64)
+-- leaves the bits above an 8- or 16-bit result unspecified.
 ffiCRetTy : String -> String
 ffiCRetTy "Unit" = "void"
 ffiCRetTy "Float" = "double"
 ffiCRetTy "String" = "ptr"
-ffiCRetTy t = match ffiNarrowTy t
-  Some _ => "\{ffiNarrowAttr t} \{ffiNarrowBits t}"
-  None => "i64"
-
-ffiNarrowAttr : String -> String
-ffiNarrowAttr "I32" = "signext"
-ffiNarrowAttr _ = "zeroext"
+ffiCRetTy t = ffiNarrowBits t
 
 -- §2.6: a `Unit` PARAMETER marshals to nothing — it does not appear in the C
 -- call's argument list.  Dropped from the `declare` and the call site alike, by
@@ -3573,9 +3572,9 @@ ffiMarshalOut e outs ("Array" :: ts) (a :: rest) =
   let buf = ffiArrayIntOut e outs a
   let (cs, bufs) = ffiMarshalOut e ((a, buf) :: outs) ts rest
   (("ptr", buf) :: cs, (a, buf) :: bufs)
--- §2.1b: a tagged fixed-width value is in its type's range by construction, so
--- narrowing the untagged word to the C type loses nothing; `U64`/`I64` hand C
--- the cell's payload.
+-- §2.1a, §2.1b: a `Bool` is 0 or 1 and a tagged fixed-width value is in its
+-- type's range by construction, so narrowing the untagged word to the C type
+-- loses nothing; `U64`/`I64` hand C the cell's payload.
 ffiMarshalOut e outs (t :: ts) (a :: rest)
   | isSome (ffiNarrowTy t) =
     let n = freshReg e
@@ -3587,7 +3586,7 @@ ffiMarshalOut e outs (t :: ts) (a :: rest)
     let c = ("i64", unboxU64 e a)
     let (cs, bufs) = ffiMarshalOut e outs ts rest
     (c :: cs, bufs)
--- §2.1: `Int`/`Bool`/`Char` are immediates — `ashr 1` to the plain C scalar.
+-- §2.1: `Int`/`Char` are immediates — `ashr 1` to the plain C scalar.
 ffiMarshalOut e outs (t :: ts) (a :: rest)
   | ffiCrossableHead t =
     let c = ("i64", untagInt e a)
@@ -3713,27 +3712,15 @@ ffiEmitCall e fname "Array" _ =
 -- `(x << 1) | 1`, and the `LTy` follows the DECLARED head so `Bool`/`Char`
 -- results print and branch as themselves.
 --
--- 🚨 TAGGING ALONE IS NOT ENOUGH FOR `Bool`/`Char` (#2128).  `tagInt` is a
--- faithful re-tag of WHATEVER 63-bit payload C handed back, and for `Int` that
--- is exactly right — every `i64` is a valid `Int`.  `Bool` and `Char` are not
--- like that: their native reps are SUBSETS of the immediate space (§8.1), and a
--- user's C function is under no obligation to stay inside them.  The stdlib
--- predicate externs elsewhere in this file also `tagInt` a raw `r`, but they
--- call OUR OWN C in `runtime/medaka_rt.c`, written to return exactly 0 or 1; a
--- foreign library was never told that contract.  Before this arm normalised,
--- `long long cTruthy(void){ return 42; }` behind `extern cTruthy : Unit ->
--- <FFI "…"> Bool` produced the word 85, which is NEITHER `3` (True) nor `1`
--- (False) — and the two constructs that read a Bool DISAGREED on it: `if`
--- untags and tests `!= 0` (emitIf), so it took the True branch, while `match`
--- compares the immediate word against 3/1 exactly (emitRefutMatch), so it fell
--- off the end into E-NONEXHAUSTIVE-MATCH.  Same program, same value, two
--- answers.  So:
---
---   * `Bool` is NORMALISED, not merely tagged — C's own truthiness rule (0 is
---     false, every other bit pattern is true) is applied at the boundary, which
---     is the convention every C caller already writes to, and the result is one
---     of the exactly two words `if` and `match` both agree about.
---   * `Char` is VALIDATED and TRAPS — see ffiNormalizeChar.
+-- The native reps of `Bool` and `Char` are subsets of the immediate space
+-- (§8.1), and a foreign function is not bound to stay inside them, so neither is
+-- merely tagged: `Bool` is normalised (`ffiNormalizeBool`) and `Char` is
+-- validated (`ffiNormalizeChar`).  The predicates of `runtime/medaka_rt.c` are
+-- tagged as they are, because that C is written to return exactly 0 or 1.
+ffiEmitCall e fname "Bool" cargs =
+  let r = freshReg e
+  emit e (rtLine e r (ffiCRetTy "Bool") fname cargs)
+  (ffiNormalizeBool e r, LTBool)
 -- §2.1b: a narrow result is read at its C width and extended here, never by
 -- trusting the register's upper bits, so it is in its type's range by
 -- construction; a `U64` or `I64` result is boxed in its own cell.
@@ -3756,29 +3743,23 @@ ffiEmitCall e fname rty cargs
   | ffiCrossableHead rty =
     let r = freshReg e
     emit e (rtLine e r "i64" fname cargs)
-    if rty == "Bool" then
-      (ffiNormalizeBool e r, LTBool)
-    else if rty == "Char" then
+    if rty == "Char" then
       (ffiNormalizeChar e fname r, LTChar)
-    else if rty == "Int" then
-      (ffiCheckInt e fname r, LTInt)
     else
-      (tagInt e r, ffiImmediateLTy rty)
+      (ffiCheckInt e fname r, LTInt)
   | otherwise =
     gapE
       e
       "non-crossable return type '\{rty}' reached the FFI lowering (compiler/FFI-ABI.md section 1)"
 
--- Inbound `Bool`: collapse an arbitrary C `long long` onto the two words the
--- rest of the backend recognises, using C's own truthiness rule.  `icmp ne 0` →
--- `zext` → `tagInt` yields `1` for 0 and `3` for anything else, so `if`'s
--- untag-and-test-nonzero and `match`'s exact-word compare can no longer
--- disagree.  In-range 0/1 round-trips unchanged, so this is a widening of what
--- is handled correctly, never a change to what already worked.
+-- Inbound `Bool`: the byte C returned, onto the two words the rest of the
+-- backend recognises: `1` for 0 and `3` for any other byte.  `if` tests the
+-- untagged word for nonzero and `match` compares it with 3 and 1 exactly, so any
+-- third word would make them disagree.
 ffiNormalizeBool : Emit -> String -> String
 ffiNormalizeBool e r =
   let b = freshReg e
-  emit e "  \{b} = icmp ne i64 \{r}, 0"
+  emit e "  \{b} = icmp ne i8 \{r}, 0"
   let z = freshReg e
   emit e "  \{z} = zext i1 \{b} to i64"
   tagInt e z
@@ -3868,11 +3849,6 @@ ffiCheckInt e fname r =
   emit e "  unreachable"
   emit e (okL ++ ":")
   tagInt e r
-
-ffiImmediateLTy : String -> LTy
-ffiImmediateLTy "Bool" = LTBool
-ffiImmediateLTy "Char" = LTChar
-ffiImmediateLTy _ = LTInt
 
 emitBin : Emit ->
   OrdMap (String, LTy) ->
@@ -16448,12 +16424,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "ffiCrossableHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "ffiCrossableHead" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LString "Int"))) (EBinOp "==" (EVar "n") (ELit (LString "Float")))) (EBinOp "==" (EVar "n") (ELit (LString "Bool")))) (EBinOp "==" (EVar "n") (ELit (LString "Char")))) (EBinOp "==" (EVar "n") (ELit (LString "String")))) (EBinOp "==" (EVar "n") (ELit (LString "Unit")))) (EBinOp "==" (EVar "n") (ELit (LString "Array")))) (EApp (EVar "isFixedIntHead") (EVar "n"))))
 (DTypeSig false "ffiNarrowTy" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "ffiNarrowTy" ((PLit (LString "Bool"))) (EApp (EVar "Some") (ELit (LString "i8 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "i8 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "i16 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LString "i32 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "I32"))) (EApp (EVar "Some") (ELit (LString "i32 signext"))))
 (DFunDef false "ffiNarrowTy" (PWild) (EVar "None"))
 (DTypeSig false "ffiNarrowBits" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ffiNarrowBits" ((PLit (LString "Bool"))) (ELit (LString "i8")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U8"))) (ELit (LString "i8")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U16"))) (ELit (LString "i16")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U32"))) (ELit (LString "i32")))
@@ -16468,10 +16446,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ffiCRetTy" ((PLit (LString "Unit"))) (ELit (LString "void")))
 (DFunDef false "ffiCRetTy" ((PLit (LString "Float"))) (ELit (LString "double")))
 (DFunDef false "ffiCRetTy" ((PLit (LString "String"))) (ELit (LString "ptr")))
-(DFunDef false "ffiCRetTy" ((PVar "t")) (EMatch (EApp (EVar "ffiNarrowTy") (EVar "t")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowAttr") (EVar "t")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "t")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "i64")))))
-(DTypeSig false "ffiNarrowAttr" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ffiNarrowAttr" ((PLit (LString "I32"))) (ELit (LString "signext")))
-(DFunDef false "ffiNarrowAttr" (PWild) (ELit (LString "zeroext")))
+(DFunDef false "ffiCRetTy" ((PVar "t")) (EApp (EVar "ffiNarrowBits") (EVar "t")))
 (DTypeSig false "ffiValueParams" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ffiValueParams" ((PList)) (EListLit))
 (DFunDef false "ffiValueParams" ((PCons (PLit (LString "Unit")) (PVar "rest"))) (EApp (EVar "ffiValueParams") (EVar "rest")))
@@ -16507,17 +16482,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Float")) (PVar "cargs")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "d")) (ELit (LString "double"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "d")) (EVar "LTFloat")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "String")) (PVar "cargs")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "p")) (ELit (LString "ptr"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_ffi_str_in"))) (EListLit (ETuple (ELit (LString "ptr")) (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Array")) PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returns 'Array Int', which has no length channel in a C return value (compiler/FFI-ABI.md section 2.4 specifies pointer PLUS length). Use an OUT-PARAMETER instead: declare the array as a parameter, allocate it on the Medaka side, and have the C side fill it in place — section 2.4 copies the buffer back into your array after the call returns")))))
-(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PVar "rty") (PVar "cargs")) (EIf (EApp (EVar "isSome") (EApp (EVar "ffiNarrowTy") (EVar "rty"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (EVar "rty"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "x") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "ext") (EIf (EBinOp "==" (EVar "rty") (ELit (LString "I32"))) (ELit (LString "sext")) (ELit (LString "zext")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "ext"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "rty")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "x")) (EVar "LTInt")))) (EIf (EApp (EVar "isU64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxU64") (EVar "e")) (EVar "r")) (EVar "LTU64")))) (EIf (EApp (EVar "isI64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxI64") (EVar "e")) (EVar "r")) (EVar "LTI64")))) (EIf (EApp (EVar "ffiCrossableHead") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Bool"))) (ETuple (EApp (EApp (EVar "ffiNormalizeBool") (EVar "e")) (EVar "r")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Char"))) (ETuple (EApp (EApp (EApp (EVar "ffiNormalizeChar") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTChar")) (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Int"))) (ETuple (EApp (EApp (EApp (EVar "ffiCheckInt") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTInt")) (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EApp (EVar "ffiImmediateLTy") (EVar "rty")))))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "non-crossable return type '")) (EApp (EVar "$core.display") (EVar "rty"))) (ELit (LString "' reached the FFI lowering (compiler/FFI-ABI.md section 1)")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Bool")) (PVar "cargs")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (ELit (LString "Bool")))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "ffiNormalizeBool") (EVar "e")) (EVar "r")) (EVar "LTBool")))))
+(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PVar "rty") (PVar "cargs")) (EIf (EApp (EVar "isSome") (EApp (EVar "ffiNarrowTy") (EVar "rty"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (EVar "rty"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "x") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "ext") (EIf (EBinOp "==" (EVar "rty") (ELit (LString "I32"))) (ELit (LString "sext")) (ELit (LString "zext")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "ext"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "rty")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "x")) (EVar "LTInt")))) (EIf (EApp (EVar "isU64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxU64") (EVar "e")) (EVar "r")) (EVar "LTU64")))) (EIf (EApp (EVar "isI64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxI64") (EVar "e")) (EVar "r")) (EVar "LTI64")))) (EIf (EApp (EVar "ffiCrossableHead") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Char"))) (ETuple (EApp (EApp (EApp (EVar "ffiNormalizeChar") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTChar")) (ETuple (EApp (EApp (EApp (EVar "ffiCheckInt") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTInt"))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "non-crossable return type '")) (EApp (EVar "$core.display") (EVar "rty"))) (ELit (LString "' reached the FFI lowering (compiler/FFI-ABI.md section 1)")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "ffiNormalizeBool" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ffiNormalizeBool" ((PVar "e") (PVar "r")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " = icmp ne i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 0"))))) (DoLet false false (PVar "z") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "z"))) (ELit (LString " = zext i1 "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " to i64"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "z")))))
+(DFunDef false "ffiNormalizeBool" ((PVar "e") (PVar "r")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " = icmp ne i8 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 0"))))) (DoLet false false (PVar "z") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "z"))) (ELit (LString " = zext i1 "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " to i64"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "z")))))
 (DTypeSig false "ffiNormalizeChar" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiNormalizeChar" ((PVar "e") (PVar "fname") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))) (DoLet false false (PVar "okL") (EBinOp "++" (ELit (LString "ffichar_ok")) (EVar "n"))) (DoLet false false (PVar "badL") (EBinOp "++" (ELit (LString "ffichar_bad")) (EVar "n"))) (DoLet false false (PVar "inRange") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "belowSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "aboveSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "notSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "c") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 1114112"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "belowSurr"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 55296"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "aboveSurr"))) (ELit (LString " = icmp ugt i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 57343"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "notSurr"))) (ELit (LString " = or i1 "))) (EApp (EVar "$core.display") (EVar "belowSurr"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "aboveSurr"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " = and i1 "))) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "notSurr"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  br i1 ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "okL"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "badL"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "badL") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "msg") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returned a value that is not a valid Char: a Char must be a Unicode scalar, i.e. in 0..1114111 excluding the UTF-16 surrogates 55296..57343 (compiler/FFI-ABI.md section 2.1); the C function must return a valid Unicode scalar for a 'Char' result")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_panic"))) (EApp (EVar "i64Ops") (EListLit (EVar "msg")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "okL") (ELit (LString ":"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")))))
 (DTypeSig false "ffiCheckInt" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiCheckInt" ((PVar "e") (PVar "fname") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))) (DoLet false false (PVar "okL") (EBinOp "++" (ELit (LString "ffiint_ok")) (EVar "n"))) (DoLet false false (PVar "badL") (EBinOp "++" (ELit (LString "ffiint_bad")) (EVar "n"))) (DoLet false false (PVar "t") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "back") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "fits") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " = shl i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 1"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "back"))) (ELit (LString " = ashr i64 "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ", 1"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "fits"))) (ELit (LString " = icmp eq i64 "))) (EApp (EVar "$core.display") (EVar "back"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  br i1 ")) (EApp (EVar "$core.display") (EVar "fits"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "okL"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "badL"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "badL") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "msg") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returned an int64_t outside Int's range -4611686018427387904..4611686018427387903 (compiler/FFI-ABI.md section 2.1a); declare the result I64 to receive the full int64_t range")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_panic"))) (EApp (EVar "i64Ops") (EListLit (EVar "msg")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "okL") (ELit (LString ":"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")))))
-(DTypeSig false "ffiImmediateLTy" (TyFun (TyCon "String") (TyCon "LTy")))
-(DFunDef false "ffiImmediateLTy" ((PLit (LString "Bool"))) (EVar "LTBool"))
-(DFunDef false "ffiImmediateLTy" ((PLit (LString "Char"))) (EVar "LTChar"))
-(DFunDef false "ffiImmediateLTy" (PWild) (EVar "LTInt"))
 (DTypeSig false "emitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyTuple (TyCon "String") (TyCon "LTy"))))))))))
 (DFunDef false "emitBin" ((PVar "e") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "site")) (EIf (EApp (EVar "isCmpOp") (EVar "op")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")) (EIf (EApp (EVar "isArithOp") (EVar "op")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitArith") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")) (EVar "site")) (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EBlock (DoLet false false (PTuple (PVar "lv") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "l"))) (DoLet false false (PTuple (PVar "rv") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (ELit (LString "Cons"))) (EListLit (EVar "lv") (EVar "rv"))))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EApp (EApp (EApp (EVar "emitConcatChain") (EVar "e")) (EVar "env")) (EApp (EApp (EVar "flattenConcat") (EVar "l")) (EListLit (EVar "r")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "unsupported binary operator '")) (EVar "op")) (ELit (LString "'")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "flattenConcat" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "CExpr")))))
@@ -19102,12 +19074,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "ffiCrossableHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "ffiCrossableHead" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LString "Int"))) (EBinOp "==" (EVar "n") (ELit (LString "Float")))) (EBinOp "==" (EVar "n") (ELit (LString "Bool")))) (EBinOp "==" (EVar "n") (ELit (LString "Char")))) (EBinOp "==" (EVar "n") (ELit (LString "String")))) (EBinOp "==" (EVar "n") (ELit (LString "Unit")))) (EBinOp "==" (EVar "n") (ELit (LString "Array")))) (EApp (EVar "isFixedIntHead") (EVar "n"))))
 (DTypeSig false "ffiNarrowTy" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "ffiNarrowTy" ((PLit (LString "Bool"))) (EApp (EVar "Some") (ELit (LString "i8 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "i8 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "i16 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LString "i32 zeroext"))))
 (DFunDef false "ffiNarrowTy" ((PLit (LString "I32"))) (EApp (EVar "Some") (ELit (LString "i32 signext"))))
 (DFunDef false "ffiNarrowTy" (PWild) (EVar "None"))
 (DTypeSig false "ffiNarrowBits" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ffiNarrowBits" ((PLit (LString "Bool"))) (ELit (LString "i8")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U8"))) (ELit (LString "i8")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U16"))) (ELit (LString "i16")))
 (DFunDef false "ffiNarrowBits" ((PLit (LString "U32"))) (ELit (LString "i32")))
@@ -19122,10 +19096,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ffiCRetTy" ((PLit (LString "Unit"))) (ELit (LString "void")))
 (DFunDef false "ffiCRetTy" ((PLit (LString "Float"))) (ELit (LString "double")))
 (DFunDef false "ffiCRetTy" ((PLit (LString "String"))) (ELit (LString "ptr")))
-(DFunDef false "ffiCRetTy" ((PVar "t")) (EMatch (EApp (EVar "ffiNarrowTy") (EVar "t")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowAttr") (EVar "t")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "t")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "i64")))))
-(DTypeSig false "ffiNarrowAttr" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ffiNarrowAttr" ((PLit (LString "I32"))) (ELit (LString "signext")))
-(DFunDef false "ffiNarrowAttr" (PWild) (ELit (LString "zeroext")))
+(DFunDef false "ffiCRetTy" ((PVar "t")) (EApp (EVar "ffiNarrowBits") (EVar "t")))
 (DTypeSig false "ffiValueParams" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ffiValueParams" ((PList)) (EListLit))
 (DFunDef false "ffiValueParams" ((PCons (PLit (LString "Unit")) (PVar "rest"))) (EApp (EVar "ffiValueParams") (EVar "rest")))
@@ -19161,17 +19132,14 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Float")) (PVar "cargs")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "d")) (ELit (LString "double"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "d")) (EVar "LTFloat")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "String")) (PVar "cargs")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "p")) (ELit (LString "ptr"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_ffi_str_in"))) (EListLit (ETuple (ELit (LString "ptr")) (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Array")) PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returns 'Array Int', which has no length channel in a C return value (compiler/FFI-ABI.md section 2.4 specifies pointer PLUS length). Use an OUT-PARAMETER instead: declare the array as a parameter, allocate it on the Medaka side, and have the C side fill it in place — section 2.4 copies the buffer back into your array after the call returns")))))
-(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PVar "rty") (PVar "cargs")) (EIf (EApp (EVar "isSome") (EApp (EVar "ffiNarrowTy") (EVar "rty"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (EVar "rty"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "x") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "ext") (EIf (EBinOp "==" (EVar "rty") (ELit (LString "I32"))) (ELit (LString "sext")) (ELit (LString "zext")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "ext"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "rty")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "x")) (EVar "LTInt")))) (EIf (EApp (EVar "isU64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxU64") (EVar "e")) (EVar "r")) (EVar "LTU64")))) (EIf (EApp (EVar "isI64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxI64") (EVar "e")) (EVar "r")) (EVar "LTI64")))) (EIf (EApp (EVar "ffiCrossableHead") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Bool"))) (ETuple (EApp (EApp (EVar "ffiNormalizeBool") (EVar "e")) (EVar "r")) (EVar "LTBool")) (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Char"))) (ETuple (EApp (EApp (EApp (EVar "ffiNormalizeChar") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTChar")) (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Int"))) (ETuple (EApp (EApp (EApp (EVar "ffiCheckInt") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTInt")) (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EApp (EVar "ffiImmediateLTy") (EVar "rty")))))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "non-crossable return type '")) (EApp (EVar "$core.display") (EVar "rty"))) (ELit (LString "' reached the FFI lowering (compiler/FFI-ABI.md section 1)")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Bool")) (PVar "cargs")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (ELit (LString "Bool")))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "ffiNormalizeBool") (EVar "e")) (EVar "r")) (EVar "LTBool")))))
+(DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PVar "rty") (PVar "cargs")) (EIf (EApp (EVar "isSome") (EApp (EVar "ffiNarrowTy") (EVar "rty"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (EApp (EVar "ffiCRetTy") (EVar "rty"))) (EVar "fname")) (EVar "cargs")))) (DoLet false false (PVar "x") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "ext") (EIf (EBinOp "==" (EVar "rty") (ELit (LString "I32"))) (ELit (LString "sext")) (ELit (LString "zext")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "ext"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ffiNarrowBits") (EVar "rty")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "x")) (EVar "LTInt")))) (EIf (EApp (EVar "isU64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxU64") (EVar "e")) (EVar "r")) (EVar "LTU64")))) (EIf (EApp (EVar "isI64Head") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxI64") (EVar "e")) (EVar "r")) (EVar "LTI64")))) (EIf (EApp (EVar "ffiCrossableHead") (EVar "rty")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (EIf (EBinOp "==" (EVar "rty") (ELit (LString "Char"))) (ETuple (EApp (EApp (EApp (EVar "ffiNormalizeChar") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTChar")) (ETuple (EApp (EApp (EApp (EVar "ffiCheckInt") (EVar "e")) (EVar "fname")) (EVar "r")) (EVar "LTInt"))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "non-crossable return type '")) (EApp (EVar "$core.display") (EVar "rty"))) (ELit (LString "' reached the FFI lowering (compiler/FFI-ABI.md section 1)")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "ffiNormalizeBool" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ffiNormalizeBool" ((PVar "e") (PVar "r")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " = icmp ne i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 0"))))) (DoLet false false (PVar "z") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "z"))) (ELit (LString " = zext i1 "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " to i64"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "z")))))
+(DFunDef false "ffiNormalizeBool" ((PVar "e") (PVar "r")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " = icmp ne i8 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 0"))))) (DoLet false false (PVar "z") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "z"))) (ELit (LString " = zext i1 "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " to i64"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "z")))))
 (DTypeSig false "ffiNormalizeChar" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiNormalizeChar" ((PVar "e") (PVar "fname") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))) (DoLet false false (PVar "okL") (EBinOp "++" (ELit (LString "ffichar_ok")) (EVar "n"))) (DoLet false false (PVar "badL") (EBinOp "++" (ELit (LString "ffichar_bad")) (EVar "n"))) (DoLet false false (PVar "inRange") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "belowSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "aboveSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "notSurr") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "c") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 1114112"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "belowSurr"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 55296"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "aboveSurr"))) (ELit (LString " = icmp ugt i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 57343"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "notSurr"))) (ELit (LString " = or i1 "))) (EApp (EVar "$core.display") (EVar "belowSurr"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "aboveSurr"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString " = and i1 "))) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "notSurr"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  br i1 ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "okL"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "badL"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "badL") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "msg") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returned a value that is not a valid Char: a Char must be a Unicode scalar, i.e. in 0..1114111 excluding the UTF-16 surrogates 55296..57343 (compiler/FFI-ABI.md section 2.1); the C function must return a valid Unicode scalar for a 'Char' result")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_panic"))) (EApp (EVar "i64Ops") (EListLit (EVar "msg")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "okL") (ELit (LString ":"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")))))
 (DTypeSig false "ffiCheckInt" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiCheckInt" ((PVar "e") (PVar "fname") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e")))) (DoLet false false (PVar "okL") (EBinOp "++" (ELit (LString "ffiint_ok")) (EVar "n"))) (DoLet false false (PVar "badL") (EBinOp "++" (ELit (LString "ffiint_bad")) (EVar "n"))) (DoLet false false (PVar "t") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "back") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "fits") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString " = shl i64 "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ", 1"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "back"))) (ELit (LString " = ashr i64 "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ", 1"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "fits"))) (ELit (LString " = icmp eq i64 "))) (EApp (EVar "$core.display") (EVar "back"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  br i1 ")) (EApp (EVar "$core.display") (EVar "fits"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "okL"))) (ELit (LString ", label %"))) (EApp (EVar "$core.display") (EVar "badL"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "badL") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "msg") PWild) (EApp (EApp (EVar "emitLit") (EVar "e")) (EApp (EVar "LString") (EBinOp "++" (EBinOp "++" (ELit (LString "foreign call '")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "' returned an int64_t outside Int's range -4611686018427387904..4611686018427387903 (compiler/FFI-ABI.md section 2.1a); declare the result I64 to receive the full int64_t range")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_panic"))) (EApp (EVar "i64Ops") (EListLit (EVar "msg")))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "  unreachable")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "okL") (ELit (LString ":"))))) (DoExpr (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")))))
-(DTypeSig false "ffiImmediateLTy" (TyFun (TyCon "String") (TyCon "LTy")))
-(DFunDef false "ffiImmediateLTy" ((PLit (LString "Bool"))) (EVar "LTBool"))
-(DFunDef false "ffiImmediateLTy" ((PLit (LString "Char"))) (EVar "LTChar"))
-(DFunDef false "ffiImmediateLTy" (PWild) (EVar "LTInt"))
 (DTypeSig false "emitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyTuple (TyCon "String") (TyCon "LTy"))))))))))
 (DFunDef false "emitBin" ((PVar "e") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "site")) (EIf (EApp (EVar "isCmpOp") (EVar "op")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitCmp") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")) (EIf (EApp (EVar "isArithOp") (EVar "op")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitArith") (EVar "e")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")) (EVar "site")) (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EBlock (DoLet false false (PTuple (PVar "lv") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "l"))) (DoLet false false (PTuple (PVar "rv") PWild) (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (ELit (LString "Cons"))) (EListLit (EVar "lv") (EVar "rv"))))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EApp (EApp (EApp (EVar "emitConcatChain") (EVar "e")) (EVar "env")) (EApp (EApp (EVar "flattenConcat") (EVar "l")) (EListLit (EVar "r")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "unsupported binary operator '")) (EVar "op")) (ELit (LString "'")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "flattenConcat" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "CExpr")))))

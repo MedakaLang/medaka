@@ -95,6 +95,7 @@ import types.tc_mono.{
   tyStrictlyMoreSpecificV,
   tySubsumesV,
   tyvarId,
+  walkMonosRenamed,
   walkMonosSame,
 }
 import types.tc_diag_text.{
@@ -270,7 +271,7 @@ reqWalkEnter (ReqWalk path fuel memo) iface args =
 -- goal's interface spelling and size and the fuel left.  Goals that are one goal by
 -- `sameWalkGoal` share a bucket; a bucket may also hold goals that are not, so every
 -- hit is confirmed against the goal itself: `walkGoalSame` for the solved table,
--- `walkGoalRenamed` for the judged and followed ones, `sameIfaceDecl` and `monoVecSameGiven` for the rest.
+-- `walkGoalRenamed` for the judged and followed ones, `routeWalkRecorded` for the routes.
 export
 enteredGoalKey : ReqWalk -> String
 enteredGoalKey (ReqWalk ((iface, _, size) :: _) fuel _) =
@@ -318,7 +319,7 @@ routesMemoized : SiteCtx ->
   List Route
 routesMemoized sx encl useScope iface goals row key memo follow =
   let entries = optionOr [] (omLookup key memo.wmRoutes.value)
-  match routeWalkRecorded iface goals row encl useScope entries
+  match routeWalkRecorded sx memo iface goals row encl useScope entries
     Some entry =>
       noteInner sx entry.rweInner
       entry.rweRoutes
@@ -343,21 +344,29 @@ routesMemoized sx encl useScope iface goals row key memo follow =
           memo.wmRoutes.value
       routes
 
-routeWalkRecorded : IfaceRef ->
+-- The goals compare as in the judged and followed tables: a route names instances and
+-- evidence parameters and holds no type, and no route names a variable the walk minted, so
+-- two goals that differ only in those have the same routes.
+routeWalkRecorded : SiteCtx ->
+  WalkMemo ->
+  IfaceRef ->
   List Mono ->
   Option ImplRow ->
   String ->
   ScopeId ->
   List RouteWalkEntry ->
   Option RouteWalkEntry
-routeWalkRecorded iface goals row encl useScope xs0 = go xs0
+routeWalkRecorded sx memo iface goals row encl useScope xs0 = go xs0
   where
+    sameGoals recorded =
+      monoVecSameGiven recorded goals
+        || walkMonosRenamed sx.sxModule.mcGraph memo.wmMarks goals recorded
     go [] = None
     go (entry :: rest) =
       if entry.rweEncl == encl
         && entry.rweScope == useScope
         && sameIfaceDecl entry.rweIface iface
-        && monoVecSameGiven entry.rweGoals goals
+        && sameGoals entry.rweGoals
         && map rowRouteKey entry.rweRow == map rowRouteKey row then
         Some entry
       else

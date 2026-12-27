@@ -9,11 +9,14 @@ anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
 arithEntry : Obligation -> List (Ref Route, Mono)
 atInstantiation : ModuleCtx -> MethodInstantiationSubst -> Mono -> Mono
 builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
+commitHead : ModuleCtx -> Map String Unit -> List GoalWindow -> UObligation -> List Mono -> (Unit -> List Mono) -> (Unit -> Unit) -> Bool
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
 commitSoleCandidate : ModuleCtx -> HeldVars -> List GoalWindow -> UObligation -> List Mono -> (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) -> Bool
+commitSoleGiven : ModuleCtx -> HeldVars -> GoalWindow -> UObligation -> List Mono -> Bool
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 declaredHeadInstance : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> DeclaredHeadInstance
 declaredIn : IfaceRef -> List Mono -> List String
+declaredRowHolds : SiteCtx -> Map String Unit -> List Mono -> ImplRow -> Bool
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 dedupWalkGoalsGo : List (IfaceRef, List Mono) -> Map String (List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 determinationCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
@@ -48,6 +51,7 @@ fileUnderBound : GoalWindow -> List (Int, List Int) -> Unit
 fillOmittedTemplateArgs : List String -> List (Option Mono) -> List (String, Mono) -> List (Option Mono)
 givenReachable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> Bool
 givenRulesOut : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> ImplRow -> Bool
+givesTypesOf : ModuleCtx -> List Mono -> List Mono -> List (Int, Mono) -> Bool
 goalAnsweredBy : GraphCtx -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
 goalDefersOpenWorld : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
@@ -181,8 +185,9 @@ uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option
 variableBecame : (Int, Ref Tyvar) -> Option (Int, List Int)
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
 vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
-walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool
-walkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalFollowed : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalJudged : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalRenamed : GraphCtx -> WalkMemo -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Bool
 walkGoalSame : IfaceRef -> List Mono -> IfaceRef -> List Mono -> Bool
 wantedMatches : Wanted -> Wanted -> Bool
 withDeclaredVars : ModuleCtx -> Map String Unit -> List Mono -> Map String Unit

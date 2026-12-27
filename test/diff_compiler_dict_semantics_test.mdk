@@ -6983,6 +6983,34 @@ table = [
     codes = [],
   },
   Row {
+    entry = "requires-tree-shared-goals-row.mdk",
+    label =
+      "the row above with a row variable in each instance head, minted afresh on each path. Hand-derived: 24",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "24\n",
+    codes = [],
+  },
+  Row {
+    entry = "super-context-refused-head-rejected.mdk",
+    label =
+      "§3 W-super: an impl whose head is refused owes no super instance at that head",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [
+      Present "T-AUTHORITY-KIND",
+      Present "T-EFFECT-KIND-MISMATCH",
+      Present "T-WRITTEN-KIND-MISMATCH",
+      Present "T-IMPL-KIND-MISMATCH",
+      Absent "T-MISSING-SUPER-IMPL",
+    ],
+  },
+  Row {
     entry = "goal-given-callback-row.mdk",
     label =
       "EFFECTS §6.9: a declared constraint answers an operator whose callback row is open (#6088)",
@@ -8450,7 +8478,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 757
+tableRows = 759
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
