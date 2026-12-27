@@ -1027,11 +1027,17 @@ Each is reviewed before merge by an agent that did not write it.
    second process against them, and no call acted outside its bound. It
    found one refusal that named a place outside the bound, for a file moved
    out while a call held it, and answers that were not the system's: a
-   path too long to be read, a stream on `cfg/a/./`, a link the system
-   cannot follow with a `/` after it, a link with an empty target, and the
-   order of a move's two answers. Each is closed below and pinned
+   path too long to be read, a stream on `cfg/a/./`, a link the walk cannot
+   follow with a `/` after it, a link with an empty target, and the order of
+   a move's two answers. Each is closed or named below and pinned
    (`system_answers`, `stream_spelt`, the `moved-` cases of
-   `test/runtime_c_abi_fixtures/held_object.c`).
+   `test/runtime_c_abi_fixtures/held_object.c`). A second review, of those
+   answers, ran the same changes of name five million times with no call
+   outside its bound, and found that the answer first given for a link the
+   walk cannot follow, to judge the entry alone as Linux does, let the two
+   ports make a call through a link the walk had given up on and a system
+   that follows a link before a `/` had not. That answer is withdrawn: the
+   walk's failure is the call's, on every engine.
 3. macOS confirmed in CI; what §10 built that nothing calls any more is
    removed; a faster walk where it is measured to matter.
 
@@ -1084,11 +1090,8 @@ the program wrote it. Its trailing `/` aside, a path ends in a name
   different entries, and the second can refuse what the first admitted: a
   pattern spelt through a link (`lnk/*`) admits the directory the link leads
   to and not the entry `lnk`, and so does an exact element that ends in `/`
-  (`slash_entry`). A link the system cannot follow leads nowhere: one to
-  itself, one into a missing directory, one through a file. The first
-  judging then fails and decides nothing, and the entry alone is judged,
-  since Linux answers such a call for the entry and never follows it
-  (`system_answers`).
+  (`slash_entry`). A first judging that fails is the call's failure, and
+  the second is not made (`system_answers`).
 
   The system no longer sees the `/`, so the runtime answers for it, with
   what Linux answers by path:
@@ -1120,13 +1123,16 @@ does. An empty target is `ENOENT` and one longer than the system takes is
 `ENAMETOOLONG`, for every spelling of the path, wherever the walk found a
 place for it. A refusal comes before both, and so does a walk that failed.
 
-`rename` takes both entries, the source's and then the destination's, and
-then looks at the source, so a source that is absent is `ENOENT` whatever
-the destination is. A destination that names a directory by itself and
-leads to none (`cfg/a.txt/.`) is one the move itself would fail on, so it is
-answered for after the source: `ENOENT` for a source that is absent, the
-refusal for one that is a link, and then `ENOTDIR`. `rename` of a link is a
-refusal, as before, and of a
+`rename` judges both paths, the source's and then the destination's, and
+then looks at the source, so once both are judged a source that is absent is
+`ENOENT` whatever is at the destination. A path the walk placed and where
+the call then cannot be made is one the move itself would fail on: one that
+names a directory by itself and leads to none (`cfg/a.txt/.`), or one longer
+than the system reads. Its answer waits until both are judged, so a refusal
+of the destination comes before it; then the source's comes first, and the
+destination's after the look at the source: `ENOENT` for a source that is
+absent, the refusal for one that is a link, and then `ENOTDIR`. `rename` of
+a link is a refusal, as before, and of a
 link with a `/` after it `ENOTDIR`, which is the system's answer to the
 spelling. `renameLink` of a path that names a directory by its spelling
 follows the last name, so what it leads to is no link: `EINVAL`, or the
@@ -1163,10 +1169,12 @@ by name, must lead to the file that was taken, and is judged the same way.
 
 **A stream** is opened at its place, as a content open is. Each read and
 write keeps §5's check, and a refusal there names the path the stream was
-opened by. One opened for writing by a path that names a
-directory by its spelling is `EISDIR` where a name and then `/` end the
+opened by. One opened for writing by a path the walk placed, and that names
+a directory by its spelling, is `EISDIR` where a name and then `/` end the
 path, whatever is there, and gets the lookup's answer where the last name is
-`.`, whatever `/` follows it (`stream_spelt`).
+`.`, whatever `/` follows it. A link's target is a spelling too, and the
+first the system comes to that names a directory is the one it answers for
+(`stream_spelt`).
 
 **A name that changes under a call.** The walk enters no name it has not
 looked at. A name that was a directory at the look and is a link when it is
@@ -1190,9 +1198,19 @@ fails.
   is the system's `ENOENT`.
 - A link whose target the walk does not follow (an absolute path, or one
   that climbs out) is the walk's refusal for every call.
+- A path that ends in `/` after a link the walk cannot follow is the walk's
+  failure for every call: a link to itself, one into a missing directory,
+  one through a file, one that leads deeper or longer than the walk goes.
+  Linux answers some of these calls without following the link: one on an
+  entry for the entry (`EEXIST`, `ENOTDIR`), and a file made there with
+  `EISDIR`. The runtime makes its call on the entry and could say the same.
+  The two ports make theirs by path, and a system that follows a link before
+  a `/` can follow what the walk gave up on, so no engine makes the call.
 - An absent source of a `rename` is `ENOENT` before anything the system says
   of the destination's last name, where Linux says `ENOTDIR` of a
-  destination such as `cfg/a.txt/.` first.
+  destination such as `cfg/a.txt/.` first. `rename` from a link to a
+  directory with a `/` after it, to a path that names a directory by itself,
+  is `ENOTDIR`, where Linux says `EBUSY` first.
 - The links of an authority's own spelling are not counted. The walk
   follows forty links beneath an element's directory, and an element spelt
   through a link (`lnk/*`) had that link followed when it was read. A path

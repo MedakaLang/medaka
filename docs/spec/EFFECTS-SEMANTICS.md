@@ -299,10 +299,10 @@ first by its text and then by a walk of the file system:
   which is what the call is made on. So `removeDir "cfg/link/"` is refused
   when `cfg/link` leads outside the bound, and is the system's `ENOTDIR` when
   it leads inside, since the entry is a link and no directory; and
-  `removeFile` of such a path removes nothing. A link the system cannot
-  follow (one to itself, one into a missing directory, one through a file)
-  leads nowhere, and the entry alone is judged: the answer is the system's
-  for the entry. A path that ends in `.` or
+  `removeFile` of such a path removes nothing. Where the walk cannot follow
+  the link (it leads to itself, into a missing directory or through a file),
+  the call is not made and returns the walk's error. A path that ends in `.`
+  or
   `..` names a directory by itself, and such an extern makes, removes and
   moves no such entry, as the system does not.
 - `setFileMode`, `isSymlink`, `readLink` and `pathEntryExists` act on the

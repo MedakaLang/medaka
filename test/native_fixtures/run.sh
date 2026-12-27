@@ -751,29 +751,37 @@ a link to a directory inside: Err EEXIST, Err ENOTDIR
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
 an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"], Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"]
 an exact element that is the name: Err EEXIST, Err ENOTDIR" interp
-# Answers the system gives without following a name, or before it looks one
-# up.  A link the system cannot follow is answered for as the entry it is
-# when a `/` follows it; a link with an empty target is made by no path; the
-# source of a move is answered for before a destination whose directory is
-# none; and a path of 4096 bytes is read by no call, and is refused first
-# where it leads out.
+# What a call held to a place answers where the system has said something
+# before the place is reached.  A path that ends in `/` after a link the walk
+# cannot follow is the walk's failure for every call, where Linux answers
+# some without following the link: no engine makes the call, since a system
+# that follows a link before a `/` may follow what the walk gave up on.  A
+# link with an empty target is made by no path.  Both paths of a move are
+# judged before either is answered for, and then the source is.  A path of
+# 4096 bytes is read by no call, and is refused first where it leads out.
 confine_case system_answers . "plant: Ok, Ok, Ok
-a link to itself: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
-a link into a missing directory: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
-a link through a file: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
+a link to itself: Err ELOOP, Err ELOOP, Err ELOOP, Err ELOOP, Err ELOOP
+a link into a missing directory: Err ENOENT, Err ENOENT, Err ENOENT, Err ENOENT, Err ENOENT
+a link through a file: Err ENOTDIR, Err ENOTDIR, Err ENOTDIR, Err ENOTDIR, Err ENOTDIR
+a link to itself, moved: Err ELOOP
 an empty target, in a file: Err ENOENT
 an empty target, at a name: Err ENOENT
+an empty target, at a path of 4096 bytes: Err ENOENT
 an absent source, into a file: Err ENOENT
 a link, into a file: Err ENOTCAPABLE
 a directory, into a file: Err ENOTDIR
+out of a file, to a link that leads out: Err ENOTCAPABLE
+out of a file, into a directory: Err ENOTDIR
 a path of 4095 bytes: Ok, Ok
 a path of 4096 bytes: Err ENAMETOOLONG, Err ENAMETOOLONG
 a longer path that leads out: Err ENOTCAPABLE, Err ENOTCAPABLE" interp
 # A stream opened for writing by a path that names a directory by its
-# spelling: the fixture prints the answers under a bound and with none, and
-# they are the system's.  The wasm host has no streams.
-confine_case stream_spelt . 'under a bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT"]
-with no bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT"]' interp
+# spelling, or through a link whose target does: the fixture prints the
+# answers under a bound and with none, and they are the system's.  The wasm
+# host has no streams.
+confine_case stream_spelt . 'plant: Ok, Ok, Ok, Ok
+under a bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT", "EISDIR", "ENOTDIR"]
+with no bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT", "EISDIR", "ENOTDIR"]' interp
 # `rename` moves no link, and `renameLink`, which performs `FileLink`, moves
 # nothing else.  The wasm host has no `renameLink`, so only the first runs there.
 confine_case rename_link . "rename a link: Err ENOTCAPABLE: cfg/link is a symbolic link, which rename does not move; renameLink moves one

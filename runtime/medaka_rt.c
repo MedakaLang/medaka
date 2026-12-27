@@ -6615,9 +6615,10 @@ static enum mdk_walk mdk_walk_beneath(int root, const char *rest, int entry,
       if (tl == 0) { error = ENOENT; goto done; }
       target[tl] = '\0';
       if (target[0] == '/') { result = MDK_WALK_OUTSIDE; goto done; }
-      /* A target that ends in `/` or `.` names a directory, as a path does. */
-      if (last && mdk_text_names_directory(target))
-        place->as_dir = mdk_text_names_directory(target);
+      /* A target that ends in `/` or `.` names a directory, as a path does.
+       * The first such spelling the system comes to is the one it answers
+       * for, so a later link's does not replace it. */
+      if (last && !place->as_dir) place->as_dir = mdk_text_names_directory(target);
       size_t left = strlen(at);
       if ((size_t)tl + 1 + left >= sizeof pending) { error = ENAMETOOLONG; goto done; }
       /* The target takes the link's place, before what is left of the path. */
@@ -6945,11 +6946,10 @@ enum mdk_judged {
  * the kind from the innermost out, and the first to refuse is the one the
  * refusal names.  Each authority that names a place must name the same one.
  * `p` is the path judged, and `path` the one a refusal names: the call's
- * own, of which `p` can be a part.  Nothing is written to the log of calls
- * performed: mdk_judge_text does that. */
-static enum mdk_judged mdk_judge_unlogged(long long path, const char *p, long long grant,
-                                          int entry, int writing, struct mdk_place *place,
-                                          long long *refused) {
+ * own, of which `p` can be a part. */
+static enum mdk_judged mdk_judge_text(long long path, const char *p, long long grant, int entry,
+                                      int writing, struct mdk_place *place,
+                                      long long *refused) {
   if (!mdk_file_bounded(grant, writing)) return MDK_JUDGED_PLAIN;
   char cwd_text[PATH_MAX], text[PATH_MAX];
   const char *cwd = getcwd(cwd_text, sizeof cwd_text) ? cwd_text : 0;
@@ -7001,43 +7001,38 @@ static enum mdk_judged mdk_judge_unlogged(long long path, const char *p, long lo
   }
   if (failed) {
     mdk_place_drop(&held);
+    /* The call is not made, which is what the log's line says. */
+    mdk_performed_line("refused\n", 8);
     errno = failed;
     return MDK_JUDGED_FAILED;
   }
   if (!have) return MDK_JUDGED_PLAIN;
-  /* The system reads no path of PATH_MAX bytes, however short the place it
-   * names once its `.` and empty names are dropped.  It is asked last, as
-   * the call by path would ask it: a refusal and a failure of the walk come
-   * first. */
-  if (strlen((const char *)path + 24) >= PATH_MAX) {
-    mdk_place_drop(&held);
-    errno = ENAMETOOLONG;
-    return MDK_JUDGED_FAILED;
-  }
   *place = held;
   return MDK_JUDGED_PLACED;
 refuse:
   mdk_place_drop(&held);
+  mdk_performed_line("refused\n", 8);
   *refused = mdk_refusal(path, refusing, resolved);
   return MDK_JUDGED_REFUSED;
-}
-
-/* mdk_judge_unlogged, and the log's line for a call that is not made. */
-static enum mdk_judged mdk_judge_text(long long path, const char *p, long long grant, int entry,
-                                      int writing, struct mdk_place *place,
-                                      long long *refused) {
-  enum mdk_judged how = mdk_judge_unlogged(path, p, grant, entry, writing, place, refused);
-  if (how == MDK_JUDGED_REFUSED || how == MDK_JUDGED_FAILED) {
-    int kept = errno;
-    mdk_performed_line("refused\n", 8);
-    errno = kept;
-  }
-  return how;
 }
 
 static enum mdk_judged mdk_judge(long long path, long long grant, int entry, int writing,
                                  struct mdk_place *place, long long *refused) {
   return mdk_judge_text(path, (const char *)path + 24, grant, entry, writing, place, refused);
+}
+
+/* Whether the system would read none of a call's path, once the authorities
+ * have placed it: it reads no path of PATH_MAX bytes, however short the
+ * place it names when its `.` and empty names are dropped.  It is asked
+ * last, as a call made by path would ask it, so a refusal and a failure of
+ * the walk come first.  1 with the place let go, the log's line written and
+ * errno set. */
+static int mdk_place_unread(long long path, struct mdk_place *place) {
+  if (strlen((const char *)path + 24) < PATH_MAX) return 0;
+  mdk_place_drop(place);
+  mdk_performed_line("refused\n", 8);
+  errno = ENAMETOOLONG;
+  return 1;
 }
 
 /* Why the system starts nothing by a name that ends in a `/`: it names a
@@ -7598,6 +7593,8 @@ struct mdk_taken_place {
 static int mdk_place_take_as(long long path, long long grant, int entry, int writing,
                              struct mdk_taken_place *taken, long long *refused) {
   taken->how = mdk_judge(path, grant, entry, writing, &taken->place, refused);
+  if (taken->how == MDK_JUDGED_PLACED && mdk_place_unread(path, &taken->place))
+    taken->how = MDK_JUDGED_FAILED;
   if (taken->how == MDK_JUDGED_CANONICAL) {
     *refused = mdk_confine_canonical(path, grant, entry, writing);
     if (*refused) taken->how = MDK_JUDGED_REFUSED;
@@ -7745,7 +7742,7 @@ struct mdk_entry_at {
   int dir;
   const char *leaf;
   enum mdk_spelt spelt;
-  int placed; /* the walk gave a place, whether or not its directory was then held */
+  int placed; /* the walk gave a place, whether or not the call could then be made there */
   char name[NAME_MAX + 1];
 };
 
@@ -7831,9 +7828,8 @@ static int mdk_entry_hold(long long path, long long grant, int writing,
  * judged by what it leads to, which is where a system that follows a link
  * before a `/` would act.  The call itself is on the entry, as Linux makes
  * it, so the path without its `/` is judged as an entry too, and the entry
- * is taken there.  A link the system cannot follow leads nowhere, and the
- * entry is then all there is to judge: Linux answers for it without
- * following it.
+ * is taken there.  A first judging that fails is the call's failure: the
+ * walk giving up on a link does not show that the system would.
  *
  * Any other names a directory by itself: it is judged by what it leads to,
  * that directory is held, and the call is made on `.` in it.
@@ -7852,24 +7848,22 @@ static int mdk_entry_take(long long path, long long grant, int writing,
   at->spelt = MDK_SPELT_NAME;
   at->placed = 0;
   at->name[0] = '\0';
-  enum mdk_judged how;
-  if (spelt != MDK_SPELT_SLASH) {
-    how = mdk_judge(path, grant, names_entry, writing, &place, refused);
-  } else {
-    how = mdk_judge_unlogged(path, p, grant, 1, writing, &place, refused);
-    if (how == MDK_JUDGED_REFUSED) mdk_performed_line("refused\n", 8);
-    if (how == MDK_JUDGED_PLACED || how == MDK_JUDGED_FAILED) {
-      char named[PATH_MAX];
-      if (how == MDK_JUDGED_PLACED) mdk_place_drop(&place);
-      if (stem >= sizeof named) {
-        mdk_performed_line("refused\n", 8);
-        errno = ENAMETOOLONG;
-        return -1;
-      }
-      memcpy(named, p, stem);
-      named[stem] = '\0';
-      how = mdk_judge_text(path, named, grant, 1, writing, &place, refused);
+  enum mdk_judged how = mdk_judge(path, grant, names_entry, writing, &place, refused);
+  if (how == MDK_JUDGED_PLACED && spelt == MDK_SPELT_SLASH) {
+    /* The path without its `/` can be longer than the system reads. */
+    char *named = (char *)malloc(stem + 1);
+    mdk_place_drop(&place);
+    if (!named) {
+      mdk_performed_line("refused\n", 8);
+      errno = ENOMEM;
+      return -1;
     }
+    memcpy(named, p, stem);
+    named[stem] = '\0';
+    how = mdk_judge_text(path, named, grant, 1, writing, &place, refused);
+    int kept = errno;
+    free(named);
+    errno = kept;
   }
   switch (how) {
   case MDK_JUDGED_PLAIN: return 0;
@@ -7880,6 +7874,7 @@ static int mdk_entry_take(long long path, long long grant, int writing,
   default: return -1;
   }
   at->placed = 1;
+  if (mdk_place_unread(path, &place)) return -1;
   if (!names_entry && place.name[0]) {
     /* The walk left the directory as a name it read as no link. */
     int dir = mdk_open_dir_at(place.dir, place.name);
@@ -8748,20 +8743,31 @@ long long mdk_remove_file(long long path, long long grant) {
  * replaced like any other entry: that removes a link and moves none. */
 static long long mdk_rename_entry(long long oldp, long long newp, long long grant_src,
                                   long long grant_dst, int link) {
-  if (mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
-  MDK_TAKE_ENTRY(from, oldp, grant_src, 1);
-  struct mdk_entry_at to;
+  if (mdk_name_has_nul(oldp) || mdk_name_has_nul(newp)) return mdk_err_errno(EINVAL);
+  /* Both paths are judged, the source's and then the destination's, before
+   * either is answered for.  A path the walk placed and where the call then
+   * could not be made (its directory was none, or the path is longer than
+   * the system reads) is one the move itself would have failed on, so its
+   * answer waits: the source's comes first, and then the destination's
+   * after the look at the source, as where nothing holds the call. */
+  struct mdk_entry_at from, to;
   long long refused = 0;
-  int unheld = 0;
+  int from_unheld = 0, unheld = 0;
+  if (mdk_entry_take(oldp, grant_src, 1, &from, &refused) < 0) {
+    if (refused) return mdk_err_token("ENOTCAPABLE", refused);
+    if (!from.placed) return mdk_err_errno_path(errno, oldp);
+    from_unheld = errno;
+  }
   if (mdk_entry_take(newp, grant_dst, 1, &to, &refused) < 0) {
-    /* A destination the walk placed and whose directory then could not be
-     * held is one the move itself would have failed on, so the source is
-     * answered for first, as it is where nothing holds the call. */
     unheld = !refused && to.placed ? errno : 0;
     if (!unheld) {
       mdk_entry_release(&from);
       return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, newp);
     }
+  }
+  if (from_unheld) {
+    mdk_entry_release(&to);
+    return mdk_err_errno_path(from_unheld, oldp);
   }
   /* The source is looked at before the move, to tell a link from another
    * entry, so an absent source is ENOENT whatever else the system would

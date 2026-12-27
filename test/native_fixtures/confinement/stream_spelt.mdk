@@ -1,43 +1,50 @@
 -- A stream opened for writing by a path that names a directory by its
 -- spelling gets the system's answer for the spelling: EISDIR where a name and
 -- `/` end the path, whatever is there, and what the lookup says where the
--- last name is `.`, with or without a `/` after it. A bound changes none of
--- these answers, so the two lines are the same.
+-- last name is `.`, with or without a `/` after it. A link's target is a
+-- spelling too, and the first one the system comes to that names a directory
+-- is the one it answers for: lc1 leads to `lc2/` and that to `a.txt/.`, and
+-- lc3 to `lc4/.` and that to `a.txt/`. A bound changes none of these
+-- answers, so the two lines are the same.
 -- run.sh builds the tree: cfg/a.txt is a file and cfg/sub a directory.
 import file.{closeWriter, openWriter}
 import io_error.{IoError(..)}
 
-tried : (path : String) -> <FileWrite path> String
-tried path = match openWriter path
+plant : String -> String -> <FileWrite "cfg/*", FileLink> String
+plant target name = match createSymlink target "cfg/\{name}"
+  Ok _ => "Ok"
+  Err e => e
+
+under : String -> <FileWrite "cfg/*"> String
+under rest = match openWriter "cfg/\{rest}"
   Err e => e.code
   Ok w => match closeWriter w
     Ok _ => "Ok"
     Err e => e.code
 
-under : Unit -> <FileWrite "cfg/*"> List String
-under () = [
-  tried "cfg/a.txt/",
-  tried "cfg/a.txt/.",
-  tried "cfg/a.txt/./",
-  tried "cfg/a.txt/.//",
-  tried "cfg/sub/",
-  tried "cfg/sub/./",
-  tried "cfg/absent/",
-  tried "cfg/absent/./",
-]
+plain : String -> <FileWrite "*"> String
+plain rest = match openWriter "cfg/\{rest}"
+  Err e => e.code
+  Ok w => match closeWriter w
+    Ok _ => "Ok"
+    Err e => e.code
 
-plain : Unit -> <FileWrite "*"> List String
-plain () = [
-  tried "cfg/a.txt/",
-  tried "cfg/a.txt/.",
-  tried "cfg/a.txt/./",
-  tried "cfg/a.txt/.//",
-  tried "cfg/sub/",
-  tried "cfg/sub/./",
-  tried "cfg/absent/",
-  tried "cfg/absent/./",
+spellings : List String
+spellings = [
+  "a.txt/",
+  "a.txt/.",
+  "a.txt/./",
+  "a.txt/.//",
+  "sub/",
+  "sub/./",
+  "absent/",
+  "absent/./",
+  "lc1",
+  "lc3",
 ]
 
 main =
-  println "under a bound: \{debug (under ())}"
-  println "with no bound: \{debug (plain ())}"
+  println
+    "plant: \{plant "lc2/" "lc1"}, \{plant "a.txt/." "lc2"}, \{plant "lc4/." "lc3"}, \{plant "a.txt/" "lc4"}"
+  println "under a bound: \{debug (map under spellings)}"
+  println "with no bound: \{debug (map plain spellings)}"

@@ -1,11 +1,14 @@
--- Answers the system gives without following a name, or before it looks one
--- up, which a call held to a place gives too.
--- A call on an entry whose path ends in `/` is answered for the entry itself
--- where the entry is a link the system cannot follow: one to itself, one into
--- a missing directory, one through a file.
+-- Answers a call held to a place gives where the system has said something
+-- before the place is reached, or says nothing the walk can know.
+-- A path that ends in `/` after a link the walk cannot follow (one to itself,
+-- one into a missing directory, one through a file) is the walk's failure for
+-- every call, and no call is made. Linux answers some of these without
+-- following the link; a system that follows a link before a `/` may follow
+-- what the walk gave up on, so the walk's failure stands on every engine.
 -- A link with an empty target is made by no path, whatever is at the path.
--- An absent source of a move is answered for before a destination whose
--- directory is none, and so is a source that is a link.
+-- Both paths of a move are judged before either is answered for, and then
+-- the source is: an absent one before a destination whose directory is none,
+-- and a refused destination before a source whose directory is none.
 -- A path of 4096 bytes is read by no call, however short the place it names;
 -- one that leads out is refused first.
 -- run.sh builds the tree; the links are planted here.
@@ -25,7 +28,8 @@ entry rest =
   let unmade = said (removeDir "cfg/\{rest}")
   let removed = said (removeFile "cfg/\{rest}")
   let linked = said (createSymlink "t" "cfg/\{rest}")
-  "\{made}, \{unmade}, \{removed}, \{linked}"
+  let written = said (writeFile "cfg/\{rest}" "")
+  "\{made}, \{unmade}, \{removed}, \{linked}, \{written}"
 
 emptyTarget : String -> <FileWrite "cfg/*", FileLink> String
 emptyTarget rest = said (createSymlink "" "cfg/\{rest}")
@@ -44,11 +48,16 @@ main =
   println "a link to itself: \{entry "self/"}"
   println "a link into a missing directory: \{entry "gone/"}"
   println "a link through a file: \{entry "thru/"}"
+  println "a link to itself, moved: \{moved "self/" "moved"}"
   println "an empty target, in a file: \{emptyTarget "a.txt/."}"
   println "an empty target, at a name: \{emptyTarget "fresh"}"
+  println
+    "an empty target, at a path of 4096 bytes: \{emptyTarget "\{repeat 2044 "./"}next"}"
   println "an absent source, into a file: \{moved "absent" "a.txt/."}"
   println "a link, into a file: \{moved "out" "a.txt/."}"
   println "a directory, into a file: \{moved "sub" "a.txt/."}"
+  println "out of a file, to a link that leads out: \{moved "a.txt/." "link/."}"
+  println "out of a file, into a directory: \{moved "a.txt/." "sub/."}"
   println "a path of 4095 bytes: \{long "new"}"
   println "a path of 4096 bytes: \{long "next"}"
   println "a longer path that leads out: \{long "../outdir/sub/n"}"

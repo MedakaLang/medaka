@@ -3137,9 +3137,11 @@ confinedAs _ _ _ _ (HostFailed token said) = FailsWith token said
 -- `mdk_entry_take`: a call on an entry.  A path that ends in a name is judged
 -- as an entry.  One that ends in `/` after a name is judged twice: as written,
 -- by what it leads to, which is where a host that follows a link before a `/`
--- acts; and, when that names a place or the host cannot follow the link, as
--- the entry the path without its `/` names, which is what Linux acts on.  Any
--- other names a directory by itself and is judged by what it leads to.
+-- acts; and, when that names a place, as the entry the path without its `/`
+-- names, which is what Linux acts on.  A first judging that fails is the
+-- call's failure: the walk giving up on a link does not show that the host
+-- would, and the call is made by path.  Any other names a directory by itself
+-- and is judged by what it leads to.
 confineEntry : Bool ->
   List String ->
   String ->
@@ -3153,7 +3155,6 @@ confineEntry write grant path = match spelt path
       Goes
     else match judge path True asked
       Admitted => confinedAs write True grant path (judge stem True asked)
-      HostFailed _ _ => confinedAs write True grant path (judge stem True asked)
       first => confinedAs write True grant path first)
 
 -- The call's own grant, its elements read now, and then the bounds of the
