@@ -1,0 +1,64 @@
+-- A row leading an impl's head or a predicate's argument is on no arrow: it
+-- would give no method a row to perform, and the instance is the one at the
+-- type under it. Each is refused once, and the rest of the program is read
+-- with the type under the row, so nothing else is reported.
+type Out a = <Stdout> a
+
+interface Sz a where
+  sz : a -> Int
+
+interface Cv a b where
+  cv : a -> b
+
+interface Held a where
+  held : Sz (<Stdout> b) => a -> b -> Int
+
+impl Sz (<Stdout> Int) where
+  sz n = n + 1
+
+impl Sz (Out Bool) where
+  sz _ = 2
+
+impl Sz (<e> Float) where
+  sz _ = 3
+
+impl Sz (Eq a => <Stdout> String) where
+  sz _ = 4
+
+impl Cv Int (<Stdout> String) where
+  cv _ = "x"
+
+impl Sz (List a) requires Sz (<Stdout> a) where
+  sz _ = 5
+
+impl Held Int where
+  held n m = n + sz m
+
+viaContext : Sz (<Net "x"> a) => a -> Int
+viaContext x = sz x
+
+viaAlias : Sz (Out a) => a -> Int
+viaAlias x = sz x
+
+data Box a = Box a
+
+data Bag a = Bag a
+
+impl Sz (Box a) requires Sz (Out a) where
+  sz _ = 6
+
+impl Sz (Bag a) requires Sz (Out a) where
+  sz _ = 7
+
+interface Kept a where
+  kept : Sz (Out b) => a -> b -> Int
+
+type Under (e : Effect) a = <e> a
+
+viaArgument : Sz (Under <Stdout> a) => a -> Int
+viaArgument x = sz x
+
+main : <Stdout> Unit
+main =
+  let local : Sz (<Stdout> a) => a -> Int = x => sz x
+  println (local 1 + viaContext 2 + viaAlias 3 + held 4 5)

@@ -1853,15 +1853,13 @@ tyStructEqList _ _ = False
 -- is the classification of that head node, which is the part that differs by
 -- construction — see `headTyconMono`'s note on the same split.
 --
--- it also peels `TyEffect` — #1618, and the peel is NOT a `TyApp`-spine step.
--- `dispatch_keys.headTycon` has peeled it since long before this projection existed, so an
--- `impl Sz (<Stdout> Int)` was filed by the DEFINITION side under tag `Int` while
--- this side answered `None` and stamped the route word `__none__`; the emitter
--- then looked `__none__` up, found nothing, and died with `no impl of method 'sz'
--- for type '__none__'` on a program `check` and `run` both accept.  Peeling here
--- makes the two sides name the same tag.  The peel belongs on the NODE walk, not
--- on one classifier, so `headTyconTy` and its name-only sibling cannot disagree about
--- WHICH node they are classifying (they are only allowed to disagree about how).
+-- It also peels `TyEffect`, which is not a `TyApp`-spine step.  A row leading an
+-- impl's head is refused (`tc_decls_types.refuseHeadRow`), and the rest of that
+-- program is still read: `dispatch_keys.headTycon` files `impl Sz (<Stdout> Int)`
+-- under tag `Int`, so this side names the same tag and the refusal is the one
+-- report.  The peel belongs on the node walk, not on one classifier, so
+-- `headTyconTy` and its name-only sibling cannot disagree about which node they
+-- are classifying (they are only allowed to disagree about how).
 --
 -- It also peels `TyConstrained`.  Peeling a constraint yields a headless
 -- body only for `Eq a => a`; for `Eq a => Int` the peeled body is a `TyCon`.

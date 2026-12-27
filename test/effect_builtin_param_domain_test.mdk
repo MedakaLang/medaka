@@ -1775,6 +1775,28 @@ test "a row in the unread type of a row argument is refused" = expectCheckReject
     "ffi_row_in_row_argument_reject.mdk:17:34: the row <FFI \"js\"> is on no arrow here",
   ]
 
+test "a row leading an impl's head or a predicate's argument is refused" = expectCheckReject
+  (fixture "row_leading_head_reject.mdk")
+  [
+    "row_leading_head_reject.mdk:16:18: the row <Stdout> leads an impl's head, where no arrow carries it: an instance is chosen by the type under the row, and a method performs what its interface's signature says; write the type without the row",
+    "row_leading_head_reject.mdk:19:13: the row <Stdout> leads an impl's head",
+    "row_leading_head_reject.mdk:22:13: the row <e> leads an impl's head",
+    "row_leading_head_reject.mdk:25:26: the row <Stdout> leads an impl's head",
+    "row_leading_head_reject.mdk:28:22: the row <Stdout> leads an impl's head",
+    "row_leading_head_reject.mdk:31:26: the row <Stdout> leads an argument of a `requires` clause",
+    "row_leading_head_reject.mdk:47:25: the row <Stdout> leads an argument of a `requires` clause",
+    "row_leading_head_reject.mdk:50:25: the row <Stdout> leads an argument of a `requires` clause",
+    "row_leading_head_reject.mdk:14:9: the row <Stdout> leads a constraint's argument",
+    "row_leading_head_reject.mdk:54:9: the row <Stdout> leads a constraint's argument",
+    "row_leading_head_reject.mdk:37:13: the row <Net \"x\"> leads a constraint's argument",
+    "row_leading_head_reject.mdk:40:15: the row <Stdout>, which the alias `Out` brings, leads a constraint's argument",
+    "row_leading_head_reject.mdk:58:18: the row <Stdout>, which the alias `Under` brings, leads a constraint's argument",
+    "row_leading_head_reject.mdk:63:14: the row <Stdout> leads a constraint's argument",
+  ]
+
+test "a row that writes nothing leading a head is passed over, and an arrow in a head carries its row" =
+  expectCheckAccept (fixture "row_leading_head_empty_accept.mdk")
+
 test "a row leading a property parameter's type is refused" = expectCheckReject
   (fixture "prop_parameter_row_reject.mdk")
   ["prop_parameter_row_reject.mdk:3:18: the row <Env> is on no arrow here"]

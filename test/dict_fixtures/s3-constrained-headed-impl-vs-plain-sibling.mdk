@@ -1,7 +1,7 @@
 -- §3 head projection at a CONSTRAINED headed impl BESIDE A PLAIN SIBLING — the
 -- #1630 row that grades the SILENT-WRONGNESS channel. Third pin of the fix,
 -- after `s3-constrained-impl-head-routes.mdk` (one impl, `Eq a => Int`) and
--- `s3-constrained-effect-impl-head-routes.mdk` (stacked wrappers).
+-- `s3-constrained-effect-impl-head-rejected.mdk` (a row under the context, refused).
 --
 -- 🚨 THIS ROW EXISTS BECAUSE THE OTHER TWO CANNOT SEE THE WORST CELL. Both of
 -- them are ONE-IMPL programs, and on a one-impl program the pre-fix `check` and

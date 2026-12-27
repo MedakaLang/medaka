@@ -77,6 +77,7 @@ import types.tc_diag_text.{
   patternDomainMsg,
   phantomExportMsg,
   qualifierLabelOrderMsg,
+  headRowMsg,
   qualifierShapeMsg,
   qualifierBinderTypeMsg,
   renderKindArrow,
@@ -176,6 +177,7 @@ import frontend.ast.{
   ExternDecl(..),
   Field(..),
   IfaceMethod(..),
+  implIfaceLoc,
   KindAnn(..),
   Loc(..),
   Super(..),
@@ -478,11 +480,14 @@ checkEffectParamsDecl mctx (DInterface { methods = ms }) =
           (flatMap (c => c.constraintArgs) (sigConstraintsOf t)))
     ()
     ms
-checkEffectParamsDecl mctx (DImpl { tys = tys, reqs = reqs }) =
+checkEffectParamsDecl mctx (DImpl { tys = tys, reqs = reqs, implSource = source }) =
   each (refuseUnplacedParams mctx) tys
+  each (refuseHeadRow mctx "an impl's head" (implIfaceLoc source)) tys
   each
     (r => match r
-      Require { requireArgs = args } => each (refuseUnplacedParams mctx) args)
+      Require { requireArgs = args, requireLoc = at } =>
+        each (refuseUnplacedParams mctx) args
+        each (refuseHeadRow mctx "an argument of a `requires` clause" at) args)
     reqs
 checkEffectParamsDecl _mctx _ = ()
 
@@ -1925,6 +1930,51 @@ refuseBinderRow mctx ty =
       refuseStrayRow mctx (rowPlaceOf emptySigVars ty) etbl labels tail
     None => ()
 
+-- An impl's head and a predicate's argument are no binding's signature and no
+-- arrow's result either, so a row one leads with is refused: it would give no
+-- method a row to perform, and the instance is the one at the type under it.
+-- A head and an interface's contexts arrive with their aliases expanded, the
+-- atoms keeping the span of the alias declaration, which may be another
+-- module's.  So a row that stands in [written] is reported at the type it is
+-- on, or at [near], the predicate or head that writes it, when that type has
+-- no span; and one an alias leads with at the alias.  The row is the one the
+-- alias's arguments give, so `Q <> a` for `type Q (e : Effect) a = <e> a`
+-- writes nothing.
+refuseHeadRow : ModuleCtx -> String -> Option Loc -> Ty -> Unit
+refuseHeadRow mctx place near written =
+  let ty = underContext written
+  match leadingRowE mctx emptySigVars [] ty
+    Some (labels, tail, etbl, _, inner) => match shownRow None etbl labels tail
+      ShownRow [] [] _ => ()
+      shown =>
+        let at = match ty
+          TyEffect _ _ _ =>
+            orElseLoc (firstTyLoc inner) (orElseLoc near (rowSiteOf ty))
+          _ => firstTyLoc ty
+        pushTypeErrorOncePerSite
+          mctx
+          TEffectKindMismatch
+          (orElseLoc at mctx.mcLoc)
+          (headRowMsg place shown)
+    None => ()
+
+-- The same for each predicate of a context, and of the contexts a type is
+-- written under.
+refusePredicateRows : ModuleCtx -> List Constraint -> Unit
+refusePredicateRows mctx cs =
+  each
+    (c =>
+      each
+        (refuseHeadRow mctx "a constraint's argument" c.constraintLoc)
+        c.constraintArgs)
+    cs
+
+refuseContextRows : ModuleCtx -> Ty -> Unit
+refuseContextRows mctx (TyConstrained cs under) =
+  refusePredicateRows mctx cs
+  refuseContextRows mctx under
+refuseContextRows _ _ = ()
+
 -- The tail cell of a written row.  No names is a closed row; one name is that
 -- var's shared cell; several (#821) is their JOIN, so `<Stdout | e | e2>`
 -- elaborates to the row performing Stdout plus whatever either var does.  A
@@ -1952,11 +2002,13 @@ fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 -- caller's to keep (`writtenBindingForce`) and is not part of the type, and a
 -- row anywhere under the head is read by the arrow whose result it leads or
 -- is refused (`fromAstPartE`).  An impl's head and a predicate's argument are
--- read from the head as well: a row one leads with is transparent there
--- (#1618), so `impl Sz (<Stdout> Int)` is the impl at `Int`.
+-- read from the head as well, after `refuseHeadRow` refused a row one leads
+-- with: the type under the row is what is read, so the refusal is the one
+-- report.
 export
 fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeE mctx etbl tvs written =
+  refuseContextRows mctx written
   let ty = underContext written
   match leadingRowE mctx etbl tvs ty
     Some (labels, tail, etbl2, tvs2, inner) =>
@@ -2022,7 +2074,9 @@ fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
   checkEffectAtoms mctx labels
   refuseStrayRow mctx (rowPlaceOf etbl ty) etbl labels tail
   fromAstPartE mctx etbl tvs t
-fromAstPartE mctx etbl tvs (TyConstrained _ t) = fromAstPartE mctx etbl tvs t
+fromAstPartE mctx etbl tvs (TyConstrained cs t) =
+  refusePredicateRows mctx cs
+  fromAstPartE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
 -- type still elaborates so inference can continue.
 fromAstPartE mctx etbl tvs (TyNamed _ t _) = fromAstPartE mctx etbl tvs t

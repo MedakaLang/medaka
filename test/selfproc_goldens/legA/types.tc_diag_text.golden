@@ -127,6 +127,7 @@ functionValueHint : Mono -> Mono -> Option String
 groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
 headLabel : String -> List Ty -> String
+headRowMsg : String -> ShownRow -> String
 helpText : String -> Option String
 helpedKey : String -> Option String -> String
 hostLabelHiddenHelp : String -> String
