@@ -3242,6 +3242,41 @@ gaveUp dir why =
   attempted (writeFile (whyPath dir) why)
   stageExit 1
 
+-- The modules of [mods] an attempt on [plan] need not hold the bodies of: it
+-- lowers the changed units alone, so every other module but one that declares
+-- an interface (`declaresInterface`).  None under `MEDAKA_UNIT_HEADS=0`.
+export
+partWithout : PartPlan -> List (String, String, List Decl) -> <IO> OrdMap Unit
+partWithout plan mods =
+  if getEnv headsEnv == Some "0" then
+    omEmpty
+  else
+    let lowered = omFromNames plan.ppChanged omEmpty
+    omFromNames
+      (filterMap
+        ((mid, _, decls) =>
+          if omHasKey mid lowered || any declaresInterface decls then
+            None
+          else
+            Some mid)
+        mods)
+      omEmpty
+
+-- Where an attempt leaves the module it read as its heads and the module
+-- store does not serve.
+unservedPath : String -> String
+unservedPath dir = "\{dir}/part.unserved"
+
+-- End an attempt in [dir] whose drive read the module [mid] as its heads and
+-- finds that the module store does not serve it: the drive would have to check
+-- a module it holds no body of.  The run then starts again with every body
+-- (`againUnserved`).
+export
+partUnserved : String -> String -> <IO> Unit
+partUnserved dir mid =
+  attempted (writeFile (unservedPath dir) mid)
+  stageExit 1
+
 -- Say that the program is emitted whole though a record of it is in the
 -- store, and [why].
 wholeSaid : String -> <IO> Unit
@@ -3639,6 +3674,7 @@ attemptPart dir plan attempt = go partRounds plan
     go rounds current =
       attempted (writeFile (askedPath dir) "")
       attempted (writeFile (whyPath dir) "")
+      attempted (writeFile (unservedPath dir) "")
       let pid = medakaUnitTryTo (saidPath dir)
       if pid == 0 then
         attempt current
@@ -3651,16 +3687,21 @@ attemptPart dir plan attempt = go partRounds plan
         True
       else if pid <= 0 then
         False
-      else match joining current (askedPath dir)
-        Ok (Some wider) if rounds > 1 => go (rounds - 1) wider
-        Ok (Some _) =>
-          whole "units still read what moved after \{debug partRounds} attempts"
-        -- An attempt that left no reason ended at an error in its modules,
-        -- which the emission of the whole program reports.
-        Ok None => match readFile (whyPath dir)
-          Ok why if why /= "" => whole why
-          _ => False
-        Err why => whole why
+      else match readFile (unservedPath dir)
+        Ok mid if mid /= "" =>
+          againUnserved mid
+          False
+        _ => widened rounds current
+    widened rounds current = match joining current (askedPath dir)
+      Ok (Some wider) if rounds > 1 => go (rounds - 1) wider
+      Ok (Some _) =>
+        whole "units still read what moved after \{debug partRounds} attempts"
+      -- An attempt that left no reason ended at an error in its modules,
+      -- which the emission of the whole program reports.
+      Ok None => match readFile (whyPath dir)
+        Ok why if why /= "" => whole why
+        _ => False
+      Err why => whole why
     whole why =
       wholeSaid why
       False
