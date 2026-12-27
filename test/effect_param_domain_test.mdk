@@ -284,7 +284,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
         "open_goal_head_row_reject.mdk:35:15: `impl Rank a (Unit -> <Stdout> Bool)` is the instance for `Rank b (Unit -> Bool)`",
         "open_goal_head_row_reject.mdk:43:15: `impl Rank a (Unit -> <Stdout> String)` is the instance for `Rank b (Unit -> String)`",
         "open_goal_head_row_reject.mdk:49:19: `impl Rank a (Unit -> <Stdout> Char)` is the instance for `Rank b (Unit -> Char)`",
-        "open_goal_head_row_reject.mdk:52:16: `impl Run (Unit -> Int) a` is the instance for `Run (Unit -> <Stdout> Int) b`",
+        "open_goal_head_row_reject.mdk:52:20: performs <Stdout> where only <> is allowed",
       ],
     ),
     (
@@ -303,7 +303,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a parametric impl's body: a head with a row variable alone, the instance dispatch selects",
       expectCheckReject (fixture "open_goal_impl_body_reject.mdk") [
         "open_goal_impl_body_reject.mdk:33:15: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`",
-        "open_goal_impl_body_reject.mdk:36:19: `impl Pick a (Unit -> <Stdout> Int)` is the instance for `Pick b (Unit -> Int)`",
+        "open_goal_impl_body_reject.mdk:36:18: performs <Stdout> where only <> is allowed",
         "open_goal_impl_body_reject.mdk:48:14: `impl Names a (List String)` is the instance for `Names b (List (String @FileRead \"a/*\"))`",
       ],
     ),
@@ -314,7 +314,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "a goal a variable nothing fixes leaves to one instance is held to that instance",
       expectCheckReject (fixture "open_goal_determined_reject.mdk") [
-        "open_goal_determined_reject.mdk:29:18: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
+        "open_goal_determined_reject.mdk:29:29: performs <Stdout> where only <> is allowed",
         "open_goal_determined_reject.mdk:32:12: `impl Conv a b b` is the instance for `Conv c (Dir \"b/*\") (Dir \"a/*\")`",
         "open_goal_determined_reject.mdk:50:21: `impl Need (List a) (Unit -> <Stdout> Int)` is the instance for `Need (List b) (Unit -> Int)`",
         "open_goal_determined_reject.mdk:68:25: `impl Want (List a) (Unit -> <Stdout> Int)` is the instance for `Want (List b) (Unit -> Int)`",
@@ -328,7 +328,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "a goal a group member answers for its partner is held to the instance it reaches",
       expectCheckReject (fixture "group_call_goal_reject.mdk") [
-        "group_call_goal_reject.mdk:29:7: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
+        "group_call_goal_reject.mdk:28:37: performs <Stdout> where only <> is allowed",
         "group_call_goal_reject.mdk:46:7: `impl Need (List a) (Unit -> <Stdout> Int)` is the instance for `Need (List b) (Unit -> Int)`",
         "group_call_goal_reject.mdk:64:7: `impl Str (List a) (List String)` is the instance for `Str (List b) (List (String @FileRead \"a/*\"))`",
       ],
@@ -340,9 +340,9 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "a use of a group member whose goal is on its partner's variable is held to the instance it reaches",
       expectCheckReject (fixture "group_partner_goal_reject.mdk") [
-        "group_partner_goal_reject.mdk:24:19: `impl Conv a b b` is the instance for `Conv c (Bool, Unit -> <Stdout> Int) (Bool, Unit -> Int)`",
-        "group_partner_goal_reject.mdk:31:9: `impl Conv a b b` is the instance for `Conv c (d, Unit -> <Stdout> Int) (d, Unit -> Int)`",
-        "group_partner_goal_reject.mdk:35:12: `impl Conv a b b` is the instance for `Conv c (Char, Unit -> <Stdout> Int) (Char, Unit -> Int)`",
+        "group_partner_goal_reject.mdk:21:39: performs <Stdout> where only <> is allowed",
+        "group_partner_goal_reject.mdk:27:40: performs <Stdout> where only <> is allowed",
+        "group_partner_goal_reject.mdk:37:44: performs <Stdout> where only <> is allowed",
         "group_partner_goal_reject.mdk:58:11: `impl Conv a b b` is the instance for `Conv c (Char, List String) (Char, List (String @FileRead \"a/*\"))`",
       ],
     ),
@@ -365,10 +365,10 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a goal a boundary settles is held to the instance it was given",
       expectCheckReject (fixture "group_settled_goal_reject.mdk") [
         "group_settled_goal_reject.mdk:39:36: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
-        "group_settled_goal_reject.mdk:57:20: no impl of Cv for (Bool, Unit -> <Stdout> Int) (Bool, Unit -> Int)",
+        "group_settled_goal_reject.mdk:57:28: performs <Stdout> where only <> is allowed",
         "group_settled_goal_reject.mdk:60:24: no impl of Cv for (Bool, List String) (Bool, List (String @FileRead \"a/*\"))",
-        "group_settled_goal_reject.mdk:64:18: no impl of Cv for (Unit -> <Stdout> Int) (Unit -> Int)",
-        "group_settled_goal_reject.mdk:71:19: no impl of Cv for (Bool, Unit -> <Stdout> Int) (Bool, Unit -> Int)",
+        "group_settled_goal_reject.mdk:64:23: performs <Stdout> where only <> is allowed",
+        "group_settled_goal_reject.mdk:71:26: performs <Stdout> where only <> is allowed",
       ],
     ),
     (
@@ -379,8 +379,8 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a goal whose evidence is its verdict's instance is held to that instance",
       expectCheckReject (fixture "verdict_settled_goal_reject.mdk") [
         "verdict_settled_goal_reject.mdk:35:21: no impl of Cv for (List a, Unit -> <Stdout> Int) (List a, Unit -> Int)",
-        "verdict_settled_goal_reject.mdk:57:20: ambiguous instance for `Same a a (Unit -> <Stdout> Int) (Unit -> Int)`",
-        "verdict_settled_goal_reject.mdk:62:7: ambiguous instance for `Same`",
+        "verdict_settled_goal_reject.mdk:57:42: performs <Stdout> where only <> is allowed",
+        "verdict_settled_goal_reject.mdk:60:38: performs <Stdout> where only <> is allowed",
       ],
     ),
     (
@@ -394,7 +394,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "that instance where the goal then has two rows",
       expectCheckReject (fixture "open_goal_declared_variable_reject.mdk") [
-        "open_goal_declared_variable_reject.mdk:27:18: `impl Cv a b b` is the instance for `Cv c (d, Unit -> <Stdout> Int) (d, Unit -> Int)`",
+        "open_goal_declared_variable_reject.mdk:27:25: performs <Stdout> where only <> is allowed",
       ],
     ),
   ]
@@ -474,4 +474,22 @@ test "An instance head of another kind than the authority-indexed one is refused
     at "29:9"
       ++ "this head applies 1 argument to `Dir`, leaving kind `Type -> Type`; an instance covers every index, so write `impl Op Dir` with no arguments",
     "interface_authority_index_head_reject.mdk:32:9: instance head `(,)` has the wrong kind for interface `Op`: its type parameter has kind `Authority FileRead -> Type -> Type`, but a tuple is kind `Type`; use a type whose parameters have the interface's kinds as the head",
+  ]
+
+-- HM-CORE §4: the row or authority of a declaration is bound by nothing older.
+test "A variable whose scope ended is refused where an older value would take it" =
+  let stored = fixtureIn "test/dict_fixtures"
+  expectEach [
+    (
+      "a declared row",
+      expectCheckReject (stored "goal-names-declared-row-rejected.mdk") [
+        "goal-names-declared-row-rejected.mdk:20:18: the type settled here gives a value defined outside the enclosing binding a type that names a variable that binding leaves to its callers, and that value has one type",
+      ],
+    ),
+    (
+      "a declared authority, by its name",
+      expectCheckReject (stored "goal-names-declared-authority-rejected.mdk") [
+        "goal-names-declared-authority-rejected.mdk:17:36: the type settled here gives a value defined outside the enclosing binding a type that names `q` that binding leaves to its callers",
+      ],
+    ),
   ]

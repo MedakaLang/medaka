@@ -1,0 +1,23 @@
+-- EFFECTS §6.9: `g` and `h` run a row that only the goal in their context names, which each
+-- use answers with an instance at a row of its own.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g x w = work (conv x w)
+top : Unit -> <Stdout> Int
+top () = g 1 (Job loud)
+local : Unit -> <Stdout> Int
+local () =
+  let h x w = work (conv x w)
+  h 1 (Job loud)
+main =
+  println (top ())
+  println (local ())

@@ -960,7 +960,10 @@ second type `π` could have. Against a `π` whose first position is a variable,
 binding that variable to the qualified head peels nothing, and the instance
 counts. A candidate is kept only if its commit leaves every sibling goal on a
 variable it binds satisfiable: a sibling goal the commit closes must have an
-instance in `IE` (joint consistency; `siblingStaysSatisfiable`). A sibling the
+instance in `IE` (joint consistency; `siblingStaysSatisfiable`), read by types alone
+while a row or an authority of the goal is still open: the instance then gives the
+index its term (EFFECTS-SEMANTICS §6.9, `test/dict_fixtures/goal-key-by-goal.mdk`,
+`test/dict_fixtures/numeral-key-open-row.mdk`). A sibling the
 commit leaves open refutes nothing. The goals this rule determines are the ones the
 group posed; a prerequisite of the instances they select has the rule below
 ("Through a prerequisite").
@@ -1019,6 +1022,10 @@ candidate. With `impl Cv a a` and `impl Conv k a b requires Cv a b`, the goal
 `Conv Int (Bool, Int) (?j, Int)` selects the second instance whatever `?j` is, and its
 prerequisite `Cv (Bool, Int) (?j, Int)` has the one instance, which is the one type the
 program can have: `?j = Bool` (`test/dict_fixtures/determine-through-prerequisite.mdk`).
+A goal or a prerequisite with an open row or authority selects by its types alone, here and
+where the least of several instances is sought: the instance gives the index its term
+(EFFECTS-SEMANTICS §6.9; `test/dict_fixtures/determine-prerequisite-open-authority.mdk`,
+`test/dict_fixtures/determine-prerequisite-open-authority-rejected.mdk`).
 
 Clause 1 is what makes the commit forced: any typing of the program answers `ρ`, and,
 with clause 5, only `I` can. Counting as a posed goal's candidates are counted would not be: under

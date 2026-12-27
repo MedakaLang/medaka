@@ -1,0 +1,23 @@
+-- EFFECTS §6.9: `p` leaves the goal `conv k (Job loud)` to the module, whose root holds the
+-- row the instance gives to the bound `p` declares.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+keys = Ref []
+p : Unit -> <Stdout> Int
+p _ = match !keys
+  k :: _ => work (conv k (Job loud))
+  [] => 0
+main =
+  keys := [1]
+  println (p ())

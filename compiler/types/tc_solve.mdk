@@ -22,6 +22,8 @@
 import frontend.route.{instanceRoute}
 import types.tc_types.{
   methodPredicateSlotsFor,
+  MethodInstantiationSubst(..),
+  siteFor,
   Provenance(..),
   OblProjection(..),
   GoalReach(..),
@@ -70,12 +72,16 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   allConcreteHeads,
+  authCellsIn,
+  effectCells,
   anyListM,
   cohApply,
   cohOverlap,
   cohOverlapGo,
   dedupI,
   headTyconNameMono,
+  cohEqMono,
+  tySubsumesV,
   headsUnifier,
   matchEqMono,
   matchOneSided,
@@ -105,6 +111,7 @@ import types.tc_mono.{
 import types.tc_state.{
   currentScopeStore,
   distinctCells,
+  mctxAt,
   moduleWindow,
   wMark,
 }
@@ -127,7 +134,10 @@ import types.tc_env.{
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
   openScope,
+  atDepthOf,
   enterLevel,
+  equateIndices,
+  equateHead,
   exitLevel,
   freshVar,
   instantiateMethodTracked,
@@ -142,6 +152,7 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
+  contextVectorsAt,
   givenEvidence,
   givenFor,
   givenRoute,
@@ -155,6 +166,8 @@ import types.tc_solve_givens.{
   slotStates,
 }
 import types.tc_solve_entail.{
+  goalVectorClosed,
+  hasOpenIndex,
   selectedHeadRowsDiffer,
   determinedGoalInstance,
   directSuperGoals,
@@ -170,9 +183,13 @@ import types.tc_solve_entail.{
   repeatedBindings,
   reqWalkMemo,
   reqWalkStart,
+  rowFollowUps,
+  selectionDepth,
   routeOfD,
   rowCountsFor,
   rowHeadMatches,
+  rowTakesGoal,
+  rowTypesMatch,
   rowHeadMatchesByBinding,
   rowRouteKey,
   selectedCallSupers,
@@ -248,7 +265,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{filterMap, get, indexed, reverse, zip}
+import list.{filterMap, get, head, indexed, reverse, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -673,15 +690,15 @@ localSourceName name
   | otherwise = name
 
 -- One dictionary application of a local: each slot's predicate at the occurrence's
--- instantiation [subst] (empty for a recursive use, whose predicate is the binder's
--- own), solved in the occurrence's scope.  [at] is the occurrence's span and
+-- instantiation [subst], its rows and authorities included (empty for a recursive use,
+-- whose predicate is the binder's own), solved in the occurrence's scope.  [at] is the occurrence's span and
 -- [occurrence] its type.
 export
 pushLocalDictApp : ModuleCtx ->
   String ->
   EvId ->
   LocalAbs ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   ScopeId ->
   Option Loc ->
   Mono ->
@@ -702,16 +719,29 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaOccurrence = occurrence,
   }
 
-localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
+localSlotArgs : ModuleCtx ->
+  MethodInstantiationSubst ->
+  PredicateSlot ->
+  List Mono
 localSlotArgs mctx subst slot = match slot.psArgs
-  PSArgsKnown args => map (substMono mctx.mcGraph subst [] []) args
+  PSArgsKnown args => map (atInstantiation mctx subst) args
   PSArgsUnknown => [localSlotLead mctx subst slot]
 
-localSlotLead : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> Mono
+atInstantiation : ModuleCtx -> MethodInstantiationSubst -> Mono -> Mono
+atInstantiation mctx subst t =
+  substMono
+    mctx.mcGraph
+    subst.misTypeSubst
+    subst.misEffectSubst
+    subst.misAuthSubst
+    t
+
+localSlotLead : ModuleCtx -> MethodInstantiationSubst -> PredicateSlot -> Mono
 localSlotLead mctx subst slot = match slot.psArgs
-  PSArgsKnown (a :: _) => substMono mctx.mcGraph subst [] [] a
+  PSArgsKnown (a :: _) => atInstantiation mctx subst a
   _ => match slot.psBoundIds
-    id :: _ => optionOrElse (_ => freshVar mctx ()) (lookupAssocI id subst)
+    id :: _ =>
+      optionOrElse (_ => freshVar mctx ()) (lookupAssocI id subst.misTypeSubst)
     [] => freshVar mctx ()
 
 -- #1539 / DICT §8 I7 qualification 4: THE GATE.  True iff the declaration list this
@@ -839,6 +869,91 @@ settleLocalGoals dyn chosenByUses goals =
     (filterList
       (o => isEmptyL (enclosingVarIds outerBelow (uOblArgs gctx o)))
       goals)
+  equateGoalIndices dyn goals
+
+-- Gives each goal of [obls] that an instance answers whatever its open variables become
+-- the equations that instance makes: where the head writes one variable twice, the
+-- goal's two types are one type, effect rows and authority indices included, and so on
+-- through the instance's prerequisites and its supers' (EFFECTS-SEMANTICS §6.9).
+-- Improvement and determination compare no row, so this runs after them, once the
+-- types they settle say which instance it is.  A row or an authority the head writes out
+-- is the goal's too, where the goal's is still a variable.
+export
+equateGoalIndices : DynCtx -> List UObligation -> Unit
+equateGoalIndices dyn obls =
+  each
+    (o =>
+      let args = map normalize (uOblArgs dyn.dcModule.mcGraph o)
+      if hasOpenIndex args
+        && not
+          (posedByLocalUses
+            dyn.dcModule.mcGraph
+            (flatMap monoUnboundIds args)) then
+        let at = mctxAt o.loc dyn.dcModule
+        equateAnswered { dyn | dcModule = at } o.uoScope (o.pred.iface, args))
+    obls
+
+-- Whether a predicate in scope answers the goal [iface args], or could once the goal's
+-- variables have met the types a signature declares, which happens after its body.
+evidenceMayAnswer : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
+evidenceMayAnswer mctx scope iface args =
+  isNonEmptyL (contextVectorsAt mctx iface args scope)
+    || anyList
+      (vector => cohOverlap vector args)
+      (ifaceVectorsAt mctx iface args scope)
+
+equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
+equateAnswered dyn scope goal = go selectionDepth goal
+  where
+    go depth (iface, args)
+      | depth <= 0 || not (hasOpenIndex args) = ()
+      | evidenceMayAnswer dyn.dcModule scope iface args = ()
+      | otherwise = match answeringRow dyn.dcModule iface args
+        None => ()
+        Some row =>
+          each
+            ((first, again) => equateIndices dyn first again)
+            (repeatedGoalPairs (ieRowTys row) args)
+          equateHead dyn (freshRowHeads dyn.dcModule row) args
+          each
+            ((below, vec) => go (depth - 1) (below, map normalize vec))
+            (rowFollowUps (siteFor dyn.dcModule) row args)
+
+-- The types of the goal [iface args], and of each goal below the instances that answer it
+-- by its types, that a scheme carries: no evidence in scope answers one, and no instance
+-- does whatever its open variables become.
+export
+goalsCarried : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
+goalsCarried mctx scope iface0 args0 = go selectionDepth (iface0, args0)
+  where
+    go depth (iface, args)
+      | goalVectorClosed args
+        || isNonEmptyL (contextVectorsAt mctx iface args scope)
+        || goalIsProjection args (goalRows mctx iface args) = []
+      | depth <= 0 = args
+      | otherwise = match answeringRow mctx iface args
+        None => args
+        Some row =>
+          flatMap
+            ((below, vec) => go (depth - 1) (below, map normalize vec))
+            (rowFollowUps (siteFor mctx) row args)
+
+-- The instance that answers the goal [iface args] at every choice of its open variables:
+-- its head has the goal's shape as it stands, and every other head that unifies with the
+-- goal is more general.
+answeringRow : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
+answeringRow mctx iface args =
+  let rows = goalRows mctx iface args
+  if goalIsProjection args rows then
+    None
+  else
+    let reached = filterList (rowHeadUnifies mctx args) rows
+    let least row =
+      rowTypesMatch args row
+        && allList
+          (other => tySubsumesV (ieRowTys other) (ieRowTys row))
+          reached
+    head (filterList least reached)
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as
@@ -1411,7 +1526,7 @@ methodReturnPrerequisitesMatch _ _ = False
 -- [sigIds] are the group's declared-signature variables still free at its close
 -- (at a method body, its instance head's and declared signature's variables).
 -- The commit never binds one: they take part as constants, and a goal that would
--- need one bound is left as it is, for `checkSigsTooGeneral` has already run.
+-- need one bound is left as it is: a caller chooses such a variable.
 export
 improveByUniqueImpl : DynCtx -> OrdMap Unit -> List UObligation -> Unit
 improveByUniqueImpl dyn sigIds goals = improveHolding dyn sigIds sigIds goals
@@ -1602,15 +1717,16 @@ determineGoal : ModuleCtx ->
   List Mono ->
   Bool
 determineGoal mctx held window o args =
-  determineHeldGoal
-    mctx
-    HeldVars {
-      hvConstant = withDeclaredVars mctx held.hvConstant args,
-      hvRigid = withDeclaredVars mctx held.hvRigid args,
-    }
-    window
-    o
-    args
+  not (posedByLocalUses mctx.mcGraph (flatMap monoUnboundIds args))
+    && determineHeldGoal
+      mctx
+      HeldVars {
+        hvConstant = withDeclaredVars mctx held.hvConstant args,
+        hvRigid = withDeclaredVars mctx held.hvRigid args,
+      }
+      window
+      o
+      args
 
 -- [rigidIds] plus each variable of [args] a closed binder declared: determination
 -- commits a binding, and a declared variable is rigid in every matcher that does.
@@ -1661,12 +1777,16 @@ commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args count
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
         let cells = distinctCells (flatMap monoVarCells args)
         let sizeBefore = monoSizes args
-        -- Minted inside the boundary's level: a goal variable unified with one
-        -- of these keeps its level and still generalizes.
+        -- Minted inside the boundary's level, and as deep as the goal: a goal
+        -- variable unified with one of these keeps its level and still generalizes,
+        -- and one whose scope has ended is no news to it.
         enterLevel mctx ()
-        let heads = freshRowHeads mctx row
+        let heads = atDepthOf mctx args (_ => freshRowHeads mctx row)
         exitLevel mctx ()
-        commitImprovement (dynFor mctx) hvConstant (zip args heads)
+        commitImprovement
+          (dynFor (mctxAt o.loc mctx))
+          hvConstant
+          (zip args heads)
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
         let bound = filterMap variableBecame cells
@@ -1877,30 +1997,58 @@ goalWindowOf gctx obls =
 
 -- [obls] in order, each open predicate once per scope, with whether it is the first
 -- goal of the window to pose that predicate: a commit made for one goal answers every
--- other that poses the same predicate, and the sibling test gives them one verdict.  A
--- closed goal has no variable for either to reach.
+-- other that poses the same predicate, and the sibling test gives them one verdict.  It
+-- gives one verdict too to two goals with open rows or authorities whose types are
+-- alike but for their indices (`siblingStaysSatisfiable`).  A closed goal has no
+-- variable for either to reach.
 --
 -- PERF: a long chain of one operator, or a long list literal, poses one predicate per
 -- element on one variable, and each goal in the window is tested against every
 -- sibling on its variables.  A group of N functions poses one in N scopes, or N of one
 -- interface at N types over one variable, and the prerequisites of one deep type are a
 -- goal at each depth of it, so a goal is compared only with those of its variables, its
--- size and its heads.
+-- size and its heads.  A run of calls on one variable poses one type at an authority
+-- of each call's own, so the indices are part of what is compared.
 distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
-distinctOpenGoals gctx obls = go Map.empty obls
+distinctOpenGoals gctx obls = go Map.empty Map.empty obls
   where
-    go _ [] = []
-    go seen (o :: rest) =
+    go _ _ [] = []
+    go seen shapes (o :: rest) =
       let args = uOblArgs gctx o
       match flatMap monoUnboundIds args
-        [] => go seen rest
-        ids if posedByLocalUses gctx ids => go seen rest
+        [] => go seen shapes rest
+        ids if posedByLocalUses gctx ids => go seen shapes rest
         ids =>
-          let key = (ids, monoSizes args, predicateHeads o.pred.iface args)
+          let shape = (ids, monoSizes args, predicateHeads o.pred.iface args)
+          let indices = openIndexIds args
+          let key = (shape, indices)
           match posing o args (optionOr [] (Map.get key seen))
-            None => go seen rest
+            None => go seen shapes rest
             Some (alike, isNew) =>
-              (o, isNew) :: go (Map.insert key alike seen) rest
+              let seen2 = Map.insert key alike seen
+              if indices == ([], []) then
+                (o, isNew) :: go seen2 shapes rest
+              else
+                let others = optionOr [] (Map.get shape shapes)
+                if anyList (sameButIndices o.pred.iface args) others then
+                  (o, False) :: go seen2 shapes rest
+                else
+                  let shapes2 =
+                    Map.insert shape ((o.pred.iface, args) :: others) shapes
+                  (o, True) :: go seen2 shapes2 rest
+
+-- The rows and the authorities [args] name that are still variables, by id.
+openIndexIds : List Mono -> (List Int, List Int)
+openIndexIds args = (
+  IdMap.keys (fold (acc t => effectCells t acc) IdMap.empty args),
+  IdMap.keys (fold (acc t => authCellsIn t acc) IdMap.empty args),
+)
+
+sameButIndices : IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Bool
+sameButIndices iface args (otherIface, others) =
+  sameIfaceDecl iface otherIface
+    && listLen args == listLen others
+    && allList ((a, b) => cohEqMono a b) (zip args others)
 
 -- The names one predicate shares with every other `walkGoalSame` calls the same: the
 -- interface's and each argument's head constructor's.
@@ -2025,6 +2173,7 @@ rowHeadSubstRigid mctx rigidIds args row =
   else
     None
 
+-- Whether every goal of [window] on a variable [subst] binds still has an instance.
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siblingsStaySatisfiable mctx window subst =
   let scratch = Ref subst
@@ -2042,7 +2191,8 @@ siblingsStaySatisfiable mctx window subst =
     (dedupI (flatMap (goalsFiledUnder window.gwPredsByVar.value) bound))
 
 -- A sibling the commit leaves open stays satisfiable, and a closed one needs an
--- instance whose head matches it.  A sibling with fewer arguments than some
+-- instance whose head matches it, or can once its open rows and authorities are solved
+-- (`equateGoalIndices`).  A sibling with fewer arguments than some
 -- instance of its interface has heads is a truncation, the projection of a wider
 -- goal onto its first positions (a per-slot goal `recordCallObligations` shatters
 -- a predicate into), so matching rows cannot refute it and it stays satisfiable.
@@ -2057,11 +2207,10 @@ siblingStaysSatisfiable mctx scratch bound s =
     True
   else
     let after = map (cohApply scratch) args
+    let reached row =
+      listLen (ieRowTys row) > listLen after || rowTakesGoal after row
     not (monoVectorClosed after)
-      || anyList
-        (row =>
-          listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
-        (improvementPool mctx s.pred.iface after)
+      || anyList reached (improvementPool mctx s.pred.iface after)
 
 -- Whether a goal over the variables [ids] is a closed local binding's: one of them is
 -- quantified by its scheme.  The local's dictionary parameter answers it, and each use
@@ -2098,7 +2247,10 @@ improveGoal dyn constantIds rigidIds o args
                 args
                 o.uoScope
                 row) then
-            commitImprovement dyn constantIds pairs
+            commitImprovement
+              { dyn | dcModule = mctxAt o.loc dyn.dcModule }
+              constantIds
+              pairs
       _ => ()
 
 -- Solve [pairs] in a scratch substitution with every signature variable held

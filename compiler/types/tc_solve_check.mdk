@@ -24,6 +24,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  MethodInstantiationSubst(..),
   addFunConstraintDeclared,
   HeadScope(..),
   HeadUse(..),
@@ -201,6 +202,9 @@ import types.tc_solve_entail.{
   rowHeadMatches,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
+  goalVectorClosed,
+  hasOpenIndex,
+  rowTypesMatch,
   selectableHead,
   goalsClosed,
   goalIsProjection,
@@ -414,9 +418,14 @@ registerLocalAbs mctx name lscope sch slotsOver =
         laParams = localAbsParams mctx.mcGraph lscope 0 slots,
       }
       st.lasBinders := omInsert name (Some la) st.lasBinders.value
+      let bindersOwn = MethodInstantiationSubst {
+        misTypeSubst = [],
+        misEffectSubst = [],
+        misAuthSubst = [],
+      }
       each
         ((ev, scope, at) =>
-          pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
+          pushLocalDictApp mctx name ev la bindersOwn scope at (schemeMono sch))
         recOccs
 
 -- One dictionary parameter per predicate over [boundIds] that the goals recorded since
@@ -944,7 +953,7 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     ngOuterBelow = Some owner,
   }
   let open =
-    filterList (o => not (monoVectorClosed (uOblArgs mctx.mcGraph o))) goals
+    filterList (o => not (goalVectorClosed (uOblArgs mctx.mcGraph o))) goals
   let settle _ =
     settleLocalGoals
       dyn
@@ -962,18 +971,19 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
   settle ()
 
 -- The variables a goal rests on once no local boundary has anything left to do with it
--- (`wRest`): none for a closed one, and its one variable where a closed local quantifies
--- that.  A boundary acts on a goal for a variable of its own or of an enclosing binder,
--- which this one is not while it is free and deeper than the boundary, and a goal joins
--- two such variables only if it mentions both.  So a goal over two variables stays, and so
--- does one whose occurrence lacks the shape its method declares, which has no arguments
--- yet.
+-- (`wRest`): none for one that is closed, its rows and authorities too, since an instance
+-- can still give those a term (`equateGoalIndices`), and its one variable where a closed
+-- local quantifies that.  A boundary acts on a goal for a variable of its own or of an
+-- enclosing binder, which this one is not while it is free and deeper than the boundary,
+-- and a goal joins two such variables only if it mentions both.  So a goal over two
+-- variables stays, and so does one whose occurrence lacks the shape its method declares,
+-- which has no arguments yet.
 goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
 goalRestsOn mctx o =
   let args = uOblArgs mctx.mcGraph o
   let read = numObligIds o ++ flatMap monoUnboundIds (oblDispatchMonos o)
   match flatMap monoVarCells args
-    [] if isNonEmptyL args && monoVectorClosed args && isEmptyL read => Some []
+    [] if isNonEmptyL args && goalVectorClosed args && isEmptyL read => Some []
     cell :: more =>
       let id = tyvarId cell
       if allList (c => tyvarId c == id) more
@@ -1027,6 +1037,7 @@ connectedTiedIds gctx enclosing members obls =
         (dedupI (flatMap monoUnboundIds members))
 
 -- [seeds] grown by the variables of every goal of [obls] that meets them.
+export
 connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
 connectedIds gctx seeds obls =
   connectClosure
@@ -2041,8 +2052,24 @@ reportIfMany mctx rigidIds window iface args scope loc unifying =
       verdictCandidates mctx window args unifying
         |> map (fst >> ieRowTys)
         |> pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
-    ReachOne row => noteVerdictRow mctx iface args row
+    ReachOne row =>
+      -- An instance that matches but for a row or an authority, none of them open to take
+      -- the head's, is no evidence for the goal.
+      if differsInIndex args row then
+        reportHeadDiffers
+          { siteFor mctx | sxSite = loc }
+          iface
+          (ieRowTys row)
+          args
+      else
+        noteVerdictRow mctx iface args row
     ReachNone => ()
+
+differsInIndex : List Mono -> ImplRow -> Bool
+differsInIndex args row =
+  rowTypesMatch args row
+    && not (hasOpenIndex args)
+    && not (rowHeadMatches args row)
 
 -- Files the instance [row] a verdict reached for a goal it leaves open, so the goal's
 -- route and its hold read the instance the verdict counted, with the goals of its own

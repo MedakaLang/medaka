@@ -929,7 +929,7 @@ test "containment: the programs that showed a closed hole are refused" = expectE
       "#5292 impl head arrow row",
       refusedStatically
         "hole_5292_impl_head_arrow_row"
-        "an instance holds only at the effect rows its head writes",
+        "performs <Stderr> where only <> is allowed",
     ),
     (
       "#5293 impl head row variable",

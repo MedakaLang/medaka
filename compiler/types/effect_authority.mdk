@@ -63,6 +63,30 @@ authvarId cell = match !cell
   AUnbound id _ _ _ _ => id
   ALink id _ _ _ => id
 
+-- ── closed variables ──────────────────────────────────────────────────────
+-- A variable whose scope has ended is CLOSED: a type variable, row or authority a
+-- scheme quantifies, once its binding generalized, and an authority a pattern opened,
+-- once its arm ended.  Nothing outside the scope can name it, so no older variable is
+-- bound to a term that holds one, whichever goal, join or read makes the equation and
+-- however late (HM-CORE-SEMANTICS §4).  Its level says so: `closedLevel` of the level its
+-- scope had, above every level of an open scope.  A variable at least as deep as that
+-- scope was made inside it and may hold it.
+closedLevels : Int
+closedLevels = 1000000000
+
+export
+closedLevel : Int -> Int
+closedLevel owner = closedLevels + owner
+
+export
+isClosedLevel : Int -> Bool
+isClosedLevel level = level >= closedLevels
+
+-- The level the scope of a variable at [level] has, or had if it is closed.
+export
+scopeLevel : Int -> Int
+scopeLevel level = if isClosedLevel level then level - closedLevels else level
+
 export
 authvarLevel : Ref Authvar -> Int
 authvarLevel cell = match !cell
@@ -434,17 +458,28 @@ export
 authNorm : Authority -> Authority
 authNorm (AVar cell) = match !cell
   ALink _ _ _ (Some normed) => normed
-  ALink _ _ target None => authNorm target
+  ALink _ _ target None => authNorm (shortenLink cell target)
   AUnbound _ _ _ _ _ => AVar cell
 authNorm a =
   let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
   normParts consts tuples vars
 
+-- The next term of a chain of links from [cell], linked to [target], once [cell] skips a
+-- variable that is itself linked to a variable.  A long chain is so walked in full once,
+-- as `normalizeLink` has it for types.
+shortenLink : Ref Authvar -> Authority -> Authority
+shortenLink cell (target@(AVar next)) = match !next
+  ALink _ _ (beyond@(AVar _)) None =>
+    cell := ALink (authvarId cell) (authvarDomain cell) beyond None
+    beyond
+  _ => target
+shortenLink _ target = target
+
 -- The canonical form of a term that holds no variable; none of any other term.
 closedNorm : Authority -> Option Authority
 closedNorm (AVar cell) = match !cell
   ALink _ _ _ (normed@(Some _)) => normed
-  ALink _ _ target None => closedNorm target
+  ALink _ _ target None => closedNorm (shortenLink cell target)
   AUnbound _ _ _ _ _ => None
 closedNorm a = match collect [a] (Parts [] [] M.empty)
   (consts, [], vars) if M.isEmpty vars => Some (normParts consts [] vars)
@@ -475,6 +510,8 @@ collect [] (Parts consts tuples vars) = (consts, reverseL tuples, vars)
 collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
+  ALink _ _ target None =>
+    collect (shortenLink cell target :: rest) (Parts consts tuples vars)
   ALink _ _ target _ => collect (target :: rest) (Parts consts tuples vars)
   AUnbound id _ _ _ _ =>
     collect rest (Parts consts tuples (M.insert id cell vars))

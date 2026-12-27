@@ -149,6 +149,26 @@ Levels; `gen` quantifying variables deeper than the current level; `inst` as fre
 substitution, **plus** the Medaka-specific re-opening of closed rows at covariant positions,
 stated as its own rule. From `W2-C` §2.4–2.5.
 
+**Closed variables.** The scope of a variable a scheme quantifies ends when its binding
+generalizes, that of a variable a signature declares when the body is checked, and that of an
+authority a pattern opens when its arm ends (`EFFECTS-SEMANTICS.md` §4.1). From then on no
+variable older than the scope may be bound to a type, a row or an authority that names it. The
+rule is about the equation and not about its source: a goal decided after the binding closed, a
+join or a held field read makes one as unification does, and it is an error there
+(`T-TYPE-TOO-GENERAL`, or `T-AUTHORITY-ESCAPE` for an opened authority). A variable made inside
+the scope may still be bound to such a term. The implementation gives a closed variable a level
+above that of every open scope (`closedLevel`, `compiler/types/effect_authority.mdk`), so the
+level lowering that every binding of an older variable does is where the rule is checked
+(`loweredLevel`, `compiler/types/tc_unify.mdk`), and a closed variable is itself bound to
+nothing (`bindVar`, `bindRow`, `substituteIndexLinked`, the same module).
+`test/dict_fixtures/opened-goal-stored-rejected.mdk`,
+`test/dict_fixtures/goal-names-declared-row-rejected.mdk` and
+`test/dict_fixtures/goal-names-declared-authority-rejected.mdk` are refused by it. A declared
+variable that an older binding holds when the body ends, before its scope has closed, is refused
+there (`checkSigsEscaped`, `compiler/types/tc_groups.mdk`):
+`test/dict_fixtures/goal-declared-type-stored-rejected.mdk` and
+`test/dict_fixtures/goal-declared-authority-stored-rejected.mdk`.
+
 Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `a generalized binding is usable at two distinct instances and at no non-instance` and `a lambda-bound variable is monomorphic and its let-bound twin is polymorphic`.
 
 ## 5. Binding groups — partly owed (#2555)

@@ -4709,7 +4709,8 @@ test "an all-variable super goal is a selection at a generalizing binder" = expe
   ]
 
 -- #4043: the super goal `Sup2 (a -> <b> c)` of `Conv (Box Int) (a -> <b> c)` has an
--- arrow argument; `impl Sup2 (Int -> b)` can match it at a use, so the goal is kept.
+-- arrow argument; `impl Sup2 (Int -> b)` can match it at a use, so the goal is kept.  Its
+-- row is the pure one the head of the `Conv` instance writes: no use has another.
 arrowSuperProgram : List String -> List String
 arrowSuperProgram extra =
   [
@@ -4737,7 +4738,7 @@ test "an arrow super goal is a selection at a generalizing binder" = expectEach
     (
       "scheme",
       expectEqual
-        "g : Conv (Box Int) (a -> <e> b) => (a -> <e> b) -> String"
+        "g : Conv (Box Int) (a -> b) => (a -> b) -> String"
         (superGoalScheme "g" (arrowSuperProgram [])),
     ),
     (

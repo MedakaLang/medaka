@@ -118,7 +118,7 @@ seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> L
 seedRows : ModuleCtx -> String -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
-settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
+settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> (Unit -> Unit) -> Unit
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleRoot : TcEnv -> Map String Unit -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit

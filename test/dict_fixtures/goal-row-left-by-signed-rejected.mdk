@@ -1,0 +1,22 @@
+-- The twin of `goal-row-left-by-signed.mdk` under the pure row.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+keys = Ref []
+p : Unit -> <> Int
+p _ = match !keys
+  k :: _ => work (conv k (Job loud))
+  [] => 0
+main =
+  keys := [1]
+  println (p ())

@@ -1,0 +1,22 @@
+-- The goal of `conv` rules out no instance by a row that is still open: `[1]` is a list of
+-- `Int`, and not of the lists the other instance takes.
+quiet : Unit -> <> Int
+quiet () = 7
+
+inner : List (List k) -> List k
+inner _ = []
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+impl Conv (List k) a b requires Conv k a b where
+  conv ks x = conv (inner ks) x
+
+go z = f 6 quiet
+  where
+    f n x = conv [1] quiet () + (if n == 0 then x () else 0)
+
+main = println (go ())

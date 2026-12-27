@@ -1,0 +1,19 @@
+-- DICT §3 "Through a prerequisite": the instance gives the result the authority of the
+-- argument, which is a plain text.
+wide : List String
+wide = ["a/x"]
+quiet : Unit -> <> Int
+quiet () = 7
+pickA : (j, List (String @FileRead "a/*")) -> <> Int
+pickA (_, f) = length f + 6
+interface Cv a b where
+  cv : a -> b
+impl Cv a a where
+  cv x = x
+interface Via a b where
+  via : a -> b
+impl Via (a, List b) (c, List b) requires Cv (a, List b) (c, List b) where
+  via x = cv x
+go : Unit -> <> Int
+go () = pickA (via (1, wide))
+main = println (go ())

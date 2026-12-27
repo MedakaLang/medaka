@@ -7,7 +7,7 @@ anyContainsI : List Int -> List Int -> Bool
 anyListM : (a -> Bool) -> List a -> Bool
 anyMember : List String -> List String -> Bool
 applyParams : Mono -> List Mono -> Mono
-argKeyWith : (Int -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
+argKeyWith : (Int -> String) -> (EffRow -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
 argMentions : List String -> Ty -> Bool
 arrowArity : Mono -> Int
 atSlots : Mono -> Mono -> Mono -> Mono
@@ -24,7 +24,7 @@ authRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 authSame : Authority -> Authority -> Bool
 authTermCells : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authTermIds : Authority -> Map Int Unit -> Map Int Unit
-authorityKey : Authority -> String
+authorityKeyNaming : (Int -> String) -> Authority -> String
 authvarIdOf : (String, Ref Authvar) -> Int
 boundTyvarIds : List Int -> List Mono -> Option (List Int)
 cellIdSet : List (Ref Effvar) -> Map Int Unit
@@ -154,7 +154,7 @@ nthFunDomain : Int -> Mono -> Option Mono
 nthMono : Int -> List Mono -> Option Mono
 nthTy : Int -> List Ty -> Option Ty
 oblArgKey : Mono -> String
-oblArgKeyNaming : (Int -> String) -> Mono -> String
+oblArgKeyNaming : (Int -> String) -> (Int -> String) -> Mono -> String
 oncePerVars : (List Int -> a) -> List Int -> a
 patVarsListTc : List Pat -> List String
 patVarsTc : Pat -> List String
@@ -167,7 +167,6 @@ qualifierDebtHolds : QualifierDebt -> Bool
 qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
 qualifierDebtsOnto : Ref (List (Int, Mono)) -> Mono -> Mono -> List QualifierDebt -> List QualifierDebt
 qualifierDebtsThrough : Ref (List (Int, Mono)) -> List Mono -> List Mono -> List QualifierDebt
-qualifierKey : Authority -> String
 recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authvar)
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono
@@ -176,10 +175,9 @@ rigidOrConName : Mono -> String
 rigidSigPairs : GraphCtx -> Map String Unit -> List (Mono, Mono) -> List (Mono, Mono)
 rootIdOf : Mono -> Int
 rootVarId : Mono -> Int
-rowAtomKey : Atom -> String
 rowAuthIds : EffRow -> Map Int Unit -> Map Int Unit
 rowAuthSame : Authority -> Authority -> Bool
-rowKey : EffRow -> String
+rowKeyNaming : (Int -> String) -> EffRow -> String
 rowMintedBefore : Int -> EffRow -> Bool
 rowOfMembers : GraphCtx -> List Atom -> List (Ref Effvar) -> EffRow
 rowSame : EffRow -> EffRow -> Bool

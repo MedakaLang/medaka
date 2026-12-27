@@ -1,0 +1,27 @@
+-- HM-CORE §4: the goal of `conv k d` is decided once `k` is known, and would make the
+-- authority of the value in the older `cell` the one `put` leaves to its callers.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+key = Ref []
+pin : Unit -> <> Unit
+pin () = key := [1]
+cell = Ref None
+put : H q -> <> Unit
+put d = match !key
+  k :: _ => cell := Some (conv k d)
+  [] => ()
+p : Unit -> <Env {"PATH"}> Option String
+p () = match !cell
+  Some d => un d
+  None => None
+main =
+  pin ()
+  put (H "MEDAKA_NO_SUCH_NAME")
+  println (p ())
