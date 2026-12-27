@@ -1,5 +1,5 @@
 # META
-source_lines=1927
+source_lines=1941
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `List a`.
@@ -623,11 +623,17 @@ indexed xs = mapWithIndex (i x => (i, x)) xs
    (6, [0, 1, 3]) -}
 export
 mapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)
-mapAccum _ s [] = (s, [])
-mapAccum f s (x :: xs) =
+mapAccum f s xs = mapAccumOnto f s xs []
+
+mapAccumOnto : (s -> a -> <e> (s, b)) ->
+  s ->
+  List a ->
+  List b ->
+  <e> (s, List b)
+mapAccumOnto _ s [] ys = (s, reverse ys)
+mapAccumOnto f s (x :: xs) ys =
   let (s2, y) = f s x
-  let (s3, ys) = mapAccum f s2 xs
-  (s3, y :: ys)
+  mapAccumOnto f s2 xs (y :: ys)
 
 {- | Like `mapAccum`, but threads the state from right to left.
 
@@ -1524,10 +1530,17 @@ group xs = groupBy (==) xs
    ([3, 4], [1, 2]) -}
 export
 partition : (a -> <e> Bool) -> List a -> <e> (List a, List a)
-partition _ [] = ([], [])
-partition p (x :: xs) =
-  let (yes, no) = partition p xs
-  if p x then (x :: yes, no) else (yes, x :: no)
+partition p xs = partitionOnto p xs [] []
+
+partitionOnto : (a -> <e> Bool) ->
+  List a ->
+  List a ->
+  List a ->
+  <e> (List a, List a)
+partitionOnto _ [] yes no = (reverse yes, reverse no)
+partitionOnto p (x :: xs) yes no
+  | p x = partitionOnto p xs (x :: yes) no
+  | otherwise = partitionOnto p xs yes (x :: no)
 
 {- | The values inside the `Some`s, with the `None`s dropped.
 
@@ -1568,13 +1581,14 @@ errs ((Ok _) :: rest) = errs rest
    (["boom"], [1, 3]) -}
 export
 partitionResults : List (Result e a) -> (List e, List a)
-partitionResults [] = ([], [])
-partitionResults ((Ok x) :: rest) =
-  let (es, xs) = partitionResults rest
-  (es, x :: xs)
-partitionResults ((Err e) :: rest) =
-  let (es, xs) = partitionResults rest
-  (e :: es, xs)
+partitionResults rs = partitionResultsOnto rs [] []
+
+partitionResultsOnto : List (Result e a) -> List e -> List a -> (List e, List a)
+partitionResultsOnto [] es xs = (reverse es, reverse xs)
+partitionResultsOnto ((Ok x) :: rest) es xs =
+  partitionResultsOnto rest es (x :: xs)
+partitionResultsOnto ((Err e) :: rest) es xs =
+  partitionResultsOnto rest (e :: es) xs
 
 {- | Each distinct element paired with the number of times it occurs.
 
@@ -2049,8 +2063,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "indexed" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a")))))
 (DFunDef false "indexed" ((PVar "xs")) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "x")) (ETuple (EVar "i") (EVar "x")))) (EVar "xs")))
 (DTypeSig true "mapAccum" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b"))))))))
-(DFunDef false "mapAccum" (PWild (PVar "s") (PList)) (ETuple (EVar "s") (EListLit)))
-(DFunDef false "mapAccum" ((PVar "f") (PVar "s") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s")) (EVar "x"))) (DoLet false false (PTuple (PVar "s3") (PVar "ys")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "f")) (EVar "s2")) (EVar "xs"))) (DoExpr (ETuple (EVar "s3") (EBinOp "::" (EVar "y") (EVar "ys"))))))
+(DFunDef false "mapAccum" ((PVar "f") (PVar "s") (PVar "xs")) (EApp (EApp (EApp (EApp (EVar "mapAccumOnto") (EVar "f")) (EVar "s")) (EVar "xs")) (EListLit)))
+(DTypeSig false "mapAccumOnto" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b")))))))))
+(DFunDef false "mapAccumOnto" (PWild (PVar "s") (PList) (PVar "ys")) (ETuple (EVar "s") (EApp (EVar "reverse") (EVar "ys"))))
+(DFunDef false "mapAccumOnto" ((PVar "f") (PVar "s") (PCons (PVar "x") (PVar "xs")) (PVar "ys")) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "mapAccumOnto") (EVar "f")) (EVar "s2")) (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig true "mapAccumRight" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b"))))))))
 (DFunDef false "mapAccumRight" ((PVar "f") (PVar "s") (PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EVar "s") (EListLit))) (clause ((PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "ys")) (EApp (EVar "go") (EVar "rest"))) (DoLet false false (PTuple (PVar "s3") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s2")) (EVar "x"))) (DoExpr (ETuple (EVar "s3") (EBinOp "::" (EVar "y") (EVar "ys")))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig true "insertAt" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -2192,8 +2208,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "group" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "group" ((PVar "xs")) (EApp (EApp (EVar "groupBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")))
 (DTypeSig true "partition" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "partition" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "partition" ((PVar "p") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "partition") (EVar "p")) (EVar "xs"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (ETuple (EBinOp "::" (EVar "x") (EVar "yes")) (EVar "no")) (ETuple (EVar "yes") (EBinOp "::" (EVar "x") (EVar "no")))))))
+(DFunDef false "partition" ((PVar "p") (PVar "xs")) (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EListLit)) (EListLit)))
+(DTypeSig false "partitionOnto" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "partitionOnto" (PWild (PList) (PVar "yes") (PVar "no")) (ETuple (EApp (EVar "reverse") (EVar "yes")) (EApp (EVar "reverse") (EVar "no"))))
+(DFunDef false "partitionOnto" ((PVar "p") (PCons (PVar "x") (PVar "xs")) (PVar "yes") (PVar "no")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "yes"))) (EVar "no")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EVar "yes")) (EBinOp "::" (EVar "x") (EVar "no"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "somes" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "somes" ((PList)) (EListLit))
 (DFunDef false "somes" ((PCons (PCon "Some" (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "somes") (EVar "rest"))))
@@ -2207,9 +2225,11 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "errs" ((PCons (PCon "Err" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EVar "e") (EApp (EVar "errs") (EVar "rest"))))
 (DFunDef false "errs" ((PCons (PCon "Ok" PWild) (PVar "rest"))) (EApp (EVar "errs") (EVar "rest")))
 (DTypeSig true "partitionResults" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyTuple (TyApp (TyCon "List") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "partitionResults" ((PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "partitionResults" ((PCons (PCon "Ok" (PVar "x")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "es") (PVar "xs")) (EApp (EVar "partitionResults") (EVar "rest"))) (DoExpr (ETuple (EVar "es") (EBinOp "::" (EVar "x") (EVar "xs"))))))
-(DFunDef false "partitionResults" ((PCons (PCon "Err" (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "es") (PVar "xs")) (EApp (EVar "partitionResults") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "e") (EVar "es")) (EVar "xs")))))
+(DFunDef false "partitionResults" ((PVar "rs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rs")) (EListLit)) (EListLit)))
+(DTypeSig false "partitionResultsOnto" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "partitionResultsOnto" ((PList) (PVar "es") (PVar "xs")) (ETuple (EApp (EVar "reverse") (EVar "es")) (EApp (EVar "reverse") (EVar "xs"))))
+(DFunDef false "partitionResultsOnto" ((PCons (PCon "Ok" (PVar "x")) (PVar "rest")) (PVar "es") (PVar "xs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rest")) (EVar "es")) (EBinOp "::" (EVar "x") (EVar "xs"))))
+(DFunDef false "partitionResultsOnto" ((PCons (PCon "Err" (PVar "e")) (PVar "rest")) (PVar "es") (PVar "xs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rest")) (EBinOp "::" (EVar "e") (EVar "es"))) (EVar "xs")))
 (DTypeSig true "tally" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyCon "Int"))))))
 (DFunDef false "tally" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "bump") (EVar "x")) (EVar "acc"))))) (lgb "bump" (clause ((PVar "x") (PList)) (EListLit (ETuple (EVar "x") (ELit (LInt 1))))) (clause ((PVar "x") (PCons (PTuple (PVar "k") (PVar "c")) (PVar "kvs"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EBinOp "+" (EVar "c") (ELit (LInt 1)))) (EVar "kvs")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "c")) (EApp (EApp (EVar "bump") (EVar "x")) (EVar "kvs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
 (DTypeSig true "zip" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))))))
@@ -2417,8 +2437,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "indexed" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a")))))
 (DFunDef false "indexed" ((PVar "xs")) (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "x")) (ETuple (EVar "i") (EVar "x")))) (EVar "xs")))
 (DTypeSig true "mapAccum" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b"))))))))
-(DFunDef false "mapAccum" (PWild (PVar "s") (PList)) (ETuple (EVar "s") (EListLit)))
-(DFunDef false "mapAccum" ((PVar "f") (PVar "s") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s")) (EVar "x"))) (DoLet false false (PTuple (PVar "s3") (PVar "ys")) (EApp (EApp (EApp (EVar "mapAccum") (EVar "f")) (EVar "s2")) (EVar "xs"))) (DoExpr (ETuple (EVar "s3") (EBinOp "::" (EVar "y") (EVar "ys"))))))
+(DFunDef false "mapAccum" ((PVar "f") (PVar "s") (PVar "xs")) (EApp (EApp (EApp (EApp (EVar "mapAccumOnto") (EVar "f")) (EVar "s")) (EVar "xs")) (EListLit)))
+(DTypeSig false "mapAccumOnto" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b")))))))))
+(DFunDef false "mapAccumOnto" (PWild (PVar "s") (PList) (PVar "ys")) (ETuple (EVar "s") (EApp (EVar "reverse") (EVar "ys"))))
+(DFunDef false "mapAccumOnto" ((PVar "f") (PVar "s") (PCons (PVar "x") (PVar "xs")) (PVar "ys")) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "mapAccumOnto") (EVar "f")) (EVar "s2")) (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig true "mapAccumRight" (TyFun (TyFun (TyVar "s") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyVar "b"))))) (TyFun (TyVar "s") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "s") (TyApp (TyCon "List") (TyVar "b"))))))))
 (DFunDef false "mapAccumRight" ((PVar "f") (PVar "s") (PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EVar "s") (EListLit))) (clause ((PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s2") (PVar "ys")) (EApp (EVar "go") (EVar "rest"))) (DoLet false false (PTuple (PVar "s3") (PVar "y")) (EApp (EApp (EVar "f") (EVar "s2")) (EVar "x"))) (DoExpr (ETuple (EVar "s3") (EBinOp "::" (EVar "y") (EVar "ys")))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig true "insertAt" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -2560,8 +2582,10 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DTypeSig true "group" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "group" ((PVar "xs")) (EApp (EApp (EVar "groupBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "==" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")))
 (DTypeSig true "partition" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "partition" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "partition" ((PVar "p") (PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PTuple (PVar "yes") (PVar "no")) (EApp (EApp (EVar "partition") (EVar "p")) (EVar "xs"))) (DoExpr (EIf (EApp (EVar "p") (EVar "x")) (ETuple (EBinOp "::" (EVar "x") (EVar "yes")) (EVar "no")) (ETuple (EVar "yes") (EBinOp "::" (EVar "x") (EVar "no")))))))
+(DFunDef false "partition" ((PVar "p") (PVar "xs")) (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EListLit)) (EListLit)))
+(DTypeSig false "partitionOnto" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "partitionOnto" (PWild (PList) (PVar "yes") (PVar "no")) (ETuple (EApp (EVar "reverse") (EVar "yes")) (EApp (EVar "reverse") (EVar "no"))))
+(DFunDef false "partitionOnto" ((PVar "p") (PCons (PVar "x") (PVar "xs")) (PVar "yes") (PVar "no")) (EIf (EApp (EVar "p") (EVar "x")) (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "yes"))) (EVar "no")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "partitionOnto") (EVar "p")) (EVar "xs")) (EVar "yes")) (EBinOp "::" (EVar "x") (EVar "no"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "somes" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "somes" ((PList)) (EListLit))
 (DFunDef false "somes" ((PCons (PCon "Some" (PVar "x")) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "somes") (EVar "rest"))))
@@ -2575,9 +2599,11 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "errs" ((PCons (PCon "Err" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EVar "e") (EApp (EVar "errs") (EVar "rest"))))
 (DFunDef false "errs" ((PCons (PCon "Ok" PWild) (PVar "rest"))) (EApp (EVar "errs") (EVar "rest")))
 (DTypeSig true "partitionResults" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyTuple (TyApp (TyCon "List") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "partitionResults" ((PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "partitionResults" ((PCons (PCon "Ok" (PVar "x")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "es") (PVar "xs")) (EApp (EVar "partitionResults") (EVar "rest"))) (DoExpr (ETuple (EVar "es") (EBinOp "::" (EVar "x") (EVar "xs"))))))
-(DFunDef false "partitionResults" ((PCons (PCon "Err" (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "es") (PVar "xs")) (EApp (EVar "partitionResults") (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "e") (EVar "es")) (EVar "xs")))))
+(DFunDef false "partitionResults" ((PVar "rs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rs")) (EListLit)) (EListLit)))
+(DTypeSig false "partitionResultsOnto" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "partitionResultsOnto" ((PList) (PVar "es") (PVar "xs")) (ETuple (EApp (EVar "reverse") (EVar "es")) (EApp (EVar "reverse") (EVar "xs"))))
+(DFunDef false "partitionResultsOnto" ((PCons (PCon "Ok" (PVar "x")) (PVar "rest")) (PVar "es") (PVar "xs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rest")) (EVar "es")) (EBinOp "::" (EVar "x") (EVar "xs"))))
+(DFunDef false "partitionResultsOnto" ((PCons (PCon "Err" (PVar "e")) (PVar "rest")) (PVar "es") (PVar "xs")) (EApp (EApp (EApp (EVar "partitionResultsOnto") (EVar "rest")) (EBinOp "::" (EVar "e") (EVar "es"))) (EVar "xs")))
 (DTypeSig true "tally" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyCon "Int"))))))
 (DFunDef false "tally" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "bump") (EVar "x")) (EVar "acc"))))) (lgb "bump" (clause ((PVar "x") (PList)) (EListLit (ETuple (EVar "x") (ELit (LInt 1))))) (clause ((PVar "x") (PCons (PTuple (PVar "k") (PVar "c")) (PVar "kvs"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EBinOp "+" (EVar "c") (ELit (LInt 1)))) (EVar "kvs")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "c")) (EApp (EApp (EVar "bump") (EVar "x")) (EVar "kvs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
 (DTypeSig true "zip" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))))))

@@ -25,6 +25,7 @@ polarityEntriesPublicOnly : List Decl -> List (TabKey, List Polarity) -> List (T
 polarityEq : Polarity -> Polarity -> Bool
 polarityPublicKeys : List Decl -> List TabKey
 polarityTyConNames : Ty -> List String -> List String
+publicPolarityKeys : Decl -> List TabKey
 publishedPolarity : Polarity -> Polarity
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 tabKeyIndex : List TabKey -> Map String (List TabKey)

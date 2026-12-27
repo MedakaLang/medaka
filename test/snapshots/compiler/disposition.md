@@ -1,5 +1,5 @@
 # META
-source_lines=238
+source_lines=239
 stages=DESUGAR,MARK
 # SOURCE
 -- The whole-graph per-method disposition table (#1403's future
@@ -217,17 +217,18 @@ ifaceRefSameSpelling a b = a.irName == b.irName
 dispositionProblems : List (InstId, IfaceRef, String) ->
   DispositionTable ->
   List String
-dispositionProblems [] _ = []
-dispositionProblems ((inst, iface, method) :: rest) table =
+dispositionProblems expected table = flatMap (slotProblems table) expected
+
+slotProblems : DispositionTable -> (InstId, IfaceRef, String) -> List String
+slotProblems table (inst, iface, method) =
   let key = dispositionKey inst method
-  let here = match dispositionLookup inst method table
+  match dispositionLookup inst method table
     None => ["missing disposition for \{key}"]
     Some row =>
       if ifaceRefSameSpelling iface (dispositionIface row) then
         []
       else
         ["\{key} answered by a different interface"]
-  here ++ dispositionProblems rest table
 
 -- Refuse a table that leaves an [expected] slot without its one disposition.  The
 -- producer calls this on every table it publishes, so a consumer never meets a
@@ -296,8 +297,9 @@ validateDispositionTable expected table =
 (DTypeSig false "ifaceRefSameSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "ifaceRefSameSpelling" ((PVar "a") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "a") "irName") (EFieldAccess (EVar "b") "irName")))
 (DTypeSig false "dispositionProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))) (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "dispositionProblems" ((PList) PWild) (EListLit))
-(DFunDef false "dispositionProblems" ((PCons (PTuple (PVar "inst") (PVar "iface") (PVar "method")) (PVar "rest")) (PVar "table")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EVar "inst")) (EVar "method"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EApp (EVar "dispositionLookup") (EVar "inst")) (EVar "method")) (EVar "table")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "missing disposition for ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "row")) () (EIf (EApp (EApp (EVar "ifaceRefSameSpelling") (EVar "iface")) (EApp (EVar "dispositionIface") (EVar "row"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " answered by a different interface")))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "dispositionProblems") (EVar "rest")) (EVar "table"))))))
+(DFunDef false "dispositionProblems" ((PVar "expected") (PVar "table")) (EApp (EApp (EVar "flatMap") (EApp (EVar "slotProblems") (EVar "table"))) (EVar "expected")))
+(DTypeSig false "slotProblems" (TyFun (TyCon "DispositionTable") (TyFun (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "slotProblems" ((PVar "table") (PTuple (PVar "inst") (PVar "iface") (PVar "method"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EVar "inst")) (EVar "method"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "dispositionLookup") (EVar "inst")) (EVar "method")) (EVar "table")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "missing disposition for ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "row")) () (EIf (EApp (EApp (EVar "ifaceRefSameSpelling") (EVar "iface")) (EApp (EVar "dispositionIface") (EVar "row"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " answered by a different interface"))))))))))
 (DTypeSig true "validateDispositionTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))) (TyFun (TyCon "DispositionTable") (TyCon "Unit"))))
 (DFunDef false "validateDispositionTable" ((PVar "expected") (PVar "table")) (EMatch (EApp (EApp (EVar "dispositionProblems") (EVar "expected")) (EVar "table")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "problem") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "disposition table: ")) (EApp (EVar "$core.display") (EVar "problem"))) (ELit (LString "")))))))
 # MARK
@@ -356,7 +358,8 @@ validateDispositionTable expected table =
 (DTypeSig false "ifaceRefSameSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "ifaceRefSameSpelling" ((PVar "a") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "a") "irName") (EFieldAccess (EVar "b") "irName")))
 (DTypeSig false "dispositionProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))) (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "dispositionProblems" ((PList) PWild) (EListLit))
-(DFunDef false "dispositionProblems" ((PCons (PTuple (PVar "inst") (PVar "iface") (PVar "method")) (PVar "rest")) (PVar "table")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EVar "inst")) (EVar "method"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EApp (EVar "dispositionLookup") (EVar "inst")) (EVar "method")) (EVar "table")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "missing disposition for ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "row")) () (EIf (EApp (EApp (EVar "ifaceRefSameSpelling") (EVar "iface")) (EApp (EVar "dispositionIface") (EVar "row"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " answered by a different interface")))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "dispositionProblems") (EVar "rest")) (EVar "table"))))))
+(DFunDef false "dispositionProblems" ((PVar "expected") (PVar "table")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "slotProblems") (EVar "table"))) (EVar "expected")))
+(DTypeSig false "slotProblems" (TyFun (TyCon "DispositionTable") (TyFun (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "slotProblems" ((PVar "table") (PTuple (PVar "inst") (PVar "iface") (PVar "method"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EVar "inst")) (EVar "method"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "dispositionLookup") (EVar "inst")) (EVar "method")) (EVar "table")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "missing disposition for ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "row")) () (EIf (EApp (EApp (EVar "ifaceRefSameSpelling") (EVar "iface")) (EApp (EVar "dispositionIface") (EVar "row"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " answered by a different interface"))))))))))
 (DTypeSig true "validateDispositionTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))) (TyFun (TyCon "DispositionTable") (TyCon "Unit"))))
 (DFunDef false "validateDispositionTable" ((PVar "expected") (PVar "table")) (EMatch (EApp (EApp (EVar "dispositionProblems") (EVar "expected")) (EVar "table")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "problem") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "disposition table: ")) (EApp (EVar "$core.display") (EVar "problem"))) (ELit (LString "")))))))
