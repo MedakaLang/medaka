@@ -1578,8 +1578,8 @@ gen_reexports() {
 # that run.
 #
 # The ALLOC arm is what catches it: the per-unbound-name Levenshtein DP over the whole
-# pool is where all the allocation was. The OP arm (`scoreCand`'s opBump — one per
-# Levenshtein scoring) is a POST-fix regression guard rather than a pre-fix red: before
+# pool is where all the allocation was. The OP arm (`nextBand`'s opBump in
+# compiler/frontend/typo_index.mdk — one per band of the edit table) is a POST-fix regression guard rather than a pre-fix red: before
 # #1016 there was no counted op on this path at all, so a revert makes the op reading
 # DISAPPEAR rather than climb. MEASURED, in the very same seen-red run: pre-fix resolve
 # op reads 12250 -> 24500 -> 49000, i.e. dead LINEAR (r=2.00/2.00) while allocation is
@@ -1589,25 +1589,22 @@ gen_reexports() {
 #
 # GRADED OP-ONLY (like marksweep/manyifaces): resolve sits under the 200ms TIME_FLOOR
 # here once fixed, so the TIME arm would grade it nowhere while costing ~K runs per
-# size. Its coverage is the deterministic OP arm (`scoreCand` bumps once per
-# Levenshtein scoring — the expensive, allocating step) plus the shared ALLOC arm.
-# ⚠️ What NEITHER arm sees: the surviving O(unbound x pool) PREFILTER scan, ~4 machine
-# ops per pair, allocating nothing. That is the accepted residual, not an oversight —
-# see resolve.mdk's `SugCand` note for why a sub-linear index was rejected. What the
-# arms DO catch is the whole regression surface that matters: re-materializing the pool
-# per call (alloc), and any weakening of the prefilters (op).
+# size. Its coverage is the deterministic OP arm (`nextBand` bumps once per band of the
+# edit table — the expensive step) plus the shared ALLOC arm. The names in
+# scope are an index by their letters, so a lookup reads the branches near the name and
+# not the pool. The arms catch the index being built again per call (alloc) and a walk
+# that stops leaving far branches (op).
 #
 # Each referencing binding is a FUNCTION: a top-level value is initialised at startup
 # (rule I1), so whole-mode DCE keeps it and the profiler would lower its unbound
 # reference past the diagnostics this shape grades.
 #
 # NAME SHAPES ARE LOAD-BEARING — do not "simplify" the generator:
-#   * lengths vary (6..13), so the length prefilter (|len a - len b| <= ed a b) is
-#     exercised rather than vacuously true;
+#   * lengths vary (6..13), so names end at different depths of the index;
 #   * letters are spread by a deterministic LCG kept to a SMALL modulus so awk's
 #     doubles stay exact on every awk, Linux and macOS — a 32-bit multiplier here
 #     silently diverges between gawk and mawk and the fixture stops being a fixture.
-#   A degenerate corpus (one length, three letters) defeats both prefilters, looks
+#   A degenerate corpus (one length, three letters) shares almost every branch, looks
 #   like no real program, and would grade a worst case the fix does not claim.
 #
 # ⚠️ RESERVED WORDS. A generated name that happens to BE a keyword makes the file a
@@ -3229,9 +3226,8 @@ for shape in $SHAPES; do
   # This is the only shape here whose signal comes from a DIAGNOSTIC, and a diagnostic
   # is exactly what a fixture can silently stop producing: ONE generated name colliding
   # with a reserved word makes the file a parse error, resolve never reaches the fuzzy
-  # search, and every ratio above reads a clean and meaningless "ok". `scoreCand` bumps
-  # the op counter once per Levenshtein scoring, and each of the N typos is one edit
-  # from BOTH its `d` and its `e` twin, so a run that really produced N diagnostics
+  # search, and every ratio above reads a clean and meaningless "ok". `nextBand` bumps
+  # the op counter once per letter of the index walked, so a run that really produced N diagnostics
   # cannot come in under (the ~2N-decl walk baseline) + N. Under that is a HARNESS
   # FAILURE, never a pass — the same "a gate that measured nothing must not read green"
   # rule as the alloc-figure guard above.

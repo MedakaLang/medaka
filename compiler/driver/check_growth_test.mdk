@@ -1,0 +1,97 @@
+{- | The cost of a check over many alike declarations, right or wrong, grows with
+   their number.
+
+   Each shape is checked in this process with 200, 400 and 800 of its declarations.
+   The cost is what the check allocates and the scans it counts
+   (`support/opcount.mdk`), both exact, so the second increment is twice the first
+   where the cost is linear and four times where it is quadratic. A walk that
+   allocates nothing and scans no list of names is in neither. -}
+
+import driver.diagnostics.{Diag, analyze}
+import support.opcount.{opSnap, setOpCounting}
+import test.{
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectOk
+}
+
+data Shape = Shape {
+  shName : String,
+  shHead : String,
+  shDeclaration : String -> String -> String,  -- the text of one, by its number and the one before
+  shReports : Int,  -- how many errors 800 of them give
+}
+
+shapes : List Shape
+shapes = [
+  Shape {
+    shName = "instances of one head",
+    shHead = "interface P a where\n  m : a -> Int\n",
+    shDeclaration = i _ => "impl P Int where\n  m _ = \{i}\n",
+    shReports = 1,
+  },
+  Shape {
+    shName = "interfaces of one name",
+    shHead = "",
+    shDeclaration = i _ => "interface P a where\n  m\{i} : a -> Int\n",
+    shReports = 1,
+  },
+  Shape {
+    shName = "interfaces each over the one before",
+    shHead = "interface P0 a where\n  m0 : a -> Int\n",
+    shDeclaration =
+      i before =>
+        "interface P\{i} a requires P\{before} a where\n  m\{i} : a -> Int\n",
+    shReports = 0,
+  },
+  Shape {
+    shName = "misspelled names",
+    shHead = "",
+    shDeclaration = i _ => "value\{i} = 1\nw\{i} = valeu\{i}\n",
+    shReports = 800,
+  },
+  Shape {
+    shName = "exports whose numeric type stays open",
+    shHead = "idd x = x\n",
+    shDeclaration = i _ => "export r\{i} = idd (x => x + 1)\n",
+    shReports = 0,
+  },
+]
+
+sourceOf : Shape -> Int -> String
+sourceOf shape n =
+  let declared =
+    map (i => shape.shDeclaration (intToString i) (intToString (i - 1))) [1..=n]
+  "\{shape.shHead}\{stringConcat declared}main = println 1\n"
+
+-- What one check allocates, what it scans, and what it reports.
+measured : (String -> List Diag) -> String -> <IO> (Float, Float, List Diag)
+measured check source =
+  let scans = opSnap ()
+  let before = allocBytes ()
+  let diags = check source
+  (allocBytes () - before, intToFloat (opSnap () - scans), diags)
+
+-- The ratio of the two increments of a cost over three doubled sizes.  A cost that
+-- stays under [floor] has none worth reading.
+growth : Float -> Float -> Float -> Float -> Float
+growth floor a b c = if c < floor then 2.0 else (c - b) / (b - a)
+
+growsLinearly : (String -> List Diag) -> Shape -> <IO> Expectation
+growsLinearly check shape =
+  let (alloc1, scans1, _) = measured check (sourceOf shape 200)
+  let (alloc2, scans2, _) = measured check (sourceOf shape 400)
+  let (alloc4, scans4, diags) = measured check (sourceOf shape 800)
+  expectAll [
+    expectEqual shape.shReports (length diags),
+    expectAtMost 2.25 (growth 1000000.0 alloc1 alloc2 alloc4),
+    expectAtMost 2.25 (growth 20000.0 scans1 scans2 scans4),
+  ]
+
+test "a check of many alike declarations costs in proportion to them" = match (
+  readFile "stdlib/runtime.mdk",
+  readFile "stdlib/core.mdk",
+)
+  (Ok runtime, Ok core) =>
+    setOpCounting True
+    expectEach
+      (map (s => (s.shName, growsLinearly (analyze runtime core) s)) shapes)
+  (runtime, core) => expectAll [expectOk runtime, expectOk core]

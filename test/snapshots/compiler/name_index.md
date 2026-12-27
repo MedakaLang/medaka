@@ -1,5 +1,5 @@
 # META
-source_lines=80
+source_lines=91
 stages=DESUGAR,MARK
 # SOURCE
 -- `NameIndex a` and `NameSet`: a map and a set keyed by name that are built
@@ -13,7 +13,8 @@ stages=DESUGAR,MARK
 
 import hash_map as HM
 import hash_set as HS
-import list.{sort, sortBy}
+import list.{drop, sort, sortBy}
+import support.util.{contains}
 
 -- The empty index is a state of the index, not a missing one.  It holds no
 -- table, so `niEmpty` is one constant at every element type and an index of
@@ -72,6 +73,16 @@ nsHas : String -> NameSet -> Bool
 nsHas _ NoNames = False
 nsHas name (Names table) = HS.has name table
 
+-- Whether a name is in [names], for a caller that asks of many names.  A table is
+-- built for a long list alone: for a short one the scan costs less.
+export
+nameTest : List String -> String -> Bool
+nameTest names = match drop 12 names
+  [] => n => contains n names
+  _ =>
+    let table = nsFromNames names
+    n => nsHas n table
+
 export
 nsSize : NameSet -> Int
 nsSize NoNames = 0
@@ -85,7 +96,8 @@ nsNames (Names table) = sort (toList table)
 # DESUGAR
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false))))
 (DData Abstract "NameIndex" ("a") ((variant "NoEntries" (ConPos)) (variant "Entries" (ConPos (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyVar "a"))))) ())
 (DData Abstract "NameSet" () ((variant "NoNames" (ConPos)) (variant "Names" (ConPos (TyApp (TyCon "HS.HashSet") (TyCon "String"))))) ())
 (DTypeSig true "niEmpty" (TyApp (TyCon "NameIndex") (TyVar "a")))
@@ -113,6 +125,8 @@ nsNames (Names table) = sort (toList table)
 (DTypeSig true "nsHas" (TyFun (TyCon "String") (TyFun (TyCon "NameSet") (TyCon "Bool"))))
 (DFunDef false "nsHas" (PWild (PCon "NoNames")) (EVar "False"))
 (DFunDef false "nsHas" ((PVar "name") (PCon "Names" (PVar "table"))) (EApp (EApp (EVar "HS.has") (EVar "name")) (EVar "table")))
+(DTypeSig true "nameTest" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "nameTest" ((PVar "names")) (EMatch (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "names")) (arm (PList) () (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (arm PWild () (EBlock (DoLet false false (PVar "table") (EApp (EVar "nsFromNames") (EVar "names"))) (DoExpr (ELam ((PVar "n")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EVar "table"))))))))
 (DTypeSig true "nsSize" (TyFun (TyCon "NameSet") (TyCon "Int")))
 (DFunDef false "nsSize" ((PCon "NoNames")) (ELit (LInt 0)))
 (DFunDef false "nsSize" ((PCon "Names" (PVar "table"))) (EApp (EVar "HS.size") (EVar "table")))
@@ -122,7 +136,8 @@ nsNames (Names table) = sort (toList table)
 # MARK
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false))))
 (DData Abstract "NameIndex" ("a") ((variant "NoEntries" (ConPos)) (variant "Entries" (ConPos (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyVar "a"))))) ())
 (DData Abstract "NameSet" () ((variant "NoNames" (ConPos)) (variant "Names" (ConPos (TyApp (TyCon "HS.HashSet") (TyCon "String"))))) ())
 (DTypeSig true "niEmpty" (TyApp (TyCon "NameIndex") (TyVar "a")))
@@ -150,6 +165,8 @@ nsNames (Names table) = sort (toList table)
 (DTypeSig true "nsHas" (TyFun (TyCon "String") (TyFun (TyCon "NameSet") (TyCon "Bool"))))
 (DFunDef false "nsHas" (PWild (PCon "NoNames")) (EVar "False"))
 (DFunDef false "nsHas" ((PVar "name") (PCon "Names" (PVar "table"))) (EApp (EApp (EVar "HS.has") (EVar "name")) (EVar "table")))
+(DTypeSig true "nameTest" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "nameTest" ((PVar "names")) (EMatch (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "names")) (arm (PList) () (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (arm PWild () (EBlock (DoLet false false (PVar "table") (EApp (EVar "nsFromNames") (EVar "names"))) (DoExpr (ELam ((PVar "n")) (EApp (EApp (EVar "nsHas") (EVar "n")) (EVar "table"))))))))
 (DTypeSig true "nsSize" (TyFun (TyCon "NameSet") (TyCon "Int")))
 (DFunDef false "nsSize" ((PCon "NoNames")) (ELit (LInt 0)))
 (DFunDef false "nsSize" ((PCon "Names" (PVar "table"))) (EApp (EVar "HS.size") (EVar "table")))

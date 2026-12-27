@@ -613,8 +613,11 @@ inlang-frontend-native-tests:
 ## The profile each verb typechecks under follows the project holding its
 ## entry. A `*_test.mdk` sibling is outside every entry's closure
 ## ([W-MODULE-BLIND]); `--native` for `readFile`/`writeFile`.
+##
+## The cost of a check grows with the number of alike declarations; native, since it
+## reads `allocBytes`.
 inlang-driver-native-tests:
-	./medaka test --native compiler/driver/diagnostics_test.mdk compiler/driver/profile_select_test.mdk
+	./medaka test --native compiler/driver/diagnostics_test.mdk compiler/driver/profile_select_test.mdk compiler/driver/check_growth_test.mdk
 
 ## compiler/frontend/resolve.mdk carries its own `test "…"` block
 ## (the did-you-mean pool memo's once-per-Env discipline, #2800): the
@@ -652,8 +655,12 @@ inlang-frontend-parser-test:
 ## compiler/frontend/route_test.mdk is a `*_test.mdk` sibling, outside every entry's
 ## import closure ([W-MODULE-BLIND]): it pins that equal evidence is one node and that
 ## a reader answers each node once.
+##
+## compiler/frontend/typo_index_test.mdk is a `*_test.mdk` sibling, outside every
+## entry's import closure ([W-MODULE-BLIND]): it pins that the index answers what a
+## comparison with every name does.
 inlang-frontend-ast-tests:
-	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk compiler/frontend/route_test.mdk
+	./medaka test compiler/frontend/typo_index.mdk compiler/frontend/typo_index_test.mdk compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk compiler/frontend/route_test.mdk
 
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor

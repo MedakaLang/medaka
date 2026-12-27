@@ -1,5 +1,5 @@
 # META
-source_lines=140
+source_lines=144
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/file_names.mdk — the names of a source that no declaration makes and no
@@ -11,7 +11,7 @@ import frontend.ast.{Loc(..)}
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import list.{reverse, take, zipWith}
-import tools.doctest_code.{doctestSources}
+import tools.doctest_code.{belowBlank, doctestSources, lowerTok}
 import tools.name_places.{NamePlace(..), isUpperName, placedIdentifiers}
 import tools.source_tokens.{Tok(..)}
 
@@ -105,7 +105,11 @@ locsOf : List Placed -> List Loc
 locsOf = map (p => p.plTok.tkLoc)
 
 placedNames : String -> List Placed
-placedNames src = flatMap placedIn (src :: doctestSources src)
+placedNames src =
+  let inExample source =
+    let (above, text) = belowBlank source
+    map (p => Placed { p | plTok = lowerTok above p.plTok }) (placedIn text)
+  placedIn src ++ flatMap inExample (doctestSources src)
 
 placedIn : String -> List Placed
 placedIn src =
@@ -148,7 +152,7 @@ scopesIn tokens = go 0 0 0 False [] tokens
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("tools" "doctest_code") ((mem "doctestSources" false))))
+(DUse false (UseGroup ("tools" "doctest_code") ((mem "belowBlank" false) (mem "doctestSources" false) (mem "lowerTok" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true) (mem "isUpperName" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DData Public "FileName" () ((variant "FileName" (ConNamed (field "fnBound" (TyApp (TyCon "List") (TyCon "Loc"))) (field "fnWritten" (TyApp (TyCon "List") (TyCon "Loc")))))) ())
@@ -170,7 +174,7 @@ scopesIn tokens = go 0 0 0 False [] tokens
 (DTypeSig false "locsOf" (TyFun (TyApp (TyCon "List") (TyCon "Placed")) (TyApp (TyCon "List") (TyCon "Loc"))))
 (DFunDef false "locsOf" () (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EFieldAccess (EVar "p") "plTok") "tkLoc"))))
 (DTypeSig false "placedNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
-(DFunDef false "placedNames" ((PVar "src")) (EApp (EApp (EVar "flatMap") (EVar "placedIn")) (EBinOp "::" (EVar "src") (EApp (EVar "doctestSources") (EVar "src")))))
+(DFunDef false "placedNames" ((PVar "src")) (EBlock (DoLet false true (PVar "inExample") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EVariantUpdate "Placed" (EVar "p") ((fa "plTok" (EApp (EApp (EVar "lowerTok") (EVar "above")) (EFieldAccess (EVar "p") "plTok"))))))) (EApp (EVar "placedIn") (EVar "text"))))))) (DoExpr (EBinOp "++" (EApp (EVar "placedIn") (EVar "src")) (EApp (EApp (EVar "flatMap") (EVar "inExample")) (EApp (EVar "doctestSources") (EVar "src")))))))
 (DTypeSig false "placedIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
 (DFunDef false "placedIn" ((PVar "src")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PTuple (PVar "tok") (PVar "place")) (PTuple (PVar "decl") (PVar "member"))) (ERecordCreate "Placed" ((fa "plTok" (EVar "tok")) (fa "plPlace" (EVar "place")) (fa "plDecl" (EVar "decl")) (fa "plMember" (EVar "member")))))) (EApp (EVar "placedIdentifiers") (EVar "src"))) (EApp (EVar "scopesIn") (EApp (EVar "fst") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))))))
 (DTypeSig false "scopesIn" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
@@ -181,7 +185,7 @@ scopesIn tokens = go 0 0 0 False [] tokens
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("tools" "doctest_code") ((mem "doctestSources" false))))
+(DUse false (UseGroup ("tools" "doctest_code") ((mem "belowBlank" false) (mem "doctestSources" false) (mem "lowerTok" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true) (mem "isUpperName" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DData Public "FileName" () ((variant "FileName" (ConNamed (field "fnBound" (TyApp (TyCon "List") (TyCon "Loc"))) (field "fnWritten" (TyApp (TyCon "List") (TyCon "Loc")))))) ())
@@ -203,7 +207,7 @@ scopesIn tokens = go 0 0 0 False [] tokens
 (DTypeSig false "locsOf" (TyFun (TyApp (TyCon "List") (TyCon "Placed")) (TyApp (TyCon "List") (TyCon "Loc"))))
 (DFunDef false "locsOf" () (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EFieldAccess (EVar "p") "plTok") "tkLoc"))))
 (DTypeSig false "placedNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
-(DFunDef false "placedNames" ((PVar "src")) (EApp (EApp (EDictApp "flatMap") (EVar "placedIn")) (EBinOp "::" (EVar "src") (EApp (EVar "doctestSources") (EVar "src")))))
+(DFunDef false "placedNames" ((PVar "src")) (EBlock (DoLet false true (PVar "inExample") (ELam ((PVar "source")) (EBlock (DoLet false false (PTuple (PVar "above") (PVar "text")) (EApp (EVar "belowBlank") (EVar "source"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EVariantUpdate "Placed" (EVar "p") ((fa "plTok" (EApp (EApp (EVar "lowerTok") (EVar "above")) (EFieldAccess (EVar "p") "plTok"))))))) (EApp (EVar "placedIn") (EVar "text"))))))) (DoExpr (EBinOp "++" (EApp (EVar "placedIn") (EVar "src")) (EApp (EApp (EDictApp "flatMap") (EVar "inExample")) (EApp (EVar "doctestSources") (EVar "src")))))))
 (DTypeSig false "placedIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
 (DFunDef false "placedIn" ((PVar "src")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PTuple (PVar "tok") (PVar "place")) (PTuple (PVar "decl") (PVar "member"))) (ERecordCreate "Placed" ((fa "plTok" (EVar "tok")) (fa "plPlace" (EVar "place")) (fa "plDecl" (EVar "decl")) (fa "plMember" (EVar "member")))))) (EApp (EVar "placedIdentifiers") (EVar "src"))) (EApp (EVar "scopesIn") (EApp (EVar "fst") (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))))))
 (DTypeSig false "scopesIn" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))

@@ -28,12 +28,10 @@ authorityParams : List String -> List (Option KindAnn) -> List String
 backticked : String -> String
 bareCtorImport : (String -> Option ModuleExports) -> ModuleExports -> String -> Option Loc -> ResError
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
-bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String
-bestOfPool : SugQuery -> SugPool -> Option String
+bestOfPool : String -> SugPool -> Option String
 binderPlaces : Pat -> List (String, Option Loc)
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
-bitsAtMost : Int -> Int -> Bool
 buildEnv : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : String -> NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
@@ -42,8 +40,6 @@ builtInEffects : List String
 builtinNames : BuiltinNames
 builtinTypeNames : List String
 chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
-charMask : Int -> String -> Int
-charMaskGo : Int -> Array Char -> Int -> Int -> Int
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
 checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
 checkAuthorityName : List String -> Option Loc -> String -> List ResError
@@ -71,7 +67,7 @@ checkKindLabels : Env -> List (Option KindAnn) -> List ResError
 checkLet : Loc -> Option Loc -> Env -> Scope -> Bool -> Pat -> Expr -> Expr -> List ResError
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetGroup : Option Loc -> Env -> Scope -> List LetBind -> Expr -> List ResError
-checkMethodMember : String -> List String -> ImplMethod -> List ResError
+checkMethodMember : String -> (String -> Bool) -> ImplMethod -> List ResError
 checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
 checkProp : Env -> List PropParam -> Expr -> List ResError
@@ -394,7 +390,6 @@ rewriteNonRec : List String -> ResError -> ResError
 rowNames : Ty -> List String
 rowTails : Ty -> List String
 sameBinders : List String -> List String -> Bool
-sameCase : Bool -> Bool -> Bool
 sameMember : ImplMethod -> ImplMethod -> Bool
 scopeAdd : String -> Scope -> Scope
 scopeExtend : List String -> Scope -> Scope
@@ -451,11 +446,9 @@ storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
 stringPrefixNote : String -> String
 stringPrefixes : List String
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
-sugCandOf : String -> SugCand
 sugCtorPool : Env -> SugPool
 sugPoolOf : List String -> SugPool
 sugQueryOf : String -> SugQuery
-sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
 sugRejectsName : SugQuery -> String -> Bool
 sugTypePool : Env -> SugPool
 sugValuePool : Env -> SugPool
@@ -481,6 +474,7 @@ tyNames : Ty -> List String
 typeDeclarer : Env -> String -> String -> String
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
+typoLimitOf : String -> Int
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError

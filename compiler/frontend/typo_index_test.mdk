@@ -1,0 +1,60 @@
+-- Sibling test for frontend/typo_index.mdk: the search answers what scoring every
+-- name with `typoWithin` and keeping the nearest, first in order, would.
+
+import test.{expectAll, expectEqual}
+import frontend.typo_index.{nearestName, typoIndexOf}
+import support.util.{typoWithin}
+
+leads : String -> Bool
+leads s = s /= "" && stringSlice 0 1 s >= "A" && stringSlice 0 1 s <= "Z"
+
+nearestByScan : Int -> String -> List String -> Option String
+nearestByScan limit name names = map fst (fold nearer None names)
+  where
+    nearer best other = match typoWithin limit name other
+      Some slips if admitted other => match best
+        Some (held, d) if d < slips || d == slips && held <= other => best
+        _ => Some (other, slips)
+      _ => best
+    admitted other = other /= "" && other /= name && leads other == leads name
+
+-- A name of up to seven letters of a small alphabet, so that near names are common.
+nameOf : List Int -> String
+nameOf ns =
+  stringFromChars
+    (arrayFromList
+      (map
+        (n => arrayGetUnsafe ((n % 5 + 5) % 5) [|'a', 'b', 'A', '0', 'é'|])
+        ns))
+
+prop "the nearest name is the one a scan of every name finds" (name : List Int) (others : List (List Int)) =
+  let wanted = nameOf name
+  let names = map nameOf others
+  let index = typoIndexOf names
+  all
+    (limit =>
+      nearestName limit wanted index == nearestByScan limit wanted names)
+    [1, 2]
+
+test "of the names as near, the first in order answers" = expectAll [
+  expectEqual
+    (Some "value12")
+    (nearestName
+      2
+      "value1"
+      (typoIndexOf ["value3", "value20", "value12", "value10x"])),
+  expectEqual (Some "ab") (nearestName 1 "abc" (typoIndexOf ["bbc", "ab"])),
+]
+
+test "two neighbouring letters exchanged are one slip" = expectAll [
+  expectEqual (Some "form") (nearestName 1 "from" (typoIndexOf ["form"])),
+  expectEqual
+    (Some "form")
+    (nearestName 2 "from" (typoIndexOf ["form", "fxxm"])),
+  expectEqual (Some "fom") (nearestName 2 "from" (typoIndexOf ["form", "fom"])),
+]
+
+test "a name of the other case, a made-up name and the name itself are no answer" =
+  expectEqual
+    None
+    (nearestName 2 "alue" (typoIndexOf ["Alue", "$alue", "alue", ""]))

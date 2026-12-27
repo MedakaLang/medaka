@@ -110,6 +110,7 @@ import types.tc_diag.{
 }
 import types.route_key.{ifaceWordOf}
 import types.tc_unify.{
+  dropLiveVars,
   escapedVariables,
   freeGenVars,
   poisonVars,
@@ -2411,6 +2412,7 @@ deferQuantified : ModuleCtx -> Scheme -> Unit
 deferQuantified mctx sch =
   mctx.mcCells.deferrableVarIds :=
     idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
+  dropLiveVars mctx (schemeIds sch)
 
 -- Keep [m]'s [context] for the uses that instantiate it, under its binding id in
 -- [defIds], or 0 for a local.  An empty context has no entry.
