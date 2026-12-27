@@ -431,7 +431,7 @@ synthSrcNamed : String -> String -> Example -> String
 synthSrcNamed shown name ex = match exampleExpected ex
   Some _ =>
     if severalLines ex then
-      "\{rawSynth (name ++ "v") ex}\n\{name} () = \{shown} (\{name}v ())"
+      "\{rawSynth (valueBinder name) ex}\n\{name} () = \{shown} (\{valueBinder name} ())"
     else
       "\{name} () = \{shown} (\{exampleInput ex})"
   None => rawSynth name ex
@@ -549,10 +549,28 @@ synthBinderName i = "$dt$" ++ intToString i
 
 -- [text] with [binder], the name a runner gave an example's binding, written as
 -- the reader knows it.  A diagnostic names the binding it is in, and the reader
--- wrote none.
+-- wrote none.  An example of several lines has a second binding, for its value
+-- (`synthSrcNamed`).
 export
 exampleNamed : String -> String -> String
-exampleNamed binder = replaceAll "`\{binder}`" "this example"
+exampleNamed binder text =
+  replaceAll
+    "`\{binder}`"
+    "this example"
+    (replaceAll "`\{valueBinder binder}`" "this example" text)
+
+-- The binding of the value of an example of several lines whose binding is
+-- [binder].
+export
+valueBinder : String -> String
+valueBinder binder = binder ++ "v"
+
+-- The lines of the source an example's input is on, from its first.
+export
+exampleLines : Example -> List Int
+exampleLines ex =
+  let first = exampleLine ex
+  [first..=first + listLen (splitNl (exampleInput ex)) - 1]
 
 -- An example whose doctest line carries a message in [lineErrors] fails with
 -- that message instead of running: its binding is dropped from the decls every

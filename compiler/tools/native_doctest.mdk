@@ -109,6 +109,7 @@ import tools.doctest.{
   exampleExpected,
   exampleLine,
   exampleNamed,
+  valueBinder,
   synthSrcNamed,
 }
 
@@ -428,8 +429,14 @@ blameAt probe blames i rendered = match M.get i blames
 export
 bindingLines : String -> Int -> List String -> M.Map Int Int
 bindingLines nonce count lines =
+  -- An example of several lines has a binding for its value too.
   let names =
-    M.fromList (map (i => (probeBindingName nonce i, i)) [0..=count - 1])
+    M.fromList
+      (flatMap
+        (i =>
+          let name = probeBindingName nonce i
+          [(name, i), (valueBinder name, i)])
+        [0..=count - 1])
   go names 1 None lines (M.fromList [])
   where
     go _ _ _ [] out = out

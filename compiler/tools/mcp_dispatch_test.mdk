@@ -881,9 +881,33 @@ test "a token or column the line does not have is said to be missing, with what 
 test "a call names one place in one readable file" = withScratchDir
   (dir => expectEach [
     ("no place", expectTrue (isErr (ask dir "none.mdk" 0 None None))),
-    (
-      "two places",
-      expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") (Some 0))),
-    ),
     ("no file", expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") None))),
   ])
+
+twice : String
+twice =
+  """interface Tag a where
+  tag : a -> Int
+impl Tag Int where
+  tag n = n
+impl Tag String where
+  tag _ = 0
+both = tag 1 + tag "a"
+"""
+
+test "a name with a column asks about the place of that name nearest the column" = withScratchDir
+  (dir => match writeFile (Path.join dir "twice.mdk") twice
+    Err e => fail (debug e)
+    Ok _ =>
+      let first = "method tag: Tag Int <- impl Tag Int in twice"
+      let second = "method tag: Tag String <- impl Tag String in twice"
+      let at col = brief (ask dir "twice.mdk" 6 (Some "tag") col)
+      expectEach [
+        (
+          "the name alone is both places",
+          expectEqual [first, second] (at None),
+        ),
+        ("a column in the first", expectEqual [first] (at (Some 8))),
+        ("a column nearer the second", expectEqual [second] (at (Some 13))),
+        ("a column past the line's end", expectEqual [second] (at (Some 90))),
+      ])
