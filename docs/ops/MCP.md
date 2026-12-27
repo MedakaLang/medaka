@@ -196,10 +196,14 @@ a tool error. The server continues handling subsequent requests.
   its comparison (`git update-index --assume-unchanged` or `--skip-worktree`),
   or whose change a `filter` attribute removes, is not a changed file here.
 
-  A manifest under the working directory with a dependency at such a
+  A manifest under the working directory, or above it inside the same git
+  repository, with a dependency at such a
   directory, link or repository, or under one, is a changed manifest: its
   dependency reads another package now. So is a manifest with a dependency whose own
-  manifest was edited, which can be another package under another name. The dependencies are the ones the
+  manifest was edited, which can be another package under another name, and a
+  manifest with a dependency whose manifest is changed in this sense, however
+  long the chain: a package's name and its own dependencies are judged in
+  every build that reaches it, whether or not a file imports it. The dependencies are the ones the
   loader reads from the manifest; any other quoted text of the manifest is
   taken as a path as well.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in

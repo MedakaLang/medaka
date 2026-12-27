@@ -3739,6 +3739,31 @@ test "medaka check --changed says so when the project has more files than it rea
     "Checked alone, as the project above it did not read it, its walk having left it out or stopped first: util.mdk",
   ]
 
+-- `kern`'s manifest gains a dependency named like one `util` has, at another
+-- directory.  The root reaches `kern` through `lib`, and no file imports
+-- either: the verdict is one on the root's packages.
+test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
+  (r#"pkg() { mkdir -p "$1" && printf '[package]\nname = "%s"\n' "$2" > "$1/medaka.toml" && printf 'export v_%s : Int\nv_%s = 1\n' "$2" "$2" > "$1/$2m.mdk"; } && pkg deps/s1 shared && pkg deps/s2 shared && pkg deps/lib lib && pkg deps/kern kern && pkg deps/util util && printf '\n[dependencies]\nkern = "../kern"\n' >> deps/lib/medaka.toml && printf '\n[dependencies]\nshared = "../s2"\n' >> deps/util/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "deps/lib"\n' > medaka.toml && printf 'import util.utilm.{v_util}\nmain = println (intToString v_util)\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#)
+  [
+    "Changed: deps/kern/medaka.toml, deps/lib/medaka.toml, medaka.toml",
+    "dependency `shared` names two directories",
+    "exit 1",
+  ]
+
+-- The package is renamed in its own manifest, and the check runs inside it:
+-- the project above declares it under the old name.
+test "medaka check --changed from inside a package judges the project above that depends on it" = changedSays
+  (r#"mkdir -p deps/util && printf '[package]\nname = "util"\n' > deps/util/medaka.toml && printf 'export u : Int\nu = 1\n' > deps/util/u.mdk && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\n' > medaka.toml && printf 'main = println "x"\n' > main.mdk && "#
+    ++ committed
+    ++ r#" && printf '[package]\nname = "tools"\n' > deps/util/medaka.toml && cd deps/util"#)
+  [
+    "Changed: ../../medaka.toml, medaka.toml",
+    "dependency `util` is the package `tools`",
+    "exit 1",
+  ]
+
 test "medaka check --changed in a project whose own manifest is gone checks its files alone" = changedSays
   (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir app && printf 'export\nf : Int -> Int\nf x = x\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > app/main.mdk && "#
     ++ committed

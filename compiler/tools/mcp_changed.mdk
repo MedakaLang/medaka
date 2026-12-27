@@ -178,7 +178,7 @@ changedSince dir since =
     -- directory reads another package now, or none.  A manifest that was
     -- edited can be another package as well, under another name.
     let edited = map dirAt (filter isManifest paths)
-    naming <- manifestsNaming dir held (unique (sort (packages ++ edited)))
+    naming <- manifestsReaching dir held (unique (sort (packages ++ edited)))
     -- A file of the project above the directory can import through such a
     -- path as well as one under it.
     let project = if isEmpty names then None else projectAbove dir
@@ -526,9 +526,45 @@ export
 homeOf : String -> <IO> String
 homeOf path = canonicalOrSelf (dirAt path)
 
--- The manifests under [dir] that write, in quotes, a path which read from the
--- manifest's directory is one of [places] or is under one, or is one of
--- [packages], as a dependency's directory is written.
+-- The manifests whose build reads one of [places] or [packages] through any
+-- chain of dependencies: those that name one (`manifestsNaming`), those that
+-- name the package of such a manifest, and so on.  A package's name and its
+-- own dependencies are judged in every build that reaches it, whether or not
+-- a file imports it.
+manifestsReaching : String ->
+  List String ->
+  List String ->
+  <IO> Result String (List String)
+manifestsReaching dir places packages =
+  let go found frontier = match frontier
+    [] => Ok found
+    _ => do
+      naming <- manifestsNaming dir places frontier
+      let more = filter (m => not (any (== m) found)) naming
+      if isEmpty more then Ok found else go (found ++ more) (map dirAt more)
+  do
+    first <- manifestsNaming dir places packages
+    go first (map dirAt first)
+
+-- The manifests above [dir] inside its git repository, nearest first, as
+-- paths from [dir].
+manifestsAbove : String -> <IO> List String
+manifestsAbove dir = match gitSays dir "--show-cdup"
+  Some up =>
+    let go above n =
+      if n <= 0 then
+        []
+      else
+        let manifest = "\{above}/medaka.toml"
+        (if fileExists manifest then [manifest] else [])
+          ++ go (dirAbove above) (n - 1)
+    go (dirAbove dir) (count (== "..") (split "/" up))
+  None => []
+
+-- The manifests under [dir], and above it inside its git repository, that
+-- write, in quotes, a path which read from the manifest's directory is one of
+-- [places] or is under one, or is one of [packages], as a dependency's
+-- directory is written.
 manifestsNaming : String ->
   List String ->
   List String ->
@@ -564,7 +600,8 @@ manifestsNaming dir places packages =
     (manifests =>
       filter
         writes
-        (map (name => if dir == "." then name else "\{dir}/\{name}") manifests))
+        (map (name => if dir == "." then name else "\{dir}/\{name}") manifests
+          ++ manifestsAbove dir))
     (gitNames dir [
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
       "medaka.toml", "*/medaka.toml"
