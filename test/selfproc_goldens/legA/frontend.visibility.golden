@@ -115,6 +115,7 @@ refusedAbstractCtors : Map String ModuleExports -> List Decl -> List String
 refusedInPath : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List String
 rowsNotIn : Map String Unit -> List (String, a) -> List (String, a)
 ruleOf : ExportView -> ExpNs a -> Decl -> List a
+scanDecl : (Decl -> List a) -> Decl -> List a
 scanDecls : (Decl -> List a) -> List Decl -> List a
 settledNames : (UsePath -> List String) -> List UsePath -> Map String Unit
 singleImportName : List String -> Option String

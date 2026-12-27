@@ -1074,28 +1074,33 @@ placeholderMonoOf callee placeholders = match lookupAssoc callee placeholders
 -- panics in `popMarkedClause`).
 export
 rebuildGroupDecls : OrdMap (List (List Pat, Expr)) -> List Decl -> List Decl
-rebuildGroupDecls grouped prog = fst (rebuildGroupDeclsGo grouped omEmpty prog)
+rebuildGroupDecls grouped prog = rebuildGroupDeclsGo grouped omEmpty [] prog
 
+-- A loop: a frame a declaration of `core` is more stack than a browser's worker has.
 rebuildGroupDeclsGo : OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr)) ->
   List Decl ->
-  (List Decl, OrdMap (List (List Pat, Expr)))
-rebuildGroupDeclsGo _ pending [] = ([], pending)
-rebuildGroupDeclsGo grouped pending ((DFunDef pub n _ _ site bid) :: rest) =
+  List Decl ->
+  List Decl
+rebuildGroupDeclsGo _ _ done [] = reverse done
+rebuildGroupDeclsGo grouped pending done (d :: rest) =
+  let (d2, pending2) = rebuildGroupDecl grouped pending d
+  rebuildGroupDeclsGo grouped pending2 (d2 :: done) rest
+
+rebuildGroupDecl : OrdMap (List (List Pat, Expr)) ->
+  OrdMap (List (List Pat, Expr)) ->
+  Decl ->
+  (Decl, OrdMap (List (List Pat, Expr)))
+rebuildGroupDecl grouped pending (DFunDef pub n _ _ site bid) =
   let ((ps, e), pending2) = popMarkedClause grouped pending n
-  let (ds, pending3) = rebuildGroupDeclsGo grouped pending2 rest
-  (DFunDef pub n ps e site bid :: ds, pending3)
-rebuildGroupDeclsGo grouped pending ((DLetGroup pub binds) :: rest) =
+  (DFunDef pub n ps e site bid, pending2)
+rebuildGroupDecl grouped pending (DLetGroup pub binds) =
   let (binds2, pending2) = rebuildLetBinds grouped pending binds
-  let (ds, pending3) = rebuildGroupDeclsGo grouped pending2 rest
-  (DLetGroup pub binds2 :: ds, pending3)
-rebuildGroupDeclsGo grouped pending ((DAttrib attrs d) :: rest) =
-  let (inner, pending2) = rebuildGroupDeclsGo grouped pending [d]
-  let (ds, pending3) = rebuildGroupDeclsGo grouped pending2 rest
-  (map (d2 => DAttrib attrs d2) inner ++ ds, pending3)
-rebuildGroupDeclsGo grouped pending (d :: rest) =
-  let (ds, pending2) = rebuildGroupDeclsGo grouped pending rest
-  (d :: ds, pending2)
+  (DLetGroup pub binds2, pending2)
+rebuildGroupDecl grouped pending (DAttrib attrs d) =
+  let (d2, pending2) = rebuildGroupDecl grouped pending d
+  (DAttrib attrs d2, pending2)
+rebuildGroupDecl _ pending d = (d, pending)
 
 rebuildLetBinds : OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr)) ->

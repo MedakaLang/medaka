@@ -261,6 +261,8 @@ function trapDiagnostic(e) {
 // overflow sooner; a retry re-runs against the tiered-up (TurboFan) module,
 // which reaches about 2.6x deeper.  A retry cannot rescue unbounded recursion,
 // which overflows the same way on every attempt.  See runGuestRetry.
+// JavaScriptCore goes the other way: its interpreter's frames are small and those of its
+// quick tier (BBQ), which a warm module runs, are several times larger.
 // The wording is per engine: V8 and JavaScriptCore say "Maximum call stack size
 // exceeded", Firefox says "too much recursion".
 function isStackOverflow(e) {
@@ -269,8 +271,9 @@ function isStackOverflow(e) {
 }
 
 // Run the guest, transparently retrying a first-call stack overflow (see above).
-// The compiled Module is cached (compiledModuleFor), so each retry runs against a
-// progressively more-optimized tier until it fits.
+// The compiled Module is cached (compiledModuleFor), so a retry in V8 runs against a
+// progressively more-optimized tier until it fits.  The second retry compiles the module
+// afresh, which puts JavaScriptCore back in its interpreter.
 async function runGuestRetry(wasm, vfsMap, argv, attempts = 5) {
   let last;
   for (let i = 0; i < attempts; i++) {
@@ -279,6 +282,7 @@ async function runGuestRetry(wasm, vfsMap, argv, attempts = 5) {
     } catch (e) {
       last = e;
       if (!isStackOverflow(e)) throw e;
+      if (i === 1) _compiledModule = null;
     }
   }
   throw last;
