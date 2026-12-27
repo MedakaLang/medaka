@@ -521,16 +521,18 @@ export class MemoryVfs {
       else if (s !== '' && s !== '.') out.push(s);
     return out;
   }
-  // The key of `p`, or the errno of the first component a `/` follows that is not a
-  // directory.
+  // The key of `p`, or the errno of the first component that is too long, or that a `/`
+  // follows and is not a directory.
   resolve(p) {
     if (p === '') return { error: 'ENOENT: no such file or directory' };
+    if (enc(p).length >= PATH_MAX) return { error: 'ENAMETOOLONG: name too long' };
     const parts = p.split('/');
     const out = [];
     for (let i = 0; i < parts.length; i++) {
       const s = parts[i];
       if (s === '' || s === '.') continue;
       if (s === '..') { out.pop(); continue; }
+      if (enc(s).length > NAME_MAX) return { error: 'ENAMETOOLONG: name too long' };
       out.push(s);
       if (i < parts.length - 1) {
         const k = out.join('/');
@@ -558,7 +560,7 @@ export class MemoryVfs {
     const p = dec(byteStringBytes(b));
     const { key, error } = this.resolve(p);
     if (error || !(this.dirs.has(key) || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, realpath '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, realpath '${p}'`);
     return byteString(enc('/' + key));
   }
   lexists(b) { return this.exists(dec(byteStringBytes(b))); }
@@ -587,7 +589,7 @@ export class MemoryVfs {
     const { key, error } = this.resolve(p);
     const isDir = !error && this.dirs.has(key);
     if (error || !(isDir || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, stat '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, stat '${p}'`);
     if (isDir) return { size: 0, isDir: true, isFile: false, mtime: this.mtimes.get(key) ?? 0, mode: this.modes.get(key) ?? 0o755 };
     return {
       size: this.files.get(key).length, isDir: false, isFile: true,
@@ -654,7 +656,7 @@ export class MemoryVfs {
   isSymlink(p) {
     const { key, error } = this.resolve(p);
     if (error || !(this.dirs.has(key) || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, lstat '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, lstat '${p}'`);
     return false;
   }
   // readlink(2): nothing here is a link, so an existing entry is EINVAL, as for any
@@ -662,7 +664,7 @@ export class MemoryVfs {
   readlink(p) {
     const { key, error } = this.resolve(p);
     if (error || !(this.dirs.has(key) || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, readlink '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, readlink '${p}'`);
     throw new Error(`EINVAL: invalid argument, readlink '${p}'`);
   }
   // symlink(2): this file system holds no links, so the call is refused, as a file
@@ -679,14 +681,14 @@ export class MemoryVfs {
   utimes(p, seconds) {
     const { key, error } = this.resolve(p);
     if (error || !(this.dirs.has(key) || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, utime '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, utime '${p}'`);
     this.mtimes.set(key, seconds);
   }
   // chmod(2): the permission bits of an existing file or directory.
   chmod(p, mode) {
     const { key, error } = this.resolve(p);
     if (error || !(this.dirs.has(key) || this.files.has(key)))
-      throw new Error(`ENOENT: no such file or directory, chmod '${p}'`);
+      throw new Error(`${error ?? 'ENOENT: no such file or directory'}, chmod '${p}'`);
     this.modes.set(key, mode & 0o7777);
   }
   // mkdtemp(3): a new directory at mode 0o700 named `prefix` and six random characters
@@ -753,6 +755,8 @@ export class MemoryVfs {
 // is a byte string, so two names that are not UTF-8 stay as distinct as their bytes,
 // and lengths count bytes against Linux's PATH_MAX, as the C buffers do.
 const PATH_MAX = 4096;
+// The bytes of one component, on Linux's file systems.
+const NAME_MAX = 255;
 
 // The components of `p`, split on `/`, with empty and `.` components dropped.
 const pathComponents = (p) => p.split('/').filter((c) => c !== '' && c !== '.');
@@ -881,11 +885,14 @@ const errnoCode = (code) => (typeof code === 'string' && /^E[A-Z0-9_]+$/.test(co
 // The Err text of a failed host operation: "TOKEN: message".  A message that already
 // begins with its token (MemoryVfs, Node's fs errors) is kept; otherwise the token is
 // the failure's errno `code`, EINVAL for Node's ERR_INVALID_ARG_*, else EUNKNOWN.
+// EOPNOTSUPP is ENOTSUP by its other name, and native prints the one name for both; an
+// engine's text for it speaks of a socket, whatever the call.
 const hostErrText = (e) => {
-  const message = String((e && e.message) || e);
+  const message = String((e && e.message) || e)
+    .replace(/^(EOPNOTSUPP|ENOTSUP): operation not supported on socket/, 'ENOTSUP: operation not supported');
   if (/^E[A-Z0-9_]+: /.test(message)) return message;
   const code = e && e.code;
-  const token = errnoCode(code)
+  const token = errnoCode(code === 'EOPNOTSUPP' ? 'ENOTSUP' : code)
     ?? (typeof code === 'string' && code.startsWith('ERR_INVALID_ARG_') ? 'EINVAL' : 'EUNKNOWN');
   return `${token}: ${message}`;
 };

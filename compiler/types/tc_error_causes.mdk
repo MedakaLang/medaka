@@ -28,7 +28,7 @@ import types.publish.{
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{exportedIntHelp}
+import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
 import types.tc_mono.{
   headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
 }
@@ -53,13 +53,15 @@ helpOf c =
   help
 
 -- The errors [diags] of the module [decls] as they are reported.  [importedIntOf] is the
--- module an imported name comes from, for a name that is an `Int` there.
+-- module an imported name comes from, for a name that is an `Int` there; [performing] are
+-- the locals that keep one type because their right-hand sides perform, with their names.
 export
 reportsByCause : (String -> Option String) ->
+  List (BinderId, String) ->
   List Decl ->
   List TcDiag ->
   List TcDiag
-reportsByCause importedIntOf decls diags = match clashesOf 0 diags
+reportsByCause importedIntOf performing decls diags = match clashesOf 0 diags
   [] => diags
   clashes =>
     let causes = causesAt decls (map (c => c.clStart) clashes)
@@ -68,8 +70,51 @@ reportsByCause importedIntOf decls diags = match clashesOf 0 diags
         noteGroup
         Map.empty
         (flatMap byDiagnosis (grouped decls causes clashes))
-    let helps = fold (noteImportedInt importedIntOf causes) Map.empty clashes
+    let imported = fold (noteImportedInt importedIntOf causes) Map.empty clashes
+    let oneType = usedAgain performing decls
+    let helps = fold (noteOneType oneType causes) imported clashes
     withReports reports 0 (withHelps helps 0 diags)
+
+-- The names of the locals [performing] by their keys, of those with two uses or more: a
+-- local with one use is given no second type.
+usedAgain : List (BinderId, String) -> List Decl -> OrdMap String
+usedAgain [] _ = omEmpty
+usedAgain performing decls =
+  let names =
+    fold (acc (b, n) => omInsert (localBinding b) n acc) omEmpty performing
+  let addUse acc key = Map.insertWith (+) key 1 acc
+  let usesIn acc e =
+    let here = match occurrence e
+      Some key if omHasKey key names => addUse acc key
+      _ => acc
+    fold usesIn here (childExprs e)
+  let uses =
+    fold
+      usesIn
+      Map.empty
+      (flatMap (d => map ((DeclBody _ body) => body) (declBodies d)) decls)
+  fold
+    (acc (b, n) =>
+      if optionOr 0 (Map.get (localBinding b) uses) > 1 then
+        omInsert (localBinding b) n acc
+      else
+        acc)
+    omEmpty
+    performing
+
+-- A clash at a use of a local that keeps one type says why it does.
+noteOneType : OrdMap String ->
+  OrdMap (List Cause) ->
+  Map.Map Int String ->
+  Located ->
+  Map.Map Int String
+noteOneType oneType causes helps c =
+  let named cause = match cause
+    Bound b => omLookup b oneType
+    _ => None
+  match findMap named (optionOr [] (omLookup (startKey c.clStart) causes))
+    Some n => Map.insert c.clIndex (performingLocalHelp n) helps
+    None => helps
 
 -- The module that exports the imported name [n], where that is a module of the program and
 -- the name is an `Int` there.

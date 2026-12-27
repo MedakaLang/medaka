@@ -177,12 +177,12 @@ import driver.diagnostics.{
   errorsOfRows, FrontProgram(..), FrontInput(..), FrontPolicy(..),
   FrontOutput(..), StoredModules(..), noStoredModules, FrontDriveIn(..),
   ppDiagCliSrc, ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe,
-  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..), DiagId(..),
-  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
-  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
-  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
-  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
-  residualOrGeneric, mainShapeWarnings
+  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..),
+  DiagId(..), diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson,
+  pendingStaleNotice, sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts,
+  emitOverrideNotes, siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError,
+  diagIsWarn, joinedOrNone, readDiagSrc, renderTripleErrors,
+  renderTripleWarnings, residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -3308,7 +3308,12 @@ printTestsManifest target profile =
         Ok toml =>
           putStr toml
           remarkManifest target toml
-        Err refusal => dieMsg (testsRefusal tests refusal)
+        Err refusal =>
+          -- What is wrong with the file itself is reported on its own text: in
+          -- [tests] it stands a second time, below the file's last line.
+          match analyzeEntries "manifest" target profile [] (_ => tsrc)
+            Err own => dieMsg own
+            Ok _ => dieMsg (testsRefusal tests refusal)
 
 -- `medaka manifest` loads and analyzes the target exactly as `medaka check`
 -- does (`analyzeTarget`), refusing on anything `check` would refuse — an

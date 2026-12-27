@@ -1,4 +1,6 @@
-import string.{startsWith}
+import list.{head, takeWhile, unique}
+import string.{split, startsWith}
+import support.util.{joinWith}
 
 public export data RunEngine = EvalEngine | VmEngine
 
@@ -29,6 +31,26 @@ runArgvFilter (name :: _ :: rest)
 runArgvFilter (name :: rest)
   | isSwitch name || isGluedValued name = runArgvFilter rest
 runArgvFilter argv = argv
+
+-- What to say where [args], the arguments of the program at [target], hold a flag of
+-- `run` itself, which only counts before the file.  A `--` says that what follows is
+-- the program's.
+export
+misplacedFlagNote : String -> List String -> Option String
+misplacedFlagNote target args =
+  match (args
+    |> takeWhile (/= "--")
+    |> filter (a => isSwitch a || isValuedFlag a || isGluedValued a)
+    |> filterMap (head << split "=")
+    |> unique)
+    [] => None
+    flags =>
+      let named = joinWith ", " (map (f => "`\{f}`") flags)
+      let (verb, it) = match flags
+        [_] => ("goes", "it")
+        _ => ("go", "them")
+      Some
+        "\{named} after `\{target}` \{verb} to the program, not to `medaka run`; write \{it} before `\{target}`, or `--` before the program's arguments if that is meant"
 
 prefixValue : String -> List String -> Option String
 prefixValue wanted argv =

@@ -105,8 +105,8 @@ import support.util.{
   startsWith,
 }
 import types.effect_rows.{
-  atomsAsWritten, originPhrase, Atom(..), atomAuth, atomKey, atomLabel,
-  atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
+  atomsAsWritten, originPhrase, originPhraseIn, Atom(..), atomAuth, atomKey,
+  atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
@@ -196,9 +196,9 @@ closedJoinMismatchMsg open closed =
 -- here — nothing is being performed at the point of mismatch; two types simply differ.
 -- Symmetric phrasing because `unify` has no expected/actual role.
 export
-indexRowMismatchMsg : List Atom -> List Atom -> String
-indexRowMismatchMsg l1 l2 =
-  "effect index mismatch: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, \{openRowHint l1}\{sharedLabelClause "one" l1 "other" l2}"
+indexRowMismatchMsg : String -> List Atom -> List Atom -> String
+indexRowMismatchMsg here l1 l2 =
+  "effect index mismatch: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, \{openRowHint l1}\{sharedLabelClause here "one" l1 "other" l2}"
 
 -- The "make it row-polymorphic" spelling for a row that may be EMPTY: `<>` has no
 -- labels, so the naive `<\{renderAtoms l1} | e>` renders the un-writable `< | e>`.
@@ -209,9 +209,9 @@ openRowHint atoms = "`<\{renderAtoms atoms} | e>`"
 -- ERROR-QUALITY.md: symmetric phrasing, because `unify` cannot name a culprit
 -- side here; the remedy names the seams where a purer value IS accepted.
 export
-closedRowMismatchMsg : List Atom -> List Atom -> String
-closedRowMismatchMsg l1 l2 =
-  "effect rows <\{renderAtoms l1}> and <\{renderAtoms l2}> cannot be made equal: the two values must have one type, and this position neither widens nor narrows a row; write the same row on both sides\{sharedLabelClause "one" l1 "other" l2}"
+closedRowMismatchMsg : String -> List Atom -> List Atom -> String
+closedRowMismatchMsg here l1 l2 =
+  "effect rows <\{renderAtoms l1}> and <\{renderAtoms l2}> cannot be made equal: the two values must have one type, and this position neither widens nor narrows a row; write the same row on both sides\{sharedLabelClause here "one" l1 "other" l2}"
 
 export
 patternDomainMsg : String -> String -> String
@@ -628,9 +628,9 @@ starSpelling n None = "`\{n}` pattern-ranging, `@L*` or `Authority L*`"
 -- remains for the shapes result-first inference does not reach (an unsigned
 -- binding, a lambda-argument head).
 export
-paramVarianceMismatchMsg : List Atom -> List Atom -> String
-paramVarianceMismatchMsg l1 l2 =
-  "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`\{sharedLabelClause "one" l1 "other" l2}"
+paramVarianceMismatchMsg : String -> List Atom -> List Atom -> String
+paramVarianceMismatchMsg here l1 l2 =
+  "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`\{sharedLabelClause here "one" l1 "other" l2}"
 
 -- A selected instance whose head writes another effect row than the type it
 -- was selected for.  Both are rendered under one naming, so a variable the two
@@ -747,6 +747,13 @@ exportedIntHelp n mid =
   let file = optionOr mid (last (split "/" mid))
   let bare = optionOr n (last (split "." n))
   "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
+
+-- The help for a clash at a use of the local [n], which keeps one type because
+-- evaluating its right-hand side performs.
+export
+performingLocalHelp : String -> String
+performingLocalHelp n =
+  "`\{n}` keeps one type for all its uses, because its right-hand side performs effects and is evaluated once; a function, `\{n} () = ...`, is evaluated at each call `\{n} ()` and may have another type at each"
 
 -- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
@@ -942,14 +949,20 @@ idConflictHelp here (name, o1, o2) =
   "two different types share the name `\{name}`: one comes from \{phrase o1}, the other from \{phrase o2}; \{remedy}"
 
 -- What tells apart two effect labels of one spelling in a message that prints both
--- rows: where each is declared.  [one] and [other] say which row is which.
+-- rows: where each is declared.  [one] and [other] say which row is which, and [here] is
+-- the module being checked.
 export
-sharedLabelClause : String -> List Atom -> String -> List Atom -> String
-sharedLabelClause one xs other ys = match sharedLabel xs ys
+sharedLabelClause : String ->
+  String ->
+  List Atom ->
+  String ->
+  List Atom ->
+  String
+sharedLabelClause here one xs other ys = match sharedLabel xs ys
   None => ""
   Some (x, y) =>
     let lead = if one == "one" then one else "the \{one}"
-    "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase x}, the \{other} from \{labelOriginPhrase y}"
+    "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase here x}, the \{other} from \{labelOriginPhrase here y}"
 
 sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
 sharedLabel xs ys =
@@ -1058,8 +1071,8 @@ pathRefusalText NoSeparator =
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
 
-labelOriginPhrase : Atom -> String
-labelOriginPhrase = atomLabelOf >> effLabelOrigin >> originPhrase
+labelOriginPhrase : String -> Atom -> String
+labelOriginPhrase here = atomLabelOf >> effLabelOrigin >> originPhraseIn here
 
 export
 doRequiresMonadMsg : String
@@ -1140,28 +1153,33 @@ rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowKindMismatchMsg labels tail =
   "the row <\{ppEffInsideTy labels tail}> is written at a type-argument position that is not row-kinded; write an ordinary type here"
 
+-- A written row as a report prints it: its atoms, its tail names, and the alias that
+-- brings it to the place reported, where the text there does not write it.
+public export data ShownRow =
+  ShownRow (List EffAtomTy) (List String) (Option String)
+
+broughtBy : Option String -> String
+broughtBy = option "" (alias => ", which the alias `\{alias}` brings,")
+
 -- A result that leads with a row and has a second row under it.  One arrow
 -- carries one row, so the second is read by nothing.
 export
-rowUnderRowMsg : List EffAtomTy ->
-  List String ->
-  List EffAtomTy ->
-  List String ->
-  String
-rowUnderRowMsg outer outerTail under underTail =
+rowUnderRowMsg : ShownRow -> ShownRow -> String
+rowUnderRowMsg (ShownRow outer outerTail outerAlias) (ShownRow under underTail underAlias) =
   let written = map ppEffAtomTy outer
   let more = filter (atom => not (contains (ppEffAtomTy atom) written)) under
   let tails =
     outerTail ++ filter (name => not (contains name outerTail)) underTail
-  "the row <\{ppEffInsideTy under underTail}> is written under the row <\{ppEffInsideTy outer outerTail}>, and a result carries one row; write the atoms in one row, <\{ppEffInsideTy (outer ++ more) tails}>"
+  let above = if outerAlias == underAlias then None else outerAlias
+  "the row <\{ppEffInsideTy under underTail}>\{broughtBy underAlias} is written under the row <\{ppEffInsideTy outer outerTail}>\{broughtBy above}, and a result carries one row; write the atoms in one row, <\{ppEffInsideTy (outer ++ more) tails}>"
 
 -- A row in a place no arrow reads one from: a type argument, a component, a
 -- domain, a field.
 export
-strayRowMsg : List EffAtomTy -> List String -> String
-strayRowMsg labels tail =
+strayRowMsg : ShownRow -> String
+strayRowMsg (ShownRow labels tail alias) =
   let row = "<\{ppEffInsideTy labels tail}>"
-  "the row \{row} is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> \{row} B`"
+  "the row \{row}\{broughtBy alias} is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> \{row} B`"
 
 -- A type alias applied to the wrong number of arguments — over-applied,
 -- under-applied, or (got=0) used unapplied.  v1 requires a parameterized alias
@@ -1445,9 +1463,9 @@ bangOnBoolHelp =
   "use `not x`; `!x` reads a `Ref` cell, so it needs a `Ref a`, not a `Bool`"
 
 export
-contraRowMsg : List Atom -> List Atom -> List Atom -> String
-contraRowMsg le la extras =
-  "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>\{sharedLabelClause "performed one" extras "admitted one" la}"
+contraRowMsg : String -> List Atom -> List Atom -> List Atom -> String
+contraRowMsg here le la extras =
+  "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>\{sharedLabelClause here "performed one" extras "admitted one" la}"
 
 -- A lambda stands where the type expected is known and is no function.
 -- [names] are its parameters when each of them is a plain name.
@@ -2059,22 +2077,32 @@ effVarLaunderMsg subject evar escaping =
 -- that was actually written (`<e>`, `<Stdout | e>`) instead of the false `<>`.
 -- A closed row passes no tail at all and renders exactly as before.
 export
-effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
-effectEscapeMsg name declared tail extras =
-  "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row\{sharedLabelClause "performed one" extras "allowed one" declared}"
+effectEscapeMsg : String ->
+  String ->
+  List Atom ->
+  List String ->
+  List Atom ->
+  String
+effectEscapeMsg here name declared tail extras =
+  "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row\{sharedLabelClause here "performed one" extras "allowed one" declared}"
 
 -- The `help:` line of an effect that a binding performs beyond the closed
 -- row of its own signature.  [passed] is the row variable its arguments
 -- carry, which the written row must keep open for an argument the body runs.
 export
-signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
-signatureRowHelp name [] extras None =
+signatureRowHelp : String ->
+  String ->
+  List Atom ->
+  List Atom ->
+  Option String ->
+  String
+signatureRowHelp _ name [] extras None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)}>` before its result type, or leave the signature off"
-signatureRowHelp name [] extras (Some row) =
+signatureRowHelp _ name [] extras (Some row) =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
-signatureRowHelp name declared extras _ = match sharedLabel extras declared
+signatureRowHelp here name declared extras _ = match sharedLabel extras declared
   Some (_, y) =>
-    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
+    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
   None =>
     "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
 

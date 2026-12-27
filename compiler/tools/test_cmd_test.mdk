@@ -2741,7 +2741,8 @@ test "the runner's own output admits no label of the file's own spelled Stdout" 
       "\{dir}/stdout_test.mdk",
     ]) ((code, out, _) => expectAll [
       expectEqual 1 code,
-      expectTrue (contains "a test performs <Stdout> via `act`, which" out),
+      expectTrue
+        (contains "a test performs <stdout_test.Stdout> via `act`, which" out),
     ]))
 
 -- A doctest that writes [text] over [file] beside it, ahead of a test that reads a file

@@ -1,6 +1,6 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven,
-  runPolicyFlag
+  runPolicyFlag, misplacedFlagNote
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, expectFalse,
@@ -34,6 +34,22 @@ test "run engine flags stop at the program positional" = expectAll [
       "eval"
     ]),
 ]
+
+test "a flag of run among the program's arguments is noted" =
+  let noteOf = misplacedFlagNote "p.mdk"
+  expectAll [
+    expectEqual
+      (Some
+        "`--policy` after `p.mdk` goes to the program, not to `medaka run`; write it before `p.mdk`, or `--` before the program's arguments if that is meant")
+      (noteOf ["--policy", "p.toml"]),
+    expectEqual
+      (Some
+        "`--engine`, `--no-confine` after `p.mdk` go to the program, not to `medaka run`; write them before `p.mdk`, or `--` before the program's arguments if that is meant")
+      (noteOf ["in.txt", "--engine=eval", "--no-confine", "--engine", "vm"]),
+    expectEqual None (noteOf ["--", "--policy", "p.toml"]),
+    expectEqual None (noteOf ["policy", "--help", "--out=x"]),
+    expectEqual None (noteOf []),
+  ]
 
 test "run target and diagnostics scans share the engine prefix" = expectAll [
   expectTrue (runFlagGiven "--json" ["--engine", "vm", "--json", "main.mdk"]),

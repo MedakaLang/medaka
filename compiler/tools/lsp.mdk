@@ -147,7 +147,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import types.repr.{Mono(..), Scheme(..)}
 import types.tc_mono.{headMonoNode}
-import types.type_spelling.{TypeScope}
+import types.type_spelling.{TypeScope, scopeOfFile}
 import types.publish.{
   PubScheme(..),
   PartialAnalysis(..),
@@ -487,14 +487,16 @@ docEnv runtimeSrc coreSrc docId userRaw =
   let resolved =
     resolveFile walk (fileDriveName docId) (desugarStamped docId "" userRaw)
   reportEnv
+    docId
     (checkOneReportK (driveInputsFor !selectedProfile False []) False resolved)
 
 -- The single-document env of a drive's report: its own schemes and the
 -- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
-reportEnv : TcReport -> HoverEnv
-reportEnv report =
+reportEnv : String -> TcReport -> HoverEnv
+reportEnv docId report =
   let (preludeSchemes, ownSchemes, _, _) = entrySplit report
-  hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  let env = hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
 -- publish analyzed exactly `src`; otherwise a fresh drive over its declarations
@@ -2326,9 +2328,9 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
           singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls
         let kept = do
           report <- driven
-          let driven = fileDriveName (documentId stdlibDir placement)
-          if report.trPartial.paModule == driven then
-            Some (KeptOne text (reportEnv report))
+          let docId = documentId stdlibDir placement
+          if report.trPartial.paModule == fileDriveName docId then
+            Some (KeptOne text (reportEnv docId report))
           else
             None
         let (project, atDoc) = graphJudgement stdlibDir placement text

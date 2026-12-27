@@ -920,7 +920,7 @@ blockLet env (PVar x xloc bid) e =
       env.teDyn
       marks
       (residualsOf 0 residuals)
-      (localIsValue env marks x t evaluated [e])
+      (localIsValue env marks x bid t evaluated [e])
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
@@ -3020,7 +3020,7 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 evaluated residuals e1 e2 obl
       env.teDyn
       marks
       (residualsOf 0 residuals)
-      (localIsValue env marks x t1 evaluated [e1])
+      (localIsValue env marks x bid t1 evaluated [e1])
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context

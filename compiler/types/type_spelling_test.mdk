@@ -1,8 +1,13 @@
 import test.{expectAll, expectEqual}
 import frontend.ast.{TyConOrigin(..)}
-import types.repr.{Mono(..), ppMono}
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
+import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), pureRow}
+import types.repr.{Mono(..), Scheme(..), ppMono}
 import types.tc_mono.{tconBuiltin, tconFrom}
-import types.type_spelling.{anyScope, qualifyTypes}
+import types.type_spelling.{
+  TypeScope(..), anyScope, qualifyTypes, qualifyScheme, scopeOfFile
+}
 
 inA : Mono
 inA = tconFrom (OriginModule "a") "T"
@@ -28,4 +33,21 @@ test "types that share a name across two modules are both qualified, and nothing
 
 test "a name the scope reads as another declaration is qualified alone" =
   let shadowsT n _ = n == "T"
-  expectEqual ["a.T", "Int"] (map ppMono (qualifyTypes shadowsT [inA, int]))
+  expectEqual
+    ["a.T", "Int"]
+    (map
+      ppMono
+      (qualifyTypes { anyScope | meansAnother = shadowsT } [inA, int]))
+
+test "a row's label of the file itself is of the module the file is" =
+  let label origin = Atom (EffLabel "Stdout" origin) (AConst PUnit)
+  let row = EffRow [label OriginBuiltin, label (OriginModule "__user__")] None
+  let scheme = Forall [] [] [] [] pureRow (TFun int row int)
+  let shownIn scope = match qualifyScheme scope [] scheme
+    (_, Forall _ _ _ _ _ body) => ppMono body
+  expectAll [
+    expectEqual
+      "Int -> <Stdout, main.Stdout> Int"
+      (shownIn (scopeOfFile "main" anyScope)),
+    expectEqual "Int -> <Stdout, this program's Stdout> Int" (shownIn anyScope),
+  ]
