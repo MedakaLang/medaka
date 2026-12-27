@@ -215,6 +215,7 @@ emptyDeclEnvs = DeclEnvs {
   deScopes = omEmpty,
   deAliasesBefore = omEmpty,
   deAliasesAcyclic = False,
+  deAliasesByName = omEmpty,
   deOverlayIdx = omEmpty,
 }
 
@@ -966,7 +967,8 @@ freshModuleCells seed mid = ModuleCells {
   dataParamPolarityIdxRef = Ref omEmpty,
   dataParamPolarityRef = Ref [],
   dataParamRowAtomsRef = Ref omEmpty,
-  aliasTableRef = Ref AliasTable { atRows = [], atByName = omEmpty },
+  aliasTableRef =
+    Ref AliasTable { atRows = [], atByName = omEmpty, atRowLed = False },
   numLitFromIntAnchorRef = Ref None,
   bodyImplEnvRef = Ref emptyImplEnv,
   malformedHeadsRef = Ref None,

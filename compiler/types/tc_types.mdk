@@ -388,6 +388,7 @@ public export data DeclEnvs = DeclEnvs {
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
   deScopes : OrdMap ImplScope,  -- module id → the instance scope `deReach`'s row for it gives — see `ieScopedFor`
   deAliasesBefore : OrdMap AliasTable,  -- module id → the aliases of every module before it — see `aliasSeedChain`
+  deAliasesByName : OrdMap (List (TabKey, AliasDecl)),  -- `deData.deAliases` by bare name (`tabNameIndex`)
   deAliasesAcyclic : Bool,  -- no alias of the graph lies on a cycle, so no module's table holds one; False also where nothing decided it
   deOverlayIdx : OrdMap (List OverlayHit),  -- a type or constructor name → the pool decls declaring it, in pool order — see `declEnvOverlayIndex`
 }
@@ -552,10 +553,12 @@ public export data DataEnv = DataEnv {
 -- The aliases a module's types are read through, each with its parameters and
 -- right-hand side.  [atRows] are in table order and [atByName] holds the same rows by
 -- bare name (`tabNameIndex`), so a lookup at a type constructor does not walk them all.
--- Built by `aliasTable`.
+-- [atRowLed] says whether some right-hand side is written with a leading row.  Built by
+-- `aliasTable`.
 public export data AliasTable = AliasTable {
   atRows : List (TabKey, (List String, Ty)),
   atByName : OrdMap (List (TabKey, (List String, Ty))),
+  atRowLed : Bool,
 }
 
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger

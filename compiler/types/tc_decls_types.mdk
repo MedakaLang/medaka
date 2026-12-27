@@ -1803,11 +1803,12 @@ leadingRowE mctx etbl tvs ty =
     None
 
 -- Whether [ty] leads with a row once its aliases are expanded: the question
--- `leadingRowE` answers, asked of the text alone.
+-- `leadingRowE` answers, asked of the text alone.  PERF: the question is asked at every
+-- link of a chain of aliases, so a table with no such right-hand side answers at once.
 leadsWithRow : AliasTable -> Ty -> Bool
 leadsWithRow _ (TyEffect _ _ _) = True
 leadsWithRow aliases ty =
-  if isEmptyL aliases.atRows then
+  if not aliases.atRowLed then
     False
   else match tyAppSpine ty
     (TyCon { tyConName = n, tyConOrigin = o }, args) =>

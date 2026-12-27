@@ -946,16 +946,14 @@ ieSpelledHeadRows name None env =
 -- says which type its writer meant, so every other reader of the head takes any type at
 -- that position (`openMalformedHead`).
 export
-markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
-markMalformedHeads aliases env =
-  let byName = tabNameIndex aliases
-  ImplEnv { env |
-    ieMalformedHeads =
-      isNonEmptyL aliases
-        && anyList
-          (row => anyList (tyHoldsAlias byName) (ieRowTys row))
-          env.ieRows,
-  }
+markMalformedHeads : OrdMap (List (TabKey, AliasDecl)) -> ImplEnv -> ImplEnv
+markMalformedHeads byName env = ImplEnv { env |
+  ieMalformedHeads =
+    omSize byName > 0
+      && anyList
+        (row => anyList (tyHoldsAlias byName) (ieRowTys row))
+        env.ieRows,
+}
 
 tyHoldsAlias : OrdMap (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyHoldsAlias aliases ty =
@@ -1074,9 +1072,9 @@ headJudgeOf mctx = HeadJudge {
   hjAlias =
     o n =>
       isSome
-        (lookupTab
-          (tyTabKey o n)
-          mctx.mcGraph.declEnvsRef.value.deData.deAliases),
+        (tabNameLookup
+          mctx.mcGraph.declEnvsRef.value.deAliasesByName
+          (tyTabKey o n)),
 }
 
 -- Whether a head whose parameters have kinds [params], applied to [nArgs] arguments, is
@@ -2694,7 +2692,15 @@ tabNameLookup index key =
 
 export
 aliasTable : List (TabKey, (List String, Ty)) -> AliasTable
-aliasTable rows = AliasTable { atRows = rows, atByName = tabNameIndex rows }
+aliasTable rows = AliasTable {
+  atRows = rows,
+  atByName = tabNameIndex rows,
+  atRowLed = anyList rowLedAlias rows,
+}
+
+rowLedAlias : (TabKey, (List String, Ty)) -> Bool
+rowLedAlias (_, (_, TyEffect _ _ _)) = True
+rowLedAlias _ = False
 
 -- [table] with [row] in front, which hides an earlier row of its key.
 export
@@ -2702,6 +2708,7 @@ aliasTableWith : (TabKey, (List String, Ty)) -> AliasTable -> AliasTable
 aliasTableWith row table = AliasTable {
   atRows = row :: table.atRows,
   atByName = tabNameIndexOnto [row] table.atByName,
+  atRowLed = rowLedAlias row || table.atRowLed,
 }
 
 -- The parameters and right-hand side of the alias [key] names, if it names one.

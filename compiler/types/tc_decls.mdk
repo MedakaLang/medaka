@@ -322,6 +322,7 @@ buildDeclEnvs gctx acc coreRow modRows =
   let a = declEnvAccOf gctx modRows acc
   let deData = dataEnvFinish a.daData
   let reach = declEnvReachIndex mods
+  let aliasesByName = tabNameIndex deData.deAliases
   DeclEnvs {
     deModules = mods,
     deOrdIndex = a.daOrdIndex,
@@ -335,7 +336,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- does.  All three are pure folds over the same rows and none mutates a ref;
     -- `IE` reads `DE`'s aliases to find its malformed heads.
     deData = deData,
-    deImpls = markMalformedHeads deData.deAliases (implAccFinish a.daImpls),
+    deImpls = markMalformedHeads aliasesByName (implAccFinish a.daImpls),
     deIfaces = decideIfaceCycles (classEnvFinish a.daIfaces),
     deMethods = a.daMethods,
     deKindsBefore = a.daSeeds.dsKinds,
@@ -376,6 +377,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     deReach = reach,
     deScopes = implScopesOf a.daOrdIndex reach,
     deAliasesBefore = aliasSeedChain mods (reverseL deData.deAliases),
+    deAliasesByName = aliasesByName,
     deAliasesAcyclic =
       isEmptyL
         (cyclicAliases
