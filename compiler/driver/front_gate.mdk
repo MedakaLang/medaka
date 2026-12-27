@@ -180,7 +180,16 @@ frontGate : Bool ->
   String ->
   String ->
   <IO> Result String FrontGraph
-frontGate = frontGateUsing (_ src => parseLocatedResult src)
+-- A function and not a partial application: a value is kept by every backend, and the
+-- playground's cannot run what this one reaches.
+frontGate allowInternal stdlibDir rsrc csrc entry =
+  frontGateUsing
+    (_ src => parseLocatedResult src)
+    allowInternal
+    stdlibDir
+    rsrc
+    csrc
+    entry
 
 export
 frontGateUsing : ModuleParser ->
