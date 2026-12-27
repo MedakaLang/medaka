@@ -1,5 +1,5 @@
 import support.path.{
-  hostText, hostTextAt, pathFailure, canonicalOrSelf, realPathsOnce
+  hostText, hostTextAt, pathFailure, canonicalOrSelf, newRealPaths, realPathIn
 }
 import test.{expectAll, expectEqual, expectTrue}
 import test_process.{withScratchDir}
@@ -55,31 +55,33 @@ shellAt dir commands =
     _ => False
 
 -- `link` names the directory `a` when a load first asks, and `b` after: the
--- load goes on with the answer it had, and an ask after it is the host's.
-test "inside a load the real path of a path is the one first found, and after it the host's" = withScratchDir
+-- load goes on with the answer it had, and another load's ask is the host's.
+test "a load's real path of a path is the one it first found, and another load's is the host's" = withScratchDir
   (dir =>
     let real = canonicalOrSelf dir
     let made = shellAt dir "mkdir a b && ln -s a link"
-    let within = realPathsOnce (_ =>
-      let first = canonicalOrSelf "\{dir}/link"
-      let moved = shellAt dir "rm link && ln -s b link"
-      (first, moved, canonicalOrSelf "\{dir}/link"))
+    let found = newRealPaths ()
+    let first = realPathIn found "\{dir}/link"
+    let moved = shellAt dir "rm link && ln -s b link"
     expectAll [
       expectTrue made,
-      expectEqual ("\{real}/a", True, "\{real}/a") within,
-      expectEqual "\{real}/b" (canonicalOrSelf "\{dir}/link"),
+      expectEqual
+        ("\{real}/a", True, "\{real}/a")
+        (first, moved, realPathIn found "\{dir}/link"),
+      expectEqual "\{real}/b" (realPathIn (newRealPaths ()) "\{dir}/link"),
     ])
 
-test "inside a load a path that had no real path is asked for again" = withScratchDir
+test "a load asks again for a path that had no real path" = withScratchDir
   (dir =>
     let real = canonicalOrSelf dir
-    let within = realPathsOnce (_ =>
-      let first = canonicalOrSelf "\{dir}/late"
-      let made = shellAt dir "mkdir a && ln -s a late"
-      (first, made, canonicalOrSelf "\{dir}/late"))
-    expectEqual ("\{dir}/late", True, "\{real}/a") within)
+    let found = newRealPaths ()
+    let first = realPathIn found "\{dir}/late"
+    let made = shellAt dir "mkdir a && ln -s a late"
+    expectEqual
+      ("\{dir}/late", True, "\{real}/a")
+      (first, made, realPathIn found "\{dir}/late"))
 
-test "outside a load every ask is the host's" = withScratchDir (dir =>
+test "canonicalOrSelf asks the host each time" = withScratchDir (dir =>
   let real = canonicalOrSelf dir
   let made = shellAt dir "mkdir a b && ln -s a link"
   let first = canonicalOrSelf "\{dir}/link"
@@ -87,19 +89,3 @@ test "outside a load every ask is the host's" = withScratchDir (dir =>
   expectEqual
     (True, "\{real}/a", True, "\{real}/b")
     (made, first, moved, canonicalOrSelf "\{dir}/link"))
-
--- A load inside a load is part of it: what the inner one found is the outer
--- one's, and stays when the inner one ends.
-test "a load inside a load keeps what it found for the outer one" = withScratchDir
-  (dir =>
-    let real = canonicalOrSelf dir
-    let made = shellAt dir "mkdir a b && ln -s a link"
-    let within = realPathsOnce (_ =>
-      let first = realPathsOnce (_ => canonicalOrSelf "\{dir}/link")
-      let moved = shellAt dir "rm link && ln -s b link"
-      (first, moved, canonicalOrSelf "\{dir}/link"))
-    expectAll [
-      expectTrue made,
-      expectEqual ("\{real}/a", True, "\{real}/a") within,
-      expectEqual "\{real}/b" (canonicalOrSelf "\{dir}/link"),
-    ])

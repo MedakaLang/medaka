@@ -14,7 +14,7 @@ import support.stage_count.{stageBump}
 import support.content_digest.{sha256Hex}
 import support.path.{
   hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
-  joinPath, realPathsOnce
+  joinPath, RealPaths, newRealPaths, realPathIn
 }
 import fs.{errCode}
 import support.ordmap.{
@@ -56,6 +56,7 @@ import driver.package_graph.{
   PackageCtx,
   PackageError(..),
   PackageGraph,
+  realPathsOf,
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
@@ -1618,19 +1619,29 @@ data MintScope = {
   searchRoots : List String,
   packages : List (String, String),
   depNames : List String,
+  -- The real paths the load has found: the walk asks through it.
+  real : RealPaths,
 }
 
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
-mintScopeOf deps roots =
+mintScopeOf = mintScopeIn (newRealPaths ())
+
+-- `mintScopeOf` for a load that asks for real paths through [real].
+mintScopeIn : RealPaths ->
+  List (String, String) ->
+  List String ->
+  <IO> MintScope
+mintScopeIn real deps roots =
   let decls = dependencyDecls deps
   let cStdlib = match reverseL roots
     [] => None
-    r :: _ => Some (canonicalOrSelf r)
+    r :: _ => Some (realPathIn real r)
   MintScope {
     stdlibRoot = cStdlib,
-    searchRoots = filter (r => Some r /= cStdlib) (map canonicalOrSelf roots),
+    searchRoots = filter (r => Some r /= cStdlib) (map (realPathIn real) roots),
     packages = firstNamePerRoot decls,
     depNames = sortUniqS (map fst decls),
+    real = real,
   }
 
 -- The search root a module's imports resolve from (`contextRootOf`): the last
@@ -1646,17 +1657,16 @@ mintScopeOf deps roots =
 -- was imported as `util` or as `src.util`; and it picks the stdlib over
 -- `projRoot` when the stdlib lies inside the project tree, so a stdlib module
 -- resolves its imports in the stdlib.
-canonRootFor : List String -> String -> <IO> Option String
-canonRootFor roots cPath = canonRootGo roots cPath None
-
-canonRootGo : List String -> String -> Option String -> <IO> Option String
-canonRootGo [] _ best = best
-canonRootGo (r :: rs) cPath best =
-  let cr = canonicalOrSelf r
-  if startsWith (stringConcat [cr, "/"]) cPath then
-    canonRootGo rs cPath (Some cr)
-  else
-    canonRootGo rs cPath best
+canonRootFor : RealPaths -> List String -> String -> <IO> Option String
+canonRootFor real roots cPath = go roots None
+  where
+    go [] best = best
+    go (r :: rs) best =
+      let cr = realPathIn real r
+      if startsWith (stringConcat [cr, "/"]) cPath then
+        go rs (Some cr)
+      else
+        go rs best
 
 -- Every dependency declaration of a load as (name, canonical root): the entry
 -- project's `deps`, then, breadth first, the manifest of each package reached
@@ -1707,7 +1717,7 @@ segmentsBelow roots path =
 -- the spelling it was imported by.
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintImported scope path owningRoot =
-  let cPath = canonicalOrSelf path
+  let cPath = realPathIn scope.real path
   match mintAt scope cPath cPath
     Some minted => minted
     None =>
@@ -1723,7 +1733,10 @@ mintSpelled : MintScope ->
   String ->
   <IO> Option (ModuleId, String)
 mintSpelled scope cPath root path =
-  mintAt scope cPath "\{canonicalOrSelf root}/\{relUnderRoots [root] path}"
+  mintAt
+    scope
+    cPath
+    "\{realPathIn scope.real root}/\{relUnderRoots [root] path}"
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.
@@ -2053,12 +2066,13 @@ readsFile deps roots cPath spelling =
 -- form decides which package a module is in, and the written form is the one
 -- its own imports resolve under, so the paths they record keep the spelling of
 -- the roots they were found under.
-writtenRoot : String -> List String -> String -> <IO> String
-writtenRoot found roots cr =
-  if canonicalOrSelf found == cr then found else firstNaming cr roots
+writtenRoot : RealPaths -> String -> List String -> String -> <IO> String
+writtenRoot real found roots cr =
+  if realPathIn real found == cr then found else firstNaming real cr roots
 
-firstNaming : String -> List String -> <IO> String
-firstNaming cr roots = optionOr cr (find (r => canonicalOrSelf r == cr) roots)
+firstNaming : RealPaths -> String -> List String -> <IO> String
+firstNaming real cr roots =
+  optionOr cr (find (r => realPathIn real r == cr) roots)
 
 -- Whether the dotted spelling [c] of the file [cPath] resolves back, from
 -- [ctx], to that file.  `moduleIdOfPath` is lossy (`slashToDot` cannot tell a
@@ -2068,9 +2082,9 @@ firstNaming cr roots = optionOr cr (find (r => canonicalOrSelf r == cr) roots)
 -- (declared `src = "./other"`, entry `src/main.mdk`, `import util` spelled
 -- `src.util`), and an entry in a dotted directory (`a.b/main.mdk`, `import
 -- helper` spelled `a.b.helper`, read as `a/b/helper.mdk`).
-canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
-canonRoundTrips ctx c cPath = match resolveImport ctx c
-  Found p2 _ => canonicalOrSelf p2 == cPath
+canonRoundTrips : RealPaths -> PackageCtx -> String -> String -> <IO> Bool
+canonRoundTrips real ctx c cPath = match resolveImport ctx c
+  Found p2 _ => realPathIn real p2 == cPath
   _ => False
 
 -- The root whose package's context the imports of the module at [path]
@@ -2100,21 +2114,24 @@ contextRootOf : PackageGraph ->
   String ->
   String ->
   <IO> String
-contextRootOf graph roots path found homeRoot = match rootName graph homeRoot
-  Some _ => writtenRoot found roots homeRoot
-  None =>
-    let cPath = canonicalOrSelf path
-    match canonRootFor roots cPath
-      None => writtenRoot found roots homeRoot
-      Some cr =>
-        let written = writtenRoot found roots cr
-        if canonRoundTrips
-          (contextOf graph written)
-          (moduleIdOfPath [cr] cPath)
-          cPath then
-          written
-        else
-          found
+contextRootOf graph roots path found homeRoot =
+  let real = realPathsOf graph
+  match rootName graph homeRoot
+    Some _ => writtenRoot real found roots homeRoot
+    None =>
+      let cPath = realPathIn real path
+      match canonRootFor real roots cPath
+        None => writtenRoot real found roots homeRoot
+        Some cr =>
+          let written = writtenRoot real found roots cr
+          if canonRoundTrips
+            real
+            (contextOf graph written)
+            (moduleIdOfPath [cr] cPath)
+            cPath then
+            written
+          else
+            found
 
 -- The test-sibling relation: `path` is the sibling of the file `<dir>/<m>.mdk` exactly
 -- when it is `<dir>/<m>_test.mdk`, `m` does not itself end in `_test` (one level only),
@@ -2853,9 +2870,11 @@ importSiteOf importer written = do
 -- The decision reads the resolved files' real names, not the module id text,
 -- so a symbolic link to a test file is a test file.  `importer` is "" only for
 -- the entry's own visit, which has no importer.
-testImportViolation : String -> ImportEdge -> <IO> Option LoadError
-testImportViolation importer (EdgeTo { written, file }) =
-  if importer == "" || not (isTestFile file) || isTestFile importer then
+testImportViolation : RealPaths -> String -> ImportEdge -> <IO> Option LoadError
+testImportViolation real importer (EdgeTo { written, file }) =
+  if importer == ""
+    || not (isTestFile real file)
+    || isTestFile real importer then
     None
   else
     Some
@@ -2863,10 +2882,10 @@ testImportViolation importer (EdgeTo { written, file }) =
         "import `\{written}` in \{importer}: `\{written}` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file."
         importer
         (importSiteOf importer written))
-testImportViolation _ (EdgeMissing _ _ _ | EdgeToPrelude) = None
+testImportViolation _ _ (EdgeMissing _ _ _ | EdgeToPrelude) = None
 
-isTestFile : String -> <IO> Bool
-isTestFile path = endsWith testFileSuffix (canonicalOrSelf path)
+isTestFile : RealPaths -> String -> <IO> Bool
+isTestFile real path = endsWith testFileSuffix (realPathIn real path)
 
 -- Visit one import edge of [importer].  The import was resolved, and is judged
 -- here, before the walk asks whether its target is already loaded: an import
@@ -2883,7 +2902,7 @@ visitModF : ModuleParser ->
   ImportEdge ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModF parseFn read scope graph roots stack visited acc importer edge =
-  match testImportViolation importer edge
+  match testImportViolation scope.real importer edge
     Some e => Err e
     None =>
       visitModChecked
@@ -3540,7 +3559,7 @@ walkJudged : ModuleParser ->
   String ->
   List String ->
   <IO> JudgedWalk
-walkJudged parseFn read typed roots = realPathsOnce (_ =>
+walkJudged parseFn read typed roots =
   let judged = judgeGraphOfTyped roots typed
   match judged.gjResult
     Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
@@ -3549,7 +3568,7 @@ walkJudged parseFn read typed roots = realPathsOnce (_ =>
       jwWalked = match namelessFault entry
         Some e => Err e
         None => walkGraph parseFn read roots entry graph,
-    })
+    }
 
 -- The fault of an entry file named `.mdk`: the module it would be has no name.
 export
@@ -3572,7 +3591,7 @@ walkGraph parseFn read roots entry graph =
   let deps = match entryDirectory entry
     Some dir => readDeps (findProjectRootOrSelf dir)
     None => []
-  let scope = mintScopeOf deps roots
+  let scope = mintScopeIn (realPathsOf graph) deps roots
   let spelled = moduleIdOfPath roots entry
   -- An entry that is no file but that [read] serves lies where its path says.
   let held = match entryUnderRoots roots entry
