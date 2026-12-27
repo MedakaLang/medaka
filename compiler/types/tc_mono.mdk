@@ -2217,13 +2217,6 @@ tupleSpineOf : Mono -> List Mono -> Mono
 tupleSpineOf acc [] = acc
 tupleSpineOf acc (t :: rest) = tupleSpineOf (TApp acc t) rest
 
-export
-findTvarInMonos : List Mono -> Int -> Option Mono
-findTvarInMonos [] _ = None
-findTvarInMonos (m :: rest) i = match findTvarInMono m i
-  Some t => Some t
-  None => findTvarInMonos rest i
-
 -- [m] with every variable the scratch substitution binds replaced, deeply.
 export
 cohApply : Ref (List (Int, Mono)) -> Mono -> Mono

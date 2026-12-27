@@ -323,6 +323,7 @@ buildDeclEnvs gctx acc coreRow modRows =
   let a = declEnvAccOf gctx modRows acc
   let deData = dataEnvFinish a.daData
   let reach = declEnvReachIndex mods
+  let aliasesByName = tabNameIndex deData.deAliases
   DeclEnvs {
     deModules = mods,
     deOrdIndex = a.daOrdIndex,
@@ -336,7 +337,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- does.  All three are pure folds over the same rows and none mutates a ref;
     -- `IE` reads `DE`'s aliases to find its malformed heads.
     deData = deData,
-    deImpls = markMalformedHeads deData.deAliases (implAccFinish a.daImpls),
+    deImpls = markMalformedHeads aliasesByName (implAccFinish a.daImpls),
     deIfaces = decideIfaceCycles (classEnvFinish a.daIfaces),
     deMethods = a.daMethods,
     deKindsBefore = a.daSeeds.dsKinds,
@@ -377,6 +378,7 @@ buildDeclEnvs gctx acc coreRow modRows =
     deReach = reach,
     deScopes = implScopesOf a.daOrdIndex reach,
     deAliasesBefore = aliasSeedChain mods (reverseL deData.deAliases),
+    deAliasesByName = aliasesByName,
     deAliasesAcyclic =
       isEmptyL
         (cyclicAliases
@@ -3020,20 +3022,26 @@ privateModuleExports dictionaries prog bindings own =
       prog
       bindings)
 
+-- The export bindings of the modules so far, of each its own view and the full one,
+-- before the first.
+export
+noExportsSeen : (OrdMap (List (String, ExportBinding)), OrdMap (List (String, ExportBinding)))
+noExportsSeen = (omEmpty, omEmpty)
+
 -- The export bindings of the modules so far, with [mid]'s test subject's under the
 -- full view when [mid] is a test sibling.
 export
 siblingDepEnv : ModuleCtx ->
   String ->
-  (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
-  List (String, List (String, ExportBinding))
+  (OrdMap (List (String, ExportBinding)), OrdMap (List (String, ExportBinding))) ->
+  OrdMap (List (String, ExportBinding))
 siblingDepEnv prev mid (depEnv, fullEnv) =
   let full = do
     subject <- subjectOf prev.mcGraph.config.value.tcSibling mid
-    rows <- lookupAssoc subject fullEnv
+    rows <- omLookup subject fullEnv
     Some (subject, rows)
   match full
-    Some row => row :: depEnv
+    Some (subject, rows) => omInsert subject rows depEnv
     None => depEnv
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose

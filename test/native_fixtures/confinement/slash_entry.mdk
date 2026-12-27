@@ -1,0 +1,39 @@
+-- A call on an entry whose path ends in `/` is judged twice: by what the path
+-- leads to, its last name followed, and by the entry the call is made on,
+-- which is that name with no `/`. Where the name is a link, the two are
+-- different entries, and an authority that admits one may not admit the
+-- other: a pattern spelt through a link admits the directory the link leads
+-- to and not the link, and so does an exact element that ends in `/`.
+-- run.sh builds the tree: `link` is a link to cfg, and cfg/sub is a directory.
+import fs.{errCode}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if errCode e == "ENOTCAPABLE" then "Err \{e}" else "Err \{errCode e}"
+
+plant : Unit -> <FileWrite "cfg/ld", FileLink> Result String Unit
+plant () = createSymlink "sub" "cfg/ld"
+
+throughLink : String -> <FileWrite "link/*"> String
+throughLink rest =
+  "\{said (makeDir "link/\{rest}")}, \{said (removeDir "link/\{rest}")}"
+
+inside : String -> <FileWrite "cfg/*"> String
+inside rest =
+  "\{said (makeDir "cfg/\{rest}")}, \{said (removeDir "cfg/\{rest}")}"
+
+exactSlash : Unit -> <FileWrite "cfg/ld/"> String
+exactSlash () = "\{said (makeDir "cfg/ld/")}, \{said (removeDir "cfg/ld/")}"
+
+exactName : Unit -> <FileWrite "cfg/ld"> String
+exactName () = "\{said (makeDir "cfg/ld")}, \{said (removeDir "cfg/ld")}"
+
+main =
+  println "plant: \{said (plant ())}"
+  println "a pattern through a link, its directory: \{throughLink ""}"
+  println "a pattern through a link, a name beneath: \{throughLink "new/"}"
+  println "a link to a directory inside: \{inside "ld/"}"
+  println "a link that leads out: \{inside "link/"}"
+  println "an exact element that ends in a slash: \{exactSlash ()}"
+  println "an exact element that is the name: \{exactName ()}"

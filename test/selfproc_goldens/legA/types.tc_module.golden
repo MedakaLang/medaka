@@ -1,3 +1,4 @@
+addLiveVars : ModuleCtx -> List (Ref Tyvar) -> Unit
 addMethodRows : ModuleCtx -> List Decl -> List MethodSchemeRow -> MethodRowUniverse -> MethodRowUniverse
 alignScopedSchemes : List ScopedMember -> List (String, Scheme) -> List ScopedScheme
 appendDataUniverse : ModuleCtx -> String -> List Decl -> Unit
@@ -62,6 +63,7 @@ inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
 isLiveMember : ModuleCtx -> Mono -> Bool
+isLiveVar : ModuleCtx -> Int -> Bool
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List UObligation -> List (WrittenContext, UObligation) -> List LiveGoal
 liveMemberIds : ModuleCtx -> Map String Unit
@@ -129,6 +131,7 @@ spelledFor : GraphCtx -> String -> List String -> CheckRunSeed -> CheckRunSeed
 suppliedFrom : ModuleCtx -> String -> Ident -> Bool
 tailDeclFaults : (String -> Ident -> GlobalStanding) -> Decl -> List RefFault
 tailRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List Decl -> List RefFault
+tyvarIsBound : Ref Tyvar -> Bool
 unreadInterfaces : Map String Unit -> List Decl -> List Decl -> List Decl
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))

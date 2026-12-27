@@ -1608,7 +1608,7 @@ substParams (p :: rest) subst = match lookupAssoc p subst
 -- `IE`'s rows in the reader's scope; [superKey] is the super's identity and
 -- [superName] its bare spelling.
 --
--- It compares the identity leg, never the buckets.  `ieInsertRow` indexes every row
+-- It compares the identity leg, never the buckets.  `ieFileRow` indexes every row
 -- under `oblIfaceKeys`, which mints two keys: the identity key and a bare-spelling
 -- compatibility leg that #1438 still rides on.  Looking [superKey] up in
 -- `ieConcrete`/`ieHeadless` would therefore answer with both same-spelled interfaces'
@@ -3317,7 +3317,7 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 -- names no construct of the entry.
 -- Behaviour-neutral by inspection rather than by hope: these synthetic entries feed
 -- ONLY the Num-defaulting search (`NumBoundaryOwnedScc` →
--- `numConstrainedIds`/`groundNumVarsWith` → `numObligIds`/`liveNumVarGo`), and every one
+-- `numConstrainedIds`/`groundNumVarsWith` → `numObligIds`/`numGoalsByVar`), and every one
 -- of those readers destructures the 5th element as `_`.  Nothing renders it today;
 -- the point is that the tuple stops carrying a span it knows to be wrong.
 numDictObls _gctx [] = []

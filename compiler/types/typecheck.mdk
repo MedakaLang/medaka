@@ -219,6 +219,7 @@ import support.ordmap.{
   omFromNames,
   omMapValues,
 }
+import support.name_index.{nameTest}
 import list.{
   drop,
   take,
@@ -385,6 +386,7 @@ import types.tc_decls.{
   declEnvAccOf,
   declEnvModulesFrom,
   importerDefiners,
+  noExportsSeen,
   privateModuleExports,
   publicModuleExports,
   siblingDepEnv,
@@ -972,7 +974,7 @@ importSeed : GraphCtx ->
   String ->
   List (String, a) ->
   List Decl ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   List (String, (Option String, a))
 importSeed gctx mid coreV xs0 depEnv = go xs0
   where
@@ -982,7 +984,7 @@ importSeed gctx mid coreV xs0 depEnv = go xs0
       let depId = useModId path
       if depId == "core" then
         map (suppliedBy None) (coreAliasSchemes path coreV) ++ go rest
-      else match lookupAssoc depId depEnv
+      else match omLookup depId depEnv
         None => go rest
         Some depSchemes =>
           -- An alias renames every row, in order, so a row is keyed before that.
@@ -1077,7 +1079,7 @@ coreRenameScheme coreV m = match useMemberAlias m
 --
 -- `core` is the one source that is NOT in depEnv: it is the implicit prelude, so its
 -- schemes go into `baseSeed`, not into the per-module dep chain.  It is therefore
--- passed separately as `coreV` — without it, `lookupAssoc "core" depEnv` missed and
+-- passed separately as `coreV` — without it, `omLookup "core" depEnv` missed and
 -- `export import core.{filter}` re-exported nothing (in silence, and forever).
 -- `coreV` is consulted ONLY here, on `DUse True`: `importSeed` keeps taking the plain
 -- depEnv, so a plain `import core.{…}` still seeds nothing (its names are already in
@@ -1086,12 +1088,12 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- [path] is one of the use paths that carry (`frontend.visibility.carriedPaths`).
 reexportSeed : GraphCtx ->
   List (String, a) ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   UsePath ->
   List (String, a)
 reexportSeed gctx coreV depEnv path =
   let depId = useModId path
-  let src = if depId == "core" then Some coreV else lookupAssoc depId depEnv
+  let src = if depId == "core" then Some coreV else omLookup depId depEnv
   match src
     None => []
     Some depSchemes =>
@@ -1108,7 +1110,7 @@ foldModules : FoldPlan e acc ->
   (acc, Option (ModuleServe e), ModuleCtx)
 foldModules plan serve base oracleAcc priorIfaces prev modules =
   let (done, served, last) =
-    workModules plan serve ([], []) oracleAcc priorIfaces [] prev modules
+    workModules plan serve noExportsSeen oracleAcc priorIfaces [] prev modules
   (collectModules plan.fpCollect base done, served, last)
 
 -- `foldModules`' loop: runs the worker over [modules] head-first, threading the
@@ -1119,7 +1121,7 @@ foldModules plan serve base oracleAcc priorIfaces prev modules =
 -- which only the subject's sibling is seeded with (`siblingDepEnv`).
 workModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
-  (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
+  (OrdMap (List (String, ExportBinding)), OrdMap (List (String, ExportBinding))) ->
   OracleAcc ->
   List Decl ->
   List (String, e) ->
@@ -1164,9 +1166,9 @@ workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, 
     plan
     serve2
     (
-      (mid, own ++ carried ExportedView) :: depEnv,
+      omInsert mid (own ++ carried ExportedView) depEnv,
       if isSubject prev mid then
-        (mid, own ++ priv ++ carried FullView) :: fullEnv
+        omInsert mid (own ++ priv ++ carried FullView) fullEnv
       else
         fullEnv,
     )
@@ -1187,7 +1189,7 @@ moduleSeedFor : ModuleCtx ->
   List (String, ExportBinding) ->
   String ->
   List Decl ->
-  List (String, List (String, ExportBinding)) ->
+  OrdMap (List (String, ExportBinding)) ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
   let rows =
@@ -2022,7 +2024,7 @@ dispositionSlotsOfImpls [] _ = []
 dispositionSlotsOfImpls (r :: rest) ce =
   let (iface, _, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
-  let supplied = ieRowMethodNames r
+  let isSupplied = nameTest (ieRowMethodNames r)
   let here =
     match (ceLookupAt
       (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName))
@@ -2030,10 +2032,11 @@ dispositionSlotsOfImpls (r :: rest) ce =
       ce)
       None => []
       Some ceRow =>
+        let isRequired = nameTest (ceRowRequired ceRow)
         map
           (m => (inst, iface, m))
           (filter
-            (m => contains m supplied || not (contains m (ceRowRequired ceRow)))
+            (m => isSupplied m || not (isRequired m))
             (ceRowMethodNames ceRow))
   here ++ dispositionSlotsOfImpls rest ce
 
@@ -2059,7 +2062,6 @@ dispositionRowsOfImpl _ r ce =
   let (iface, tys, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
   let ifaceWord = ifaceWordOf iface.irOrigin iface.irName
-  let supplied = ieRowMethodNames r
   let shape = InstanceShape {
     isWord = implRouteKeyWord iface.irOrigin iface.irName tys None,
     isTys = tys,
@@ -2077,8 +2079,8 @@ dispositionRowsOfImpl _ r ce =
         (dispositionRowsOfMethods
           inst
           iface
-          supplied
-          (ceRowRequired ceRow)
+          (nameTest (ieRowMethodNames r))
+          (nameTest (ceRowRequired ceRow))
           (ceRowMethodNames ceRow))
 
 -- The interface word of [r]'s interface with its direct superinterface count: the
@@ -2093,28 +2095,21 @@ ifaceSuperCountOfRow gctx r =
 
 dispositionRowsOfMethods : InstId ->
   IfaceRef ->
-  List String ->
-  List String ->
+  (String -> Bool) ->
+  (String -> Bool) ->
   List String ->
   List MethodDisposition
--- Bound: test/arch_ratchet.sh pins typecheck.mdk's code-line count; the where-go form adds three code lines here.
--- lint-disable-next-line rule-threaded-invariant
-dispositionRowsOfMethods _ _ _ _ [] = []
-dispositionRowsOfMethods inst iface supplied required (m :: rest) =
-  let restRows = dispositionRowsOfMethods inst iface supplied required rest
-  if contains m supplied then
-    Supplied { instance = inst, iface = iface, method = m } :: restRows
-  else if not (contains m required) then
-    InheritedDefault { instance = inst, iface = iface, method = m } :: restRows
-  else
-    -- A required method with no default and no override: M1 pushes a
-    -- diagnostic (accumulate-errors, never an abort — T-ERRORS-ACCUM), so
-    -- elaboration still reaches this walk on an already-ill-typed program.
-    -- No disposition is correct for a slot the program will not compile
-    -- with, so it is skipped rather than fabricated — panicking here turned
-    -- a clean REJECT into a crash on
-    -- test/run_check_agreement_fixtures/p0_17_missing_impl_method.mdk.
-    restRows
+dispositionRowsOfMethods inst iface isGiven isRequired = filterMap rowOf
+  where
+    rowOf m
+      | isGiven m = Some Supplied { instance = inst, iface = iface, method = m }
+      | not (isRequired m) =
+        Some InheritedDefault { instance = inst, iface = iface, method = m }
+      -- A required method with no default and no override has been reported, and
+      -- elaboration still reaches this walk.  No disposition is correct for a slot
+      -- the program will not compile with, so it has none
+      -- (test/run_check_agreement_fixtures/p0_17_missing_impl_method.mdk).
+      | otherwise = None
 
 -- Drive the whole module graph ONCE: stamp type-constructor identity, run the
 -- shared preamble, check every module dependency-first through one worker, drain

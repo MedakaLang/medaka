@@ -95,7 +95,7 @@ import frontend.visibility.{
   nsInterfaces,
   nsTypes,
 }
-import support.name_index.{niLookup}
+import support.name_index.{niFromPairs, niLookup}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -136,9 +136,9 @@ import support.util.{
   preludeModuleId,
 }
 import types.registry.{
-  HeadKey(..), headKeyTag, mregAppendK, mregLookupK, regInsertK, Registry,
-  RegKey, regKeyNTab, regKeyOfTab, regKeyRender, regLookupK, SpellingPop,
-  spInsert, spLookup
+  HeadKey(..), headKeyTag, mregAddK, mregAppendAll, mregLookupK, regInsertK,
+  Registry, RegKey, regKeyNTab, regKeyOfTab, regKeyRender, regLookupK,
+  SpellingPop, spInsert, spLookup
 }
 import types.route_key.{implRouteKeyWord}
 import types.solver_contract.{GoalOrigin(..)}
@@ -798,26 +798,37 @@ implRowsOf mid ord seq0 xs0 = go seq0 xs0
       ImplRow ord (InstRef mid ord seq) iface tys reqs ms source
         :: go (seq + 1) rest
 
--- Files each row in `ieRows` and the three index buckets.  `ieRows` is left newest
--- first (`ieInsertRow` prepends); `implAccFinish` reverses it once.
+-- Files [rows], in declaration order, in `ieRows` and the index buckets.  `ieRows` is
+-- left newest first; `implAccFinish` reverses it once.
 ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
 ieAddRows [] env = env
-ieAddRows (r :: rest) env = ieAddRows rest (ieInsertRow r env)
+ieAddRows rows env =
+  let own = ieIndexRows rows
+  ImplEnv { env |
+    ieRows = reverseL rows ++ env.ieRows,
+    ieConcrete = mregAppendAll env.ieConcrete own.ieConcrete,
+    ieHeadless = mregAppendAll env.ieHeadless own.ieHeadless,
+    ieByHead = mregAppendAll env.ieByHead own.ieByHead,
+    ieRequiringByHead =
+      mregAppendAll env.ieRequiringByHead own.ieRequiringByHead,
+  }
 
 -- The index insert: the identity key plus
 -- the bare compatibility leg (`oblIfaceKeys`), concrete head → the `[ifk, hd]`
--- bucket + the tag set, headless → the iface's headless bucket.  `mregAppendK`, not
--- `mregAddK`: within one bucket the FORWARD declaration order is semantic.
+-- bucket + the tag set, headless → the iface's headless bucket.  Within one bucket
+-- the FORWARD declaration order is semantic; `ieIndexRows` keeps it.
 --
 -- ONCE PER `oblIfaceKeys` ELEMENT, i.e. twice per row for every origin-bearing
 -- interface.  ONLY interface-keyed indexes belong here; anything else DOUBLE-FILES.
 -- The once-per-row seam is `ieFileRow` — read its header before adding a bucket.
---
--- `env.ieRows` is consed (`r :: env.ieRows`), never appended per row, which would be
--- O(rows²) over the build (`compiler/AGENTS.md`'s quadratic shape); `buildImplEnv`
--- does the one `reverseL` at the end, which restores build order (#2146).
-ieInsertRow : ImplRow -> ImplEnv -> ImplEnv
-ieInsertRow r env = ieFileRow r { env | ieRows = r :: env.ieRows }
+-- The index of [rows], in declaration order: an env whose buckets hold them and
+-- whose `ieRows` is empty.  Each bucket takes its rows by prepending, the last row
+-- first.
+ieIndexRows : List ImplRow -> ImplEnv
+ieIndexRows rows = go (reverseL rows) emptyImplEnv
+  where
+    go [] env = env
+    go (r :: rest) env = go rest (ieFileRow r env)
 
 -- ── ARCH B-2.1-a3 (Stage B sprint): the one once-PER-row filing seam ──────────
 -- EVERY PER-row index goes here, and the reason is A CORRECTNESS CONSTRAINT,
@@ -832,14 +843,9 @@ ieInsertRow r env = ieFileRow r { env | ieRows = r :: env.ieRows }
 -- that direction (a filing moved into `ieInsertRowAt` doubles their expected
 -- lists).
 --
--- and it exists because there are **TWO** ONCE-PER-ROW PATHS.  `ieInsertRow`
--- (Module, via `ieAddRows`) and `ieIndexRows` (Flat, B-2.1-a2's index-only half)
--- both spelled `ieInsertRowKeys (oblIfaceKeys ir) r` independently, so a new index
--- added to one was silently absent from the other — the `evalModulesWith` /
--- `cevalModules` divergence shape `AGENTS.md` records ("a fix landed in one
--- parallel driver and left the other broken for months").  With this seam the two
--- arms cannot drift: the ONLY per-row difference left between them is the
--- `ieRows` append, which is exactly the difference that is supposed to be there.
+-- Both paths, Module (`ieAddRows`) and Flat (`buildFlatImplEnv`), index through
+-- `ieIndexRows`, so an index added here reaches both; `ieAddRows` also merges each
+-- index it names.
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
 ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
   ieInsertRowKeys (oblIfaceKeys ir) r (ieFileRowByHead r env)
@@ -860,26 +866,22 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- `List`-as-a-map shape `compiler/AGENTS.md` forbids (RUN-B-023,
 -- which is why this bite exists and precedes the repoint).
 --
--- ASCENDING BY `instRefSeq`, by construction, and that is load-BEARING.  Both
--- filing paths fold rows in forward order (`buildImplEnvGo` threads one whole-graph
--- `seq` across modules in ordinal order; `buildFlatImplEnv` folds one forward list),
--- and `mregAppendK` APPENDS — so every bucket is in graph-global forward
--- declaration order.  That is `mergeByDeclIdx`'s documented ascending precondition,
+-- ASCENDING BY `instRefSeq`, by construction, and that is load-BEARING.
+-- `buildImplEnvGo` threads one whole-graph `seq` across modules in ordinal order,
+-- `ieIndexRows` keeps each module's order and `mregAppendAll` puts it after the
+-- earlier modules' — so every bucket is in graph-global forward declaration order.  That is `mergeByDeclIdx`'s documented ascending precondition,
 -- which a per-prefix key-bucket table would violate (its numbering restarts at 0 per
 -- module, so its indices duplicate and each module's slice is prepended), and it is
--- the property RUN-B-007's declaration-index ruling rests on.  A prepend +
--- reverse-at-finalize would file in O(1) instead of `mregAppendK`'s O(bucket), and
--- it is deliberately NOT taken: it makes the ascending invariant true only AFTER a
--- finalize step, and a second maintainer of the order.  The cost is per-BUCKET, not per-population — this is not
--- `ieRows`' `++ [r]` — and it is measured, not asserted (B-2.1-a3).
+-- the property RUN-B-007's declaration-index ruling rests on.  It holds after every
+-- `ieAddRows`, not only once the build is finished.
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
 ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
   let key = headBucketKey (univReceiverTag tys)
   ImplEnv { env |
-    ieByHead = mregAppendK key r env.ieByHead,
+    ieByHead = mregAddK key r env.ieByHead,
     ieRequiringByHead =
       if implRowHasReqs reqs then
-        mregAppendK key r env.ieRequiringByHead
+        mregAddK key r env.ieRequiringByHead
       else
         env.ieRequiringByHead,
   }
@@ -944,16 +946,14 @@ ieSpelledHeadRows name None env =
 -- says which type its writer meant, so every other reader of the head takes any type at
 -- that position (`openMalformedHead`).
 export
-markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
-markMalformedHeads aliases env =
-  let byName = tabNameIndex aliases
-  ImplEnv { env |
-    ieMalformedHeads =
-      isNonEmptyL aliases
-        && anyList
-          (row => anyList (tyHoldsAlias byName) (ieRowTys row))
-          env.ieRows,
-  }
+markMalformedHeads : OrdMap (List (TabKey, AliasDecl)) -> ImplEnv -> ImplEnv
+markMalformedHeads byName env = ImplEnv { env |
+  ieMalformedHeads =
+    omSize byName > 0
+      && anyList
+        (row => anyList (tyHoldsAlias byName) (ieRowTys row))
+        env.ieRows,
+}
 
 tyHoldsAlias : OrdMap (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyHoldsAlias aliases ty =
@@ -1072,9 +1072,9 @@ headJudgeOf mctx = HeadJudge {
   hjAlias =
     o n =>
       isSome
-        (lookupTab
-          (tyTabKey o n)
-          mctx.mcGraph.declEnvsRef.value.deData.deAliases),
+        (tabNameLookup
+          mctx.mcGraph.declEnvsRef.value.deAliasesByName
+          (tyTabKey o n)),
 }
 
 -- Whether a head whose parameters have kinds [params], applied to [nArgs] arguments, is
@@ -1262,11 +1262,10 @@ ieInsertRowAt ifk (r@(ImplRow _ _ _ tys _ _ _)) env = match univReceiverTag tys
   Some hk =>
     -- The only writer into the two interface-keyed buckets.
     ImplEnv { env |
-      ieConcrete =
-        mregAppendK (regKeyNTab [ifk, dispHeadTab hk]) r env.ieConcrete,
+      ieConcrete = mregAddK (regKeyNTab [ifk, dispHeadTab hk]) r env.ieConcrete,
     }
   None => ImplEnv { env |
-    ieHeadless = mregAppendK (regKeyOfTab ifk) r env.ieHeadless,
+    ieHeadless = mregAddK (regKeyOfTab ifk) r env.ieHeadless,
   }
 
 -- The obligation universe of [env]: its two interface-keyed buckets under its
@@ -1288,7 +1287,7 @@ ieUniverse env = ImplUniverse env.ieScope env.ieConcrete env.ieHeadless
 --
 -- READ `ieRows`.  never the buckets.  `ieConcrete`/`ieHeadless` already group rows
 -- by (interface, head), so "iterate the buckets instead of the O(pairs) scan" is the
--- obvious optimization and it is a BUG: `ieInsertRow` indexes every row under
+-- obvious optimization and it is a BUG: `ieFileRow` indexes every row under
 -- `oblIfaceKeys`, which is TWO keys — the identity key AND the bare-spelling
 -- compatibility leg — so a bucket walk sees every row TWICE and, in the bare bucket,
 -- pairs impls of two DIFFERENT interfaces that merely share a spelling.  That
@@ -1428,15 +1427,20 @@ ownKindEntries gctx known m =
 -- constraint, one declared at or after it.
 refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
   Bool
-refersAhead [] = False
-refersAhead ((name, _, _, methods, supers, _, _) :: rest) =
-  let ahead = name :: map ((n, _, _, _, _, _, _) => n) rest
-  anyList (s => contains s.superHead ahead) supers
-    || anyList
-      ((IfaceMethod _ mty _ _) =>
-        anyList (h => contains h ahead) (constraintHeadsIn mty))
-      methods
-    || refersAhead rest
+refersAhead facts = go 0 facts
+  where
+    -- Of two declarations of a name the last place stands: it is the one a reader of
+    -- the name is before.
+    places =
+      niFromPairs (mapWithIndex (i (n, _, _, _, _, _, _) => (n, i)) facts)
+    go _ [] = False
+    go i ((_, _, _, methods, supers, _, _) :: rest) =
+      let ahead h = option False (>= i) (niLookup h places)
+      anyList (s => ahead s.superHead) supers
+        || anyList
+          ((IfaceMethod _ mty _ _) => anyList ahead (constraintHeadsIn mty))
+          methods
+        || go (i + 1) rest
 
 classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
 classEnvRowsFix roundOf fuel rows
@@ -2688,7 +2692,15 @@ tabNameLookup index key =
 
 export
 aliasTable : List (TabKey, (List String, Ty)) -> AliasTable
-aliasTable rows = AliasTable { atRows = rows, atByName = tabNameIndex rows }
+aliasTable rows = AliasTable {
+  atRows = rows,
+  atByName = tabNameIndex rows,
+  atRowLed = anyList rowLedAlias rows,
+}
+
+rowLedAlias : (TabKey, (List String, Ty)) -> Bool
+rowLedAlias (_, (_, TyEffect _ _ _)) = True
+rowLedAlias _ = False
 
 -- [table] with [row] in front, which hides an earlier row of its key.
 export
@@ -2696,6 +2708,7 @@ aliasTableWith : (TabKey, (List String, Ty)) -> AliasTable -> AliasTable
 aliasTableWith row table = AliasTable {
   atRows = row :: table.atRows,
   atByName = tabNameIndexOnto [row] table.atByName,
+  atRowLed = rowLedAlias row || table.atRowLed,
 }
 
 -- The parameters and right-hand side of the alias [key] names, if it names one.
@@ -3673,7 +3686,7 @@ ieRowHeadTriple (Some _) = None
 -- (see #1507's own issue thread) — this comment records the obligation-channel half,
 -- not the whole issue.
 --
--- Order within a bucket is preserved per key (`mregAppendK` appends), so
+-- Order within a bucket is preserved per key (`ieIndexRows`), so
 -- `findMatchingImplReqsU`'s declaration-order first-match is unchanged on either leg.
 -- the interface keys an IMPL is indexed under: the identity key, plus the bare
 -- spelling key when the two differ.  An origin `tabKeyOf` mints no identity for has the
@@ -4138,7 +4151,7 @@ ifaceNamedMethodIdents env path methods = match importedBindings path
 export
 ifaceNamedMethodRows : GraphCtx ->
   List (String, a) ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   UsePath ->
   List (String, a)
 ifaceNamedMethodRows gctx coreV depEnv path =
@@ -4152,14 +4165,14 @@ ifaceNamedMethodRows gctx coreV depEnv path =
       (optionOr [] (omLookup mid menv.meExports)))
 
 declaredRow : List (String, a) ->
-  List (String, List (String, a)) ->
+  OrdMap (List (String, a)) ->
   (String, Ident) ->
   List (String, a)
 declaredRow coreV depEnv (local, Ident _ origin name) =
   let table =
     identOriginFold
       None
-      (m => if m == preludeModuleId then Some coreV else lookupAssoc m depEnv)
+      (m => if m == preludeModuleId then Some coreV else omLookup m depEnv)
       origin
   match table
     None => []
@@ -4576,18 +4589,9 @@ builtinIfaceRef gctx c =
 -- ("derive a NAME from (module id, interface identity, head) — content, not
 -- position"), one path further.
 --
--- linear by design, and that is why it does not call `ieAddRows`.  The rows are
--- already in hand as one forward-ordered list here, so `ieRows` is SET once and
--- only the three index buckets are folded, through the SAME `ieInsertRowKeys` /
--- `ieInsertRowAt` the Module arm uses — no per-row `ieRows` write at all, and
--- therefore no reverse to owe.
---
--- `ieInsertRow` conses and `buildImplEnv` does one `reverseL` at the end (#2146).
 -- RUN-B-007's declaration-index ruling depends on `ieRows` and every bucket being
--- ASCENDING by `instRefSeq`; on the Module arm `buildImplEnv`'s final `reverseL`
--- discharges that, not the shape of `ieInsertRow`.  This construction yields the
--- same value `ieAddRows rows emptyImplEnv` (followed by that reverse) would, and
--- the bucket writer is `mregAppendK` (forward order within a bucket).
+-- ASCENDING by `instRefSeq`: the rows are in hand as one forward-ordered list, and
+-- `ieIndexRows` keeps it in each bucket.
 --
 -- The env keeps its default scope, which admits every row: a path with no import
 -- graph has nothing to scope.
@@ -4595,16 +4599,7 @@ export
 buildFlatImplEnv : String -> List Decl -> ImplEnv
 buildFlatImplEnv mid prog =
   let rows = implRowsOf mid 0 0 (implDeclFacts prog)
-  let indexed = ieIndexRows rows emptyImplEnv
-  ieSeatRows rows indexed
-
--- The index-only half of `ieInsertRow`: same keys, same writer, no `ieRows` append.
--- ARCH B-2.1-a3: both halves now go through the ONE once-per-row seam `ieFileRow`,
--- so an index added on either arm reaches both.  See its header — this pair is the
--- two-parallel-drivers shape, and the seam is what keeps them from drifting.
-ieIndexRows : List ImplRow -> ImplEnv -> ImplEnv
-ieIndexRows [] env = env
-ieIndexRows (r :: rest) env = ieIndexRows rest (ieFileRow r env)
+  ieSeatRows rows (ieIndexRows rows)
 
 export
 buildImplUniverse : String -> List Decl -> ImplUniverse

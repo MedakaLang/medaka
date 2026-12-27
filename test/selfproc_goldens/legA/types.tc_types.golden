@@ -18,6 +18,7 @@ grantTopKey : String -> String -> String
 manifestDriverFor : DriveInputs -> Option String -> Option EntryKey
 methodGrantKey : String -> String -> String
 methodPredicateSlotsFor : ModuleCells -> String -> Option (List MethodPredicateSlot)
+noLiveMembers : LiveMembers
 predicateSlotIndexInsert : String -> List PredicateSlot -> PredicateSlotIndex -> PredicateSlotIndex
 predicateSlotIndexLookup : String -> PredicateSlotIndex -> Option (List PredicateSlot)
 predicateSlotIndexOf : List (String, List PredicateSlot) -> PredicateSlotIndex

@@ -72,10 +72,12 @@ composeFwd : Value e -> Value e -> Value e
 concatList : List (List a) -> List a
 confineCanonical : Bool -> Bool -> List String -> String -> <FileRead | e> Option String
 confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
+confineEntry : Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+confinedAs : Bool -> Bool -> List String -> String -> Judged -> <FileRead | e> Confined
 confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 consVal : Value e -> Value e -> Value e
 containsInt : Int -> List Int -> Bool
@@ -177,7 +179,7 @@ granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 : Confine -> (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>

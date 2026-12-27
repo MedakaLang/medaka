@@ -7,6 +7,7 @@ frontend.let_order
 frontend.name_scope
 frontend.resolve
 frontend.route
+frontend.typo_index
 frontend.visibility
 support.char
 support.diag_codes

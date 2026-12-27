@@ -283,20 +283,37 @@ first by its text and then by a walk of the file system:
   the directory that holds it, under the same rule: one that leads out of the
   element's directory is outside the element, even when another element
   admits where it leads. A link whose target is an absolute path is outside
-  every element, wherever it leads. At most 40 links are followed. Under a
+  every element, wherever it leads. At most 40 links are followed beneath
+  the element's directory. A link in the element's own spelling was followed
+  when the authority was taken and is not among them in a built binary and
+  under `medaka run`; the tree evaluator and the wasm host make the call by
+  path, where the system counts it. Under a
   stem, the component the stem admits is never a link that is followed. What
   the walk reaches is a *place*: a name in a directory, or a directory itself.
 - An extern that acts on an entry rather than on what it names (`removeFile`,
-  `removeDir`, `rename`, `renameLink`, `makeDir`, `setFileMode`,
-  `createSymlink`, `isSymlink`, `readLink`, `pathEntryExists`) does not follow
-  a link at the last component: its place is that name in the directory the
-  walk reached. That holds for a path whose text ends in a name. A path that
-  ends in `/` or `.` names a directory: its last component is followed and
-  must be a directory, for every extern, so `setFileMode "cfg/link/"` is
-  refused when `cfg/link` leads outside the bound, and a write to such a path
-  makes no file. Any other extern follows a
-  link at the last component as it follows one on the way. A link there whose
-  target is absent names no place.
+  `removeDir`, `rename`, `renameLink`, `makeDir`, `createSymlink`) does not
+  follow a link at the last component: its place is that name in the
+  directory the walk reached. That holds for a path whose text ends in a
+  name. A path that ends in a name and then `/` is judged both ways: by what
+  it leads to, its last component followed, and by the entry of that name,
+  which is what the call is made on. So `removeDir "cfg/link/"` is refused
+  when `cfg/link` leads outside the bound, and is the system's `ENOTDIR` when
+  it leads inside, since the entry is a link and no directory; and
+  `removeFile` of such a path removes nothing. Where the walk cannot follow
+  the link (it leads to itself, into a missing directory or through a file),
+  the call is not made and returns the walk's error. A path that ends in `.`
+  or
+  `..` names a directory by itself, and such an extern makes, removes and
+  moves no such entry, as the system does not.
+- `setFileMode`, `isSymlink`, `readLink` and `pathEntryExists` act on the
+  entry for a path that ends in a name, and on what the path leads to for
+  any other spelling: `setFileMode "cfg/link/"` is refused when `cfg/link`
+  leads outside the bound.
+- Any other extern follows a link at the last component as it follows one on
+  the way. A path that ends in `/` or `.` names a directory to it: what the
+  path leads to must be one, and a write to such a path makes no file. A link
+  at the last component whose target is absent, in a directory that is
+  there, names no place.
 - An exact element admits the path whose text is its own. To an extern that
   acts on an entry it admits the entry it names: `removeFile "latest"` under
   the grant `"latest"` removes a link of that name, and never what the link
@@ -318,11 +335,13 @@ first by its text and then by a walk of the file system:
   or whose directory has no canonical form when its authority is taken,
   admits nothing.
 
-The extern that opens a file's contents or lists a directory then acts at the
-place it was judged at: it opens the name in the directory the walk holds,
-with no link followed. A name that changes after the check does not move such
-a call. The other externs are judged the same way and then act as §7 says
-("Check, then use").
+A file extern then acts at the place it was judged at. One that opens a
+file's contents, lists a directory or opens a stream opens the name in the
+directory the walk holds, with no link followed. One that acts on an entry
+makes its call on that name in that directory. One that asks what a file is,
+or sets its mode or its time, takes the file at that name with no link
+followed and acts on what it took. A name that changes after the check does
+not move the call. §7 ("Check, then use") says where this stops.
 
 **The canonical form** is what an element is taken as, what a program started
 under `Exec` is judged by (below), and what judges a path whose text lies under
@@ -368,11 +387,18 @@ canonical form,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. A
 link whose target is absent and would lie outside the element is outside it:
-the target is not looked at. A component that is absent on the way, or is no
+the target is not looked at. `<path>` is the path as the program wrote it,
+also when the file it named was moved elsewhere while the call held it: a
+refusal never names a place outside the authority. A component that is
+absent on the way, in the path or in a link's target, or is no
 directory, is the operating system's error and no refusal: the call is not
 made and returns that error, and `fileExists` and `pathEntryExists` answer
 `False`. So is a path that leads more than 127 directories below its
-element's (`ENAMETOOLONG`). The whole domain confines nothing.
+element's (`ENAMETOOLONG`), and a path of 4096 bytes or more, however short
+the place it names: it is judged by that place first, so one that leads out
+is refused. An element of 4096 bytes or more names no place and admits no
+path, so a path that long written as a literal is refused. The whole domain
+confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
@@ -1047,7 +1073,8 @@ expressions); past the bound it is taken to show a `..` and a `/`. What the
 checker does not see stays the runtime's to judge.
 
 **A new value meets the bound declared for its parts.** A list (`[a, b]`,
-`a :: rest`), a tuple and an application, of a constructor or of a function,
+`a :: rest`), an array (`[|a, b|]`), a tuple and an application, of a
+constructor or of a function,
 build a value nothing else holds yet, so the type it is written against gives
 each part its slot, and a
 part that is text with no type of its own (a literal, an append, a plain
@@ -1067,11 +1094,18 @@ its text to it, as a literal passed directly does.
 A container literal (`Map { 1 => "cfg/x" }`, `Set { … }`, a user type's
 `Name { … }`) builds a new value too. Its entries are stored at the type the
 container's `FromEntries` instance gives them, so where the type it is written
-against writes a bound and the container has one such instance, that instance
+against writes a bound or has a function in a slot, and the container has one
+such instance, that instance
 is taken before the entries are read (`DICT-SEMANTICS.md` §3, "At a container
 literal"), and each entry meets its slot as a member of a list does: under
 `Map Int (String @"cfg/*")`, `Map { 1 => "cfg/x" }` is accepted and
-`Map { 1 => "etc/x" }` is refused at the entry. Where two of the container's
+`Map { 1 => "etc/x" }` is refused at the entry. A slot that is a function
+is met the same way: under `Map Int (String -> <Stdout> Unit)`, an entry of
+type `String -> Unit` is stored at the slot's type, and one that reads a file
+is refused at the entry. An array's element is no covariant slot, so what its
+members join at flows into the declared element type where the literal is
+written, and the array has the declared type: `[|quiet|]` is an
+`Array (String -> <Stdout> Unit)` there. Where two of the container's
 `FromEntries` instances can still answer, neither is taken, and the entries
 are read first, as parts with a type of their own.
 
@@ -2671,18 +2705,21 @@ through `..` or a symlink, and a link the program makes cannot move a bound
 it runs under (§2.3). Five edges bound that claim:
 
 - **Check, then use.** In a built binary and under `medaka run`, on Linux and
-  macOS, an extern that opens a file's contents or lists a directory acts at
-  the place it was judged at (§2.3): the walk holds each directory it enters,
-  and the file is opened by its name in the last of them, with no link
-  followed. A symlink swapped in at any point reaches no file outside the
-  bound, and a write makes no file there. The other file externs are judged
-  by the same walk and then act by the path. On Linux such a call opens the
-  file or the directory that holds the entry, asks the kernel which file that
-  is, judges that by its canonical form, and acts on what it opened, so a
-  swap after the check is refused. On macOS it compares or holds nothing the
-  kernel names, and under the tree evaluator on any system the path string is
-  checked once and the operating system resolves it again to perform the
-  operation; a symlink swapped between the two can escape the tree there.
+  macOS, a file extern acts at the place it was judged at (§2.3): the walk
+  holds each directory it enters, and the call is made on a name in the last
+  of them, with no link followed, whether it opens a file, acts on an entry
+  or asks what a file is. A symlink swapped in at any point reaches no file
+  outside the bound, and nothing is made, removed or changed there. Three
+  calls stand outside that. `rename` looks at whether its source is a link
+  and then moves it, so a link put at that name in between is moved, inside
+  the bound. A path that is judged by its canonical form (§2.3: under
+  `/proc`, or a name `/dev` has for a descriptor) is opened by the path; on
+  Linux the call then judges what it opened, and on macOS it compares
+  nothing the kernel names. A program started under `Exec` is judged by its
+  canonical path and started by that path. Under the tree evaluator on any
+  system the path string is checked once and the operating system resolves
+  it again to perform the operation; a symlink swapped between the two can
+  escape the tree there.
   The tree evaluator and the wasm host hold no directory, so they know a
   place by its path. A component they cannot look at is not known to be
   absent, and fails the call. A place whose path is longer than the system
@@ -2770,11 +2807,11 @@ the extern catalog is trusted, like any FFI boundary.
 - **Capability confinement.** If a module type-checks with manifest `M`, every
   authority it exercises at a label `L` is `⊑ M(L)` (§7). With a host that
   honors `M`, the module cannot act outside its declared capabilities. For the
-  file labels, an extern that opens a file's contents or lists a directory
-  acts at the place that was checked. For the others this is a statement
-  about the path checked, not the file finally acted on, where the system
-  gives no hold on it: a symlink swapped between the check and the operation
-  is outside it (§7, "Check, then use").
+  file labels, an extern acts at the place that was checked, in a built
+  binary and under `medaka run`. Under the tree evaluator and the wasm host,
+  and for a program started under `Exec`, this is a statement about the path
+  checked, not the file finally acted on: a symlink swapped between the
+  check and the operation is outside it (§7, "Check, then use").
 - **Index fidelity (effect-indexed data).** For a constructor of kind
   `Effect → Type → Type`, the index is part of the type and is checked as such:
   `F φ₁ τ̄` and `F φ₂ τ̄` are interchangeable only when `φ₁ = φ₂`. **The index is

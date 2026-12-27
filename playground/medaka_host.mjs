@@ -870,10 +870,10 @@ function workingDirectory(vfs) {
 // `p` as an absolute path by its text alone (mdk_path_text): over `cwd` when
 // relative, with `.` and empty names dropped.  A `..` removes the name before it only
 // while that name is one of `cwd`'s own, and at the root it is dropped; any other
-// `..` stays.  Null when the result does not fit PATH_MAX.
+// `..` stays.  Null when the result does not fit PATH_MAX; what is written can be of
+// any length.
 function pathText(cwd, p) {
   const base = p.startsWith('/') ? '' : cwd;
-  if (base.length + p.length + 2 > 2 * PATH_MAX + 2) return null;
   const names = [];
   let own = 0;
   for (const [text, fromCwd] of [[base, true], [p, false]]) {
@@ -1238,31 +1238,34 @@ function confineCanonical(vfs, path, grant, bounds, entry) {
   return refused;
 }
 
-// Judges a file call (mdk_judge): the grant made at the call first (`[]` = the whole
-// domain, null = none was pushed), then `bounds`, the bounds of the call's kind from
-// the innermost out ({ grant, fixed }).  The first to refuse is the one the refusal
-// names, and each authority that names a place must name the same one.  Null when the
-// call may be made, { refused } or { failed }, an errno name.
-function judge(vfs, path, grant, bounds, entry) {
-  if (grant === null) return { refused: noGrant(path) };
-  if (grant.length === 0 && bounds.length === 0) return null;
+// Judges a file call (mdk_judge_text): the grant made at the call first (`[]` = the
+// whole domain, null = none was pushed), then `bounds`, the bounds of the call's kind
+// from the innermost out ({ grant, fixed }).  The first to refuse is the one the
+// refusal names, and each authority that names a place must name the same one.
+// `path` is the path judged and `shown` the one a refusal names: the call's own, of
+// which `path` can be a part.  When the call may be made, how: 'PLACED' when an
+// authority holds it to a place, 'PLAIN' when none does, 'CANONICAL' when the
+// canonical form judged it.  Else { refused } or { failed }, an errno name.
+function judgeHow(vfs, path, grant, bounds, entry, shown = path) {
+  if (grant === null) return { refused: noGrant(shown) };
+  if (grant.length === 0 && bounds.length === 0) return 'PLAIN';
   const p = byteString(enc(path));
   const cwd = workingDirectory(vfs);
   const first = grant.length > 0 ? grant : bounds[0].grant;
   const text = p === '' || (cwd === null && !p.startsWith('/')) ? null : pathText(cwd, p);
   if (text === null) {
-    return { refused: first === null ? noGrant(path) : fileRefusal(path, first, false) };
+    return { refused: first === null ? noGrant(shown) : fileRefusal(shown, first, false) };
   }
   const canonically = () => {
-    const refused = confineCanonical(vfs, path, grant, bounds, entry);
-    return refused === null ? null : { refused };
+    const refused = confineCanonical(vfs, shown, grant, bounds, entry);
+    return refused === null ? 'CANONICAL' : { refused };
   };
   if (textSpecial(text)) return canonically();
   const asDir = textNamesDirectory(p);
   const authorities = grant.length > 0 ? [null, ...bounds] : bounds;
   let held = null, failed = null;
   for (const bound of authorities) {
-    if (bound !== null && bound.grant === null) return { refused: noGrant(path) };
+    if (bound !== null && bound.grant === null) return { refused: noGrant(shown) };
     const said = bound === null
       ? grantSaid(vfs, grant, cwd, p, text, entry, asDir)
       : boundSaid(vfs, bound, text, entry, asDir);
@@ -1277,9 +1280,51 @@ function judge(vfs, path, grant, bounds, entry) {
       if (held === null) held = place;
       if (held === place) continue;
     }
-    return { refused: fileRefusal(path, bound === null ? grant : bound.grant, said.walk !== 'DANGLING') };
+    return { refused: fileRefusal(shown, bound === null ? grant : bound.grant, said.walk !== 'DANGLING') };
   }
-  return failed === null ? null : { failed };
+  if (failed !== null) return { failed };
+  return held === null ? 'PLAIN' : 'PLACED';
+}
+
+// judgeHow as a verdict: null when the call may be made.
+function judge(vfs, path, grant, bounds, entry) {
+  const how = judgeHow(vfs, path, grant, bounds, entry);
+  return typeof how === 'string' ? null : how;
+}
+
+// How a path spells its last name (mdk_path_spelt), which is what the system reads
+// to decide whether a call on the path is one on an entry.  Its trailing `/` aside, a
+// path ends in a name ({ name: true }, or { stem }, the path without its `/`, when
+// one followed), or in `.` or `..`, or has no component ({ dots: true }): then it
+// names a directory by itself.
+function spelt(path) {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end--;
+  const stem = path.slice(0, end);
+  const leaf = stem.slice(stem.lastIndexOf('/') + 1);
+  if (leaf === '' || leaf === '.' || leaf === '..') return { dots: true };
+  return stem === path ? { name: true } : { stem };
+}
+
+// Whether a call that inspects `path` looks at the entry, and not at what the entry
+// leads to (mdk_path_resolves_last).
+const endsInName = (path) => spelt(path).name === true;
+
+// Judges a call that makes, removes or moves an entry (mdk_entry_take).  A path that
+// ends in a name is judged as an entry.  One that ends in `/` after a name is judged
+// twice: as written, by what it leads to, which is where a system that follows a link
+// before a `/` acts; and, when that names a place, as the entry the path without its
+// `/` names, which is what Linux acts on.  A first judging that fails is the call's
+// failure: the walk giving up on a link does not show that the system would, and the
+// call is made by path.  Any other names a directory by itself and is judged by what
+// it leads to.
+function judgeEntry(vfs, path, grant, bounds) {
+  const s = spelt(path);
+  const first = judgeHow(vfs, path, grant, bounds, s.dots !== true);
+  if (typeof first !== 'string') return first;
+  if (first !== 'PLACED' || s.stem === undefined) return null;
+  const second = judgeHow(vfs, s.stem, grant, bounds, true, path);
+  return typeof second === 'string' ? null : second;
 }
 
 // The Err text of a call whose walk the system failed.
@@ -1537,6 +1582,9 @@ export function createHost(profile, opts = {}) {
   const urlsBounded = (grant) => !wholeGrant(grant)
     || host.bounds.some((b) => b.active && b.kind === NET_BOUND && !wholeGrant(b.grant));
   const judged = (path, entry, write) => judgeUnder(takeGrant(), path, entry, write);
+  // `path` judged as a call on an entry (mdk_entry_take), which writes.
+  const entryUnder = (grant, path) => judgeEntry(host.vfs, path, grant,
+    host.bounds.filter((b) => b.active && b.kind === 1).reverse());
   // A path holding a NUL is refused before any grant is judged or the file system is
   // touched, as native does (native's system calls stop at the NUL, so the grant and the
   // call would otherwise see different names).  The operation's grants are still taken.
@@ -1585,8 +1633,7 @@ export function createHost(profile, opts = {}) {
   const pathPresent = (entry) => {
     const p = takePath();
     if (nulRefused(p)) return 0;
-    const inspectEntry = entry && p !== "." && !p.endsWith("/") && !p.endsWith("/.");
-    const verdict = judged(p, inspectEntry, 0);
+    const verdict = judged(p, entry && endsInName(p), 0);
     // A walk the system failed finds nothing present.
     if (verdict !== null) {
       if (verdict.refused === undefined) return 0;
@@ -1712,11 +1759,11 @@ export function createHost(profile, opts = {}) {
       const src = dec(bytes.slice(0, srcLen)), dst = dec(bytes.slice(srcLen));
       if (nulRefused(src, dst)) return refuseNul();
       const gs = host.grantFirst, gd = takeGrant();
-      // The source is judged and answered before the destination, as native's two
-      // MDK_CONFINE lines are.
-      const vs = judgeUnder(gs, src, true, 1);
+      // The source is judged and answered before the destination, as native takes
+      // the two entries.
+      const vs = entryUnder(gs, src);
       if (vs !== null) return deny(vs, src);
-      const vd = judgeUnder(gd, dst, true, 1);
+      const vd = entryUnder(gd, dst);
       if (vd !== null) return deny(vd, dst);
       // A link is not moved: that changes what a name resolves to, which native keeps
       // to `renameLink` and its `FileLink` label.  This host has no `renameLink`.
@@ -1757,7 +1804,7 @@ export function createHost(profile, opts = {}) {
     mdk_is_symlink: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 0);
+      const verdict = judged(p, endsInName(p), 0);
       if (verdict !== null) return deny(verdict, p);
       try { return host.vfs.isSymlink(p) ? 2 : 1; } catch (e) { return fail(e); }
     },
@@ -1765,7 +1812,7 @@ export function createHost(profile, opts = {}) {
     mdk_set_file_mode: (m) => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = judged(p, endsInName(p), 1);
       if (verdict !== null) return deny(verdict, p);
       const bits = m >>> 0;
       if (bits > 0o7777) { host.resultBuf = enc('EINVAL: Invalid argument'); return 0; }
@@ -1787,7 +1834,7 @@ export function createHost(profile, opts = {}) {
     mdk_read_link: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 0);
+      const verdict = judged(p, endsInName(p), 0);
       if (verdict !== null) return deny(verdict, p);
       try { host.resultBuf = enc(host.vfs.readlink(p)); return 1; } catch (e) { return fail(e); }
     },
@@ -1797,7 +1844,7 @@ export function createHost(profile, opts = {}) {
       const bytes = host.pathBuf; host.pathBuf = [];
       const target = dec(bytes.slice(0, targetLen)), p = dec(bytes.slice(targetLen));
       if (nulRefused(target, p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
       try { host.vfs.symlink(target, p); return 1; } catch (e) { return fail(e); }
     },
@@ -1821,7 +1868,7 @@ export function createHost(profile, opts = {}) {
     mdk_create_private_entry: (directory) => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
       try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
       catch (e) { return fail(e); }
@@ -1829,21 +1876,21 @@ export function createHost(profile, opts = {}) {
     mdk_make_dir: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
       try { host.vfs.mkdir(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_file: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
       try { host.vfs.unlink(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_dir: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const verdict = judged(p, true, 1);
+      const verdict = entryUnder(takeGrant(), p);
       if (verdict !== null) return deny(verdict, p);
       try { host.vfs.rmdir(p); return 1; } catch (e) { return fail(e); }
     },

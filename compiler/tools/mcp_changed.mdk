@@ -68,7 +68,9 @@ changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 -- [chAbsent] are the submodules that are not checked out, and [chTurned] the
 -- directories where something else was.  [chNames] are the names an import of
 -- a module behind one of these paths has to write, and [chImporters] the files
--- under the directory whose imports write one.
+-- whose imports write one.  They are looked for under the directory, or in the
+-- whole project that holds it when a manifest above governs it: [chSearched]
+-- is that project's directory.
 public export data Change = Change {
   chFiles : List String,
   chManifests : List String,
@@ -82,6 +84,7 @@ public export data Change = Change {
   chTurned : List String,
   chNames : List String,
   chImporters : List String,
+  chSearched : Option String,
 } deriving (Eq, Debug)
 
 -- Whether [change] holds nothing.  A submodule that is not checked out is no
@@ -153,6 +156,10 @@ changedSince dir since =
     let goneManifests =
       filter (path => isManifest path && not (fileExists path)) paths
     freed <- traverse (manifest => sourcesUnder (dirAt manifest)) goneManifests
+    -- With the manifest that governed the directory from above gone, every
+    -- file under the directory is another project's or a program of its own.
+    let governing = manifestAbove dir since
+    freedBelow <- if all fileExists governing then Ok [] else sourcesUnder dir
     -- The directories an import can name: one that holds other files than
     -- it did, and one that with a manifest that came or went is a package
     -- now, or no longer one.
@@ -172,24 +179,66 @@ changedSince dir since =
     -- edited can be another package as well, under another name.
     let edited = map dirAt (filter isManifest paths)
     naming <- manifestsNaming dir held (unique (sort (packages ++ edited)))
-    sources <- if isEmpty names then Ok None else map Some (sourcesIn dir)
+    -- A file of the project above the directory can import through such a
+    -- path as well as one under it.
+    let project = if isEmpty names then None else projectAbove dir
+    sources <- if isEmpty names then
+      Ok None
+    else
+      map Some (sourcesIn (option dir fst project))
+    let fromDir = match project
+      Some (up, below) =>
+        path => option path under (stripPrefix "\{up}/\{below}/" path)
+      None => identity
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
       chManifests =
-        unique (sort (filter isManifest paths ++ naming))
-          ++ manifestAbove dir since,
+        unique (sort (filter isManifest paths ++ naming)) ++ governing,
       chAdded = fresh,
-      chFreed = unique (sort (flatMap identity freed)),
+      chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
       chGone = gone,
       chLinks = links,
       chOutside =
-        unique (sort (outside ++ option [] (found => found.srOutside) sources)),
+        unique
+          (sort
+            (outside
+              ++ option [] (found => map fromDir found.srOutside) sources)),
       chRepos = repos,
       chAbsent = absent,
       chTurned = turned,
       chNames = names,
-      chImporters = option [] (importersAmong names) sources,
+      chImporters =
+        option [] (found => map fromDir (importersAmong names found)) sources,
+      chSearched = map fst project,
     }
+
+-- The directory of the manifest that governs [dir] from above, and the path of
+-- [dir] below it.  The nearest manifest inside the repository decides, and
+-- with a manifest in [dir] itself none above governs it.
+projectAbove : String -> <IO> Option (String, String)
+projectAbove dir =
+  if fileExists "\{dir}/medaka.toml" then
+    None
+  else match (gitSays dir "--show-cdup", gitSays dir "--show-prefix")
+    (Some up, Some prefix) =>
+      let segments = filter (/= "") (split "/" prefix)
+      let levels = count (== "..") (split "/" up)
+      let go above n =
+        if n > levels || n > length segments then
+          None
+        else if fileExists "\{above}/medaka.toml" then
+          Some (above, join "/" (drop (length segments - n) segments))
+        else
+          go (dirAbove above) (n + 1)
+      go (dirAbove dir) 1
+    _ => None
+
+-- What `git rev-parse` prints for [what] in [dir].
+gitSays : String -> String -> <IO> Option String
+gitSays dir what =
+  match runCommand "git" (gitAsksOnly ++ ["-C", dir, "rev-parse", what])
+    Ok (0, said, _) => Some (trim said)
+    _ => None
 
 -- The paths that differ from a commit, by name.  Without `--no-renames` a path
 -- that was renamed is listed under its new name alone, and the name it left is
@@ -558,6 +607,7 @@ changeOf files manifests = Change {
   chTurned = [],
   chNames = [],
   chImporters = [],
+  chSearched = None,
 }
 
 -- ── links ────────────────────────────────────────────────────────────────────
@@ -821,17 +871,23 @@ checkWithDependents session toolchain limit within dir change =
       ++ map
         (path => "\{path} is a directory now, and was not one.")
         change.chTurned
+  let searched = match change.chSearched
+    Some project => "in the project at \{project}"
+    None => "under the working directory"
   let importerLines = match (change.chNames, length change.chImporters)
     ([], _) => []
-    (names, 0) => [
-      "No file under the working directory writes an import that names \{quoted names}.",
-    ]
+    (names, 0) =>
+      ["No file \{searched} writes an import that names \{quoted names}."]
     (names, 1) => [
-      "The 1 file under the working directory whose imports name \{quoted names} is checked as a changed file.",
+      "The 1 file \{searched} whose imports name \{quoted names} is checked as a changed file.",
     ]
     (names, n) => [
-      "The \{intToString n} files under the working directory whose imports name \{quoted names} are checked as changed files.",
+      "The \{intToString n} files \{searched} whose imports name \{quoted names} are checked as changed files.",
     ]
+  -- Whether the directory [held] holds [file].  The working directory, and one
+  -- written with `..` above it, hold every file named from it.
+  let holds held file =
+    isUnder held file || held == "." || held == ".." || endsWith "/.." held
   let governed = hmNew ()
   let govern =
     root =>
@@ -863,7 +919,7 @@ checkWithDependents session toolchain limit within dir change =
         -- still, and that project did not change.
         each
           (file =>
-            if isUnder (dirAt manifest) file
+            if holds (dirAt manifest) file
               && not (isProject stdlibDir (rootOf stdlibDir file)) then
               standAlone file)
           change.chFreed)
@@ -871,23 +927,44 @@ checkWithDependents session toolchain limit within dir change =
   let changedRoots = reverse !order
   let changed = hmNew ()
   each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
+  -- A path that is gone, or stands for something else, changed the project it
+  -- is in, which may have no file left to check.
+  let goneRoots =
+    unique
+      (sort
+        (filter
+          (isProject stdlibDir)
+          (map
+            (path => rootOf stdlibDir (dirAt path))
+            (change.chGone ++ change.chTurned ++ change.chLinks))))
+  let reached = hmNew ()
+  each
+    (root => hmSet (canonicalOrSelf root) () reached)
+    (changedRoots ++ goneRoots)
   -- A project that reads a changed one has its files that import the changed
   -- package checked as well.  The projects looked at are the working directory's
   -- and the one each changed project lies inside.
   let around = hmNew ()
   let readingRoots = Ref []
+  let partial = Ref []
   each
     (place =>
       let home = rootOf stdlibDir place
       let real = canonicalOrSelf home
       if isNone (hmGet real around) && isProject stdlibDir home then
         hmSet real Reading { rdPackages = [], rdFiles = [] } around
-        match reachingPackages home changed
+        match reachingPackages home reached
           [] => ()
           packages =>
             let snap = openSnapshot session stdlibDir home
             match packageReaders snap packages
-              [] => ()
+              -- A walk that stopped at its limit found no importer among the
+              -- files it read, and read not all.
+              [] =>
+                if not (coverageOf snap).cvWhole then
+                  let line =
+                    "INCOMPLETE: the project at \{home} reads \{reachedPackages packages} and has more files and directories than one call reads, so its files that import the package were not all read, and none was checked."
+                  partial := line :: !partial
               files =>
                 hmSet
                   real
@@ -895,7 +972,7 @@ checkWithDependents session toolchain limit within dir change =
                   around
                 if isNone (hmGet real changed) then
                   readingRoots := home :: !readingRoots)
-    ("." :: map dirAbove changedRoots)
+    ("." :: map dirAbove (changedRoots ++ goneRoots))
   let reports =
     map
       (root =>
@@ -919,6 +996,7 @@ checkWithDependents session toolchain limit within dir change =
         ++ addedLines
         ++ importerLines
         ++ readerLines
+        ++ reverse !partial
         ++ flatMap
           (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
           reports,
@@ -1107,11 +1185,22 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
   each (f => hmSet (shown f.fdFile) () said) check.skFindings
   let unread =
     filter (p => isNone (hmGet (shown p) said)) (coverageOf snap).cvUnparsed
+  -- A walk of the project that stopped at its limit read some files and not
+  -- others, and no file it did not read is a dependent here.
+  let whole = (coverageOf snap).cvWhole
+  let partial =
+    if whole then
+      []
+    else
+      [
+        "INCOMPLETE: the project at \{snapshotRoot snap} has more files and directories than one call reads, so some of its files were not read: a file that was not read is not checked as one that depends on the change, and whether it does is not known.",
+      ]
   ProjectReport {
     prRoot = snapshotRoot snap,
     prFiles = items "files" (jObject [("files", entries)]),
     prLines =
-      listed
+      partial
+        ++ listed
           "INCOMPLETE: these files depend on the change and were NOT checked (\{notChecked})"
           check.skUnchecked
         ++ listed
@@ -1143,6 +1232,7 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
             ("files", names held),
           ]
           ++ (if manifestChanged then [("manifestChanged", JBool True)] else [])
+          ++ (if whole then [] else [("fileLimitReached", JBool True)])
           ++ (if isEmpty importing then
             []
           else

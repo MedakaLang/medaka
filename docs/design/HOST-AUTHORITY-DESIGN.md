@@ -972,8 +972,7 @@ One thing a held directory allows that a path does not: a `..` out of a
 directory the process may not search. The walk holds such a directory
 without searching it and steps back, so `cfg/priv/../a.txt` is read at its
 place where the same path given to the system is `EACCES`. The place is
-inside the bound. Until stage 2 the calls still made by name give `EACCES`
-there, and so do the two ports.
+inside the bound. The two ports call by path, and give `EACCES` there.
 
 ### What keeps §5's check
 
@@ -983,13 +982,14 @@ there, and so do the two ports.
   program path.
 - **An open stream.** Each read and write is judged by §5's check, against
   the grant and the bounds in force, by its path and by the path the stream
-  had when it was opened. The open is judged by the rule from stage 1, and
-  acts at its place in stage 2.
+  had when it was opened. The open is judged by the rule and acts at its
+  place.
 - **A path under `/proc`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or
   `/dev/stderr`**, which is where the process's own descriptors have names,
   and where a link is not an ordinary link.
-- **`canonicalizePath`**, which has to produce text. It is judged by the rule
-  like any file call, and the text it answers with is §5's.
+- **`canonicalizePath`**, which has to produce text. It takes the file at
+  its place, as a call that asks what a file is does, and the text it answers
+  with is judged by §5's check.
 
 ### Stages
 
@@ -1016,17 +1016,275 @@ Each is reviewed before merge by an agent that did not write it.
    path too (`own_directory`). The spec's run-time section and the "Known
    holes" change with this stage.
 2. The calls that act on an entry, those that ask what a file is, and the
-   open of a stream act at their place too, and §5's holds go.
+   open of a stream act at their place too (the next section). §10's holds
+   stay only for a path that keeps §5's check. The review of this stage's
+   contract found no escape and five gaps, which the section closes: a
+   spelling that mixes the forms (`cfg/sub/./`), a `removeFile` that could
+   reach the system after the name had changed, the directory that a stat
+   call's spelling requires, a directory left unheld for `cfg/sub/.`, and
+   what the invariant does not cover. The review of the code changed a name
+   before each system call of twenty calls on forty paths, and raced a
+   second process against them, and no call acted outside its bound. It
+   found one refusal that named a place outside the bound, for a file moved
+   out while a call held it, and answers that were not the system's: a
+   path too long to be read, a stream on `cfg/a/./`, a link the walk cannot
+   follow with a `/` after it, a link with an empty target, and the order of
+   a move's two answers. Each is closed or named below and pinned
+   (`system_answers`, `stream_spelt`, the `moved-` cases of
+   `test/runtime_c_abi_fixtures/held_object.c`). A second review, of those
+   answers, ran the same changes of name five million times with no call
+   outside its bound, and found that the answer first given for a link the
+   walk cannot follow, to judge the entry alone as Linux does, let the two
+   ports make a call through a link the walk had given up on and a system
+   that follows a link before a `/` had not. That answer is withdrawn: the
+   walk's failure is the call's, on every engine. A third review, of the
+   withdrawal, ran eight million changes of name and the two ports under a
+   system made to follow a link before a `/`, with no call outside its
+   bound. It found a path of more than about 8 KiB refused by three engines
+   and answered by the fourth, and answers that differed between engines or
+   from the system and were not named: `rename` from a link with a `/` after
+   it, and `canonicalizePath` of a path too long to read. Each is closed or
+   named below and pinned (`late_answers`). A fourth review, of those
+   answers, made every system call of the runtime a step, where the earlier
+   ones had begun after the calls that read an authority's element, and ran
+   four million changes of name more with no call outside its bound. It
+   found `canonicalizePath` of a path too long to read answering `EIO` where
+   the system has no `O_PATH` (closed), and answers this section had not
+   named: `rename` on a file system that is read-only or is not the
+   destination's, and a path written as a literal too long to read. They
+   are named below.
 3. macOS confirmed in CI; what §10 built that nothing calls any more is
    removed; a faster walk where it is measured to matter.
+
+### Stage 2: an entry, what a file is, a stream
+
+After this stage a call that an authority holds to a place acts at that
+place. **Every system call such a call makes names one component, or `.`, in
+a directory the runtime holds, and follows no link.** The system is never
+handed a `/`, so it resolves no name the walk did not. Three things stand
+outside that sentence:
+
+- *The judging.* The walk looks up one name at a time in a directory it
+  holds. Four of its steps take a whole path, and each only compares:
+  nothing is read, written, made or removed through one. An element's
+  canonical form is read by path when its bound is entered. The element's
+  directory is opened by that path with no link followed (step 2 of the
+  rule). Where an element is spelt through a link, the system is asked by
+  path, links followed, whether the directory as written is the element's.
+  And §5's check, after `canonicalizePath` or the open of a stream, looks at
+  the path the system gives for the file, with no link followed.
+- *A mode or a time set on a file that is held.* Linux holds the file by a
+  descriptor that may not read or write it (`O_PATH`). A mode is set on such
+  a descriptor only through its entry `/proc/self/fd/N`, and so is a time on
+  a kernel before 5.8. That path names the descriptor and no place in the
+  tree. With no `/proc` the mode call is `ENOTSUP`.
+- *A call that no authority holds to a place.* One with no grant and under no
+  bound, one whose every authority is `*`, and one whose only authority is an
+  exact grant that is the path's own text, or that text without the `/` that
+  ends it, are made by the path as written, as before. A path that keeps §5's check (`/proc`, the descriptor names of
+  `/dev`) keeps §10's holds.
+
+**How a path spells its last name.** The system reads the spelling to decide
+whether a call is one on an entry, and so does the runtime, on the path as
+the program wrote it. Its trailing `/` aside, a path ends in a name
+(`cfg/sub`), in a name and then `/` (`cfg/sub/`, `cfg/sub//`), in `.` or `..`
+(`cfg/sub/.`, `cfg/sub/./`, `cfg/sub/..`), or has no component (`/`).
+
+**A call on an entry** (`makeDir`, `removeFile`, `removeDir`, both paths of
+`rename` and `renameLink`, `createSymlink`, `createPrivateEntryRaw`).
+
+- *The path ends in a name.* It is judged as an entry (stage 1), and the call
+  is made by the `at` form of its system call (`mkdirat`, `unlinkat`,
+  `renameat`, `symlinkat`) on the place's name in the place's directory.
+- *A name and then `/`.* The path is judged twice. As written it names a
+  directory, and is judged by what it leads to, its last name followed: that
+  is where a system that follows a link before a `/` would act. Linux makes
+  such a call on the entry, so the path without its `/` is then judged as an
+  entry, and the call is made on that name. A refusal by either names the
+  path as the program wrote it. Where the name is a link the two are
+  different entries, and the second can refuse what the first admitted: a
+  pattern spelt through a link (`lnk/*`) admits the directory the link leads
+  to and not the entry `lnk`, and so does an exact element that ends in `/`
+  (`slash_entry`). A first judging that fails is the call's failure, and
+  the second is not made (`system_answers`).
+
+  The system no longer sees the `/`, so the runtime answers for it, with
+  what Linux answers by path:
+  - `makeDir` and `removeDir` need nothing more. `mkdirat`, and `unlinkat`
+    with `AT_REMOVEDIR`, say of a link or a file what the system says of the
+    path.
+  - `removeFile` never calls the system. It looks at the entry and answers
+    `ENOENT` for none, `EISDIR` for a directory (`EPERM` where the system
+    says that of a directory) and `ENOTDIR` for anything else. No entry is
+    removed by a path that says it is a directory, whatever it becomes after
+    the look.
+  - `rename` from such a path is `ENOTDIR` when the source is no directory,
+    and so is `rename` to such a path.
+  - `createSymlink` makes nothing: `EEXIST` where an entry is and `ENOENT`
+    where none is.
+  - The file form of `createPrivateEntryRaw` is `EISDIR`.
+- *The path ends in `.` or `..`, or has no component.* It names a directory
+  by itself and is judged by what it leads to. That directory is held: where
+  the walk left it as a name it had read as no link, the name is opened with
+  no link followed, and a link found there is a refusal. The call is made on
+  `.` in it, and the system says why it makes, removes and moves no such
+  entry: `EEXIST` for a make, `EINVAL` for `removeDir`, `EISDIR` for
+  `removeFile`, `EBUSY` for a rename. Two answers are the runtime's, since
+  the system gives them for a spelling it no longer sees: `removeDir` of a
+  path that ends in `..` is `ENOTEMPTY`, and of `/` is `EBUSY`.
+
+`createSymlink` reads its target before it looks its path up, as the system
+does. An empty target is `ENOENT` and one longer than the system takes is
+`ENAMETOOLONG`, for every spelling of the path, wherever the walk found a
+place for it. A refusal comes before both, and so does a walk that failed.
+
+`rename` judges both paths, the source's and then the destination's, and
+then looks at the source. A path the walk placed and where the call then
+cannot be made is one the move itself would fail on: one that names a
+directory by itself and leads to none (`cfg/a.txt/.`), or one longer than
+the system reads. Its answer waits. The answers come in this order:
+
+1. A refusal of the source, or a failure of its walk; then the same of the
+   destination. So a refusal of the destination, and a failure of its walk,
+   come before any answer that waits.
+2. The source's answer that waited.
+3. What the look at the source says: `ENOENT` for one that is absent,
+   `ENOTDIR` for one that ends in `/` and leads to a file, the refusal for
+   one that is a link, and `ENOTDIR` for what is no directory and is moved
+   to a path that ends in `/`.
+4. The destination's answer that waited.
+5. `ENOTDIR` for a source that is a link to a directory with a `/` after
+   it, unless the destination names a directory by itself. The system gives
+   this answer after its own for the destination, and so does the runtime:
+   what the path leads to is looked at where the walk placed it, with no
+   link followed.
+6. The system's answer to the move, made on the two names in the
+   directories held: `EBUSY` for a destination that names a directory by
+   itself, and whatever else it says.
+
+`rename` of a link is a refusal, as before (`late_answers`). `renameLink` of a path that names a directory by its spelling
+follows the last name, so what it leads to is no link: `EINVAL`, or the
+error of leading there. The look and the move are two calls on the same
+name in the same directory. An entry replaced by a link between them is
+moved as a link, inside the bound and without `FileLink`.
+
+**A call that inspects an entry** (`isSymlink`, `readLink`,
+`pathEntryExists`, `setFileMode`). On a path that ends in a name it is a
+call on that entry: `fstatat`, `readlinkat` or `fchmodat` on the name in the
+directory held, with no link followed. A C library that refuses a mode set
+that way, on a system with no `O_PATH`, leaves the call `ENOTSUP`: a mode
+set after a look would follow a link put there in between. On any other
+spelling the system
+would resolve the last name, so the call is one on what the path leads to,
+which is the next kind.
+
+**A call that asks what a file is, or changes that** (`fileMode`,
+`statFile`, `fileExists`, `setModifiedTime`, `canonicalizePath`, and the
+four above on a path that does not end in a name). The walk follows the last
+name, so the place's name was read as no link. The file is taken there with
+no link followed: by `openat` with `O_PATH | O_NOFOLLOW`, or as the
+descriptor the walk holds when the place is a directory by itself, and the
+call acts on the descriptor. Where the system has no such open, the call is
+made by its `at` form with `AT_SYMLINK_NOFOLLOW` on the name. A link found
+there was put there since the walk, and the call is refused as a content
+open is. A path that names a directory, by its own spelling or by the last
+link's, must lead to one, and is `ENOTDIR` otherwise.
+
+`canonicalizePath` takes the file the same way and answers with the path the
+system gives for that descriptor, which §5's check judges before it is
+returned. Where the system gives a descriptor no path, the path is resolved
+by name, must lead to the file that was taken, and is judged the same way.
+
+**A stream** is opened at its place, as a content open is. Each read and
+write keeps §5's check, and a refusal there names the path the stream was
+opened by. One opened for writing by a path the walk placed, and that names
+a directory by its spelling, is `EISDIR` where a name and then `/` end the
+path, whatever is there, and gets the lookup's answer where the last name is
+`.`, whatever `/` follows it. A link's target is a spelling too, and the
+first the system comes to that names a directory is the one it answers for
+(`stream_spelt`).
+
+**A name that changes under a call.** The walk enters no name it has not
+looked at. A name that was a directory at the look and is a link when it is
+entered fails the call with `EAGAIN`. A last name that became a link before
+the file was taken is a refusal. A name that changes once the directory or
+the file is held changes nothing: the call is made on what is held. A file
+moved out of the bound once it is held is read by a call that reads it,
+since it was inside when it was opened. `canonicalizePath` and the open of
+a stream judge the file by where it is, and refuse it; the refusal names the
+path as the program wrote it, and not where the file went.
+`test/runtime_c_abi_fixtures/held_entry.c` changes a name at each of those
+moments for each primitive, and a case whose moment the runtime never reaches
+fails.
+
+**Where the answer is not the system's.**
+
+- A link with no target is a refusal wherever the spelling has it followed
+  (stage 1), where the system says `ENOENT`, `ENOTDIR` or `EEXIST`. That is
+  a link whose target's last name is absent in a directory that is there. A
+  target whose directory is missing fails the walk before any last name, and
+  is the system's `ENOENT`.
+- A link whose target the walk does not follow (an absolute path, or one
+  that climbs out) is the walk's refusal for every call.
+- A path that ends in `/` after a link the walk cannot follow is the walk's
+  failure for every call: a link to itself, one into a missing directory,
+  one through a file, one that leads deeper or longer than the walk goes.
+  Linux answers some of these calls without following the link: one on an
+  entry for the entry (`EEXIST`, `ENOTDIR`), and a file made there with
+  `EISDIR`. The runtime makes its call on the entry and could say the same.
+  The two ports make theirs by path, and a system that follows a link before
+  a `/` can follow what the walk gave up on, so no engine makes the call.
+- `rename` answers in the order given above, which is not the system's in
+  three ways. The source is looked at before the move is asked for, so what
+  the look says (`ENOENT` for an absent source, `ENOTDIR` for one that ends
+  in `/` and leads to a file) comes before the system's answers for the
+  destination: `ENOTDIR` of one such as `cfg/a.txt/.`, `ENOENT` of one in an
+  absent directory, `EBUSY` of one that names a directory by itself,
+  `ENAMETOOLONG` of one too long to read. A failure of the destination's
+  walk comes before a source's answer that waited, where the system reads
+  the source first. And the system says `EXDEV` of a move between two file
+  systems, and `EROFS` on one that is read-only, before it looks at either
+  name. Every engine says what the look at the source says before those two.
+  The runtime also gives its own `ENOTDIR` for a `/` (steps 3 and 5) before
+  them, where the two ports, which make the call by path, give the system's
+  `EXDEV` or `EROFS`.
+- The links of an authority's own spelling are not counted. The walk
+  follows forty links beneath an element's directory, and an element spelt
+  through a link (`lnk/*`) had that link followed when it was read. A path
+  the system refuses with `ELOOP` for forty-one links in all, one of them
+  the element's, is walked by the built binary and by `medaka run`. The two
+  ports make the call by path and say `ELOOP`. Counting them would put a
+  resolution by path back into the judging, for an answer no program
+  depends on.
+
+Every other answer is Linux's for the path. A path of 4096 bytes that the
+authorities admit is `ENAMETOOLONG`, however short the place it names, as it
+is to every system call; a refusal comes first, and so does a walk that
+failed. What is written can be of any length, and is judged by the place it
+names: one of 9000 bytes that names a place inside its bound is
+`ENAMETOOLONG` and no refusal. An authority's element is not read so: one of
+4096 bytes or more names no place and admits nothing, its own text included,
+so a path that long written as a literal, which is its own grant, is
+refused. So is one that keeps §5's check (`/proc`), which the system must
+read. `canonicalizePath` walks the names itself
+before the system is asked of the whole path, so there a name that is absent
+or a file on the way is answered for first (`late_answers`). `spellings` holds the built binary, `medaka run`, the
+tree evaluator and the wasm host to one table of seven kinds of entry by
+seven spellings, for each call, and `system_answers` to the answers the
+system gives without following a name. Another system gives other codes for
+some cells, so `spellings` runs on Linux until stage 3 has measured macOS.
+
+**The two ports** judge as the runtime does, twice for a name and then `/`,
+and make the call by path, so the system answers them for the spelling.
 
 The walk was written and measured first outside the runtime: 73 cases passed
 in the form Linux takes and in the form a system with no `O_PATH` and no
 `openat2` takes, and #3585's attack (a second process that swaps a directory
 for a link out) reached the secret in none of 200,000 reads in either form,
 where a plain open by name reached it about 95,000 times. In the tree the
-attack is `test/vm/file_place_test.c`, linked with the runtime: 40,000 reads
-under a bound while a second process moves two names on their paths. With the
+attack is `test/vm/file_place_test.c`, linked with the runtime: 40,000 reads,
+as many mode queries and as many removals under a bound while a second
+process moves two names on their paths. With the
 open made by name in place of the place, it fails within the first thirty
 reads. The verdicts are the confinement fixtures of
 `test/native_fixtures/run.sh`, on every engine.

@@ -1,0 +1,53 @@
+-- An entry that performs more than its slot's row, or a member outside its
+-- slot's bound, is refused where it is written, and not as a missing instance.
+import map.{Map}
+
+type C = String @FileRead "cfg/*"
+
+type Loud = String -> <Stdout> Unit
+
+type Reader = String -> <FileRead "cfg/*"> Result String String
+
+wide : String -> <FileRead "etc/*"> Result String String
+wide _ = readFile "etc/passwd"
+
+plain : String
+plain = "cfg/a"
+
+reads : Map Int Loud
+reads = Map { 1 => s => println (debug (readFile s)) }
+
+beyond : Map Int Reader
+beyond = Map { 1 => wide }
+
+whole : Map Int Reader
+whole = Map { 1 => readFile }
+
+outside : Array C
+outside = [|"cfg/a", "etc/x"|]
+
+unbound : Array C
+unbound = [|plain|]
+
+nested : Array (List C)
+nested = [|["cfg/a"], ["etc/b"]|]
+
+readers : Array Reader
+readers = [|wide|]
+
+count : Map Int Loud -> Int
+count _ = 1
+
+sized : Array C -> Int
+sized xs = length xs
+
+passed : Int
+passed = count Map { 1 => s => println (debug (readFile s)) }
+
+given : Int
+given = sized [|"cfg/a", "etc/x"|]
+
+wrapped : Option (Map Int Reader)
+wrapped = Some Map { 1 => wide }
+
+main = println "unreached"

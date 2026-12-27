@@ -326,12 +326,9 @@ leadingSpaces line = stringLength (Str.takeWhile (== ' ') line)
 
 -- splitNl → support/util.mdk (imported above; #242 dedup of the splitNl cluster).
 
--- ── comment table: line -> row (assoc list; later entries win, like
--- Hashtbl.replace which keeps the last inserted for a key) ──────────────────
--- We build an assoc list, then look up by line.  build_comment_tbl iterates
--- comments in order, replacing per line; for lookup we want the LAST row set
--- for a line.  We keep insertion order and the lookup returns the last match.
+-- ── comment table ───────────────────────────────────────────────────────────
 
+-- The rows of the file, in its order.
 buildCommentTbl : List Comment -> List CommentRow
 buildCommentTbl comments = concatMapDoc expandComment comments
 
@@ -339,26 +336,16 @@ concatMapDoc : (a -> List b) -> List a -> List b
 concatMapDoc _ [] = []
 concatMapDoc f (x :: xs) = f x ++ concatMapDoc f xs
 
--- Find the LAST row whose line matches (mirrors Hashtbl.replace semantics:
--- the last insertion for a key wins).  Returns (text, block).
-lookupLineLast : List CommentRow -> Int -> Option (String, Int)
-lookupLineLast tbl line = lookupLineLastGo tbl line None
+-- The last row of each line that has one, as its text and block.
+type CommentIndex = M.Map Int (String, Int)
 
-lookupLineLastGo : List CommentRow ->
-  Int ->
-  Option (String, Int) ->
-  Option (String, Int)
-lookupLineLastGo [] _ acc = acc
-lookupLineLastGo ((l, t, b) :: rest) line acc =
-  if l == line then
-    lookupLineLastGo rest line (Some (t, b))
-  else
-    lookupLineLastGo rest line acc
+commentIndex : List CommentRow -> CommentIndex
+commentIndex rows = M.fromList (map ((l, t, b) => (l, (t, b))) rows)
 
 -- Return doc prose for the decl at [startLine]: the doc comment inside the
 -- maximal consecutive run of comments immediately above it (no line gap),
 -- per `markedDoc`.  Newline-joined + trimmed.
-findDocForLine : List CommentRow -> Int -> String
+findDocForLine : CommentIndex -> Int -> String
 findDocForLine tbl startLine =
   markedDoc (collectDocLines tbl (startLine - 1) [])
 
@@ -366,12 +353,12 @@ findDocForLine tbl startLine =
 export
 docsAbove : String -> List Int -> List String
 docsAbove src lines =
-  let rows = buildCommentTbl (collectComments src)
+  let rows = commentIndex (buildCommentTbl (collectComments src))
   map (line => stripPipePrefix (findDocForLine rows line)) lines
 
 -- Collect backwards; accumulator ends up in ascending line order.
-collectDocLines : List CommentRow -> Int -> List CommentRow -> List CommentRow
-collectDocLines tbl line acc = match lookupLineLast tbl line
+collectDocLines : CommentIndex -> Int -> List CommentRow -> List CommentRow
+collectDocLines tbl line acc = match M.get line tbl
   None => acc
   Some (t, b) => collectDocLines tbl (line - 1) ((line, t, b) :: acc)
 
@@ -464,9 +451,9 @@ ppRequireOne (Require { requireHead = iface, requireArgs = tys }) = match tys
 -- `unique : Ord a => List a -> List a` (#2448).  Only when there is no written
 -- annotation at all (a bare `DFunDef`, or a `let` group) is the inferred scheme
 -- the sole source of truth; its lossiness there is a separate problem.
-valueSig : String -> List (String, Scheme) -> Option Ty -> String
+valueSig : String -> SchemeIndex -> Option Ty -> String
 valueSig name _ (Some ty) = "\{name} : \{ppTyDoc ty}"
-valueSig name schemes None = match lookupScheme name schemes
+valueSig name schemes None = match M.get name schemes
   Some s => "\{name} : \{ppScheme s}"
   None => name
 
@@ -475,19 +462,10 @@ valueSig name schemes None = match lookupScheme name schemes
 -- scheme from the prelude).  OCaml check_program_impl returns results first
 -- and uses List.assoc_opt (first match on a user-first list), so the two
 -- are equivalent.  A last-match here mirrors OCaml's user-binding preference.
-lookupScheme : String -> List (String, Scheme) -> Option Scheme
-lookupScheme name schemes = lookupSchemeGo name schemes None
+type SchemeIndex = M.Map String Scheme
 
-lookupSchemeGo : String ->
-  List (String, Scheme) ->
-  Option Scheme ->
-  Option Scheme
-lookupSchemeGo _ [] acc = acc
-lookupSchemeGo name ((n, s) :: rest) acc =
-  if name == n then
-    lookupSchemeGo name rest (Some s)
-  else
-    lookupSchemeGo name rest acc
+schemeIndex : List (String, Scheme) -> SchemeIndex
+schemeIndex schemes = M.fromList schemes
 
 -- A rendered interface method line: `  name : ty`.
 ppIfaceMethod : IfaceMethod -> String
@@ -506,7 +484,7 @@ ppIfaceMethod (IfaceMethod mname mty _ _) = "  \{mname} : \{ppTyDoc mty}"
 -- genuinely private helpers and stay undocumented, which is why this is a
 -- per-module exception (keyed on which file it is) and not a global
 -- "ignore `pub`" relaxation.
-renderSig : Bool -> Decl -> List (String, Scheme) -> Option (String, String)
+renderSig : Bool -> Decl -> SchemeIndex -> Option (String, String)
 renderSig _ (DTypeSig True name ty _) schemes =
   Some (name, valueSig name schemes (Some ty))
 renderSig _ (DFunDef True name _ _ _ _) schemes =
@@ -576,33 +554,21 @@ dataVisPrivate _ = False
 -- point-free or zero-argument value and a wholly destructuring one show the
 -- signature alone.  An `extern` and an interface method have no clauses and
 -- no head.
-clauseHeads : List Decl -> List (String, String)
-clauseHeads decls = clauseHeadsGo decls []
+clauseHeads : List Decl -> M.Map String String
+clauseHeads decls = clauseHeadsGo decls M.empty
 
-clauseHeadsGo : List Decl -> List (String, List String) -> List (String, String)
-clauseHeadsGo [] acc =
-  map (p => (fst p, renderHead (fst p) (snd p))) (reverseL acc)
+clauseHeadsGo : List Decl -> M.Map String (List String) -> M.Map String String
+clauseHeadsGo [] acc = M.mapWithKey renderHead acc
 clauseHeadsGo ((DFunDef _ name pats _ _ _) :: rest) acc =
   let names = map headArgName pats
-  clauseHeadsGo rest (mergeHead name names acc)
+  clauseHeadsGo
+    rest
+    (M.insertWith (new have => mergeArgs have new) name names acc)
 clauseHeadsGo ((DAttrib _ d) :: rest) acc = clauseHeadsGo (d :: rest) acc
 clauseHeadsGo (_ :: rest) acc = clauseHeadsGo rest acc
 
--- Merge one clause's argument names into the accumulator, position by
--- position, keeping the first named binding at each position.
-mergeHead : String ->
-  List String ->
-  List (String, List String) ->
-  List (String, List String)
-mergeHead name names xs0 = go xs0
-  where
-    go [] = [(name, names)]
-    go ((n, have) :: rest) =
-      if n == name then
-        (n, mergeArgs have names) :: rest
-      else
-        (n, have) :: go rest
-
+-- The argument names of two clauses, position by position, the first named binding at
+-- each position standing.
 mergeArgs : List String -> List String -> List String
 mergeArgs [] ys = ys
 mergeArgs xs [] = xs
@@ -621,8 +587,8 @@ renderHead : String -> List String -> String
 renderHead name args =
   if all (== "_") args then "" else joinWith " " (name :: args)
 
-headFor : String -> List (String, String) -> String
-headFor name heads = optionOr "" (lookupAssoc name heads)
+headFor : String -> M.Map String String -> String
+headFor name heads = optionOr "" (M.get name heads)
 
 -- An abstract export (`export data`, not `public export data`) publishes the
 -- type and keeps its constructors private, so the reference shows the head
@@ -693,8 +659,8 @@ tyHeadName _ = None
 allLetgroupEntries : Bool ->
   List LetBind ->
   Int ->
-  List (String, Scheme) ->
-  List CommentRow ->
+  SchemeIndex ->
+  CommentIndex ->
   List (String, DocEntry)
 allLetgroupEntries False _ _ _ _ = []
 allLetgroupEntries True bindings line schemes tbl =
@@ -702,7 +668,7 @@ allLetgroupEntries True bindings line schemes tbl =
   letgroupEntriesGo bindings schemes doc line
 
 letgroupEntriesGo : List LetBind ->
-  List (String, Scheme) ->
+  SchemeIndex ->
   String ->
   Int ->
   List (String, DocEntry)
@@ -809,8 +775,8 @@ derivesOf _ = None
 derivingEntries : Bool ->
   Decl ->
   Int ->
-  List (String, Scheme) ->
-  List CommentRow ->
+  SchemeIndex ->
+  CommentIndex ->
   (String, List String, List (Option KindAnn), List DeriveRef, DeriveShape) ->
   List (String, DocEntry)
 derivingEntries bare decl line schemes tbl (tyName, params, kinds, derives, shape) =
@@ -835,17 +801,17 @@ derivingEntries bare decl line schemes tbl (tyName, params, kinds, derives, shap
 -- name it declares, and its inferred schemes.
 data Origin = Origin {
   originSurface : M.Map String Surface,
-  originSchemes : List (String, Scheme),
+  originSchemes : SchemeIndex,
 }
 
 -- `Method` carries the interface's head as a constraint, `Filterable f`.
 data Surface = Written Ty | Method String Ty | Declared Decl
 
 noOrigin : Origin
-noOrigin = Origin { originSurface = M.empty, originSchemes = [] }
+noOrigin = Origin { originSurface = M.empty, originSchemes = M.empty }
 
 reexportEntries : Int ->
-  List CommentRow ->
+  CommentIndex ->
   List (String, Origin) ->
   (List String, List UseMember) ->
   List (String, DocEntry)
@@ -873,7 +839,7 @@ reexportSig originMod origin m =
       optionOr
         byOrigin
         (map snd (renderSig False (asReexported m decl) origin.originSchemes))
-    None => match lookupScheme name origin.originSchemes
+    None => match M.get name origin.originSchemes
       Some s => "\{name} : \{ppScheme s}"
       None => byOrigin
 
@@ -935,8 +901,8 @@ originOf runtimeSrc coreSrc roots path =
       originSchemes =
         match (projectEntrySchemes
           (freshLoad (_ => None) p roots runtimeSrc coreSrc))
-          None => []
-          Some ss => pubSchemes ss,
+          None => M.empty
+          Some ss => schemeIndex (pubSchemes ss),
     }
 
 findOriginFile : List String -> String -> <IO> Option String
@@ -962,20 +928,28 @@ extractEntries : Bool ->
   List Comment ->
   List DocEntry
 extractEntries bare decls positions schemes origins comments =
-  let tbl = buildCommentTbl comments
+  let tbl = commentIndex (buildCommentTbl comments)
   let pairs = zipDoc decls positions
   let heads = clauseHeads decls
   let result =
-    extractFold bare heads pairs schemes origins tbl [] (S.fromList [])
+    extractFold
+      bare
+      heads
+      pairs
+      (schemeIndex schemes)
+      origins
+      tbl
+      []
+      (S.fromList [])
   reverseL (fst result)
 
 -- Fold over (decl, pos) pairs.  State: (revEntries, seenNames).  Returns it.
 extractFold : Bool ->
-  List (String, String) ->
+  M.Map String String ->
   List (Decl, DeclPos) ->
-  List (String, Scheme) ->
+  SchemeIndex ->
   List (String, Origin) ->
-  List CommentRow ->
+  CommentIndex ->
   List DocEntry ->
   S.Set String ->
   (List DocEntry, S.Set String)
@@ -1036,9 +1010,9 @@ entryLine (DocEntry _ _ _ _ _ line) = line
 multiEntriesFor : Bool ->
   Decl ->
   Int ->
-  List (String, Scheme) ->
+  SchemeIndex ->
   List (String, Origin) ->
-  List CommentRow ->
+  CommentIndex ->
   Option (List (String, DocEntry))
 multiEntriesFor bare decl line schemes origins tbl = match letgroupOf decl
   Some (isPub, bindings) =>
@@ -1216,7 +1190,7 @@ renderDocProse doc =
 moduleHeaderFrom : Option Int -> List CommentRow -> String
 moduleHeaderFrom _ [] = ""
 moduleHeaderFrom firstDecl (tbl@((startLine, _, _) :: _)) =
-  let rows = collectHeaderLines tbl startLine
+  let rows = collectHeaderLines (commentIndex tbl) startLine
   if any (startLine + length rows >= _) firstDecl then "" else markedDoc rows
 
 firstDeclLine : List Decl -> List DeclPos -> Option Int
@@ -1229,8 +1203,8 @@ isPlainImport : Decl -> Bool
 isPlainImport (DUse isPub _ _) = not isPub
 isPlainImport _ = False
 
-collectHeaderLines : List CommentRow -> Int -> List CommentRow
-collectHeaderLines tbl line = match lookupLineLast tbl line
+collectHeaderLines : CommentIndex -> Int -> List CommentRow
+collectHeaderLines tbl line = match M.get line tbl
   None => []
   Some (t, b) => (line, t, b) :: collectHeaderLines tbl (line + 1)
 

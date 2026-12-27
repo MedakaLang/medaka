@@ -41,6 +41,7 @@ frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
 frontend.syntax_source
+frontend.typo_index
 frontend.visibility
 support.char
 support.content_digest

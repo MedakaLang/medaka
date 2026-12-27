@@ -1,7 +1,7 @@
 -- Sibling test module for `compiler/tools/mcp.mdk` ([P-TEST-SIBLING]): what medaka_check
 -- answers for several files at once.
 
-import fs.{createSymlink, withTempDir}
+import fs.{createSymlink, removeFile, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
 import test.{
@@ -1620,3 +1620,295 @@ test "a manifest's dependency is read as the loader reads it, whatever else it q
         "names the manifest of the app"
         (any (endsWith "app/medaka.toml"))
         found.chManifests)
+
+-- Two impls that overlap in a program are a verdict on that program's whole
+-- graph.  A load of several entries together has it filed under no entry.
+overlapFiles : List (String, String)
+overlapFiles = [
+  ("medaka.toml", package "job"),
+  ("iface.mdk", "export interface Conv a b where\n  conv : a -> b -> String\n"),
+  (
+    "amod.mdk",
+    "import iface.{Conv}\n\npublic export data A = A\n\nimpl Conv A b where\n  conv _ _ = \"a\"\n",
+  ),
+  ("bmod.mdk", "public export data B = B\n"),
+  (
+    "main.mdk",
+    "import amod.{A(..)}\nimport bmod.{B(..)}\n\nmain = println \"m\"\n",
+  ),
+  (
+    "bmod_test.mdk",
+    "import bmod.{B(..)}\nimport test.{expectTrue}\n\ntest \"t\" = expectTrue True\n",
+  ),
+]
+
+test "impls that come to overlap in one of several programs are an error of the change" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) overlapFiles) && all ran (gitSteps dir) then
+      let before = checkOf dir
+      let edited = writeIn dir (
+        "bmod.mdk",
+        "import iface.{Conv}\n\npublic export data B = B\n\nimpl Conv a B where\n  conv _ _ = \"b\"\n",
+      )
+      let found = checkOf dir
+      [
+        ("nothing differs at first", expectEqual 0 before.cdErrors),
+        ("setup", expectTrue (isOk edited)),
+        (
+          "the program that reads both impls is refused",
+          expectTextContainsAll
+            ["main.mdk", "T-CONFLICTING-IMPL", "overlapping impls of Conv"]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a changed file beside a test that does not import it is checked for itself" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", package "job"),
+      ("foo.mdk", "helper : Int -> Int\nhelper x = x + 1\n"),
+      (
+        "foo_test.mdk",
+        "import test.{expectTrue}\n\ntest \"t\" = expectTrue True\n",
+      ),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let edited =
+        writeIn dir ("foo.mdk", "helper : Int -> Int\nhelper x = \"boom\"\n")
+      let found = checkOf dir
+      [
+        ("setup", expectTrue (isOk edited)),
+        (
+          "its error is found",
+          expectTextContainsAll
+            ["foo.mdk:2:11", "T-TYPE-MISMATCH"]
+            (unlines found.cdLines),
+        ),
+        ("and counts", expectEqual 1 found.cdErrors),
+        (
+          "the test, whose load does not read the file, is not said to reach it",
+          expectEqual [] (filter (contains "foo_test.mdk") found.cdLines),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a file that is gone is a change to the files of the project above that import it" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", package "job"),
+      ("main.mdk", "import sub.util.{u}\n\nmain = println u\n"),
+      ("apart.mdk", "main = println 3\n"),
+      ("sub/util.mdk", "export\nu : Int\nu = 1\n"),
+      ("sub/near.mdk", "import sub.util.{u}\n\nexport\nn : Int\nn = u\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let removed = ran ["-C", dir, "rm", "-q", "sub/util.mdk"]
+      let seen = changedSince "\{dir}/sub" "HEAD"
+      let found =
+        checkWithDependents
+          (newSession ())
+          (toolchain ())
+          50
+          None
+          "\{dir}/sub"
+          (resultOrElse (_ => change [] [] []) seen)
+      [
+        ("setup", expectTrue removed),
+        (
+          "the importers are looked for in the whole project, and named from the directory",
+          expectEqual
+            (Ok ({ change [] [] ["\{dir}/sub/util.mdk"] |
+              chNames = ["util"],
+              chImporters = ["\{dir}/main.mdk", "\{dir}/sub/near.mdk"],
+              chSearched = Some dir,
+            }))
+            seen,
+        ),
+        (
+          "the answer says where it looked",
+          expectTextContainsAll
+            [
+              "The 2 files in the project at \{dir} whose imports name `util` are checked as changed files.",
+              "main.mdk",
+              "unknown module: sub.util",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the errors count", expectEqual 2 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "with the manifest above gone, the files under the directory are programs of their own" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", package "job"),
+      ("util.mdk", "export\nu : Int\nu = 1\n"),
+      ("sub/main.mdk", "import util.{u}\n\nmain = println u\n"),
+      ("sub/kept/medaka.toml", package "kept"),
+      ("sub/kept/other.mdk", "main = println 2\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let manifest = "\{dir}/medaka.toml"
+      let removed = ran ["-C", dir, "rm", "-q", "medaka.toml"]
+      let seen = changedSince "\{dir}/sub" "HEAD"
+      let found =
+        checkWithDependents
+          (newSession ())
+          (toolchain ())
+          50
+          None
+          "\{dir}/sub"
+          (resultOrElse (_ => change [] [] []) seen)
+      [
+        ("setup", expectTrue removed),
+        (
+          "the files it held under the directory are freed",
+          expectEqual
+            (Ok ({ change [] [manifest] [] |
+              chFreed = ["\{dir}/sub/kept/other.mdk", "\{dir}/sub/main.mdk"],
+            }))
+            seen,
+        ),
+        (
+          "the one with no manifest of its own is checked alone",
+          expectEqual ["\{dir}/sub/main.mdk"] found.cdAlone,
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a module that is gone from a package is a change to the project that reads the package" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
+      ("main.mdk", "import lib.sub.util.{u}\n\nmain = println u\n"),
+      ("lib/medaka.toml", package "lib"),
+      ("lib/sub/util.mdk", "export\nu : Int\nu = 1\n"),
+      ("lib/sub/keep.mdk", "export\nk : Int\nk = 2\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let removed = ran ["-C", dir, "rm", "-q", "lib/sub/util.mdk"]
+      let found = checkOf "\{dir}/lib/sub"
+      [
+        ("setup", expectTrue removed),
+        (
+          "the program that imports the module through the package is refused",
+          expectTextContainsAll
+            [
+              "No file in the project at \{dir}/lib writes an import that names `util`.",
+              "Checked the 1 file that imports a package the change reaches (`lib`)",
+              "main.mdk",
+              "has no module `sub.util`",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+-- Two modules bind one C symbol at two signatures.  No program reads both, so
+-- no program has the error; a load of both programs together does.
+symbolFiles : List (String, String)
+symbolFiles = [
+  ("medaka.toml", package "job"),
+  ("base.mdk", "export\nbase : Int\nbase = 1\n"),
+  (
+    "ma.mdk",
+    "import base.{base}\n\nexport extern cfn : Int -> <FFI \"c\"> Int\n\nexport\na : Int\na = base\n",
+  ),
+  (
+    "mb.mdk",
+    "import base.{base}\n\nexport extern cfn : String -> <FFI \"c\"> Int\n\nexport\nb : Int\nb = base\n",
+  ),
+  ("pa.mdk", "import ma.{a}\n\nmain = println a\n"),
+  ("pb.mdk", "import mb.{b}\n\nmain = println b\n"),
+]
+
+test "an error that only a load of unrelated programs together has is no error of the change" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) symbolFiles) && all ran (gitSteps dir) then
+      let edited = writeIn dir ("base.mdk", "export\nbase : Int\nbase = 2\n")
+      let found = checkOf dir
+      [
+        ("setup", expectTrue (isOk edited)),
+        (
+          "each program is checked, and none is refused",
+          expectTextContainsAll ["no errors"] (unlines found.cdLines),
+        ),
+        ("nothing counts", expectEqual 0 found.cdErrors),
+        (
+          "and the verdict of the load together is not reported",
+          expectEqual
+            []
+            (filter (contains "T-FFI-SYMBOL-SIGNATURE") found.cdLines),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a link that stands for another directory of a package is a change to the project that reads the package" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
+      (
+        "main.mdk",
+        "import lib.sub.util.{u}\n\nmain = println (intToString u)\n",
+      ),
+      ("lib/medaka.toml", package "lib"),
+      ("lib/v1/util.mdk", "export\nu : Int\nu = 1\n"),
+      ("lib/v2/util.mdk", "export\nu : String\nu = \"s\"\n"),
+    ]
+    if all isOk (map (writeIn dir) files)
+      && isOk (createSymlink "v1" "\{dir}/lib/sub")
+      && all ran (gitSteps dir) then
+      let before = checkOf "\{dir}/lib"
+      let turned =
+        ran ["-C", dir, "rm", "-q", "--cached", "lib/sub"]
+          && isOk (removeFile "\{dir}/lib/sub")
+          && isOk (createSymlink "v2" "\{dir}/lib/sub")
+          && ran ["-C", dir, "add", "lib/sub"]
+      let found = checkOf "\{dir}/lib"
+      [
+        ("nothing differs at first", expectEqual 0 before.cdErrors),
+        ("setup", expectTrue turned),
+        (
+          "the program that imports through the link is refused",
+          expectTextContainsAll
+            [
+              "Checked the 1 file that imports a package the change reaches (`lib`)",
+              "main.mdk",
+              "T-TYPE-MISMATCH",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"

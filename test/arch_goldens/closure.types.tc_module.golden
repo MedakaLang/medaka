@@ -11,6 +11,7 @@ frontend.resolve
 frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
+frontend.typo_index
 frontend.visibility
 support.char
 support.diag_codes

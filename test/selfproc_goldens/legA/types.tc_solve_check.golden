@@ -87,8 +87,6 @@ keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
 literalImportHint : ModuleCtx -> List Mono -> Option String
 liveCallObls : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
-liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
-liveNumVarGo : Int -> List UObligation -> Option Mono
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
 localAbsSlots : ModuleCtx -> Int -> Int -> List Int -> List PredicateSlot
 maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -> ScopeId -> Scheme -> Unit
