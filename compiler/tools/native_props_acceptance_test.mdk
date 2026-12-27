@@ -201,6 +201,38 @@ test "a property that panics leaves the others their own verdicts on both engine
           ["eval", "native"])
         (runReport ["--engines", "eval,native"] target))
 
+-- Half of each value from 999 down to 501 passes, so the least value that fails is
+-- 499 single steps away.
+test "a long shrink reaches the least counterexample on both engines" =
+  withFixtures
+    [
+      (
+        "main.mdk",
+        unlines [
+          "data Money = Money Int deriving (Debug)",
+          "impl Arbitrary Money where",
+          "  arbitrary () = Money 999",
+          "  shrink (Money n) = [Money (n / 2), Money (n - 1)]",
+          "prop \"cheap\" (m : Money) = match m",
+          "  Money n => n < 500",
+        ],
+      ),
+    ]
+    (target =>
+      let details = match runReport ["--engines", "eval,native"] target
+        Err e => [Some e]
+        Ok (_, report) => map (field "detail") (propertyReports report)
+      expectEqual [Some "m = Money 500", Some "m = Money 500"] details)
+
+test "a failing property without parameters has no inputs to show on either engine" =
+  withFixtures
+    [("main.mdk", "prop \"never\" = False\n")]
+    (target =>
+      let details = match runReport ["--engines", "eval,native"] target
+        Err e => [Some e]
+        Ok (_, report) => map (field "detail") (propertyReports report)
+      expectEqual [Some "no inputs", Some "no inputs"] details)
+
 test "custom shrinking runs on both property engines" =
   withFixtures
     [

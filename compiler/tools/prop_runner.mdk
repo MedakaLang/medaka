@@ -63,6 +63,8 @@ import tools.prop_plan.{
   shrinkActions,
   IntShrinkStep(..),
   intShrinkSteps,
+  noInputsDetail,
+  shrinkFuel,
 }
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
@@ -782,14 +784,6 @@ zipNames (name :: names) (value :: values) =
 
 -- ── greedy shrink ───────────────────────────────────────────────────────────
 
--- Fuel cap: defense-in-depth against a future shrink arm reintroducing a
--- non-decreasing candidate (as `shrinkInt` did before this cap existed — see
--- #1307). A correct arm never comes close to this many steps; if one ever
--- cycles again, shrinking now stops and reports the best candidate found so
--- far instead of hanging forever.
-shrinkFuel : Int
-shrinkFuel = 10000
-
 -- Returns (candidate, fuelExhausted) rather than printing directly:
 -- shrinkLoop/shrinkLoopFuel stay effect-POLYMORPHIC (<e>, whatever the prop
 -- body under test performs — NOT necessarily <IO>), mirroring every other
@@ -1230,7 +1224,7 @@ renderCounterexample : PlanEnv ->
   List GenPlan ->
   List (String, Value e) ->
   String
-renderCounterexample _ _ [] = ""
+renderCounterexample _ _ [] = noInputsDetail
 renderCounterexample env (plan :: _plans) [(name, value)] =
   "\{name} = \{renderPlanValue env plan value}"
 renderCounterexample env (plan :: plans) ((name, value) :: rest) = stringConcat

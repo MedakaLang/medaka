@@ -1,5 +1,5 @@
 # META
-source_lines=1735
+source_lines=1747
 stages=DESUGAR,MARK
 # SOURCE
 -- The engine-neutral property planning layer.
@@ -1729,6 +1729,18 @@ shrinkActions (GResult _ _) = [ShrinkChildren]
 shrinkActions (GNominal _ _) = [ReplaceEarlierNullary, ShrinkChildren]
 shrinkActions _ = []
 
+-- What stands for the counterexample of a property that takes no input.
+export
+noInputsDetail : String
+noInputsDetail = "no inputs"
+
+-- How many reductions one counterexample's shrinking takes at most, on every
+-- engine: a `shrink` that offers a value no smaller than its argument stops here,
+-- with the last failing value, instead of running forever.
+export
+shrinkFuel : Int
+shrinkFuel = 10000
+
 -- Integer candidates need source-level rendering natively, so their order is
 -- a separate shared policy.  The adapters map the same three steps to their
 -- own representation; toward-zero is deliberately last, after zero and half.
@@ -2269,6 +2281,10 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "shrinkActions" ((PCon "GResult" PWild PWild)) (EListLit (EVar "ShrinkChildren")))
 (DFunDef false "shrinkActions" ((PCon "GNominal" PWild PWild)) (EListLit (EVar "ReplaceEarlierNullary") (EVar "ShrinkChildren")))
 (DFunDef false "shrinkActions" (PWild) (EListLit))
+(DTypeSig true "noInputsDetail" (TyCon "String"))
+(DFunDef false "noInputsDetail" () (ELit (LString "no inputs")))
+(DTypeSig true "shrinkFuel" (TyCon "Int"))
+(DFunDef false "shrinkFuel" () (ELit (LInt 10000)))
 (DData Public "IntShrinkStep" () ((variant "IntToZero" (ConPos)) (variant "IntHalf" (ConPos)) (variant "IntTowardZero" (ConPos))) ())
 (DTypeSig true "intShrinkSteps" (TyApp (TyCon "List") (TyCon "IntShrinkStep")))
 (DFunDef false "intShrinkSteps" () (EListLit (EVar "IntToZero") (EVar "IntHalf") (EVar "IntTowardZero")))
@@ -2804,6 +2820,10 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "shrinkActions" ((PCon "GResult" PWild PWild)) (EListLit (EVar "ShrinkChildren")))
 (DFunDef false "shrinkActions" ((PCon "GNominal" PWild PWild)) (EListLit (EVar "ReplaceEarlierNullary") (EVar "ShrinkChildren")))
 (DFunDef false "shrinkActions" (PWild) (EListLit))
+(DTypeSig true "noInputsDetail" (TyCon "String"))
+(DFunDef false "noInputsDetail" () (ELit (LString "no inputs")))
+(DTypeSig true "shrinkFuel" (TyCon "Int"))
+(DFunDef false "shrinkFuel" () (ELit (LInt 10000)))
 (DData Public "IntShrinkStep" () ((variant "IntToZero" (ConPos)) (variant "IntHalf" (ConPos)) (variant "IntTowardZero" (ConPos))) ())
 (DTypeSig true "intShrinkSteps" (TyApp (TyCon "List") (TyCon "IntShrinkStep")))
 (DFunDef false "intShrinkSteps" () (EListLit (EVar "IntToZero") (EVar "IntHalf") (EVar "IntTowardZero")))

@@ -51,7 +51,8 @@ import tools.prop_plan.{
   softCtorWeights, builtinOrigin, intMin, intMax, structuralRngModulus,
   structuralRngMultiplier, structuralRngIncrement, structuralRngMixMultiplier1,
   structuralRngMixMultiplier2, structuralRngWordModulus, structuralRngWordHalf,
-  ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps
+  ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps,
+  shrinkFuel, noInputsDetail
 }
 import tools.prop_runner.{
   PropResult(..), PropStatus(..), PropFailureKind(..), filterProps,
@@ -2268,7 +2269,7 @@ plannedFailureLines : String ->
   List GenPlan ->
   List String
 plannedFailureLines nonce i [] _ = [
-  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"counterexample\", (_ => False))",
+  "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else (False, \"\{noInputsDetail}\", (_ => False))",
 ]
 plannedFailureLines nonce i ps plans = [
   "    if ok then \{runName nonce i} (\{generatedPrefix nonce}cases - 1) else \{plannedShrinkStart nonce i ps plans}",
@@ -2276,7 +2277,7 @@ plannedFailureLines nonce i ps plans = [
 
 plannedShrinkStart : String -> Int -> List PropParam -> List GenPlan -> String
 plannedShrinkStart nonce i ps _plans =
-  "\{shrinkName nonce i} 100 \{joinWith " " (paramSlots nonce i ps)}"
+  "\{shrinkName nonce i} \{intToString shrinkFuel} \{joinWith " " (paramSlots nonce i ps)}"
 
 -- The run of property [i] on the arguments its shrinking ended at, which the
 -- probe's `main` calls once between the replay sentinels.
@@ -2394,7 +2395,7 @@ plannedDetailSlots : String ->
   List PropParam ->
   List GenPlan ->
   String
-plannedDetailSlots _ _ _ [] _ = "\"counterexample\""
+plannedDetailSlots _ _ _ [] _ = "\"\{noInputsDetail}\""
 plannedDetailSlots nonce graph i ps plans =
   plannedDetailSlotsGo nonce graph i ps plans 0
 
