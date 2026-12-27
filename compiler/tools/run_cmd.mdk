@@ -122,7 +122,7 @@ runHelpText = stringConcat [
   "A VM run keeps the bytecode it prepared in the cache directory, so the next\n",
   "run of an unchanged program does not check it again. MEDAKA_NO_RUN_CACHE=1\n",
   "turns that off.\n", "\n",
-  "Args after <file.mdk> are passed through to the program's own `args`. A flag\n",
+  "Args after <file.mdk> are passed through to the program's own `args`. `--policy`,\n",
   "of `run` among them is noted on stderr, unless a `--` stands before it.\n",
   "`medaka run -` reads the program from standard input (a heredoc), so the\n",
   "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n",

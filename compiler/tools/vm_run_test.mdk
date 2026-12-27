@@ -588,7 +588,7 @@ test "VM CLI preserves imports and the program argument boundary" = withScratchD
         expectEqual
           (Ok (0, "42\n", ""))
           (boundedVerb (underRoot "medaka") [
-            "run", "--engine=vm", path, "--json", "--engine=oops"
+            "run", "--engine=vm", path, "--json", "--target=oops"
           ]))
 
 test "VM CLI retains type errors and target policy refusals" = withScratchDir
@@ -668,11 +668,11 @@ test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
       expectEqual
         (Ok (
           0,
-          "([hé🐟, --json, --engine=eval], [hé🐟, --json, --engine=eval])\n",
+          "([hé🐟, --json, --target=x], [hé🐟, --json, --target=x])\n",
           "",
         ))
         (boundedVerb (underRoot "medaka") [
-          "run", "--engine=vm", path, "hé🐟", "--json", "--engine=eval"
+          "run", "--engine=vm", path, "hé🐟", "--json", "--target=x"
         ]),
     ])
 

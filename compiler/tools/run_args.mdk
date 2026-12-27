@@ -32,16 +32,21 @@ runArgvFilter (name :: rest)
   | isSwitch name || isGluedValued name = runArgvFilter rest
 runArgvFilter argv = argv
 
--- What to say where [args], the arguments of the program at [target], hold a flag of
--- `run` itself, which only counts before the file.  A `--` says that what follows is
+-- The flags that change what a run may do or what runs it.  The others of `run`, such as
+-- `--json`, are names a program often gives flags of its own.
+notedFlags : List String
+notedFlags = ["--policy", "--no-confine", "--engine"]
+
+-- What to say where [args], the arguments of the program at [target], hold one of
+-- `notedFlags`, which only counts before the file.  A `--` says that what follows is
 -- the program's.
 export
 misplacedFlagNote : String -> List String -> Option String
 misplacedFlagNote target args =
   match (args
     |> takeWhile (/= "--")
-    |> filter (a => isSwitch a || isValuedFlag a || isGluedValued a)
     |> filterMap (head << split "=")
+    |> filter (a => elem a notedFlags)
     |> unique)
     [] => None
     flags =>
