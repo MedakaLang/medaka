@@ -6,12 +6,12 @@
 data Box (e : Effect) a = Box a
 
 data R (p : Authority FileRead) =
-  | A { f : Box <> Int @p }
-  | B { f : Box <Stdout> Int }
+  | A { f : Box <> (String @p) }
+  | B { f : Box <Stdout> String }
 
 start : R p
-start = B { f = Box 1 }
+start = B { f = Box "x" }
 
 main : Unit
 main = match start.f
-  Box n => println (debug n)
+  Box n => println n

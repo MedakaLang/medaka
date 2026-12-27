@@ -335,6 +335,14 @@ normalize m = match m
     Unbound _ _ => m
   _ => m
 
+-- Whether [ty] is the builtin `String`, under whatever qualifiers.
+export
+isTextType : Mono -> Bool
+isTextType ty = match normalize ty
+  TQual inner _ => isTextType inner
+  TCon n o => sameTyConHead n o "String" OriginBuiltin
+  _ => False
+
 -- [cell] is a `Link` to [t]: resolve [t] to its root, re-point [cell] STRAIGHT at
 -- that root, and return it.  The write happens only when the chain is longer than
 -- one hop — a direct link is already compressed, so re-writing it would be pure cost.
@@ -944,11 +952,13 @@ ppTyFunArg : Ty -> String
 ppTyFunArg (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyFunArg t = ppTy t
 
--- argument of application: wrap TyFun (prec>=1) and TyApp (prec>=2)
+-- argument of application: wrap TyFun (prec>=1), TyApp (prec>=2) and a
+-- qualified type, whose qualifier would otherwise read as the application's
 export
 ppTyAtom : Ty -> String
 ppTyAtom (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyAtom (TyApp a b) = "(" ++ ppTy (TyApp a b) ++ ")"
+ppTyAtom (t@(TyQual _ _ _)) = "(\{ppTy t})"
 ppTyAtom t = ppTy t
 
 export

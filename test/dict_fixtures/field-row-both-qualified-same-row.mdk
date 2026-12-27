@@ -4,14 +4,14 @@
 data Act (e : Effect) = Act (Unit -> <e> Unit)
 
 data R (p : Authority FileRead) =
-  | A { f : Act <Stdout> @p }
-  | B { f : Act <Stdout> @p }
+  | A { f : (Act <Stdout>, String @p) }
+  | B { f : (Act <Stdout>, String @p) }
 
 runIt : R p -> <Stdout> Unit
 runIt r = match r.f
-  Act g => g ()
+  (Act g, _) => g ()
 
-start = B { f = Act (_ => println "CONTROL-OK") }
+start = B { f = (Act (_ => println "CONTROL-OK"), "cfg/a") }
 
 main : <Stdout> Unit
 main = runIt start

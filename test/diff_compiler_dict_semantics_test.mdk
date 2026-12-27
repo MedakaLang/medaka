@@ -5998,7 +5998,7 @@ table = [
   Row {
     entry = "field-row-one-side-qualified-rejected.mdk",
     label =
-      "the effect-row erasure in given matching must not reach the field-consistency check: `A { f : Act <> @p } | B { f : Act <Stdout> }` differ in their row, so T-FIELD-TYPE-DIFFERS. With the one-sided qualifier peeled by `monoSameGiven` the rows were erased, check passed and the pure `runIt` printed EFFECT-LEAKED on run and build",
+      "the effect-row erasure in given matching must not reach the field-consistency check: `A { f : (Act <>, String @p) } | B { f : (Act <Stdout>, String) }` differ in their row, so T-FIELD-TYPE-DIFFERS. With the one-sided qualifier peeled by `monoSameGiven` the rows were erased, check passed and the pure `runIt` printed EFFECT-LEAKED on run and build",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
@@ -6009,7 +6009,7 @@ table = [
   Row {
     entry = "field-row-one-side-qualified-box-rejected.mdk",
     label =
-      "the row above without a function: `Box <> Int @p` vs `Box <Stdout> Int` is still two field types, T-FIELD-TYPE-DIFFERS",
+      "the row above without a function: `Box <> (String @p)` vs `Box <Stdout> String` is still two field types, T-FIELD-TYPE-DIFFERS",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
@@ -6020,7 +6020,7 @@ table = [
   Row {
     entry = "field-row-one-side-qualified-same-row.mdk",
     label =
-      "a type with no qualifier is the type at its domain's top, so `A { f : Act <Stdout> @p } | B { f : Act <Stdout> }` is two field types at one row, T-FIELD-TYPE-DIFFERS",
+      "a type with no qualifier is the type at its domain's top, so `A { f : (Act <Stdout>, String @p) } | B { f : (Act <Stdout>, String) }` is two field types at one row, T-FIELD-TYPE-DIFFERS",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
