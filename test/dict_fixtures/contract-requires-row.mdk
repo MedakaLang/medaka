@@ -1,0 +1,26 @@
+-- EFFECTS §6.9: the row the requires of an instance names is the head's, for each of its methods.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Make k r where
+  make : k -> r
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+impl Make Int (Job <>) where
+  make _ = Job quiet
+data Key k (e : Effect) = Key k
+interface G s r where
+  g : s -> r
+impl G (Key k e) (Job e) requires Make k (Job e) where
+  g (Key k) = make k
+loudKey : Key Bool <Stdout>
+loudKey = Key True
+quietKey : Key Int <>
+quietKey = Key 1
+main = println (run (g loudKey) + run (g quietKey))

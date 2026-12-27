@@ -1,0 +1,25 @@
+-- EFFECTS §6.9: the calls of `conv` in `g` differ only in rows that nothing else names, and
+-- one dictionary and one row answer them all; `h` keeps apart two rows its type tells apart.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g k x = work (conv k x) + work (conv k x)
+h k x y = (conv k x, conv k y)
+pure : Unit -> <> Int
+pure () = match h 1 (Job loud) (Job quiet)
+  (_, y) => work y
+top : Unit -> <Stdout> Int
+top () = g 1 (Job loud)
+main =
+  println (top ())
+  println (pure ())

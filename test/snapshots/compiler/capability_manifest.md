@@ -1,5 +1,5 @@
 # META
-source_lines=182
+source_lines=188
 stages=DESUGAR,MARK
 # SOURCE
 -- Checked capability data contains no inference cells or query functions.
@@ -43,9 +43,15 @@ public export data FrozenAtom = FrozenAtom {
   domainTop : Param,
   authority : FrozenAuthority,
 }
+-- [unanswered] are the goals of the entry's context that decide what more it performs and
+-- that no instance of the program answers: what the entry does is known only once an
+-- importer declares one.  [answered] are those that an instance of the program does answer:
+-- the manifest covers what these instances perform, and one a host declares is the host's.
 public export data CapabilityManifest = CapabilityManifest {
   request : ManifestRequest,
   atoms : List FrozenAtom,
+  unanswered : List String,
+  answered : List String,
 }
 public export data ManifestDefect = ManifestDefect String
 
@@ -200,7 +206,7 @@ validateAxes _ variables _ =
 (DData Public "FrozenVariable" () ((variant "FrozenVariable" (ConNamed (field "localId" (TyCon "Int")) (field "domainTop" (TyCon "Param")) (field "patternOnly" (TyCon "Bool")) (field "sourceName" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "FrozenAuthority" () ((variant "FrozenConst" (ConPos (TyCon "Param"))) (variant "FrozenVar" (ConPos (TyCon "FrozenVariable"))) (variant "FrozenJoin" (ConPos (TyApp (TyCon "List") (TyCon "FrozenAuthority")))) (variant "FrozenProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FrozenAuthority")))))) ())
 (DData Public "FrozenAtom" () ((variant "FrozenAtom" (ConNamed (field "label" (TyCon "String")) (field "origin" (TyCon "TyConOrigin")) (field "domainTop" (TyCon "Param")) (field "authority" (TyCon "FrozenAuthority"))))) ())
-(DData Public "CapabilityManifest" () ((variant "CapabilityManifest" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "atoms" (TyApp (TyCon "List") (TyCon "FrozenAtom")))))) ())
+(DData Public "CapabilityManifest" () ((variant "CapabilityManifest" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "atoms" (TyApp (TyCon "List") (TyCon "FrozenAtom"))) (field "unanswered" (TyApp (TyCon "List") (TyCon "String"))) (field "answered" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "ManifestDefect" () ((variant "ManifestDefect" (ConPos (TyCon "String")))) ())
 (DTypeSig true "entryKeyEqual" (TyFun (TyCon "EntryKey") (TyFun (TyCon "EntryKey") (TyCon "Bool"))))
 (DFunDef false "entryKeyEqual" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "moduleId") (EFieldAccess (EVar "b") "moduleId")) (EBinOp "==" (EFieldAccess (EVar "a") "binding") (EFieldAccess (EVar "b") "binding"))))
@@ -255,7 +261,7 @@ validateAxes _ variables _ =
 (DData Public "FrozenVariable" () ((variant "FrozenVariable" (ConNamed (field "localId" (TyCon "Int")) (field "domainTop" (TyCon "Param")) (field "patternOnly" (TyCon "Bool")) (field "sourceName" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "FrozenAuthority" () ((variant "FrozenConst" (ConPos (TyCon "Param"))) (variant "FrozenVar" (ConPos (TyCon "FrozenVariable"))) (variant "FrozenJoin" (ConPos (TyApp (TyCon "List") (TyCon "FrozenAuthority")))) (variant "FrozenProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FrozenAuthority")))))) ())
 (DData Public "FrozenAtom" () ((variant "FrozenAtom" (ConNamed (field "label" (TyCon "String")) (field "origin" (TyCon "TyConOrigin")) (field "domainTop" (TyCon "Param")) (field "authority" (TyCon "FrozenAuthority"))))) ())
-(DData Public "CapabilityManifest" () ((variant "CapabilityManifest" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "atoms" (TyApp (TyCon "List") (TyCon "FrozenAtom")))))) ())
+(DData Public "CapabilityManifest" () ((variant "CapabilityManifest" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "atoms" (TyApp (TyCon "List") (TyCon "FrozenAtom"))) (field "unanswered" (TyApp (TyCon "List") (TyCon "String"))) (field "answered" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "ManifestDefect" () ((variant "ManifestDefect" (ConPos (TyCon "String")))) ())
 (DTypeSig true "entryKeyEqual" (TyFun (TyCon "EntryKey") (TyFun (TyCon "EntryKey") (TyCon "Bool"))))
 (DFunDef false "entryKeyEqual" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "moduleId") (EFieldAccess (EVar "b") "moduleId")) (EBinOp "==" (EFieldAccess (EVar "a") "binding") (EFieldAccess (EVar "b") "binding"))))

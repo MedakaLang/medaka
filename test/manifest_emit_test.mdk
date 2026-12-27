@@ -13,7 +13,7 @@ import string as S
 import string.{join, trim, lines}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectEqualText,
-  expectSatisfies, expectTextContainsAll, fail, pass
+  expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
 }
 
 fixture : String -> <IO> String
@@ -418,6 +418,206 @@ refusedUnder source grantsOf needles = withScratchDir
       expectEqual (1, "") (code, out),
       expectTextContainsAll needles err,
     ])
+
+-- An instance determines a variable of the entry's context, and a host chooses none.
+test "manifest_emit: a variable of the entry's context is charged with what an instance gives it" =
+  let shows fn capabilities =
+    golden "context_row_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  let open fn capabilities goal =
+    shows fn "\{capabilities}\{hostsInstance goal}"
+  expectEach [
+    (
+      "the goal writes the row",
+      open "written" "\nStdout = true" "Conv a (Job <Stdout | e>) (Job e2)",
+    ),
+    (
+      "the value handed back runs it",
+      open "handed" "\nStdout = true" "Conv a (Job <Stdout | e>) b",
+    ),
+    (
+      "a signature writes the goal",
+      open
+        "stated"
+        "\nStdout = true"
+        "Conv Int (Unit -> <Stdout> Int) (a -> <e> b)",
+    ),
+    (
+      "an instance's head writes it",
+      open "fromHead" "\nStderr = true" "Pick a b (Job e)",
+    ),
+    (
+      "a premise's instance does",
+      open "fromPremise" "\nStderr = true" "Lift a (Wrap b) (Wrap (Job e))",
+    ),
+    (
+      "a field of what an instance gives has it",
+      open "held" "\nStderr = true\nStdout = true" "Pick a Bool b",
+    ),
+    (
+      "no instance and no goal writes one",
+      open "passed" "" "Conv a b (Job e)",
+    ),
+    ("the host's callback has it", shows "called" ""),
+    (
+      "an authority is not known, so the label is whole",
+      open
+        "looked"
+        "\nEnv = true  # unresolved: authority variable `p`"
+        "Conv a (Key p) (Key b)",
+    ),
+  ]
+
+-- The remark that the manifest leaves an instance of the host's own for [goal] to the host.
+hostsInstance : String -> String
+hostsInstance goal =
+  "\n# open: `\{goal}` is answered by the instances of the program, and one that a host declares for it is the host's own code, which this does not cover"
+
+unansweredGoal : String -> String
+unansweredGoal goal =
+  "\n# unresolved: no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
+
+-- A method's type has the predicate of its interface, which chooses the code that runs.
+test "manifest_emit: a method as the entry is charged with its instances" =
+  let shows fn =
+    golden
+      "open_goal_plugin.mdk"
+      fn
+      "[package.capabilities]\nStdout = true\{hostsInstance "Make a b"}"
+  expectEach [
+    ("the interface's predicate", shows "make"),
+    ("the method's own context", shows "remake"),
+    (
+      "goals of one variable, whose type the caller names",
+      golden "open_goal_plugin.mdk" "summed" "[package.capabilities]",
+    ),
+  ]
+
+-- An instance answers a goal when its premises have answers that end.
+test "manifest_emit: an instance that needs its own answer answers nothing" =
+  let shows fn capabilities =
+    golden "open_goal_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  expectEach [
+    ("one instance", shows "looped" (unansweredGoal "Loop (Box a) b")),
+    (
+      "two instances, each through the other",
+      shows
+        "pinged"
+        "\{unansweredGoal "Ping (Box a) b"}\{unansweredGoal "Pong (Box a) b"}",
+    ),
+    (
+      "another instance ends the recursion",
+      shows "ended" "\nStderr = true\{hostsInstance "Deep (Box a) b"}",
+    ),
+  ]
+
+-- What `manifest --fn plugin` prints for `main.mdk` of the tree [files], judged by [holds].
+pluginShows : List (String, String) ->
+  (String -> Expectation) ->
+  <Exec, IO> Expectation
+pluginShows files holds = withScratchDir (dir =>
+  let args = ["manifest", "\{dir}/main.mdk", "--fn", "plugin"]
+  let ran = do
+    _ <- writeTree dir files
+    boundedInTree 90 (medakaBin ()) args
+  match ran
+    Err e => fail e
+    Ok (0, out, _) => holds out
+    Ok (code, _, err) => fail "exited \{code}: \{err}")
+
+jobAndMk : String
+jobAndMk =
+  """
+data Job (e : Effect) = Job (Unit -> <e> Int)
+data Box a = Box a
+interface Mk k r where
+  mk : k -> r
+"""
+
+-- [Mk T0 r] is answered through [n] instances, each by the next.
+chainOf : Int -> String
+chainOf n =
+  let types = map (i => "data T\{i} = T\{i}\n") [0..=n]
+  let link i =
+    "impl Mk T\{i} r requires Mk T\{i + 1} r where\n  mk _ = mk T\{i + 1}\n"
+  let end =
+    """
+impl Mk T\{n} (Job <Stderr>) where
+  mk _ = Job (_ => 1)
+plugin : Mk T0 r => Int -> r
+plugin _ = mk T0
+main = println 1
+"""
+  "\{jobAndMk}\{join "" types}\{join "" (map link [0..n])}\{end}"
+
+test "manifest_emit: a long chain of premises is followed to its end" =
+  pluginShows
+    [("main.mdk", chainOf 40)]
+    (expectEqualText
+      "[package.capabilities]\nStderr = true\{hostsInstance "Mk T0 a"}\n")
+
+-- Each goal is three times the one it answers.
+test "manifest_emit: premises that grow end as unresolved" =
+  let source =
+    """
+\{jobAndMk}impl Mk (Box a) r requires Mk (Box (a, a, a)) r where
+  mk (Box a) = mk (Box (a, a, a))
+plugin : Mk (Box a) r => a -> r
+plugin a = mk (Box a)
+main = println 1
+"""
+  pluginShows
+    [("main.mdk", source)]
+    (out => expectAll [
+      expectTextContainsAll [unansweredGoal "Mk (Box a) b"] out,
+      expectTrue (S.length out < 5000),
+    ])
+
+-- `Mk a.T r` has no instance, whichever of the two is met first.
+test "manifest_emit: goals at two types of one name are two goals" =
+  let source premises =
+    """
+import a as A
+import b as B
+\{jobAndMk}interface Go k r where
+  go : k -> r
+impl Mk B.T (Job <Stderr>) where
+  mk _ = Job (_ => 1)
+impl Go (Box a) r requires \{premises} where
+  go _ = mk A.T
+plugin : Go (Box a) r => a -> r
+plugin x = go (Box x)
+main = println 1
+"""
+  let declaresT = "public export data T = T\n"
+  let unresolved premises =
+    let files = [
+      ("a.mdk", declaresT),
+      ("b.mdk", declaresT),
+      ("main.mdk", source premises),
+    ]
+    pluginShows files (expectTextContainsAll [unansweredGoal "Mk T a"])
+  expectEach [
+    ("the answered one first", unresolved "Mk B.T r, Mk A.T r"),
+    ("the other first", unresolved "Mk A.T r, Mk B.T r"),
+  ]
+
+-- An importer can declare the instance no module here has.
+test "manifest_emit: a goal no instance answers is printed as unresolved" =
+  let shows fn capabilities =
+    golden "bare_goal_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  expectEach [
+    (
+      "a goal over variables alone",
+      shows "bare" "\nStdout = true\{hostsInstance "Make a b"}",
+    ),
+    ("no instance", shows "unanswered" (unansweredGoal "Open a (Job e)")),
+    (
+      "no instance, over variables alone",
+      shows "unansweredBare" (unansweredGoal "Open a b"),
+    ),
+    ("the context writes the row", shows "closed" ""),
+    ("a goal over the argument alone", shows "compared" ""),
+  ]
 
 test "manifest_emit: a manifest is a policy that admits its program" = expectEach
   [

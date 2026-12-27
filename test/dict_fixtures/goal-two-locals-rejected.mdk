@@ -1,0 +1,20 @@
+-- The twin of `goal-two-locals.mdk` whose bound names another variable.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> String
+un (H s) = optionOr "unset" (getEnv s)
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+same : H q -> H q
+same h = h
+outer x y =
+  let g u = same (conv x y)
+  let h u = same (conv x y)
+  let _ = x == (1 : Int)
+  un (g ()) ++ un (h ())
+p : Unit -> <Env {"MDK_A"}> String
+p () = outer 1 (H "MDK_B")
+main = println (p ())

@@ -46,14 +46,10 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   oncePerVars,
-  authRoots,
-  authRowRoots,
   containerParamScalarArg,
   monoUnboundIds,
   containsI,
   domainIsTupleOfArity,
-  effectRoots,
-  effectRowRoots,
   expectedParamTypes,
   funArity,
   headMonoNode,
@@ -181,11 +177,12 @@ import types.tc_decls.{
 import types.tc_solve.{
   determineKeeping,
   goalsMark,
+  equateGoalIndices,
   improveAnnotatedGoals,
   isLocalAbsName,
   pushLocalDictApp,
+  uOblArgs,
 }
-import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   localAbsSlots,
   checkWrittenContext,
@@ -193,11 +190,14 @@ import types.tc_solve_check.{
   declaredPredicateSlots,
   liveCallObls,
   numConstrainedIds,
-  settleLocalBoundary,
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
+  declareContract,
+  instantiatedIndices,
   finishValueEffectsKeeping,
   beginEffectSummaryScope,
   collectProducedSummary,
@@ -262,6 +262,7 @@ import types.tc_groups.{
   localIsValue,
   deferQuantified,
   recordSchemeContext,
+  refuseOpenedContext,
   residualsOf,
   inferredContext,
   sccProtectedSignatureIds,
@@ -589,7 +590,7 @@ inferLocalDictAt env name ev =
           name
           ev
           la
-          inst.mtiSubstitution.misTypeSubst
+          inst.mtiSubstitution
           (captureScope env.teDyn.dcModule ())
           env.teDyn.dcModule.mcLoc
           inst.mtiBody
@@ -864,7 +865,6 @@ blockRecLet env x xloc bid e =
   let (t1, residuals) = inferRecursiveValue env x e
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -910,10 +910,10 @@ blockLet env (PVar x xloc bid) e =
   let lscope = openLocalScopeIf env.teDyn.dcModule x
   let (t, evaluated) = inferEvaluated env e
   closeLocalScope env.teDyn.dcModule lscope
-  let residuals =
-    finishValueEffectsKeeping env.teDyn [(isNonexpansive env e, t)]
+  let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
+    (isNonexpansive env e, t),
+  ]
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t] oblN0 callN0
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
@@ -2863,7 +2863,6 @@ inferRecLet outer want x xloc bid e1 e2 =
   let (t1, residuals) = inferRecursiveValue env x e1
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -2914,7 +2913,9 @@ inferRecursiveValue env name expr =
   else
     bodyRowAt arity actual)
   checkRecursiveValue env.teDyn owned
-  let residuals = finishValueEffectsKeeping env.teDyn [(True, owned.bsValue)]
+  let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
+    (True, owned.bsValue),
+  ]
   performEffect
     env.teDyn.dcModule
     env.teDyn.dcModule.mcCells.curEffect
@@ -2967,7 +2968,14 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
   -- beside pushDictApp), reaching `inferredContext` with the other call obligations;
   -- re-deriving it would be a redundant second source.
-  registerLocalContext mctx x sch (inferredContext mctx callOblsDelta addedObls)
+  let context =
+    registerLocalContext
+      mctx
+      x
+      sch
+      (inferredContext mctx callOblsDelta addedObls)
+  refuseOpenedContext mctx callOblsDelta addedObls context
+  context
 
 -- Defer a local binding's quantified variables, and keep and return the context
 -- its scheme generalized under, which [contextOver] gives for its variables.
@@ -3006,14 +3014,10 @@ inferLetSimple outer want pat e1 e2 =
     _ => None
   let (t1, evaluated) = inferEvaluated env e1
   closeLocalScope env.teDyn.dcModule lscope
-  let residuals = finishValueEffectsKeeping env.teDyn [
+  let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
     (patIsVar pat && isNonexpansive env e1, t1),
   ]
   exitLevel env.teDyn.dcModule ()
-  -- PLAN.md #11 / D4: ground an ambiguous Num-only var owned by this inner let
-  -- before it generalizes, so `let z = 2 in y + z` (y:Float) is a clean type
-  -- error and never leaks an unbound Num var.  Scoped to this binding's new obligations.
-  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   inferLetBody
     env
     want
@@ -3158,15 +3162,15 @@ storedAt env members elem =
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty
   | isEmptyL (tyVarNames ty) =
-    let (annot, _, _) = inferAscribed env e ty
+    checkAnnotationRow env.teDyn.dcModule ty
+    let (annot, _, _) = astTypeFreshTbl env.teDyn.dcModule ty
+    inferAscribed env e annot
     annot
   | otherwise = inferAnnotOverVars env e ty
 
--- [e] at the type [ty] writes, with [ty]'s type variables, and its rows and authorities.
-inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
-inferAscribed env e ty =
-  checkAnnotationRow env.teDyn.dcModule ty
-  let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
+-- [e] at [annot], the type an annotation writes.
+inferAscribed : TcEnv -> Expr -> Mono -> Unit
+inferAscribed env e annot =
   -- The written type is known before the expression is inferred, so an annotated
   -- lambda takes its parameters' types and its result's from it, as a signed
   -- binding's does.
@@ -3176,7 +3180,6 @@ inferAscribed env e ty =
   -- not of the written type is no fault of the monad of a do-chain around it.
   let apart = { env | teDyn = { env.teDyn | dcDo = None } }
   argumentIntoOrd True apart (Some e) annot t
-  (annot, written, sigVars)
 
 -- An annotation with type variables.  It is inferred one level in, so a variable that met
 -- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
@@ -3188,7 +3191,11 @@ inferAnnotOverVars env e ty =
   let callN0 = wMark mctx.mcCells.obls
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
-  let (annot, written, sigVars) = inferAscribed env e ty
+  checkAnnotationRow mctx ty
+  let (annot, written, sigVars) = astTypeFreshTbl mctx ty
+  let given = writtenPredicates mctx ty written sigVars
+  let scope = openAnnotationScope mctx annot given
+  inferAscribed env e annot
   -- A join recorded in the expression can equate one of the annotation's variables with
   -- another type.
   settlePendingJoins env.teDyn mctx.mcCells.currentLevel.value
@@ -3202,20 +3209,46 @@ inferAnnotOverVars env e ty =
   -- The annotation's variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as
   -- its quantified variables, and one that does not leaves them to its binder.
-  let given = writtenPredicates mctx ty written sigVars
-  checkAnnotatedGoals env (ty, own, given) oblN0 callN0
+  checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0
+  if isNonEmptyL given then closeScope mctx ()
   exitLevel mctx ()
   lowerToCurrent mctx annot
   annot
 
+-- The scope of the goals of an expression annotated with [annot] in the context [given]:
+-- one of its own when there is a context.
+openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
+openAnnotationScope mctx _ [] = captureScope mctx ()
+openAnnotationScope mctx annot given =
+  let parent = captureScope mctx ()
+  let store = currentScopeStore mctx.mcGraph ()
+  let scope =
+    Scopes.freshScope
+      store
+      (Some parent)
+      mctx.mcCells.currentLevel.value
+      (Scopes.scopeFrame store parent).sfModuleId
+      AnnotationOwner
+  let _ = declareContract mctx DeclaredContract {
+    dclBy = ByAnnotation,
+    dclScope = scope,
+    dclHeads = [],
+    dclType = annot,
+    dclForce = pureRow,
+    dclContext = given,
+  }
+  openScope mctx scope
+  scope
+
 -- Holds the goals recorded since the marks to an annotation: its type, its own variables
--- and the predicates its context states.
+-- and the predicates its context states, in [scope].
 checkAnnotatedGoals : TcEnv ->
   (Ty, List (String, Mono), List PredicateSlot) ->
+  ScopeId ->
   Int ->
   Int ->
   Unit
-checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
+checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0 =
   let mctx = env.teDyn.dcModule
   let annotation = [("", ty, own)]
   let declared = sccProtectedSignatureIds annotation
@@ -3224,15 +3257,24 @@ checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
   else
     let goals =
       wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
+    let givens = withKnownSupers mctx given
     improveAnnotatedGoals env.teDyn declared goals
+    let mentionsOwn args =
+      anyList
+        (id => omHasKey (intToString id) declared)
+        (flatMap monoUnboundIds args)
+    equateGoalIndices
+      env.teDyn
+      declared
+      (filterList (uOblArgs mctx.mcGraph >> mentionsOwn) goals)
     checkWrittenContext
       mctx
       WrittenContext {
-        wcBinder = DeclaredByAnnotation (captureScope mctx ()),
+        wcBinder = DeclaredByAnnotation scope,
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
-        wcGivens = withKnownSupers mctx given,
+        wcGivens = givens,
         wcReported = gateRefutesSigned mctx,
       }
       goals
@@ -3726,11 +3768,6 @@ processLetGroup env binds =
   let inferred = inferLetBinds env2 (zipL binds summaries)
   let lscopes = map fst inferred
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
-  let residuals =
-    finishValueEffectsKeeping
-      env.teDyn
-      (map (letBindGeneralizes env) (zipL binds summaries))
-  exitLevel env.teDyn.dcModule ()
   -- DICT-SEMANTICS 6.3 D3 at a where block: hand the Num vars owned by this
   -- just-exited component that no arrow of a member's type mentions to the
   -- enclosing boundary, which determines before it defaults.  One a member
@@ -3739,8 +3776,12 @@ processLetGroup env binds =
   -- the enclosing binding's boundary decides what its uses leave ambiguous.  One a
   -- member value holds (`scale = 100`) stays one shared type.
   -- Scoped to this group's newly added obligations.
-  let memberMonos = map (p => schemeMono (snd p)) placeholders
-  settleLocalBoundary env.teDyn NumBoundaryOwnedGroup memberMonos oblN0 callN0
+  let residuals =
+    finishValueEffectsKeeping
+      env.teDyn
+      NumBoundaryOwnedGroup
+      (map (letBindGeneralizes env) (zipL binds summaries))
+  exitLevel env.teDyn.dcModule ()
   let genv =
     generalizeGroup
       env
@@ -3778,6 +3819,7 @@ processLetGroup env binds =
       Some sch =>
         let context =
           registerLocalContext env.teDyn.dcModule name sch contextOver
+        refuseOpenedContext env.teDyn.dcModule callOblsDelta addedObls context
         recordHoverBinder
           env.teDyn.dcModule
           name
@@ -3857,14 +3899,21 @@ preunifySigsEx mctx xs0 = go xs0
           let (signedMono, tvs, sigVars, forceBound) =
             instantiateSigTracked mctx ty
           noteDeclaration mctx member.smScope tvs None
-          let valueRows = effectRoots signedMono Map.empty
-          let valueAuths = authRoots signedMono Map.empty
+          let contextArgs =
+            constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs
+          let ifaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs
+          let contract = DeclaredContract {
+            dclBy = ByDeclaration,
+            dclScope = member.smScope,
+            dclHeads = [],
+            dclType = signedMono,
+            dclForce = optionOr pureRow forceBound,
+            dclContext = declaredPredicateSlots ifaceMonos contextArgs,
+          }
+          let named = instantiatedIndices contract
           member.smDeclaredVars :=
-            declaredVarMonos tvs (sigVarsIn valueRows valueAuths sigVars)
-          member.smDeclaredRoots :=
-            effectRowRoots (optionOr pureRow forceBound) valueRows
-          member.smDeclaredAuths :=
-            authRowRoots (optionOr pureRow forceBound) valueAuths
+            declaredVarMonos tvs (sigVarsIn named.dxRows named.dxAuths sigVars)
+          member.smDeclared := declareContract mctx contract
           member.smForceBound := forceBound
           member.smRecursive :=
             Some
@@ -3877,15 +3926,9 @@ preunifySigsEx mctx xs0 = go xs0
             crName = m,
             crScope = member.smScope,
             crSigVars = sigVars,
-            crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
-            crArgVecs =
-              constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs,
+            crIfaceMonos = ifaceMonos,
+            crArgVecs = contextArgs,
           }
-          stateContext
-            mctx
-            member.smScope
-            [signedMono]
-            (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs)
           (reg :: restRegs, (m, ty, tvs) :: restTvs)
         None =>
           unify mctx v member.smOwned.bsValue
@@ -3898,9 +3941,9 @@ preunifySigsEx mctx xs0 = go xs0
 export
 contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 contractBinding mctx ty inferredForce =
-  let (Forall ids eids aids _ declaredForce declaredValue, tvs, sigVars) =
-    sigToSchemeTvs mctx ty
+  let (declared, tvs, sigVars) = sigToSchemeTvs mctx ty
   let slots = writtenPredicates mctx ty tvs sigVars
+  let (Forall ids eids aids sources declaredForce declaredValue) = declared
   EnvBinding {
     ebValue = ValueScheme {
       vsScheme =
@@ -3908,7 +3951,7 @@ contractBinding mctx ty inferredForce =
           ids
           eids
           aids
-          []
+          sources
           (optionOr declaredForce inferredForce)
           declaredValue,
       vsDeclared = Some CDeclared {

@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: a signature is quantified over the row and the authority that only its written
+-- context names, so each use answers the context at its own.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+data Env2 (p : Authority Env) = Env2 (String @p)
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+env : Unit -> <Env> Int
+env () = match getEnv "UNSET_A"
+  None => 5
+  Some _ => 6
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g : Conv a b (Job e) => a -> b -> Int
+g _ _ = 1
+h : Conv a b (Env2 p) => a -> b -> Int
+h _ _ = 2
+first () = g 1 (Job loud) + h 1 (Env2 "UNSET_A")
+main = println (first () + g 1 (Job env) + h 1 (Env2 "UNSET_B"))

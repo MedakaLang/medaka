@@ -1,0 +1,16 @@
+-- EFFECTS §4.1 (existential authorities): the type of `val` is a variable when the arm ends,
+-- and the goal posed in the arm would determine it as `H` at the opened authority.
+data H (p : Authority Env) = H (String @p)
+data Any = Any (p : Authority Env) (H p)
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+val = ((Any z) => conv True z) (Any (H "MEDAKA_NO_SUCH_NAME"))
+p : Unit -> <Env {"PATH"}> Option String
+p () = un val
+main = println (p ())

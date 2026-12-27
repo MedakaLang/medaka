@@ -1,0 +1,31 @@
+-- `keys` is a module-level cell, so `put` leaves the goal of `conv` to the module, which
+-- learns the key from `pin`; the row it leaves is then the pure one of `quiet`.
+quiet : Unit -> <> Int
+quiet () = 7
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+impl Conv String (Unit -> <e> Int) (Unit -> <> Int) where
+  conv _ _ = quiet
+
+keys = Ref []
+
+cell = Ref []
+
+put () = cell := [conv !keys quiet]
+
+pin () = keys := [1]
+
+run : Unit -> <> Int
+run () = match !cell
+  x :: _ => x ()
+  [] => 3
+
+main =
+  pin ()
+  put ()
+  println (run ())

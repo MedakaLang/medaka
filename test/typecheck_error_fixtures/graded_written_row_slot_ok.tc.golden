@@ -1,1 +1,1 @@
-gandThen : a <Stdout | e> b -> (b -> <Stdout | e> a <Stdout | e> c) -> a <Stdout | e> c
+gandThen : GThenable a => a <Stdout | e> b -> (b -> <Stdout | e> a <Stdout | e> c) -> a <Stdout | e> c

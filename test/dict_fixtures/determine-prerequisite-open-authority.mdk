@@ -1,0 +1,19 @@
+-- DICT §3 "Through a prerequisite": `Cv (Int, List _) (?c, List _)` has one instance by
+-- its types while the authority of the result is open, so `?c` is `Int`.
+slim : List (String @FileRead "a/*")
+slim = ["a/x"]
+quiet : Unit -> <> Int
+quiet () = 7
+pickA : (j, List (String @FileRead "a/*")) -> <> Int
+pickA (_, f) = length f + 6
+interface Cv a b where
+  cv : a -> b
+impl Cv a a where
+  cv x = x
+interface Via a b where
+  via : a -> b
+impl Via (a, List b) (c, List b) requires Cv (a, List b) (c, List b) where
+  via x = cv x
+go : Unit -> <> Int
+go () = pickA (via (1, slim))
+main = println (go ())

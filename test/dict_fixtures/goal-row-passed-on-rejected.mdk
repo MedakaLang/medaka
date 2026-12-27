@@ -1,0 +1,22 @@
+-- The twin of `goal-row-passed-on.mdk` under the pure row.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+same : Job e -> Job e
+same j = j
+outer x y =
+  let g u = same (conv 1 y)
+  conv x (g ())
+p : Unit -> <> Int
+p () = work (outer 1 (Job loud))
+main = println (p ())

@@ -1,6 +1,7 @@
 # META
 source_lines=2723
 stages=TYPES
+diagnostics=TYPES
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
    can use without an import.
@@ -2726,63 +2727,63 @@ export extern data VmSession
 {- | A value retained from one checked bytecode input. -}
 export extern data VmValue
 # TYPES
-eq : a -> a -> Bool
-append : a -> a -> a
-empty : a
-compare : a -> a -> Ordering
-lt : a -> a -> Bool
-gt : a -> a -> Bool
-lte : a -> a -> Bool
-gte : a -> a -> Bool
-min : a -> a -> a
-max : a -> a -> a
-debug : a -> String
-display : a -> String
-hash : a -> Int
-add : a -> a -> a
-sub : a -> a -> a
-mul : a -> a -> a
-div : a -> a -> a
-negate : a -> a
-abs : a -> a
-signum : a -> a
-fromInt : Int -> a
-rem : a -> a -> a
-minBound : a
-maxBound : a
-map : (a -> <e> b) -> c a -> <e> c b
-pure : a -> b a
-ap : a (b -> c) -> a b -> a c
-andThen : a b -> (b -> <e> a c) -> <e> a c
-deferMap : (a -> <e> b) -> c e a -> c e b
-deferPure : a -> b e a
-deferAp : a e (b -> c) -> a e b -> a e c
-deferThen : a e b -> (b -> <e> a e c) -> a e c
-noMatch : a b
-orElse : a b -> a b -> a b
-orElseWith : a b -> (Unit -> <e> a b) -> <e> a b
-bimap : (a -> <e> b) -> (c -> <e> d) -> f a c -> <e> f b d
-mapFirst : (a -> <e> b) -> c a d -> <e> c b d
-mapSecond : (a -> <e> b) -> c d a -> <e> c d b
-fold : (a -> b -> <e> a) -> a -> c b -> <e> a
-foldRight : (a -> b -> <e> b) -> b -> c a -> <e> b
-foldMap : (a -> <e> b) -> c a -> <e> b
-foldUntil : (a -> b -> <e> ControlFlow a) -> a -> c b -> <e> a
-toList : a b -> List b
-isEmpty : a b -> Bool
-length : a b -> Int
-filterMap : (a -> <e> Option b) -> c a -> <e> c b
-filter : (a -> <e> Bool) -> b a -> <e> b a
-fromEntries : List a -> b
-index : a -> b -> c
-setIndex : a -> b -> c -> a
-slice : a -> Int -> Int -> a
-traverse : (a -> <e> b c) -> d a -> <e> b (d c)
-sequence : a (b c) -> b (a c)
-arbitrary : Unit -> <Rand> a
-shrink : a -> List a
-toRep : a -> Rep
-fromRep : Rep -> a
+eq : Eq a => a -> a -> Bool
+append : Semigroup a => a -> a -> a
+empty : Monoid a => a
+compare : Ord a => a -> a -> Ordering
+lt : Ord a => a -> a -> Bool
+gt : Ord a => a -> a -> Bool
+lte : Ord a => a -> a -> Bool
+gte : Ord a => a -> a -> Bool
+min : Ord a => a -> a -> a
+max : Ord a => a -> a -> a
+debug : Debug a => a -> String
+display : Display a => a -> String
+hash : Hashable a => a -> Int
+add : Num a => a -> a -> a
+sub : Num a => a -> a -> a
+mul : Num a => a -> a -> a
+div : Num a => a -> a -> a
+negate : Num a => a -> a
+abs : Num a => a -> a
+signum : Num a => a -> a
+fromInt : Num a => Int -> a
+rem : Num a => a -> a -> a
+minBound : Bounded a => a
+maxBound : Bounded a => a
+map : Mappable c => (a -> <e> b) -> c a -> <e> c b
+pure : Applicative b => a -> b a
+ap : Applicative a => a (b -> c) -> a b -> a c
+andThen : Thenable a => a b -> (b -> <e> a c) -> <e> a c
+deferMap : DeferredMappable c => (a -> <e> b) -> c e a -> c e b
+deferPure : DeferredApplicative b => a -> b e a
+deferAp : DeferredApplicative a => a e (b -> c) -> a e b -> a e c
+deferThen : DeferredThenable a => a e b -> (b -> <e> a e c) -> a e c
+noMatch : Alternative a => a b
+orElse : Alternative a => a b -> a b -> a b
+orElseWith : Alternative a => a b -> (Unit -> <e> a b) -> <e> a b
+bimap : Bimappable f => (a -> <e> b) -> (c -> <e> d) -> f a c -> <e> f b d
+mapFirst : Bimappable c => (a -> <e> b) -> c a d -> <e> c b d
+mapSecond : Bimappable c => (a -> <e> b) -> c d a -> <e> c d b
+fold : Foldable c => (a -> b -> <e> a) -> a -> c b -> <e> a
+foldRight : Foldable c => (a -> b -> <e> b) -> b -> c a -> <e> b
+foldMap : (Foldable c, Monoid b) => (a -> <e> b) -> c a -> <e> b
+foldUntil : Foldable c => (a -> b -> <e> ControlFlow a) -> a -> c b -> <e> a
+toList : Foldable a => a b -> List b
+isEmpty : Foldable a => a b -> Bool
+length : Foldable a => a b -> Int
+filterMap : Filterable c => (a -> <e> Option b) -> c a -> <e> c b
+filter : Filterable b => (a -> <e> Bool) -> b a -> <e> b a
+fromEntries : FromEntries b a => List a -> b
+index : Index a b c => a -> b -> c
+setIndex : IndexMut a b c => a -> b -> c -> a
+slice : Slice a => a -> Int -> Int -> a
+traverse : (Thenable b, Traversable d) => (a -> <e> b c) -> d a -> <e> b (d c)
+sequence : (Thenable b, Traversable a) => a (b c) -> b (a c)
+arbitrary : Arbitrary a => Unit -> <Rand> a
+shrink : Arbitrary a => a -> List a
+toRep : Generic a => a -> Rep
+fromRep : Generic a => Rep -> a
 not : Bool -> Bool
 neq : Eq a => a -> a -> Bool
 clamp : Ord a => a -> a -> a -> a

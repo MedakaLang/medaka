@@ -140,7 +140,7 @@ import support.util.{
   contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc,
   preludeModuleId, splitNl, splitOnChar, startsWith
 }
-import list.{get, last, unique, sort, reverse, take}
+import list.{get, last, unique, sort, reverse, take, zip}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{ppPubScheme, TcReport(..)}
 import types.tc_dispatch_evidence.{dispatchTrace}
@@ -4709,7 +4709,8 @@ test "an all-variable super goal is a selection at a generalizing binder" = expe
   ]
 
 -- #4043: the super goal `Sup2 (a -> <b> c)` of `Conv (Box Int) (a -> <b> c)` has an
--- arrow argument; `impl Sup2 (Int -> b)` can match it at a use, so the goal is kept.
+-- arrow argument; `impl Sup2 (Int -> b)` can match it at a use, so the goal is kept.  Its
+-- row is the pure one the head of the `Conv` instance writes: no use has another.
 arrowSuperProgram : List String -> List String
 arrowSuperProgram extra =
   [
@@ -4737,7 +4738,7 @@ test "an arrow super goal is a selection at a generalizing binder" = expectEach
     (
       "scheme",
       expectEqual
-        "g : Conv (Box Int) (a -> <e> b) => (a -> <e> b) -> String"
+        "g : Conv (Box Int) (a -> b) => (a -> b) -> String"
         (superGoalScheme "g" (arrowSuperProgram [])),
     ),
     (
@@ -4871,9 +4872,14 @@ test "super-goal judgment matrix: stability test" = expectEach [
   ),
 ]
 
+-- The arrow's row is the goal's alone, so the scheme quantifies it.
+superShapeGoalType : String -> String
+superShapeGoalType "arrow" = "(Int -> <e> a)"
+superShapeGoalType s = superShapeType s "a"
+
 test "super-goal judgment matrix: generalized scheme" =
   superShapeVerdicts
-    (s => "g : Sub (Wrap Bool) \{superShapeType s "a"} => a -> String")
+    (s => "g : Sub (Wrap Bool) \{superShapeGoalType s} => a -> String")
     (s => superGoalScheme "g" (superShapeOverlap s []))
 
 -- Pins the scheme only: the variable shape's program builds the wrong super
@@ -7105,3 +7111,301 @@ test "a body that merges and fixes several head variables names every one it nar
       "impl of `pick` for `Pick` fixes the instance-head type variables `a`, `c`, `d`, but the impl is declared for every type in their place; narrow the head to `impl Pick (Four a b Char a)`, or make the body parametric in `a`, `c`, `d`",
     ]
     msgs
+
+-- What the programs below pose their goals with. `Cv` converts, and only its instance decides
+-- what the result performs; `Sb` gives a `Cv` through its superinterface.
+contractDecls : List String
+contractDecls = [
+  "data S1 = S1",
+  "data Yes = Yes",
+  "data No = No",
+  "data Job (e : Effect) = Job (Int -> <e> Int)",
+  "data H (p : Authority FileRead) = H (String @p)",
+  "data PP (e : Effect) (f : Effect) (p : Authority FileRead) (q : Authority FileRead) a b = PP",
+  "shout : Int -> <Stdout> Int",
+  "shout x = x",
+  "run : Job e -> <e> Int",
+  "run (Job f) = f 0",
+  "rd : H p -> <FileRead p> Int",
+  "rd _ = 0",
+  "interface Cv k a b where",
+  "  cv : k -> a -> b",
+  "interface Sb k a b requires Cv k a b where",
+  "  sb : k -> a -> b -> Int",
+  "impl Cv Yes (Job e) (Job <Stdout>) where",
+  "  cv _ _ = Job shout",
+  "impl Cv No a a where",
+  "  cv _ x = x",
+]
+
+-- A kind of variable a context can name: the goal's first type, its second as the type has it
+-- and as a variable of its own, the result, and the body that needs the two to be one.
+data ContractKind = ContractKind {
+  ckName : String,
+  ckFrom : String,
+  ckSame : String,
+  ckOther : String,
+  ckResult : String,
+  ckBody : String,
+}
+
+contractKinds : List ContractKind
+contractKinds = [
+  ContractKind {
+    ckName = "row",
+    ckFrom = "(Job e)",
+    ckSame = "(Job e)",
+    ckOther = "(Job f)",
+    ckResult = "<e> Int",
+    ckBody = "run (cv k x)",
+  },
+  ContractKind {
+    ckName = "authority",
+    ckFrom = "(H p)",
+    ckSame = "(H p)",
+    ckOther = "(H q)",
+    ckResult = "<FileRead p> Int",
+    ckBody = "rd (cv k x)",
+  },
+  ContractKind {
+    ckName = "type",
+    ckFrom = "a",
+    ckSame = "a",
+    ckOther = "b",
+    ckResult = "a",
+    ckBody = "cv k x",
+  },
+]
+
+-- Every declaration that can write a context, each as the program that writes [context] there
+-- and holds the body to it. The codes are those of the refusals, a kind of variable each.
+contractBinders : List (String, List String, ContractKind -> String -> List String)
+contractBinders = [
+  (
+    "signature",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-MISSING-CONSTRAINT"],
+    kind context => [
+      "g : \{context} => k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "g k x = \{kind.ckBody}",
+    ],
+  ),
+  (
+    "method of an instance",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-IMPL-TOO-SPECIFIC"],
+    kind context => [
+      "interface G s where",
+      "  g : \{context} => s -> k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "impl G S1 where",
+      "  g _ k x = \{kind.ckBody}",
+    ],
+  ),
+  (
+    "default body",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-IMPL-TOO-SPECIFIC"],
+    kind context => [
+      "interface G s where",
+      "  g : \{context} => s -> k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "  g _ k x = \{kind.ckBody}",
+      "impl G S1 where",
+    ],
+  ),
+  (
+    "requires of an instance",
+    [
+      "T-IMPL-MISSING-REQUIRES",
+      "T-IMPL-MISSING-REQUIRES",
+      "T-IMPL-MISSING-REQUIRES",
+    ],
+    kind context => [
+      "interface G s k x where",
+      "  g : s -> k -> x -> x",
+      "impl G (PP e f p q a b) k \{kind.ckFrom} requires \{context} where",
+      "  g _ k x = cv k x",
+    ],
+  ),
+]
+
+contractErrors : List String -> List String
+contractErrors lines = declaredNumErrorCodes (joinNl (contractDecls ++ lines))
+
+goal : String -> ContractKind -> String -> String
+goal class kind to = "\{class} k \{kind.ckFrom} \{to}"
+
+contractCase : String ->
+  (ContractKind -> String -> List String) ->
+  (ContractKind, String) ->
+  String ->
+  (String, Expectation)
+contractCase binder program (kind, code) class =
+  let codes to = contractErrors (program kind (goal class kind to))
+  (
+    "\{binder}, \{kind.ckName}, through `\{class}`",
+    expectEqual ([code], []) (take 1 (codes kind.ckOther), codes kind.ckSame),
+  )
+
+test "a body is held to every variable its written context names" =
+  let perBinder (binder, codes, program) =
+    flatMap
+      (kind => map (contractCase binder program kind) ["Cv", "Sb"])
+      (zip contractKinds codes)
+  expectEach (flatMap perBinder contractBinders)
+
+-- `outer` declares that it performs nothing, and uses a local annotated with [context] at [key].
+annotatedLocal : String -> String -> List String
+annotatedLocal context key = [
+  "outer : Int -> <> Int",
+  "outer u =",
+  "  let g : \{context} => k -> Job e -> <f> Int = k x => run (cv k x)",
+  "  g \{key} (Job (u => u))",
+]
+
+test "an annotation's rows are its use's, those only its context names included" = expectEach
+  [
+    (
+      "the instance performs nothing",
+      expectEqual
+        []
+        (contractErrors (annotatedLocal "Cv k (Job e) (Job f)" "No")),
+    ),
+    (
+      "the instance performs",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (contractErrors (annotatedLocal "Cv k (Job e) (Job f)" "Yes")),
+    ),
+    (
+      "an annotation's types are its own",
+      expectEqual
+        ["T-MISSING-CONSTRAINT"]
+        (contractErrors [
+          "outer u =",
+          "  let g : Cv k a b => k -> a -> a = k x => cv k x",
+          "  g No u",
+        ]),
+    ),
+  ]
+
+-- [body], a binding of `f` over the declarations [decls] and with no signature, and the
+-- same with the type the check prints for it as one.
+acceptedAsSigned : String -> List String -> List String -> (String, Expectation)
+acceptedAsSigned case decls body =
+  let program signature =
+    schemesOver "" (joinNl (contractDecls ++ decls ++ signature ++ body))
+  let printed schemes = filter (startsWith "f : ") schemes
+  let (errors, schemes) = program []
+  let written = printed schemes
+  let (signedErrors, signedSchemes) = program written
+  (
+    case,
+    expectAll [
+      expectEqual ([], 1) (errors, length written),
+      expectEqual ([], written) (signedErrors, printed signedSchemes),
+    ],
+  )
+
+test "the type printed for a binding is accepted as its signature" = expectEach
+  [
+    acceptedAsSigned "a row only its context names" [] ["f k x = run (cv k x)"],
+    acceptedAsSigned "an authority only its context names" [] [
+      "f k x = rd (cv k x)",
+    ],
+    acceptedAsSigned "two keys, a predicate at each" [] [
+      "f k j x y = run (cv k x) + run (cv j y)",
+    ],
+    acceptedAsSigned "an unsigned local over the goal" [] [
+      "f k x =",
+      "  let h y = run (cv k y)",
+      "  h x + h x",
+    ],
+    acceptedAsSigned "an annotated local of the same context" [] [
+      "f k x =",
+      "  let h : Cv k (Job e) (Job g) => k -> Job e -> <g> Int = k x => run (cv k x)",
+      "  h k x",
+    ],
+    acceptedAsSigned "an annotated expression under it" [] [
+      "f k x = ((k => x => run (cv k x)) : Cv k (Job e) (Job g) => k -> Job e -> <g> Int) k x",
+    ],
+  ]
+
+test "a goal that two written predicates could answer names both" =
+  let undecided subject first second =
+    "\{subject} can be answered by `\{first}` and by `\{second}`, which differ only in an effect row or an authority, and nothing here says which one is meant; state only one of them, or give the value a type that writes that row or authority out"
+  let messages lines =
+    unique (flatMessages (joinNl (contractDecls ++ lines ++ ["main = 1"])))
+  let decls = [
+    "interface Mk k r where",
+    "  mk : k -> r",
+  ]
+  expectEach [
+    (
+      "a signature",
+      expectEqual
+        [undecided "the body of `g`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+              "g k = rd (mk k)",
+            ])),
+    ),
+    (
+      "an annotation",
+      expectEqual
+        [undecided "this expression" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "g = (k => rd (mk k)) : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+            ])),
+    ),
+    (
+      "the instance head's context",
+      expectEqual
+        [undecided "impl of `g` for `G`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "interface G k where",
+              "  g : k -> <FileRead> Int",
+              "impl G (S2 k p) requires Mk k (H p), Mk k (H \"a\") where",
+              "  g (S2 k) = rd (mk k)",
+              "data S2 k (p : Authority FileRead) = S2 k",
+            ])),
+    ),
+    (
+      "a call whose authority nothing fixes",
+      expectEqual
+        [undecided "the body of `g`" "Mk k (H p)" "Mk k (H \"a\")"]
+        (messages
+          (decls
+            ++ [
+              "h : (Mk k (H q), Mk k (H \"a\")) => k -> Int",
+              "h _ = 0",
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> Int",
+              "g k = h k",
+            ])),
+    ),
+    (
+      "the value's type written out",
+      expectEqual
+        []
+        (messages
+          (decls
+            ++ [
+              "g : (Mk k (H p), Mk k (H \"a\")) => k -> <FileRead> Int",
+              "g k = rd (mk k : H \"a\")",
+            ])),
+    ),
+    (
+      "no predicate of the goal's types",
+      expectEqual
+        1
+        (length
+          (messages
+            (decls
+              ++ [
+                "g : (Mk k (H p), Mk k (H \"a\")) => k -> j -> <FileRead> Int",
+                "g _ j = rd (mk j)",
+              ]))),
+    ),
+  ]

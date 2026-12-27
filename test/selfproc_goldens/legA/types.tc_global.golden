@@ -15,12 +15,13 @@ checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> 
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> Map String Loc -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
-checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> EffectContract -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
+checkMethodBodyAgainst : TcEnv -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
+closeMethodBody : DynCtx -> IfaceRef -> MethodBodyKind -> String -> EffectContract -> MethodBodyCheck -> Option Loc -> Bool
 cohCandidates : CohEntry -> Map String CohFile -> List CohEntry
 cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohEntryOf : (Int, CohImpl) -> CohEntry
@@ -121,7 +122,7 @@ pushIncompleteImpl : ModuleCtx -> (Option Loc, String) -> Unit
 receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
 registerMethodBodyGrants : GraphCtx -> IfaceRef -> String -> List Mono -> MethodBodyInstance -> ScopeId -> Unit
 registerReceiverGiven : GraphCtx -> IfaceRef -> List String -> MethodBodyInstance -> ScopeId -> Unit
-reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> Option Loc -> (IfaceRef, List Mono) -> Unit
+reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> List PredicateSlot -> Option Loc -> (IfaceRef, List Mono) -> Unit
 reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Unit
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool

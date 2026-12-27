@@ -1,0 +1,24 @@
+-- EFFECTS §6.9: `r` and `g` name an authority that only the goal in their context gives, and
+-- each use answers it with an instance at an authority of its own.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+rd : (p : String) -> <Env p> String
+rd s = optionOr "unset" (getEnv s)
+la : List (String @Env "UNSET_A")
+la = ["UNSET_A"]
+r n k x = if n == 0 then la else [conv k x]
+a : String @Env "UNSET_A"
+a = "UNSET_A"
+hd xs = match xs
+  x :: _ => x
+  [] => a
+g x s = rd (conv x s)
+top : Unit -> <Env "UNSET_A"> String
+top () = rd (hd (r 1 1 a))
+wide : Unit -> <Env> String
+wide () = g 1 "UNSET_B"
+main =
+  println (top ())
+  println (wide ())

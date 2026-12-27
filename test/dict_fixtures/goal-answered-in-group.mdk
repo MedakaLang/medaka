@@ -1,0 +1,21 @@
+-- EFFECTS §6.9: an instance that answers a goal by its types is held to the rows of its
+-- head, and a recursive group carries no predicate for it.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+interface Quiet k a b where
+  still : k -> a -> b
+impl Quiet k (Unit -> <e> Int) (Unit -> <> Int) where
+  still _ _ = quiet
+ev n k h = if n == 0 then still k h () else od (n - 1)
+od n = ev n True loud
+q : Unit -> <Stdout> Int
+q () = od 1
+main = println (q ())

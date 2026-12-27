@@ -1,0 +1,17 @@
+-- EFFECTS §6.9: the row the written context gives the goal is the one the body performs.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g : Conv a b (Job e) => a -> b -> <> Int
+g x w = work (conv x w)
+main = println (g 1 (Job loud))

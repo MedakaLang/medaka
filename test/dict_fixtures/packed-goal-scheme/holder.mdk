@@ -1,0 +1,17 @@
+-- `pass` leaves its goal to its callers, at an authority of its own type.
+public export
+data H (p : Authority Env) = H (String @p)
+public export
+data Any = Any (p : Authority Env) (H p)
+export
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+export
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+export
+pass k z = conv k z

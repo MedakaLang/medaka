@@ -1,0 +1,25 @@
+-- EFFECTS §6.9: the row `e` that `look` declares is its callers', so it does not leave
+-- with the goal `conv k z`, which the module decides once `main` gives `k` its type.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+keys = Ref []
+look : Job e -> Job e
+look z = match !keys
+  k :: _ => conv k z
+  [] => z
+p : Unit -> <Stdout> Int
+p () = work (look (Job loud))
+main =
+  keys := [1]
+  println (p ())

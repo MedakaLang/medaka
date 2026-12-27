@@ -1519,7 +1519,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
       "an instance and a given compare indices in both orders",
       expectCheckReject (fixture "order_text_index_instance_reject.mdk") [
         "order_text_index_instance_reject.mdk:20:13: no impl of Conv for (Db (\"a/*\" | \"a/../x\")) (Db \"a/*\")",
-        "order_text_index_instance_reject.mdk:23:13: the constraint `Conv a (Db (\"a/*\" | \"a/../x\"))` answers `Conv a (Db \"a/*\")`",
+        "order_text_index_instance_reject.mdk:23:13: the body of `viaGiven` requires `Conv a (Db \"a/*\")`",
       ],
     ),
     (

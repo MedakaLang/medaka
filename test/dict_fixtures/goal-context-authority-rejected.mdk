@@ -1,0 +1,13 @@
+-- EFFECTS §6.9: the authority a use gives the context is held to the use's bound.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+rd : (p : String) -> <Env p> String
+rd s = optionOr "unset" (getEnv s)
+g x s = rd (conv x s)
+b : String @Env "UNSET_B"
+b = "UNSET_B"
+top : Unit -> <Env "UNSET_A"> String
+top () = g 1 b
+main = println (top ())

@@ -1,1 +1,1 @@
-lift : a -> b c
+lift : (Lift b, Num c) => a -> b c

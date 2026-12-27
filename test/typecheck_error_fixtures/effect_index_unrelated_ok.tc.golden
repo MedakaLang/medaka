@@ -1,11 +1,11 @@
+swap : Swapper a => a b c -> a c b
+unbox : Box e a -> <e> a
+mkBox : (Unit -> <e> a) -> Box e a
+relay : Box e a -> Box e a
+pureBox : Unit -> Box <> Unit
+shout : Unit -> <Stdout> Unit
+loud : Box <Stdout> Unit
 alsoLoud : Box <Stdout> Unit
+widen : Box <Stdout | e> Unit -> Box <Stdout | e> Unit
 firstOf : Pair a b -> a
 idString : String -> String
-loud : Box <Stdout> Unit
-mkBox : (Unit -> <e> a) -> Box e a
-pureBox : Unit -> Box <> Unit
-relay : Box e a -> Box e a
-shout : Unit -> <Stdout> Unit
-swap : a b c -> a c b
-unbox : Box e a -> <e> a
-widen : Box <Stdout | e> Unit -> Box <Stdout | e> Unit

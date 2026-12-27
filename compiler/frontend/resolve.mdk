@@ -1120,7 +1120,10 @@ checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
             (orElseLoc (firstConstraintLoc cs) cur),
         ]
       let errs = flatMap (checkConstraint cur env) cs
-      let (e2, b2) = go at bound t
+      -- What a context names, the type under it may name (EFFECTS-SEMANTICS §6.9).
+      let (_, stated) =
+        checkTypesGo bound cur env (flatMap (c => c.constraintArgs) cs)
+      let (e2, b2) = go at stated t
       (lost ++ errs ++ e2, b2)
     -- A bare row atom (#997) wraps no inner type, but its labels are the same
     -- written effect labels a `TyEffect` carries — validate them the same way.

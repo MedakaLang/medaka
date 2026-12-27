@@ -64,6 +64,7 @@ calleeSpelling : String -> String
 charHint : Mono -> Mono -> Option String
 closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : String -> List Atom -> List Atom -> String
+closedVariableMsg : Option String -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
 cohOverlapMsg : String -> List Mono -> List Mono -> String
@@ -123,7 +124,6 @@ findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List 
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
 functionValueHint : Mono -> Mono -> Option String
-givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
 headLabel : String -> List Ty -> String
@@ -198,6 +198,7 @@ notAFunctionHint : Option String -> String
 notAFunctionMsg : String -> String
 notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
+openedGoalMsg : Option String -> String
 optionOfOtherHint : Mono -> Mono -> Option String
 optionResultHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
@@ -293,6 +294,8 @@ unannotatedGradedParamMsg : String -> String -> List Kind -> String
 unannotatedRowParamMsg : String -> String -> String
 unboundVarMsg : String -> String
 uncoveredGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> String -> List Mono -> String
+undecidedGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> String -> List (List Mono) -> String
+undecidedPredicateMsg : String -> List (Int, String) -> String -> List (List Mono) -> String
 undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String

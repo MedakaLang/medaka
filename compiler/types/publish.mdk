@@ -14,7 +14,8 @@
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
-  Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
+  IfaceRef, Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..),
+  ppGoal, ppSchemeCon, vecOblTypes
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
@@ -24,7 +25,7 @@ import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map}
-import list.{uniqueBy, reverse, mapAccum, last, lookup}
+import list.{head, uniqueBy, reverse, mapAccum, last, lookup}
 import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
@@ -35,7 +36,7 @@ import types.capability_manifest.{
   ManifestDefect(..),
 }
 import types.effect_domain.{Param}
-import types.effect_invocation.{InvocationOps}
+import types.effect_invocation.{ContextGoal(..), InvocationOps}
 import types.manifest_publish.{
   InvocationOwner(..), ManifestEntryInput(..), publishManifests
 }
@@ -161,37 +162,42 @@ export
 publishedEntrySchemes : List (String, List (String, a)) -> List (String, a)
 publishedEntrySchemes modules = option [] snd (last modules)
 
+-- [schemes] with their contexts: [methods] holds an interface method's
+-- (`methodContextKey`), [context] gives a binding's.
 export
-publishCore : OrdMap (List VecObl) ->
-  List (String, Scheme) ->
-  List (String, PubScheme)
-publishCore contexts =
-  publishWithContexts (name => optionOr [] (omLookup name contexts))
-
-export
-publishWithContexts : (String -> List VecObl) ->
-  List (String, Scheme) ->
-  List (String, PubScheme)
-publishWithContexts context = map (b => (
-  fst b,
-  PubScheme {
-    psScheme = snd b,
-    psContext = context (fst b),
-  },
-))
-
-export
-publishedCore : Option (List (String, PubScheme)) ->
+publishBindings : (String -> List VecObl) ->
   OrdMap (List VecObl) ->
   List (String, Scheme) ->
   List (String, PubScheme)
-publishedCore (Some rows) _ _ = rows
-publishedCore None contexts schemes = freezeRows (publishCore contexts schemes)
+publishBindings context methods = map ((name, scheme) => (
+  name,
+  PubScheme {
+    psScheme = scheme,
+    psContext = match omLookup (methodContextKey name scheme) methods
+      Some own => own
+      None => context name,
+  },
+))
+
+-- A method's row among a module's schemes, which can hold a binding of the same name: the
+-- variables a scheme quantifies are no other scheme's.
+export
+methodContextKey : String -> Scheme -> String
+methodContextKey name (Forall ids _ _ _ _ _) =
+  "\{name}#\{option "" intToString (head ids)}"
+
+-- What a summary of a published binding reads of the checked graph: the domain of each
+-- label; the types that the instances able to answer a goal are declared at, with the goals
+-- among it and those below it that no instance is able to answer.
+public export data GraphFacts = GraphFacts {
+  gfDomains : List (String, Param),
+  gfAnswering : IfaceRef -> List Mono -> (List Mono, List String),
+}
 
 -- Resolve against checked source rows before erasure; wrappers always name their
 -- owning module rather than the entry's same-spelled binding.
 export
-publishSelected : List (String, Param) ->
+publishSelected : GraphFacts ->
   (InvocationOwner -> Option InvocationOps) ->
   List ManifestSelector ->
   List ModDiags ->
@@ -201,7 +207,7 @@ publishSelected : List (String, Param) ->
   Bool ->
   (List ManifestRequest, List CapabilityManifest, List TcDiag)
 publishSelected _ _ [] _ _ _ _ _ = ([], [], [])
-publishSelected domains resolveOps selectors perMod core outcome executes valueMain =
+publishSelected facts resolveOps selectors perMod core outcome executes valueMain =
   let entry = optionOr ("", ([], [], [])) (last perMod)
   let byModule =
     IdMap.fromList
@@ -261,6 +267,19 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
               request = request,
               owner = owner,
               scheme = p.psScheme,
+              context =
+                map
+                  (o =>
+                    let args = vecOblTypes o
+                    let (answered, unanswered) =
+                      facts.gfAnswering o.voIface args
+                    ContextGoal {
+                      cgGoal = ppGoal o.voIface args,
+                      cgArgs = args,
+                      cgAnswered = answered,
+                      cgUnanswered = unanswered,
+                    })
+                  p.psContext,
               wrappers = wrappers request,
             },
           ])
@@ -307,7 +326,7 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
                 TcAlone,
             ])
         resolved
-  match publishManifests domains resolveOps inputs
+  match publishManifests facts.gfDomains resolveOps inputs
     Ok manifests => (selected, manifests, missing)
     Err defects => (
       selected,

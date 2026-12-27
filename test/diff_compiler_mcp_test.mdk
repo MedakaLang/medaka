@@ -3175,10 +3175,10 @@ explainDispatchRun dir =
     Err e => fail e
     Ok [answer] => expectAll [
       expectTextContainsAll
-        ["tag : a -> Int\n1 dispatch here.", "13:10-13:13 method `tag`"]
+        ["tag : Tag a => a -> Int\n1 dispatch here.", "13:10-13:13 method `tag`"]
         (resultText answer),
       expectTrue
-        (startsWith "tag : a -> Int\n1 dispatch here." (resultText answer)),
+        (startsWith "tag : Tag a => a -> Int\n1 dispatch here." (resultText answer)),
       expectEqual (Some (JBool False)) (answerIsError answer),
     ]
     Ok _ => fail "expected one answer"
@@ -4664,7 +4664,7 @@ implChosen line owner head declared answer =
   let text = resultText answer
   expectAll [
     expectEqual
-      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}` (`\{head}` of module `shapes`)\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
+      "area : Area a => a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}` (`\{head}` of module `shapes`)\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
       text,
     expectTrue (stringLength text < 600),
   ]
@@ -4684,7 +4684,7 @@ chosenImplRun dir =
       (
         "it prints top-level schemes alone, and no impl",
         expectAll [
-          expectEqual "area : a -> Int\nround : Int\nboxed : Int\n" out,
+          expectEqual "area : Area a => a -> Int\nround : Int\nboxed : Int\n" out,
           expectFalse (contains "impl" out),
         ],
       ),

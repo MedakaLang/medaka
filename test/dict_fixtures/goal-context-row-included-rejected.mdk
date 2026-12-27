@@ -1,0 +1,18 @@
+-- EFFECTS §6.9: a row that includes the one of `Job loud` is never without it.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g k = conv k (Job loud)
+top : Unit -> <> Int
+top () = work (g 1)
+main = println (top ())

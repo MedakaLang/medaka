@@ -1,2 +1,2 @@
-act : a -> (Unit -> <e> Unit) -> <e> Unit -> Unit
+act : Act a => a -> (Unit -> <e> Unit) -> <e> Unit -> Unit
 main : <Stdout> Unit

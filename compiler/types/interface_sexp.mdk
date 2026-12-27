@@ -133,7 +133,9 @@ import types.tc_types.{
   PublishedInvocationView(..), Kind(..), Polarity(..)
 }
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
-import types.effect_authority.{AuthBinder(..), Authority(..), Authvar(..)}
+import types.effect_authority.{
+  AuthBinder(..), Authority(..), Authvar(..), scopeLevel
+}
 import types.effect_domain.{Param(..)}
 import frontend.ast.{
   TyConOrigin(..), Ty(..), EffAtomTy(..), EffParamTy(..), Constraint(..),
@@ -181,12 +183,16 @@ paramNode (PProduct axes) =
 unzonked : String -> a
 unzonked what = panic "interface_sexp: \{what} reached the printer unzonked"
 
+-- A reader takes a scheme's variables by id, so that one is closed is not written.
+levelNode : Int -> SExp
+levelNode level = intNode (scopeLevel level)
+
 authNode : Authority -> SExp
 authNode (AConst p) = tagged "const" [paramNode p]
 authNode (AVar cell) = match !cell
   AUnbound id lvl top pat binder => tagged "av" [
     intNode id,
-    intNode lvl,
+    levelNode lvl,
     paramNode top,
     boolNode pat,
     optionSExp binderNode binder,
@@ -216,7 +222,7 @@ tailNode (Some cell) = effvarNode cell
 
 effvarNode : Ref Effvar -> SExp
 effvarNode cell = match !cell
-  EUnbound id lvl => tagged "ev" [intNode id, intNode lvl]
+  EUnbound id lvl => tagged "ev" [intNode id, levelNode lvl]
   EJoin id lvl members =>
     tagged "ej" [intNode id, intNode lvl, SList (map effvarNode members)]
   ELink id row => tagged "el" [intNode id, rowNode row]
@@ -226,7 +232,7 @@ effvarNode cell = match !cell
 
 monoNode : Mono -> SExp
 monoNode (TVar cell) = match !cell
-  Unbound id lvl => tagged "tv" [intNode id, intNode lvl]
+  Unbound id lvl => tagged "tv" [intNode id, levelNode lvl]
   Link _ => unzonked "a linked type variable"
 monoNode (TCon name origin) = tagged "con" [SAtom name, originNode origin]
 monoNode (TRigid name) = tagged "rigid" [SAtom name]

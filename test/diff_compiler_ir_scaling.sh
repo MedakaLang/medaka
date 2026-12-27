@@ -562,6 +562,12 @@ RING_N="${IR_RING_N:-63}"
 # joinchain: N goals on one variable, each determined by the one before it. Every commit
 # reads the types of all of them to file them again.
 JOINCHAIN_N="${IR_JOINCHAIN_N:-90}"
+# goalchain, goalring: N functions whose contexts name a row no type of theirs does, each
+# function calling the one before it twice, or the next one of a ring.  A context that keeps
+# one goal per call doubles at each link of the chain, so the check does not end there, and
+# is cubic on the ring.
+GOALCHAIN_N="${IR_GOALCHAIN_N:-60}"
+GOALRING_N="${IR_GOALRING_N:-60}"
 # deepgoal: one goal at a type N constructors deep, whose instances select one goal a
 # level. Every commit walks the types of the goals of all levels.
 DEEPGOAL_N="${IR_DEEPGOAL_N:-12}"
@@ -758,6 +764,40 @@ gen_ring() {
     }
     print "main = println (o0 1 ())"
   }' > "$gf"
+}
+
+gen_goalprelude() {
+  printf 'data Job (e : Effect) = Job (Unit -> <e> Int)\n\n'
+  printf 'work : Job e -> <e> Int\nwork (Job f) = f ()\n\n'
+  printf 'interface Conv k a b where\n  conv : k -> a -> b\n\n'
+  printf 'impl Conv Int a a where\n  conv _ x = x\n\n'
+}
+
+gen_goalchain() {
+  gn=$1; gf=$2
+  {
+    gen_goalprelude
+    awk -v n="$gn" 'BEGIN {
+      print "f0 k x = work (conv k x)\n"
+      for (i = 1; i <= n; i++) {
+        p = "f" (i - 1) " k x"
+        print "f" i " k x = " p " + " p " + work (conv k x)\n"
+      }
+      print "main = println 1"
+    }'
+  } > "$gf"
+}
+
+gen_goalring() {
+  gn=$1; gf=$2
+  {
+    gen_goalprelude
+    awk -v n="$gn" 'BEGIN {
+      for (i = 0; i < n; i++)
+        print "r" i " n k x = if n == 0 then work (conv k x) else r" ((i + 1) % n) " (n - 1) k x\n"
+      print "main = println 1"
+    }'
+  } > "$gf"
 }
 
 gen_joinchain() {
@@ -1186,6 +1226,8 @@ fan_out ifacemods grade_shape ifacemods "$IFACEMODS_N" clean
 fan_out localnest grade_shape localnest "$LOCALNEST_N" clean
 fan_out ring grade_shape ring "$RING_N" clean
 fan_out joinchain grade_shape joinchain "$JOINCHAIN_N" clean
+fan_out goalchain grade_shape goalchain "$GOALCHAIN_N" clean
+fan_out goalring grade_shape goalring "$GOALRING_N" clean
 fan_out deepgoal grade_shape deepgoal "$DEEPGOAL_N" clean
 fan_out uses grade_shape uses "$USES_N" one
 fan_out arity grade_shape arity "$ARITY_N" diags

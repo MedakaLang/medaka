@@ -1,0 +1,21 @@
+-- EFFECTS §6.9: a default body is held to the context of its method as a supplied one is.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Make k r where
+  make : k -> r
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+impl Make Int (Job <>) where
+  make _ = Job quiet
+interface G s where
+  g : Make k (Job e) => s -> k -> Int
+  g _ k = run (make k)
+impl G Unit where
+main = println (g () True)

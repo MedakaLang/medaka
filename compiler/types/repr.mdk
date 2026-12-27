@@ -293,6 +293,13 @@ public export data VecObl = VecObl {
   voArgs : List Mono,
 }
 
+-- The argument types of [o]: its vector, or the variables it is over in order.
+export
+vecOblTypes : VecObl -> List Mono
+vecOblTypes o = match o.voArgs
+  [] => map (id => TVar (Ref (Unbound id 0))) o.voIds
+  args => args
+
 -- ── small helpers ─────────────────────────────────────────────────────────
 export
 lookupAssocI : Int -> List (Int, b) -> Option b
@@ -351,6 +358,33 @@ normalizeLink cell t = match t
       cell := Link r
       r
   _ => t
+
+-- [onRows] and [onAuthorities] of the rows and authorities that stand at one place in two
+-- types of one shape, a value's qualifier among them where both types have one.
+export
+eachIndexPair : (EffRow -> EffRow -> Unit) ->
+  (Authority -> Authority -> Unit) ->
+  Mono ->
+  Mono ->
+  Unit
+eachIndexPair onRows onAuthorities a b = go a b
+  where
+    go s t = match (normalize s, normalize t)
+      (TQual x p, TQual y q) =>
+        onAuthorities p q
+        go x y
+      (TQual x _, y) => go x y
+      (x, TQual y _) => go x y
+      (TApp f x, TApp g y) =>
+        go f g
+        go x y
+      (TFun x r y, TFun z q w) =>
+        go x z
+        onRows r q
+        go y w
+      (TEff r, TEff q) => onRows r q
+      (TAuth p, TAuth q) => onAuthorities p q
+      _ => ()
 
 -- ── rendering ─────────────────────────────────────────────────────────────
 export
@@ -460,6 +494,12 @@ renderConstraintCtx ctx cnt xs0 = go xs0
         else
           joinWith " " (labelOf o.voIface :: map (ppGo ctx cnt 3) o.voArgs)
       s :: go rest
+
+-- The goal [iface args] as a program writes it, its variables named in their own order.
+export
+ppGoal : IfaceRef -> List Mono -> String
+ppGoal iface args =
+  joinWith " " (iface.irName :: ppEach (Ref noTypeNames) (Ref 0) 3 args)
 
 -- [ir]'s name, qualified by its declaring module when [others] holds a different
 -- interface of the same spelling.

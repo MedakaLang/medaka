@@ -1,5 +1,5 @@
 # META
-source_lines=141
+source_lines=152
 stages=DESUGAR,MARK
 # SOURCE
 -- This is the only bridge from checked authority cells to capability data.
@@ -13,7 +13,9 @@ import types.capability_manifest.{
   ManifestDefect(..),
   validateManifest,
 }
-import types.effect_invocation.{InvocationOps, invocationSummary}
+import types.effect_invocation.{
+  ContextGoal, Invocation(..), InvocationOps, invocationSummary
+}
 import types.repr.{Scheme}
 import types.effect_authority.{Authority(..), Authvar(..), authNorm, authvarId}
 import types.effect_rows.{Atom(..), EffLabel(..), atomsUnion}
@@ -35,6 +37,8 @@ public export data ManifestEntryInput = ManifestEntryInput {
   request : ManifestRequest,
   owner : InvocationOwner,
   scheme : Scheme,
+  -- the goals the scheme's context poses at every use
+  context : List ContextGoal,
   wrappers : List (InvocationOwner, Scheme),
 }
 
@@ -46,7 +50,7 @@ publishManifests : List (String, Param) ->
 publishManifests domains resolveOps inputs =
   let defects =
     flatMap
-      ((ManifestEntryInput request owner _ wrappers) =>
+      ((ManifestEntryInput request owner _ _ wrappers) =>
         let owners =
           owner
             :: (match request.protocol
@@ -68,24 +72,31 @@ publishManifests domains resolveOps inputs =
   if not (isEmpty defects) then
     Err defects
   else
-    let summary owner scheme = match resolveOps owner
-      Some ops => invocationSummary ops scheme
+    let summary owner context scheme = match resolveOps owner
+      Some ops => invocationSummary ops context scheme
       None => panic "validated invocation owner is missing"
     let (_, manifests) =
       mapAccum
-        (state (ManifestEntryInput request owner scheme wrappers) =>
-          let atoms = summary owner scheme
+        (state (ManifestEntryInput request owner scheme context wrappers) =>
+          let reached = summary owner context scheme
+          let atoms = reached.ivAtoms
           let charged = match request.protocol
             HostInvocation => atoms
             ExecutedMain =>
               fold
-                (acc (key, scheme) => atomsUnion acc (summary key scheme))
+                (acc (key, scheme) =>
+                  atomsUnion acc (summary key [] scheme).ivAtoms)
                 atoms
                 wrappers
           let (more, frozen) = freezeAtomsWith domains state charged
           (
             more,
-            CapabilityManifest { request = request, atoms = frozen },
+            CapabilityManifest {
+              request = request,
+              atoms = frozen,
+              unanswered = reached.ivUnanswered,
+              answered = reached.ivAnswered,
+            },
           ))
         M.empty
         inputs
@@ -146,7 +157,7 @@ freezeAuthority state (AVar cell) = match !cell
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequest" false) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true) (mem "ManifestDefect" true) (mem "validateManifest" false))))
-(DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false) (mem "invocationSummary" false))))
+(DUse false (UseGroup ("types" "effect_invocation") ((mem "ContextGoal" false) (mem "Invocation" true) (mem "InvocationOps" false) (mem "invocationSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authNorm" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "atomsUnion" false))))
@@ -159,9 +170,9 @@ freezeAuthority state (AVar cell) = match !cell
 (DImpl true "Eq" ((TyCon "InvocationOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "SourceModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ShippedPrelude") (PCon "ShippedPrelude")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "InvocationOwner")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "SourceModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "ShippedPrelude")) () (EVar "Lt")) (arm (PTuple (PCon "ShippedPrelude") (PCon "SourceModule" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "ShippedPrelude") (PCon "ShippedPrelude")) () (EVar "Eq"))))))
 (DImpl true "Debug" ((TyCon "InvocationOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ShippedPrelude") () (ELit (LString "ShippedPrelude")))))))
-(DData Public "ManifestEntryInput" () ((variant "ManifestEntryInput" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "owner" (TyCon "InvocationOwner")) (field "scheme" (TyCon "Scheme")) (field "wrappers" (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "Scheme"))))))) ())
+(DData Public "ManifestEntryInput" () ((variant "ManifestEntryInput" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "owner" (TyCon "InvocationOwner")) (field "scheme" (TyCon "Scheme")) (field "context" (TyApp (TyCon "List") (TyCon "ContextGoal"))) (field "wrappers" (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "Scheme"))))))) ())
 (DTypeSig true "publishManifests" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyFun (TyCon "InvocationOwner") (TyApp (TyCon "Option") (TyCon "InvocationOps"))) (TyFun (TyApp (TyCon "List") (TyCon "ManifestEntryInput")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ManifestDefect"))) (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))))
-(DFunDef false "publishManifests" ((PVar "domains") (PVar "resolveOps") (PVar "inputs")) (EBlock (DoLet false false (PVar "defects") (EApp (EApp (EVar "flatMap") (ELam ((PCon "ManifestEntryInput" (PVar "request") (PVar "owner") PWild (PVar "wrappers"))) (EBlock (DoLet false false (PVar "owners") (EBinOp "::" (EVar "owner") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EListLit)) (arm (PCon "ExecutedMain") () (EApp (EApp (EVar "map") (EVar "fst")) (EVar "wrappers")))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "owner")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "ManifestDefect") (EBinOp "++" (EBinOp "++" (ELit (LString "no checked invocation view for ")) (EMatch (EVar "owner") (arm (PCon "SourceModule" (PVar "mid")) () (EBinOp "++" (ELit (LString "module '")) (EVar "mid"))) (arm (PCon "ShippedPrelude") () (ELit (LString "shipped prelude 'core"))))) (ELit (LString "'"))))))))) (EVar "owners")))))) (EVar "inputs"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EBlock (DoLet false true (PVar "summary") (ELam ((PVar "owner")) (ELam ((PVar "scheme")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" (PVar "ops")) () (EApp (EApp (EVar "invocationSummary") (EVar "ops")) (EVar "scheme"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "validated invocation owner is missing")))))))) (DoLet false false (PTuple PWild (PVar "manifests")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "state") (PCon "ManifestEntryInput" (PVar "request") (PVar "owner") (PVar "scheme") (PVar "wrappers"))) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "summary") (EVar "owner")) (EVar "scheme"))) (DoLet false false (PVar "charged") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EVar "atoms")) (arm (PCon "ExecutedMain") () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "scheme"))) (EApp (EApp (EVar "atomsUnion") (EVar "acc")) (EApp (EApp (EVar "summary") (EVar "key")) (EVar "scheme"))))) (EVar "atoms")) (EVar "wrappers"))))) (DoLet false false (PTuple (PVar "more") (PVar "frozen")) (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "state")) (EVar "charged"))) (DoExpr (ETuple (EVar "more") (ERecordCreate "CapabilityManifest" ((fa "request" (EVar "request")) (fa "atoms" (EVar "frozen"))))))))) (EVar "M.empty")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EVar "validateManifest")) (EVar "manifests")) (arm (PList) () (EApp (EVar "Ok") (EVar "manifests"))) (arm (PVar "invalid") () (EApp (EVar "Err") (EVar "invalid"))))))))))
+(DFunDef false "publishManifests" ((PVar "domains") (PVar "resolveOps") (PVar "inputs")) (EBlock (DoLet false false (PVar "defects") (EApp (EApp (EVar "flatMap") (ELam ((PCon "ManifestEntryInput" (PVar "request") (PVar "owner") PWild PWild (PVar "wrappers"))) (EBlock (DoLet false false (PVar "owners") (EBinOp "::" (EVar "owner") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EListLit)) (arm (PCon "ExecutedMain") () (EApp (EApp (EVar "map") (EVar "fst")) (EVar "wrappers")))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "owner")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "ManifestDefect") (EBinOp "++" (EBinOp "++" (ELit (LString "no checked invocation view for ")) (EMatch (EVar "owner") (arm (PCon "SourceModule" (PVar "mid")) () (EBinOp "++" (ELit (LString "module '")) (EVar "mid"))) (arm (PCon "ShippedPrelude") () (ELit (LString "shipped prelude 'core"))))) (ELit (LString "'"))))))))) (EVar "owners")))))) (EVar "inputs"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EBlock (DoLet false true (PVar "summary") (ELam ((PVar "owner")) (ELam ((PVar "context")) (ELam ((PVar "scheme")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" (PVar "ops")) () (EApp (EApp (EApp (EVar "invocationSummary") (EVar "ops")) (EVar "context")) (EVar "scheme"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "validated invocation owner is missing"))))))))) (DoLet false false (PTuple PWild (PVar "manifests")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "state") (PCon "ManifestEntryInput" (PVar "request") (PVar "owner") (PVar "scheme") (PVar "context") (PVar "wrappers"))) (EBlock (DoLet false false (PVar "reached") (EApp (EApp (EApp (EVar "summary") (EVar "owner")) (EVar "context")) (EVar "scheme"))) (DoLet false false (PVar "atoms") (EFieldAccess (EVar "reached") "ivAtoms")) (DoLet false false (PVar "charged") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EVar "atoms")) (arm (PCon "ExecutedMain") () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "scheme"))) (EApp (EApp (EVar "atomsUnion") (EVar "acc")) (EFieldAccess (EApp (EApp (EApp (EVar "summary") (EVar "key")) (EListLit)) (EVar "scheme")) "ivAtoms")))) (EVar "atoms")) (EVar "wrappers"))))) (DoLet false false (PTuple (PVar "more") (PVar "frozen")) (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "state")) (EVar "charged"))) (DoExpr (ETuple (EVar "more") (ERecordCreate "CapabilityManifest" ((fa "request" (EVar "request")) (fa "atoms" (EVar "frozen")) (fa "unanswered" (EFieldAccess (EVar "reached") "ivUnanswered")) (fa "answered" (EFieldAccess (EVar "reached") "ivAnswered"))))))))) (EVar "M.empty")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EVar "validateManifest")) (EVar "manifests")) (arm (PList) () (EApp (EVar "Ok") (EVar "manifests"))) (arm (PVar "invalid") () (EApp (EVar "Err") (EVar "invalid"))))))))))
 (DTypeSig true "freezeAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "FrozenAtom")))))
 (DFunDef false "freezeAtoms" ((PVar "domains") (PVar "atoms")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "M.empty")) (EVar "atoms"))))
 (DTypeSig false "freezeAtomsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyCon "List") (TyCon "FrozenAtom")))))))
@@ -174,7 +185,7 @@ freezeAuthority state (AVar cell) = match !cell
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequest" false) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true) (mem "ManifestDefect" true) (mem "validateManifest" false))))
-(DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false) (mem "invocationSummary" false))))
+(DUse false (UseGroup ("types" "effect_invocation") ((mem "ContextGoal" false) (mem "Invocation" true) (mem "InvocationOps" false) (mem "invocationSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authNorm" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "atomsUnion" false))))
@@ -187,9 +198,9 @@ freezeAuthority state (AVar cell) = match !cell
 (DImpl true "Eq" ((TyCon "InvocationOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "SourceModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ShippedPrelude") (PCon "ShippedPrelude")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "InvocationOwner")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "SourceModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SourceModule" (PVar "$der$a0")) (PCon "ShippedPrelude")) () (EVar "Lt")) (arm (PTuple (PCon "ShippedPrelude") (PCon "SourceModule" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "ShippedPrelude") (PCon "ShippedPrelude")) () (EVar "Eq"))))))
 (DImpl true "Debug" ((TyCon "InvocationOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SourceModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SourceModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ShippedPrelude") () (ELit (LString "ShippedPrelude")))))))
-(DData Public "ManifestEntryInput" () ((variant "ManifestEntryInput" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "owner" (TyCon "InvocationOwner")) (field "scheme" (TyCon "Scheme")) (field "wrappers" (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "Scheme"))))))) ())
+(DData Public "ManifestEntryInput" () ((variant "ManifestEntryInput" (ConNamed (field "request" (TyCon "ManifestRequest")) (field "owner" (TyCon "InvocationOwner")) (field "scheme" (TyCon "Scheme")) (field "context" (TyApp (TyCon "List") (TyCon "ContextGoal"))) (field "wrappers" (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "Scheme"))))))) ())
 (DTypeSig true "publishManifests" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyFun (TyCon "InvocationOwner") (TyApp (TyCon "Option") (TyCon "InvocationOps"))) (TyFun (TyApp (TyCon "List") (TyCon "ManifestEntryInput")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ManifestDefect"))) (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))))
-(DFunDef false "publishManifests" ((PVar "domains") (PVar "resolveOps") (PVar "inputs")) (EBlock (DoLet false false (PVar "defects") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "ManifestEntryInput" (PVar "request") (PVar "owner") PWild (PVar "wrappers"))) (EBlock (DoLet false false (PVar "owners") (EBinOp "::" (EVar "owner") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EListLit)) (arm (PCon "ExecutedMain") () (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "wrappers")))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "owner")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "ManifestDefect") (EBinOp "++" (EBinOp "++" (ELit (LString "no checked invocation view for ")) (EMatch (EVar "owner") (arm (PCon "SourceModule" (PVar "mid")) () (EBinOp "++" (ELit (LString "module '")) (EVar "mid"))) (arm (PCon "ShippedPrelude") () (ELit (LString "shipped prelude 'core"))))) (ELit (LString "'"))))))))) (EVar "owners")))))) (EVar "inputs"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EBlock (DoLet false true (PVar "summary") (ELam ((PVar "owner")) (ELam ((PVar "scheme")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" (PVar "ops")) () (EApp (EApp (EVar "invocationSummary") (EVar "ops")) (EVar "scheme"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "validated invocation owner is missing")))))))) (DoLet false false (PTuple PWild (PVar "manifests")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "state") (PCon "ManifestEntryInput" (PVar "request") (PVar "owner") (PVar "scheme") (PVar "wrappers"))) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "summary") (EVar "owner")) (EVar "scheme"))) (DoLet false false (PVar "charged") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EVar "atoms")) (arm (PCon "ExecutedMain") () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "scheme"))) (EApp (EApp (EVar "atomsUnion") (EVar "acc")) (EApp (EApp (EVar "summary") (EVar "key")) (EVar "scheme"))))) (EVar "atoms")) (EVar "wrappers"))))) (DoLet false false (PTuple (PVar "more") (PVar "frozen")) (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "state")) (EVar "charged"))) (DoExpr (ETuple (EVar "more") (ERecordCreate "CapabilityManifest" ((fa "request" (EVar "request")) (fa "atoms" (EVar "frozen"))))))))) (EVar "M.empty")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "validateManifest")) (EVar "manifests")) (arm (PList) () (EApp (EVar "Ok") (EVar "manifests"))) (arm (PVar "invalid") () (EApp (EVar "Err") (EVar "invalid"))))))))))
+(DFunDef false "publishManifests" ((PVar "domains") (PVar "resolveOps") (PVar "inputs")) (EBlock (DoLet false false (PVar "defects") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "ManifestEntryInput" (PVar "request") (PVar "owner") PWild PWild (PVar "wrappers"))) (EBlock (DoLet false false (PVar "owners") (EBinOp "::" (EVar "owner") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EListLit)) (arm (PCon "ExecutedMain") () (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "wrappers")))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "owner")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "ManifestDefect") (EBinOp "++" (EBinOp "++" (ELit (LString "no checked invocation view for ")) (EMatch (EVar "owner") (arm (PCon "SourceModule" (PVar "mid")) () (EBinOp "++" (ELit (LString "module '")) (EVar "mid"))) (arm (PCon "ShippedPrelude") () (ELit (LString "shipped prelude 'core"))))) (ELit (LString "'"))))))))) (EVar "owners")))))) (EVar "inputs"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "defects"))) (EApp (EVar "Err") (EVar "defects")) (EBlock (DoLet false true (PVar "summary") (ELam ((PVar "owner")) (ELam ((PVar "context")) (ELam ((PVar "scheme")) (EMatch (EApp (EVar "resolveOps") (EVar "owner")) (arm (PCon "Some" (PVar "ops")) () (EApp (EApp (EApp (EVar "invocationSummary") (EVar "ops")) (EVar "context")) (EVar "scheme"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "validated invocation owner is missing"))))))))) (DoLet false false (PTuple PWild (PVar "manifests")) (EApp (EApp (EApp (EVar "mapAccum") (ELam ((PVar "state") (PCon "ManifestEntryInput" (PVar "request") (PVar "owner") (PVar "scheme") (PVar "context") (PVar "wrappers"))) (EBlock (DoLet false false (PVar "reached") (EApp (EApp (EApp (EVar "summary") (EVar "owner")) (EVar "context")) (EVar "scheme"))) (DoLet false false (PVar "atoms") (EFieldAccess (EVar "reached") "ivAtoms")) (DoLet false false (PVar "charged") (EMatch (EFieldAccess (EVar "request") "protocol") (arm (PCon "HostInvocation") () (EVar "atoms")) (arm (PCon "ExecutedMain") () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "scheme"))) (EApp (EApp (EVar "atomsUnion") (EVar "acc")) (EFieldAccess (EApp (EApp (EApp (EVar "summary") (EVar "key")) (EListLit)) (EVar "scheme")) "ivAtoms")))) (EVar "atoms")) (EVar "wrappers"))))) (DoLet false false (PTuple (PVar "more") (PVar "frozen")) (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "state")) (EVar "charged"))) (DoExpr (ETuple (EVar "more") (ERecordCreate "CapabilityManifest" ((fa "request" (EVar "request")) (fa "atoms" (EVar "frozen")) (fa "unanswered" (EFieldAccess (EVar "reached") "ivUnanswered")) (fa "answered" (EFieldAccess (EVar "reached") "ivAnswered"))))))))) (EVar "M.empty")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "validateManifest")) (EVar "manifests")) (arm (PList) () (EApp (EVar "Ok") (EVar "manifests"))) (arm (PVar "invalid") () (EApp (EVar "Err") (EVar "invalid"))))))))))
 (DTypeSig true "freezeAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "FrozenAtom")))))
 (DFunDef false "freezeAtoms" ((PVar "domains") (PVar "atoms")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "freezeAtomsWith") (EVar "domains")) (EVar "M.empty")) (EVar "atoms"))))
 (DTypeSig false "freezeAtomsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyCon "List") (TyCon "FrozenAtom")))))))
