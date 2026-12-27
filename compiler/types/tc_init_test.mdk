@@ -17,7 +17,9 @@
 
 import types.tc_types.{emptyMethodRowUniverse}
 import frontend.route.{instanceRoute}
-import frontend.ast.{Decl, Loc(..), Route(..), binopDispatchMethod, unopMethod}
+import frontend.ast.{
+  Decl, EvId, Loc(..), Route(..), binopDispatchMethod, unopMethod
+}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
@@ -26,11 +28,13 @@ import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
 import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom, publicModuleExports}
 import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
+import types.stored_reads.{StoredTable, emptyStored}
 import types.tc_init.{
   InitEdgeKind(..),
   InitGraph(..),
   InitInputs,
   InitViolation(..),
+  StoredFacts(..),
   InitMention(..),
   InitNode(..),
   InitNodeKind(..),
@@ -46,9 +50,10 @@ import types.tc_init.{
   mayReach,
   narrowSolvedSites,
   orderOver,
+  storedFactsAt,
 }
 import types.tc_mark_test.{installMarkSets, stampedUnits}
-import types.tc_module.{checkModuleFullDiags}
+import types.tc_module.{calleeOwnerOf, checkModuleFullDiags}
 import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
@@ -122,9 +127,14 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
               g.declEnvsRef.value
               binopDispatchMethod
               unopMethod
+              (calleeOwnerOf mctx mid marked)
+          let table = g.crossRun.storedReadsRef.value
           (
             inputs,
-            narrowSolvedSites (solvedRoutesOf g goals) (initGraphOf inputs),
+            narrowSolvedSites
+              (solvedRoutesOf g goals)
+              (factsOf mid inputs g table)
+              (initGraphOf inputs),
           )
         _ =>
           let dictionaries =
@@ -132,6 +142,10 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
               (constrainedSigNames ds ++ mctx.mcCells.promotedRef.value)
               omEmpty
           go (publicModuleExports dictionaries ds b ++ seed) rest
+
+factsOf : String -> InitInputs -> GraphCtx -> StoredTable -> StoredFacts
+factsOf mid inputs g table =
+  storedFactsAt mid inputs.iiMethodIfaces g.declEnvsRef.value table
 
 kindTag : InitEdgeKind -> String
 kindTag ByName = "name"
@@ -914,6 +928,14 @@ numLiteralModules =
       count = 3
       """)
 
+-- [g] narrowed by [solved] where no module stored a row.
+narrowedBy : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
+narrowedBy solved = narrowSolvedSites solved StoredFacts {
+  sfTable = emptyStored,
+  sfAdmits = _ => True,
+  sfDeclares = _ _ => None,
+}
+
 -- With no prelude a literal's `Num` is not the builtin class and the drain solves no
 -- literal, so this cell hands the narrowing the routes: the imported impl's word, then
 -- the local impl's.
@@ -923,10 +945,10 @@ test "a literal solved to an imported impl reaches no local impl, to a local one
   let local =
     _ => Some (map (w => instanceRoute w [] []) (omKeys g.igraphImplWords))
   expectAll [
-    expectEqual [] (edgesOf (narrowSolvedSites imported g) "count"),
+    expectEqual [] (edgesOf (narrowedBy imported g) "count"),
     expectEqual
       ["impl#0:Num operator deref"]
-      (edgesOf (narrowSolvedSites local g) "count"),
+      (edgesOf (narrowedBy local g) "count"),
   ]
 
 -- A `requires` chain [depth] levels deep over the imported impl's word, each level's two
@@ -940,7 +962,7 @@ branchingRoute depth =
 test "a site whose dictionaries nest deep reaches the impls they name, and no other" =
   let g = graphOf numLiteralModules ["fromInt"]
   let narrowed depth =
-    edgesOf (narrowSolvedSites (_ => Some [branchingRoute depth]) g) "count"
+    edgesOf (narrowedBy (_ => Some [branchingRoute depth]) g) "count"
   expectAll [
     expectEqual [] (narrowed 4),
     expectEqual [] (narrowed 400),
@@ -1521,6 +1543,241 @@ test "a call constrained on a sub-interface reaching a super impl is rejected" =
   expectEqual
     ["total: total -> impl Sup Box -> total"]
     (cyclesOf [("lib", lib), ("main", main)] ["viaSub"])
+
+test "storing a definition without parameters runs its body" =
+  let boxed =
+    """
+      data T = N | T Int T | F (Unit -> T)
+
+      size : T -> Int
+      size _ = 0
+
+      interface Def a where
+        def : a
+        size2 : a -> Int
+
+      """
+  expectEach [
+    (
+      "a method that reads the value",
+      expectEqual
+        ["total: total -> impl Def T -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = total
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a method that stores the value",
+      expectEqual
+        ["total: total -> impl Def T -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = T 2 total
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a constrained binding that reads the value",
+      expectEqual
+        ["total: total -> pair -> total"]
+        (cyclesOne
+          (boxed
+            ++ """
+              data P a = P a T
+
+              pair : Def a => P a
+              pair = P def total
+
+              total : P T
+              total = P N pair
+              """)),
+    ),
+    (
+      "another method of the impl reads the value",
+      expectEqual
+        []
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = N
+                size2 _ = size total
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+    (
+      "a method that keeps the value under a lambda",
+      expectEqual
+        []
+        (cyclesOne
+          (boxed
+            ++ """
+              impl Def T where
+                def = F (_ => total)
+                size2 _ = 0
+
+              total : T
+              total = T 1 def
+              """)),
+    ),
+  ]
+
+test "storing an imported constrained binding runs the methods it may read" =
+  let lib =
+    """
+      export interface Def a where
+        def : a
+        size : a -> Int
+
+      export
+      both : Def a => (a, a)
+      both = (def, def)
+      """
+  let entry def size =
+    """
+      import lib.{Def, both}
+
+      data T = N | T (T, T)
+
+      impl Def T where
+        def = \{def}
+        size _ = \{size}
+
+      total : T
+      total = T both
+
+      count : T -> Int
+      count _ = 0
+      """
+  let cycles def size = cyclesOf [("lib", lib), ("m", entry def size)] ["both"]
+  expectAll [
+    expectEqual ["total: total -> impl Def T -> total"] (cycles "total" "0"),
+    expectEqual [] (cycles "N" "count total"),
+  ]
+
+-- The library of the twins below: a constrained binding with parameters, one that stores
+-- a lambda, one that stores the method, a default and an impl that need a dictionary.
+storedLib : String
+storedLib =
+  """
+  export interface Def a where
+    def : a
+    pair : (a, a)
+    pair = (def, def)
+    size : a -> Int
+
+  export data Wrap a = Wrap a
+
+  export impl Def (Wrap a) requires Def a where
+    def = Wrap def
+    size _ = 0
+
+  export data Tag a = Tag
+
+  export impl Def (Tag a) requires Def a where
+    def = Tag
+    size _ = 0
+
+  export
+  both : Def a => (a, a)
+  both = (def, def)
+
+  export
+  again : Def a => (a, a)
+  again = both
+
+  export
+  apply : Def a => Int -> a
+  apply _ = def
+
+  export
+  later : Def a => Int -> a
+  later = _ => def
+  """
+
+-- The cycles of a module that imports [names] from [storedLib] under the import [form] and
+-- defines `total` from [stored], a field of the type [field], where `Def T` reads `total`.
+storedCycles : String -> List String -> String -> String -> List String
+storedCycles form names field stored =
+  let relay =
+    "export import lib.{Def, def, pair, size, both, again, apply, later}\n"
+  let entry =
+    """
+    \{form}
+
+    data T = N | T (\{field})
+
+    impl Def T where
+      def = total
+      size _ = 0
+
+    total : T
+    total = T \{stored}
+    """
+  cyclesOf [("lib", storedLib), ("mid", relay), ("m", entry)] names
+
+test "storing an imported constrained binding reads what its body stores, and no more" =
+  let refused = ["total: total -> impl Def T -> total"]
+  let forms stored field names =
+    map
+      (form => storedCycles form names field stored)
+      [
+        "import lib.{Def, both, again, apply, later}",
+        "import mid.{Def, both, again, apply, later}"
+      ]
+  expectAll [
+    expectEqual [refused, refused] (forms "both" "T, T" ["both"]),
+    expectEqual [refused, refused] (forms "again" "T, T" ["again"]),
+    expectEqual [[], []] (forms "apply" "Int -> T" ["apply"]),
+    expectEqual [[], []] (forms "later" "Int -> T" ["later"]),
+  ]
+
+test "storing a method reads what an imported default or impl body stores, and no more" =
+  let refused = ["total: total -> impl Def T -> total"]
+  expectAll [
+    expectEqual
+      refused
+      (storedCycles "import lib.{Def, pair}" ["pair"] "T, T" "pair"),
+    expectEqual
+      refused
+      (storedCycles "import lib.{Def, def, Wrap}" ["def"] "Wrap T" "def"),
+    expectEqual
+      []
+      (storedCycles "import lib.{Def, def, Tag}" ["def"] "Tag T" "def"),
+  ]
+
+test "a default an impl defines for itself is no part of the impl" =
+  let withImpl body =
+    """
+    data T = T Int
+
+    interface I a where
+      m : a -> Int
+      m _ = total
+
+    impl I T\{body}
+
+    total : Int
+    total = m (T 3)
+    """
+  expectAll [
+    expectEqual [] (cyclesOne (withImpl " where\n  m (T n) = n")),
+    expectEqual ["total: total -> impl I T -> total"] (cyclesOne (withImpl "")),
+  ]
 
 test "an operator reaching its impl is rejected" =
   expectEqual

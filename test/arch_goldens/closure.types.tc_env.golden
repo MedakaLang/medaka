@@ -1,5 +1,6 @@
 frontend.ast
 frontend.exhaust
+frontend.exhaust_search
 frontend.route
 frontend.visibility
 support.diag_codes
@@ -33,6 +34,7 @@ types.route_key
 types.runtime_types
 types.scopes
 types.solver_contract
+types.stored_reads
 types.tc_mono
 types.tc_state
 types.tc_types

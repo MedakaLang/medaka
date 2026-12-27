@@ -1682,7 +1682,7 @@ renderCallArgs (e :: rest) = do
 export
 nonExhaustiveMatchWarning : String
 nonExhaustiveMatchWarning =
-  "Warning: non-exhaustive match; not every case is covered"
+  "Warning: the arms of this match overlap in too many ways to check that they cover every value"
 
 -- The warning for a `let` pattern, lambda parameter or `do` bind that can fail.  There is no
 -- match to add an arm to, so the help sends the user to a construct that can handle the case.
@@ -3085,7 +3085,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "renderCallArgs" ((PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "renderCallArgs" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "renderCallArg") (EVar "e"))) (ELam ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "s") (EVar "$sec$s")))) (EApp (EVar "renderCallArgs") (EVar "rest"))))))
 (DTypeSig true "nonExhaustiveMatchWarning" (TyCon "String"))
-(DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: non-exhaustive match; not every case is covered")))
+(DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: the arms of this match overlap in too many ways to check that they cover every value")))
 (DTypeSig true "binderNonExhaustiveMsg" (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))))
 (DTypeSig true "unreachableArmWarning" (TyCon "String"))
@@ -3837,7 +3837,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "renderCallArgs" ((PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "renderCallArgs" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "renderCallArg") (EVar "e"))) (ELam ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "s") (EVar "$sec$s")))) (EApp (EVar "renderCallArgs") (EVar "rest"))))))
 (DTypeSig true "nonExhaustiveMatchWarning" (TyCon "String"))
-(DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: non-exhaustive match; not every case is covered")))
+(DFunDef false "nonExhaustiveMatchWarning" () (ELit (LString "Warning: the arms of this match overlap in too many ways to check that they cover every value")))
 (DTypeSig true "binderNonExhaustiveMsg" (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "binderNonExhaustiveMsg" ((PVar "ty") (PVar "witness")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: refutable binding pattern")) (EApp (EVar "$core.display") (EApp (EVar "tyOfMsg") (EVar "ty")))) (ELit (LString ": missing `"))) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "handle `")) (EApp (EVar "$core.display") (EVar "witness"))) (ELit (LString "` with a `match` or an `if let` instead of binding the pattern directly")))))
 (DTypeSig true "unreachableArmWarning" (TyCon "String"))

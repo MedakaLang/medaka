@@ -1,0 +1,321 @@
+-- What storing a definition written without parameters reads of the dictionaries it is
+-- handed (language-design "Top-level initialisation (L1)", I3 and I6): the facts a
+-- module's importers judge a store mention by, and the reading of them through the
+-- dictionaries a site passes.
+--
+-- Closure rule: this module may import `frontend.route`, `frontend.ast` and `support`,
+-- and nothing of `types/`: `tc_types` holds its table and the interface codecs its rows.
+
+import frontend.ast.{Route(..)}
+import frontend.route.{anyRoute, routeKey, routeWords}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
+}
+
+-- What evaluating one definition reads.  [srOwner] is what holds the definition
+-- (`valueOwner`, `defaultOwner`, or an impl's dictionary word) and [srMethod] its method,
+-- "" for a binding.  [srOutright] tells that its body runs a method of a dictionary it is
+-- handed or passes one on to a call, which may read the instance anywhere; [srMethods]
+-- are the methods its body only stores.  A definition that has parameters, or that reads
+-- none of its dictionaries, has no row.
+public export data StoredRow = StoredRow {
+  srModule : String,
+  srOwner : String,
+  srMethod : String,
+  srOutright : Bool,
+  srMethods : List String,
+} deriving (Eq, Debug)
+
+-- The rows of the modules decided so far: by owner and method, by method across the
+-- owners that are no binding, and by module.
+export data StoredTable = StoredTable {
+  stByOwner : OrdMap (OrdMap StoredRow),
+  stByMethod : OrdMap (List StoredRow),
+  stByModule : OrdMap (List StoredRow),
+}
+
+export
+emptyStored : StoredTable
+emptyStored = StoredTable {
+  stByOwner = omEmpty,
+  stByMethod = omEmpty,
+  stByModule = omEmpty,
+}
+
+-- The owner of the top-level binding [n] of module [mid], and of the default bodies of
+-- the interface with the key [iface].  No dictionary word is spelled with a space before
+-- its first `|`.
+export
+valueOwner : String -> String -> String
+valueOwner mid n = "value \{mid} \{n}"
+
+export
+defaultOwner : String -> String
+defaultOwner iface = "default \{iface}"
+
+export
+addStored : List StoredRow -> StoredTable -> StoredTable
+addStored rows table = fold addRow table rows
+
+addRow : StoredTable -> StoredRow -> StoredTable
+addRow table row =
+  let ofOwner = optionOr omEmpty (omLookup row.srOwner table.stByOwner)
+  StoredTable {
+    stByOwner =
+      omInsert row.srOwner (omInsert row.srMethod row ofOwner) table.stByOwner,
+    stByMethod =
+      if row.srMethod == "" then
+        table.stByMethod
+      else
+        addTo row.srMethod row table.stByMethod,
+    stByModule = addTo row.srModule row table.stByModule,
+  }
+
+addTo : String -> a -> OrdMap (List a) -> OrdMap (List a)
+addTo k x table = omInsert k (x :: optionOr [] (omLookup k table)) table
+
+export
+storedRowsOf : String -> StoredTable -> List StoredRow
+storedRowsOf mid table = optionOr [] (omLookup mid table.stByModule)
+
+export
+storedRowOf : String -> String -> StoredTable -> Option StoredRow
+storedRowOf owner method table = do
+  rows <- omLookup owner table.stByOwner
+  omLookup method rows
+
+-- The rows of the default bodies of the interface with the key [iface].
+export
+defaultRowsOf : String -> StoredTable -> List StoredRow
+defaultRowsOf iface table =
+  let rows = optionOr omEmpty (omLookup (defaultOwner iface) table.stByOwner)
+  filterMap (m => omLookup m rows) (omKeys rows)
+
+-- ── reading through dictionaries ────────────────────────────────────────────
+
+-- What a site stores: a method of the first dictionary it passes, or the definition of an
+-- owner and method, which it hands every dictionary.
+public export data StoredUse = StoredMethod String | StoredOf String String
+
+-- What storing [drAt] definitions reads: a method of an instance's impl by dictionary
+-- word, an impl outright, and, of a dictionary that is not solved, its methods by name
+-- or the dictionary outright.
+public export data DictReads = DictReads {
+  drAt : List (String, String),
+  drOutright : List String,
+  drOpen : List String,
+  drOpenOutright : Bool,
+}
+
+-- One step of `readsThrough`: a stored method of a dictionary, or a dictionary read
+-- outright.
+data ReadStep = ReadMethod Route String | ReadOutright Route
+
+-- What storing [use] reads where its site passes [routes].  A method is read at the impl
+-- its dictionary's word names, and what that impl's definition stores in turn at the
+-- dictionary itself or any of its `requires`: a row does not say which.  [declares]
+-- tells whether the interface of a dictionary word declares a method, `None` when that
+-- is unknown; a method it does not declare is one of its supers'.  [admit] lets through
+-- the rows of the modules the site's own module reaches.
+export
+readsThrough : StoredTable ->
+  (StoredRow -> Bool) ->
+  (String -> String -> Option Bool) ->
+  StoredUse ->
+  List Route ->
+  DictReads
+readsThrough table admit declares use routes = go start omEmpty noReads
+  where
+    start = match (use, routes)
+      (StoredOf owner m, _) => rowSteps routes (storedRowOf owner m table)
+      (StoredMethod m, own :: more) => ReadMethod own m :: moreSteps own m more
+      (StoredMethod _, []) => []
+    -- The dictionaries of a method's own constraints reach the body the first one names.
+    moreSteps _ _ [] = []
+    moreSteps (RKey _ word _ _) m more =
+      rowSteps more (storedRowOf word m table)
+    moreSteps _ m more =
+      let (names, outright) = storedMethodReads table admit [m]
+      stepsOver more outright names
+    go [] _ acc = acc
+    go ((ReadOutright r) :: rest) seen acc
+      | omHasKey (routeKey r) seen = go rest seen acc
+      | otherwise = go rest (omInsert (routeKey r) () seen) { acc |
+        drOutright = routeWords [r] ++ acc.drOutright,
+        drOpenOutright = acc.drOpenOutright || anyRoute isOpen [r],
+      }
+    go ((ReadMethod r m) :: rest) seen acc =
+      let key = "\{m} \{routeKey r}"
+      if omHasKey key seen then
+        go rest seen acc
+      else
+        let seen2 = omInsert key () seen
+        match r
+          RKey _ word reqs supers =>
+            let declared = declares word m
+            let above =
+              if declared == Some True then
+                rest
+              else
+                map (s => ReadMethod s m) supers ++ rest
+            if declared == Some False then
+              go above seen2 acc
+            else
+              go (rowSteps (r :: reqs) (storedRowOf word m table)
+                ++ above) seen2 { acc |
+                drAt = (word, m) :: acc.drAt,
+              }
+          RScalar _ => go rest seen2 acc
+          _ => go rest seen2 { acc | drOpen = m :: acc.drOpen }
+
+noReads : DictReads
+noReads = DictReads {
+  drAt = [],
+  drOutright = [],
+  drOpen = [],
+  drOpenOutright = False,
+}
+
+rowSteps : List Route -> Option StoredRow -> List ReadStep
+rowSteps _ None = []
+rowSteps routes (Some row) = stepsOver routes row.srOutright row.srMethods
+
+stepsOver : List Route -> Bool -> List String -> List ReadStep
+stepsOver routes outright methods =
+  (if outright then map ReadOutright routes else [])
+    ++ flatMap (m => map (r => ReadMethod r m) routes) methods
+
+isOpen : Route -> Bool
+isOpen (RKey _ _ _ _) = False
+isOpen (RScalar _) = False
+isOpen _ = True
+
+-- What storing a method of [methods] may read at a dictionary no instance is known for:
+-- the methods, through every impl and default an admitted row is of, and whether one of
+-- them reads a dictionary outright.
+export
+storedMethodReads : StoredTable ->
+  (StoredRow -> Bool) ->
+  List String ->
+  (List String, Bool)
+storedMethodReads table admit methods = go methods omEmpty False
+  where
+    go [] seen outright = (omKeys seen, outright)
+    go (m :: rest) seen outright
+      | omHasKey m seen = go rest seen outright
+      | otherwise =
+        let rows = filter admit (optionOr [] (omLookup m table.stByMethod))
+        go
+          (flatMap (r => r.srMethods) rows ++ rest)
+          (omInsert m () seen)
+          (outright || any (r => r.srOutright) rows)
+
+-- ── one module's rows ───────────────────────────────────────────────────────
+
+-- One mention a definition's body evaluates: its use, whether the body only stores it,
+-- and the dictionaries its site passes, one unsolved where the site's are not known.
+public export data StoredRead = StoredRead {
+  sdUse : StoredUse,
+  sdStored : Bool,
+  sdRoutes : List Route,
+}
+
+-- A definition without parameters, by owner and method, with what its body evaluates.
+public export data StoredDef = StoredDef {
+  sdOwner : String,
+  sdMethod : String,
+  sdReads : List StoredRead,
+}
+
+-- [table] with the rows of module [mid]'s [defs].  A definition can store another of the
+-- module's, or itself, so a definition is judged again when a row it read has grown.
+export
+storeModule : String ->
+  (StoredRow -> Bool) ->
+  (String -> String -> Option Bool) ->
+  List StoredDef ->
+  StoredTable ->
+  StoredTable
+storeModule mid admit declares defs before =
+  let byKey =
+    fold (acc d => omInsert (defKey d.sdOwner d.sdMethod) d acc) omEmpty defs
+  let own = settle byKey (omKeys byKey) omEmpty before
+  addStored
+    (filterMap (d => storedRowOf d.sdOwner d.sdMethod own) (defsOf byKey))
+    before
+  where
+    defsOf byKey = filterMap (k => omLookup k byKey) (omKeys byKey)
+    settle _ [] _ table = table
+    settle byKey (k :: queue) readers table = match omLookup k byKey
+      None => settle byKey queue readers table
+      Some d =>
+        let old = storedRowOf d.sdOwner d.sdMethod table
+        let (row, consulted) = judge mid admit declares table d
+        let readers2 =
+          fold
+            (acc c =>
+              omInsert
+                c
+                (omInsert k () (optionOr omEmpty (omLookup c acc)))
+                acc)
+            readers
+            consulted
+        if grew old row then
+          let again =
+            option [] omKeys (omLookup k readers2)
+              ++ option [] omKeys (omLookup (anyKey d.sdMethod) readers2)
+          settle byKey (again ++ queue) readers2 (addStored [row] table)
+        else
+          settle byKey queue readers2 table
+
+defKey : String -> String -> String
+defKey owner method = "\{owner} \{method}"
+
+anyKey : String -> String
+anyKey method = "any \{method}"
+
+-- Reads only grow with the table, so a row that did not grow is the row it was.
+grew : Option StoredRow -> StoredRow -> Bool
+grew None row = row.srOutright || not (isEmpty row.srMethods)
+grew (Some old) row =
+  row.srOutright && not old.srOutright
+    || length row.srMethods > length old.srMethods
+
+-- [d]'s row by the rows of [table], and the keys of the rows it was read from.
+judge : String ->
+  (StoredRow -> Bool) ->
+  (String -> String -> Option Bool) ->
+  StoredTable ->
+  StoredDef ->
+  (StoredRow, List String)
+judge mid admit declares table d =
+  let (names, outright, consulted) =
+    fold judgeRead (omEmpty, False, []) d.sdReads
+  (
+    StoredRow {
+      srModule = mid,
+      srOwner = d.sdOwner,
+      srMethod = d.sdMethod,
+      srOutright = outright,
+      srMethods = omKeys names,
+    },
+    consulted,
+  )
+  where
+    judgeRead (names, outright, consulted) read
+      | not read.sdStored =
+        (names, outright || anyRoute isOpen read.sdRoutes, consulted)
+      | otherwise =
+        let reads = readsThrough table admit declares read.sdUse read.sdRoutes
+        (
+          omFromNames reads.drOpen names,
+          outright || reads.drOpenOutright,
+          consultedBy read reads ++ consulted,
+        )
+
+consultedBy : StoredRead -> DictReads -> List String
+consultedBy read reads =
+  let through = map ((word, m) => defKey word m) reads.drAt
+  match read.sdUse
+    StoredOf owner m => defKey owner m :: through
+    StoredMethod m => anyKey m :: through

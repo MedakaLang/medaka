@@ -3,6 +3,7 @@ frontend.ast_walk
 frontend.decl_heads
 frontend.desugar
 frontend.exhaust
+frontend.exhaust_search
 frontend.import_qualifier
 frontend.let_order
 frontend.name_scope
@@ -55,6 +56,7 @@ types.runtime_ops
 types.runtime_types
 types.scopes
 types.solver_contract
+types.stored_reads
 types.superclass
 types.target_profile
 types.tc_decls

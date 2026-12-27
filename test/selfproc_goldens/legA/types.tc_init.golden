@@ -7,7 +7,7 @@ atNodes : InitGraph -> InitGraph
 bareSpelling : String -> String
 bindPat : Pat -> Map String Unit -> Map String Unit
 bindPats : List Pat -> Map String Unit -> Map String Unit
-bindingNode : String -> List (List Pat, Expr) -> Option Loc -> RawNode
+bindingNode : String -> List RawClause -> Option Loc -> RawNode
 bindsValue : List Decl -> Bool
 bindsValueHere : Decl -> Bool
 calleeIfacesOf : ModuleCtx -> Map String (List String)
@@ -19,7 +19,8 @@ componentDeps : Map String Int -> List InitNode -> Map Int (Map Int Unit) -> Map
 componentIndex : List (List String) -> Int -> Map String Int -> Map String Int
 componentMembers : Map String Int -> List InitNode -> Map Int (List InitNode) -> Map Int (List InitNode)
 constrainedOf : ModuleCtx -> Map String Unit
-cycleViolation : Option MayReach -> Map String Unit -> Map String String -> InitNode -> List InitViolation
+cycleViolation : Option MayReach -> (InitMention -> Bool) -> Map String String -> InitNode -> List InitViolation
+declaresAt : Map String (List String) -> String -> String -> Option Bool
 declaresImpl : List Decl -> Bool
 dictRef : InitWalk -> WalkCtx -> Map String Unit -> String -> Option EvId -> List InitMention -> List InitMention
 directLambda : Expr -> Option (List Pat, Expr)
@@ -27,14 +28,16 @@ dispatchClosureOf : DeclEnvs -> String -> Map String (List String)
 dispatchKey : InitWalk -> InitMention -> String -> List InitMention -> List InitMention
 dispatchTo : InitWalk -> InitMention -> List String -> List InitMention -> List InitMention
 evalCtx : WalkCtx -> WalkCtx
+evaluatedMentions : InitWalk -> Expr -> List InitMention
 everyImpl : String
 expandFrontier : (String -> Bool) -> Map String (List String) -> List String -> Map String (Option String) -> (List String, Map String (Option String))
-graphBy : (InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode) -> InitInputs -> InitGraph
+graphBy : (InitWalk -> Map String (List RawClause) -> Map String Unit -> List RawNode -> List InitNode) -> InitInputs -> InitGraph
 implSetOf : String -> String
 implsOfWords : Map String (List LocalImpl) -> List String -> List LocalImpl
 initGraphOf : InitInputs -> InitGraph
-initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (String -> Option String) -> (String -> Option String) -> InitInputs
+initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (String -> Option String) -> (String -> Option String) -> (String -> Option String) -> InitInputs
 initOrder : InitGraph -> List String
+initReadsOf : InitGraph -> InitReads
 initRulesAndOrder : InitInputs -> InitGraph -> (List InitViolation, List String)
 initValueGraphOf : InitInputs -> InitGraph
 initialisedValues : InitGraph -> List InitNode
@@ -49,7 +52,7 @@ kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int
 knownIface : String -> Option String
 lambdaCtx : WalkCtx -> WalkCtx
 localCycles : List LetBind -> List InitViolation
-localDefaults : List Decl -> Map String (List LocalDefault) -> Map String (List LocalDefault)
+localDefaults : List Decl -> Map String (List RawClause) -> Map String (List RawClause)
 localMethodNames : List Decl -> Map String Unit -> Map String Unit
 madeAt : EvId -> InitMention -> Bool
 mayReach : InitGraph -> MayReach
@@ -57,14 +60,15 @@ mayReachOver : Map String (List String) -> List InitNode -> MayReach
 mention : String -> InitEdgeKind -> InitPosition -> InitMention
 methodIfacesOf : DeclEnvs -> String -> Map String (List String)
 methodKeys : InitWalk -> String -> Option (List String)
+methodOf : InitWalk -> String -> String
 methodRef : InitWalk -> WalkCtx -> Map String Unit -> String -> Option EvId -> List InitMention -> List InitMention
 namePos : WalkCtx -> InitPosition
 nameRef : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 nameShape : InitWalk -> WalkCtx -> Map String Unit -> String -> Int -> AppShape
 narrowMention : Map String (List String) -> List LocalImpl -> InitMention -> List InitMention
-narrowMentions : (EvId -> Option (List Route)) -> InitGraph -> List InitMention -> List InitMention
-narrowRun : (EvId -> Option (List Route)) -> InitGraph -> EvId -> List InitMention -> List InitMention
-narrowSolvedSites : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
+narrowMentions : (EvId -> Option (List Route)) -> StoredFacts -> InitGraph -> List InitMention -> List InitMention
+narrowRun : (EvId -> Option (List Route)) -> StoredFacts -> InitGraph -> EvId -> List InitMention -> List InitMention
+narrowSolvedSites : (EvId -> Option (List Route)) -> StoredFacts -> InitGraph -> InitGraph
 narrowablePart : InitGraph -> Option InitGraph
 nodeMentions : Map String (List String) -> InitMention -> List InitMention
 operatorRef : InitWalk -> WalkCtx -> Option EvId -> Option String -> List InitMention -> List InitMention
@@ -77,33 +81,47 @@ rawNodes : List Decl -> List RawNode
 rawNodesGo : Int -> List Decl -> List RawNode -> List RawNode
 reachSet : Map String (List String) -> List String -> Map String Unit
 reachedFrom : Map String (List String) -> List InitNode -> List InitNode -> List InitNode
-readsAtInit : Map String Unit -> InitMention -> Bool
+readsAtInit : InitReads -> Map String Unit -> InitMention -> Bool
 refKey : IfaceRef -> String
-rulesOver : InitInputs -> InitGraph -> List InitNode -> Map String Unit -> Option MayReach -> List InitViolation
+rulesOver : InitInputs -> InitGraph -> List InitNode -> InitReads -> Option MayReach -> List InitViolation
+runKey : String -> String -> String
+runOf : InitMention -> Option String
+runReaders : InitReads -> MayReach -> Map String Unit
+runsOf : InitWalk -> List RawClause -> Map String (List InitMention)
 searchBack : MayReach -> Option Int -> String -> List String -> Map String (Option String) -> List String
 sectionOp : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 siteOf : EvId -> Option EvId
 solvedRouteWords : List Route -> Option (List String)
+solvedUses : Map String (List (InitPosition, InitUse)) -> InitMention -> List InitMention
 spine : Expr -> List Expr -> (Expr, List Expr)
+storeRowsOf : String -> (EvId -> Option (List Route)) -> StoredFacts -> StoredDefs -> StoredTable
+storedDefsOf : InitInputs -> StoredDefs
+storedFactsAt : String -> Map String (List String) -> DeclEnvs -> StoredTable -> StoredFacts
+storedReadOf : (EvId -> Option (List Route)) -> InitMention -> StoredRead
+storedUseOf : InitMention -> Option StoredUse
+storesDefinition : Map String Unit -> List Decl -> Bool
 sugarMethodRef : InitWalk -> WalkCtx -> String -> List InitMention -> List InitMention
 toEvery : InitWalk -> InitMention -> List InitMention -> List InitMention
 toSet : InitWalk -> InitMention -> String -> List InitMention -> List InitMention
+topRef : InitWalk -> WalkCtx -> String -> Option EvId -> List InitMention -> List InitMention
 turnOf : InitGraph -> List InitNode -> Int
 tyConstraintKeys : Ty -> List String -> List String
+unsolvedUses : StoredFacts -> InitMention -> List InitMention
 unwindPath : Map String (Option String) -> String -> List String -> List String
-valueNamesOf : InitGraph -> Map String Unit
-valueReach : InitGraph -> Map String Unit -> List InitNode -> Option MayReach
+usesByNode : StoredFacts -> InitGraph -> StoredUse -> List Route -> Map String (List (InitPosition, InitUse))
+usesOf : InitMention -> List (InitPosition, InitUse) -> List InitMention
+valueReach : InitGraph -> InitReads -> List InitNode -> Option MayReach
 walk : InitWalk -> WalkCtx -> Map String Unit -> Expr -> List InitMention -> List InitMention
 walkAll : InitWalk -> WalkCtx -> Map String Unit -> List Expr -> List InitMention -> List InitMention
 walkApp : InitWalk -> WalkCtx -> Map String Unit -> Expr -> List InitMention -> List InitMention
 walkArms : InitWalk -> WalkCtx -> Map String Unit -> List Arm -> List InitMention -> List InitMention
-walkBodies : InitWalk -> List (List Pat, Expr) -> List InitMention -> List InitMention
+walkClauses : InitWalk -> List RawClause -> List InitMention
 walkDeferArg : InitWalk -> Map String Unit -> Expr -> List InitMention -> List InitMention
 walkFields : InitWalk -> WalkCtx -> Map String Unit -> List FieldAssign -> List InitMention -> List InitMention
 walkGuarded : InitWalk -> WalkCtx -> Map String Unit -> List Guard -> Expr -> List InitMention -> List InitMention
 walkLetBinds : InitWalk -> WalkCtx -> Map String Unit -> List LetBind -> List InitMention -> List InitMention
-walkNode : InitWalk -> Map String (List LocalDefault) -> (Int, RawNode) -> InitNode
-walkNodes : InitWalk -> Map String (List LocalDefault) -> Int -> List RawNode -> List InitNode -> List InitNode
-walkReached : InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode
+walkNode : InitWalk -> Map String (List RawClause) -> (Int, RawNode) -> InitNode
+walkNodes : InitWalk -> Map String (List RawClause) -> Int -> List RawNode -> List InitNode -> List InitNode
+walkReached : InitWalk -> Map String (List RawClause) -> Map String Unit -> List RawNode -> List InitNode
 walkSection : InitWalk -> WalkCtx -> Map String Unit -> Section -> List InitMention -> List InitMention
 walkStmts : InitWalk -> WalkCtx -> Map String Unit -> List DoStmt -> List InitMention -> List InitMention

@@ -3570,9 +3570,8 @@ armIsUnguarded (_ :: _) = False
 
 -- Build the specialised warning: recover a concrete uncovered pattern (the
 -- Maranget witness) and name it, plus the scrutinee type when it has a real
--- head name.  Falls back to the generic wording if no witness is recoverable
--- (keeps the warning firing whenever `useful` should, never naming a wrong
--- constructor).  Actionable-fix hint (F dimension): when a witness IS
+-- head name.  Without a witness the search gave up (`exhaust_search`), and the
+-- warning says that instead of claiming a missing case.  Actionable-fix hint (F dimension): when a witness IS
 -- recoverable, return a concrete-edit suggestion using the witness string
 -- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) as the
 -- `Some` help, which the message does not repeat.  #159: returns
@@ -3584,12 +3583,8 @@ nonExhaustiveMsg : ModuleCtx ->
   List (List Pat) ->
   Bool ->
   (String, Option String)
-nonExhaustiveMsg mctx _oracle scrutTy rows binder =
-  match (usefulWitness
-    mctx.mcCells.matchOracle.value
-    (matchCol0Type scrutTy)
-    rows
-    1)
+nonExhaustiveMsg mctx oracle scrutTy rows binder =
+  match usefulWitness oracle (matchCol0Type scrutTy) rows 1
     Some (w :: _) =>
       let witnessStr =
         renderWitness (respelledWitness mctx.mcCells.matchOracle.value w)
@@ -3606,7 +3601,7 @@ nonExhaustiveMsg mctx _oracle scrutTy rows binder =
         let msg =
           "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`"
         (msg, Some hint)
-    _ => (nonExhaustiveMatchWarning, None)
+    _ => (nonExhaustiveMatchWarning, Some "add a `_ => ...` arm")
 
 -- one single-column matrix row per non-guarded arm (its desugared pattern)
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)

@@ -8,7 +8,7 @@
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{reverse, sortBy, zip}
+import list.{last, reverse, sortBy, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -152,6 +152,11 @@ splitOnChar sep s = split (charToStr sep) s
 export
 joinDot : List String -> String
 joinDot xs = joinWith "." xs
+
+-- A name without the alias or module it is spelled through.
+export
+lastSegment : String -> String
+lastSegment n = optionOr n (last (split "." n))
 
 -- canonical for #242/#243: order-preserving dedup keeping the FIRST occurrence
 -- (NOT sorted), generalized over a String key projection.  Uses the shared

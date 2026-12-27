@@ -72,7 +72,7 @@ fi
 
 # The located non-exhaustive warnings of a `check` output on stdin.
 nonexhaustive_of() {
-  grep -E '^warning: .*:[0-9]+:[0-9]+: (non-exhaustive |guards may not be exhaustive|refutable binding pattern)' || true
+  grep -E '^warning: .*:[0-9]+:[0-9]+: (non-exhaustive |the (arms|clauses) of .* overlap in too many ways|guards may not be exhaustive|refutable binding pattern)' || true
 }
 
 # The control keeps the pattern in step with the wording of the four warnings.
