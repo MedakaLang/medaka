@@ -103,7 +103,7 @@ import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
 import frontend.ast_walk.{firstExprLoc}
 import types.tc_diag.{
   firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelp, pushTypeErrorOncePerExpr, recordOncePerBinding,
+  pushTypeErrorHelp, pushTypeErrorOncePerExpr, recordOncePerBindingAs,
   recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
@@ -2325,11 +2325,14 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           pushMismatch dyn a b (argumentNote dyn a b) help
 
 -- Reports that [a], the type wanted, and [b] are not one, once for each binding, place
--- and text.  A [note] follows the two types in the message.
+-- and pair of types.  A [note] follows the two types in the message.
 pushMismatch : DynCtx -> Mono -> Mono -> Option String -> Option String -> Unit
 pushMismatch dyn a b note help =
   let clause = option "" (n => "; \{n}") note
-  recordOncePerBinding dyn.dcModule (mismatchDiag dyn a b clause help None)
+  recordOncePerBindingAs
+    dyn.dcModule
+    (mismatchHere dyn.dcModule a b)
+    (mismatchDiag dyn a b clause help None)
 
 -- The same, once for each expression.
 pushMismatchOncePerExpr : DynCtx ->

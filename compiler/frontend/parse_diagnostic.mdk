@@ -221,7 +221,7 @@ renderParseProblem (NonAsciiByte ch fixIt) =
   "byte literal `b'\{ch}'` is not ASCII; a byte literal holds one byte, so write its UTF-8 bytes as \{fixIt}"
 renderParseProblem (BadByteLiteral msg) = msg
 renderParseProblem (ByteLikeIdent old new) =
-  "`\{old}` is a byte literal, not an identifier; rename it, for example `\{new}`"
+  "`\{old}` is a byte literal and cannot stand here as a name; rename it, for example `\{new}`, or test a value for the byte in a `match` arm"
 renderParseProblem (UnexpectedCharacter text) =
   match lookupAssoc text unseenCharacters
     Some (code, advice) => "unexpected character \{code}, \{advice}"

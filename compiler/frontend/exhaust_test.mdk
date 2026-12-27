@@ -615,6 +615,40 @@ test "an alternative covered by one before it is dead only in an unguarded arm" 
       deadIn (orRows [con "Red"]) False top,
     )
 
+-- `Full Red | Full (Red | Green)`: the nested `Red` adds nothing, unless the arm's guard
+-- can fail and try it.
+test "a nested alternative is judged against the alternatives before its own" =
+  let inner = full (POr [con "Red", con "Green"])
+  let deadIn unguarded alts =
+    map
+      fst
+      (unreachableAlts
+        colourOracle
+        None
+        []
+        unguarded
+        (desugarPat colourOracle (POr alts)))
+  expectEqual
+    ([DeadAlt True 1], [], [DeadAlt False 2])
+    (
+      deadIn True [full (con "Red"), inner],
+      deadIn False [full (con "Red"), inner],
+      deadIn True [full (POr [con "Red", con "Green", con "Blue"]), inner],
+    )
+
+test "a byte literal and its number are one value" =
+  let number = PLit (LInt 97)
+  let byte = PLit (LByte 97)
+  let dead first second =
+    patUnreachable
+      colourOracle
+      None
+      (orRows [first])
+      (desugarPat colourOracle second)
+  expectEqual
+    [True, True, False]
+    [dead number byte, dead byte number, dead number (PLit (LByte 98))]
+
 test "a range inside an alternative is seen by patHasRange" =
   expectEqual
     (True, False)
@@ -811,6 +845,93 @@ test "an unreachable clause is reported at its own body" = expectEach [
       where
         k = 2
     """),
+  ),
+]
+
+-- The messages the guard pass gives [src].
+guardWarnings : String -> List String
+guardWarnings src =
+  map
+    ((_, msg, _) => msg)
+    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) [] (parse src))
+
+-- `Shape` has two constructors with fields, `Box` one constructor.
+guardBind : String -> List String
+guardBind guard =
+  guardWarnings
+    """
+    data Shape = Circle { r : Int } | Dot
+    data Box = Box Int
+    data W = W { w : Int }
+    f x | \{guard} = 1
+    """
+
+test "a pattern bind that can fail leaves its clause partial" =
+  let partial = ["Warning: guards may not be exhaustive"]
+  expectEach [
+    (
+      "a record pattern of one constructor of two",
+      expectEqual partial (guardBind "Circle { r } <- x"),
+    ),
+    ("a constructor of two", expectEqual partial (guardBind "Dot <- x")),
+    (
+      "a literal under the only constructor",
+      expectEqual partial (guardBind "Box 1 <- x"),
+    ),
+    (
+      "a literal field of the only constructor",
+      expectEqual partial (guardBind "W { w = 1 } <- x"),
+    ),
+    ("one Boolean", expectEqual partial (guardBind "(True | True) <- x")),
+    ("a range", expectEqual partial (guardBind "0..=9 <- x")),
+    (
+      "a record pattern whose constructor is not known",
+      expectEqual partial (guardBind "Other { r } <- x"),
+    ),
+  ]
+
+test "a pattern bind that matches every value makes its clause total" = expectEach
+  [
+    (
+      "the only constructor of a type",
+      expectEqual [] (guardBind "Box y <- x"),
+    ),
+    (
+      "a record pattern of the only constructor",
+      expectEqual [] (guardBind "W { w } <- x"),
+    ),
+    ("unit", expectEqual [] (guardBind "() <- x")),
+    ("both Booleans", expectEqual [] (guardBind "(True | False) <- x")),
+    (
+      "every constructor, under a tuple",
+      expectEqual [] (guardBind "(Circle _ | Dot, y) <- x"),
+    ),
+  ]
+
+test "the suggested clause is one the function can take" = expectEach [
+  (
+    "one parameter",
+    expectEqual
+      [
+        "Warning: non-exhaustive clauses of `f`: missing `Full _`; add a `f (Full _) = ...` clause",
+      ]
+      (guardWarnings """
+        data Slot = Empty | Full Int
+        f Empty = 1
+        """),
+  ),
+  (
+    "two parameters",
+    expectEqual
+      [
+        "Warning: non-exhaustive clauses of `f`: missing `(False, Full _)`; add a `f False (Full _) = ...` clause",
+      ]
+      (guardWarnings
+        """
+        data Slot = Empty | Full Int
+        f True _ = 1
+        f _ Empty = 2
+        """),
   ),
 ]
 

@@ -1,6 +1,7 @@
 frontend.ast
 frontend.ast_walk
 frontend.exhaust
+frontend.exhaust_search
 frontend.import_qualifier
 frontend.route
 frontend.runtime_constructors
@@ -46,6 +47,7 @@ types.runtime_grants
 types.runtime_types
 types.scopes
 types.solver_contract
+types.stored_reads
 types.symbol_origins
 types.target_profile
 types.tc_diag

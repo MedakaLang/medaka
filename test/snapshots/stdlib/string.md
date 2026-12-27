@@ -1,5 +1,5 @@
 # META
-source_lines=1987
+source_lines=1988
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String`.
@@ -1127,7 +1127,8 @@ subChars a lo hi =
 
    A `\r` before the `\n` is removed, so Windows line endings work too.
    Unlike `fs.readLines`, this keeps the final empty line when `s` ends in
-   a newline; `splitLines` drops it.
+   a newline, so it counts one line too many for the text of a file;
+   `splitLines` drops it.
 
    > lines "a\nb\nc"
    ["a", "b", "c"]

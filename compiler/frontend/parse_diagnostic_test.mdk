@@ -278,6 +278,9 @@ test "a byte-literal-shaped identifier carries help but no machine edit" =
     expectEqual
       (Some "rename every occurrence of the identifier, for example to `b_a`")
       (diagnosticHelp diagnostic),
+    expectEqual
+      "`b'a'` is a byte literal and cannot stand here as a name; rename it, for example `b_a`, or test a value for the byte in a `match` arm"
+      (renderParseDiagnostic diagnostic),
   ]
 
 test "a raw literal glued to a dot points at the r and edits in a space" =

@@ -12,6 +12,7 @@ awaitedVarIds : Bool -> List Mono -> List String
 bindingGroups : TcEnv -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List BindingGroup)
 cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Option (Option RecordInfo)
 cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
+calleeOwnerOf : ModuleCtx -> String -> List Decl -> String -> Option String
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
 checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
@@ -61,7 +62,7 @@ inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) 
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
-initViolationDiag : Option Loc -> InitViolation -> TcDiag
+initViolationDiag : Map String Scheme -> Option Loc -> InitViolation -> TcDiag
 isLiveMember : ModuleCtx -> Mono -> Bool
 isLiveVar : ModuleCtx -> Int -> Bool
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
@@ -135,6 +136,6 @@ unreadInterfaces : Map String Unit -> List Decl -> List Decl -> List Decl
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
-valueInitStep : InitRules -> String -> Int -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
+valueInitStep : InitRules -> String -> Int -> InitInputs -> Option Loc -> (EvId -> Option (List Route)) -> StoredFacts -> (List TcDiag, List (String, List String) -> List (String, List String))
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
 withoutCaller : TcEnv -> TcEnv

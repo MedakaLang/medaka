@@ -526,7 +526,7 @@ renamedShapes path =
 
 missingClause : String -> String
 missingClause ctor =
-  "W-NONEXHAUSTIVE-CLAUSES: non-exhaustive clauses of `area`: missing `\{ctor} _`; add a `\{ctor} _` clause"
+  "W-NONEXHAUSTIVE-CLAUSES: non-exhaustive clauses of `area`: missing `\{ctor} _`; add a `area (\{ctor} _) = ...` clause"
 
 -- The fold fixture in [dir]: `fcshapes`, `fcm`, which imports it, and the entry
 -- `fcmain`.

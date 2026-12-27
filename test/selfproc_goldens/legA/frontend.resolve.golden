@@ -145,6 +145,7 @@ externWithBodyErrors : List String -> List Decl -> List ResError
 fieldBinderPlaces : RecPatField -> List (String, Option Loc)
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
+fieldsOwnedBy : (String, String) -> HashMap String (List (String, String)) -> List String
 fileDriveName : String -> String
 fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)
@@ -530,5 +531,7 @@ whenL : Bool -> List a -> List a
 withCtorPlace : CtorPlace -> ResError -> ResError
 withResErrorLoc : Loc -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
+withheldCtorOf : Env -> String -> Option (String, String)
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String
+withheldFieldOf : Env -> String -> Option (String, String)
 wordOperator : Expr -> Expr -> Option ResError

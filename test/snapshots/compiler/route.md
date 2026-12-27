@@ -1,5 +1,5 @@
 # META
-source_lines=271
+source_lines=272
 stages=DESUGAR,MARK
 # SOURCE
 -- Dispatch evidence as a graph (`Route`, `frontend/ast.mdk`).
@@ -37,7 +37,7 @@ export
 instanceRoute : String -> List Route -> List Route -> Route
 instanceRoute word [] [] = RKey childless word [] []
 instanceRoute word reqs supers =
-  let key = "\{spelled word}\{childKeys reqs}|\{childKeys supers}"
+  let key = "\{spelled word}\{routeKeys reqs}|\{routeKeys supers}"
   RKey (RouteId (digestOf key)) word reqs supers
 
 -- 192 bits of the SHA-256 of [key], six to a character.
@@ -51,20 +51,21 @@ digestOf key =
   spell 0
   byteBlockToString block
 
-childKeys : List Route -> String
-childKeys routes = join "" (map childKey routes)
+routeKeys : List Route -> String
+routeKeys routes = join "" (map routeKey routes)
 
 -- Each form starts with its own letter and ends where its length or a `;` says,
 -- so a list of keys reads back one way.
-childKey : Route -> String
-childKey (RKey _ word [] []) = "k\{spelled word}"
-childKey (RKey (RouteId digest) _ _ _) = "#\{digest};"
-childKey (RDict name) = "d\{spelled name}"
-childKey (RDictFwd name) = "f\{spelled name}"
-childKey (RScalar name) = "s\{spelled name}"
-childKey (RProj root path) =
-  "p\{childKey root}\{join "." (map intToString path)};"
-childKey RNone = "n"
+export
+routeKey : Route -> String
+routeKey (RKey _ word [] []) = "k\{spelled word}"
+routeKey (RKey (RouteId digest) _ _ _) = "#\{digest};"
+routeKey (RDict name) = "d\{spelled name}"
+routeKey (RDictFwd name) = "f\{spelled name}"
+routeKey (RScalar name) = "s\{spelled name}"
+routeKey (RProj root path) =
+  "p\{routeKey root}\{join "." (map intToString path)};"
+routeKey RNone = "n"
 
 spelled : String -> String
 spelled word = "\{intToString (stringLength word)}:\{word}"
@@ -283,19 +284,19 @@ noteRead (RoutesRead routes count) route =
 (DFunDef false "childless" () (EApp (EVar "RouteId") (ELit (LString ""))))
 (DTypeSig true "instanceRoute" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Route")))))
 (DFunDef false "instanceRoute" ((PVar "word") (PList) (PList)) (EApp (EApp (EApp (EApp (EVar "RKey") (EVar "childless")) (EVar "word")) (EListLit)) (EListLit)))
-(DFunDef false "instanceRoute" ((PVar "word") (PVar "reqs") (PVar "supers")) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "childKeys") (EVar "reqs")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "childKeys") (EVar "supers")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "RouteId") (EApp (EVar "digestOf") (EVar "key")))) (EVar "word")) (EVar "reqs")) (EVar "supers")))))
+(DFunDef false "instanceRoute" ((PVar "word") (PVar "reqs") (PVar "supers")) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "routeKeys") (EVar "reqs")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "routeKeys") (EVar "supers")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "RouteId") (EApp (EVar "digestOf") (EVar "key")))) (EVar "word")) (EVar "reqs")) (EVar "supers")))))
 (DTypeSig false "digestOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "digestOf" ((PVar "key")) (EBlock (DoLet false false (PVar "block") (EApp (EVar "sha256Native") (EApp (EVar "byteBlockFromString") (EVar "key")))) (DoLet false true (PVar "spell") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 32))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "i")) (EBinOp "+" (ELit (LInt 64)) (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "block"))) (ELit (LInt 63))))) (EVar "block"))) (DoExpr (EApp (EVar "spell") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "spell") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "block")))))
-(DTypeSig false "childKeys" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
-(DFunDef false "childKeys" ((PVar "routes")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "childKey")) (EVar "routes"))))
-(DTypeSig false "childKey" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "childKey" ((PCon "RKey" PWild (PVar "word") (PList) (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RKey" (PCon "RouteId" (PVar "digest")) PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ";"))))
-(DFunDef false "childKey" ((PCon "RDict" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RDictFwd" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RScalar" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "s")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RProj" (PVar "root") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "p")) (EApp (EVar "$core.display") (EApp (EVar "childKey") (EVar "root")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ";"))))
-(DFunDef false "childKey" ((PCon "RNone")) (ELit (LString "n")))
+(DTypeSig false "routeKeys" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
+(DFunDef false "routeKeys" ((PVar "routes")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "routeKey")) (EVar "routes"))))
+(DTypeSig true "routeKey" (TyFun (TyCon "Route") (TyCon "String")))
+(DFunDef false "routeKey" ((PCon "RKey" PWild (PVar "word") (PList) (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RKey" (PCon "RouteId" (PVar "digest")) PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ";"))))
+(DFunDef false "routeKey" ((PCon "RDict" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RDictFwd" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RScalar" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "s")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RProj" (PVar "root") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "p")) (EApp (EVar "$core.display") (EApp (EVar "routeKey") (EVar "root")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ";"))))
+(DFunDef false "routeKey" ((PCon "RNone")) (ELit (LString "n")))
 (DTypeSig false "spelled" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "spelled" ((PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "word"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DData Abstract "RouteMemo" ("a") ((variant "RouteMemo" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyVar "a"))))))) ())
@@ -365,19 +366,19 @@ noteRead (RoutesRead routes count) route =
 (DFunDef false "childless" () (EApp (EVar "RouteId") (ELit (LString ""))))
 (DTypeSig true "instanceRoute" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Route")))))
 (DFunDef false "instanceRoute" ((PVar "word") (PList) (PList)) (EApp (EApp (EApp (EApp (EVar "RKey") (EVar "childless")) (EVar "word")) (EListLit)) (EListLit)))
-(DFunDef false "instanceRoute" ((PVar "word") (PVar "reqs") (PVar "supers")) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "childKeys") (EVar "reqs")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "childKeys") (EVar "supers")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "RouteId") (EApp (EVar "digestOf") (EVar "key")))) (EVar "word")) (EVar "reqs")) (EVar "supers")))))
+(DFunDef false "instanceRoute" ((PVar "word") (PVar "reqs") (PVar "supers")) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "routeKeys") (EVar "reqs")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "routeKeys") (EVar "supers")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "RouteId") (EApp (EVar "digestOf") (EVar "key")))) (EVar "word")) (EVar "reqs")) (EVar "supers")))))
 (DTypeSig false "digestOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "digestOf" ((PVar "key")) (EBlock (DoLet false false (PVar "block") (EApp (EVar "sha256Native") (EApp (EVar "byteBlockFromString") (EVar "key")))) (DoLet false true (PVar "spell") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 32))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "i")) (EBinOp "+" (ELit (LInt 64)) (EApp (EApp (EVar "bitAnd") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "block"))) (ELit (LInt 63))))) (EVar "block"))) (DoExpr (EApp (EVar "spell") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "spell") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "block")))))
-(DTypeSig false "childKeys" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
-(DFunDef false "childKeys" ((PVar "routes")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "childKey")) (EVar "routes"))))
-(DTypeSig false "childKey" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "childKey" ((PCon "RKey" PWild (PVar "word") (PList) (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RKey" (PCon "RouteId" (PVar "digest")) PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ";"))))
-(DFunDef false "childKey" ((PCon "RDict" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RDictFwd" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RScalar" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "s")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
-(DFunDef false "childKey" ((PCon "RProj" (PVar "root") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "p")) (EApp (EVar "$core.display") (EApp (EVar "childKey") (EVar "root")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ";"))))
-(DFunDef false "childKey" ((PCon "RNone")) (ELit (LString "n")))
+(DTypeSig false "routeKeys" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
+(DFunDef false "routeKeys" ((PVar "routes")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "routeKey")) (EVar "routes"))))
+(DTypeSig true "routeKey" (TyFun (TyCon "Route") (TyCon "String")))
+(DFunDef false "routeKey" ((PCon "RKey" PWild (PVar "word") (PList) (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "k")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "word")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RKey" (PCon "RouteId" (PVar "digest")) PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ";"))))
+(DFunDef false "routeKey" ((PCon "RDict" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RDictFwd" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RScalar" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "s")) (EApp (EVar "$core.display") (EApp (EVar "spelled") (EVar "name")))) (ELit (LString ""))))
+(DFunDef false "routeKey" ((PCon "RProj" (PVar "root") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "p")) (EApp (EVar "$core.display") (EApp (EVar "routeKey") (EVar "root")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ";"))))
+(DFunDef false "routeKey" ((PCon "RNone")) (ELit (LString "n")))
 (DTypeSig false "spelled" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "spelled" ((PVar "word")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "word"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DData Abstract "RouteMemo" ("a") ((variant "RouteMemo" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyVar "a"))))))) ())

@@ -12,6 +12,7 @@
 -- typecheck, so it is out of scope here.
 
 import support.diag_codes.{DiagCode(..)}
+import frontend.exhaust_search.{Search, newSearch, searchSpent, searchUseful}
 import support.stage_count.{stageBump}
 import map as Map
 import frontend.ast.{
@@ -175,6 +176,11 @@ public export data Oracle = Oracle {
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
   -- whose patterns hold none, so the head scan in `expandOrHeads` is skipped.
   scanOr : Bool,
+  -- The search that answers this match's queries, once one of them was too much for the
+  -- direct recursion.  Each match and each clause group has its own.
+  search : Ref (Option Search),
+  -- The steps the direct recursion may still take on the query being answered.
+  stepsLeft : Ref Int,
   -- Whether the module under check binds the name `otherwise`, asked only when a
   -- guard is spelled `otherwise`: a plain `Bool` would make every module pay
   -- for the scope walks that answer it.  Every oracle but the guard pass's says
@@ -244,6 +250,8 @@ buildOracle decls =
         (flatMap (d => dataSiblings d ++ newtypeSiblings d) prog
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
+    search = Ref None,
+    stepsLeft = Ref 0,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
@@ -332,6 +340,8 @@ buildOracleOver acc front =
         (reverseL (flatMap (d => dataSiblings d ++ newtypeSiblings d) front))
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
+    search = Ref None,
+    stepsLeft = Ref 0,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
@@ -342,7 +352,8 @@ buildOracleOver acc front =
 -- no matrix built from them can, and `expandOrHeads` is skipped.
 export
 oracleForPats : Oracle -> List Pat -> Oracle
-oracleForPats oracle pats = { oracle | scanOr = anyList patHasOr pats }
+oracleForPats oracle pats =
+  { oracle | scanOr = anyList patHasOr pats, search = Ref None }
 
 -- PERF: plain association LISTS for the oracle's four tables make every
 -- ctor→arity / type→ctors lookup an O(#ctors) scan.  `usefulCovered` does one
@@ -576,6 +587,9 @@ litEq (LFloat a) (LFloat b) = a == b
 litEq (LString a) (LString b) = a == b
 litEq (LChar a) (LChar b) = a == b
 litEq (LByte a) (LByte b) = a == b
+-- A `U8` column holds both spellings of a byte.
+litEq (LByte a) (LInt b) = a == b
+litEq (LInt a) (LByte b) = a == b
 litEq (LBool a) (LBool b) = a == b
 litEq LUnit LUnit = True
 litEq (LU64 ah al) (LU64 bh bl) = ah == bh && al == bl
@@ -621,12 +635,46 @@ siblingsOfHeads oracle (c :: cs) = match oGetCtorSiblings oracle c
   None => siblingsOfHeads oracle cs
 
 -- ── usefulness (the Maranget recursion) ───────────────────────────────────
+-- Whether some value matches [query] and no row of [pmat].  The recursion decides a
+-- column at a time from the left, which takes time exponential in the columns of some
+-- matrices; after `directSteps` steps `exhaust_search` answers instead.  `True` when that
+-- gives up as well: no arm is called unreachable, and no match exhaustive, unproved.
 export
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 useful _ _ [] _ = True
-useful _ _ (_ :: _) [] = False
-useful oracle col0 pmat (h :: restQ) =
-  usefulHead oracle col0 (expandOrHeads oracle pmat) h restQ
+useful oracle col0 pmat query = match !oracle.search
+  Some s => searchUseful s pmat query
+  None =>
+    oracle.stepsLeft := directSteps pmat
+    let answer = usefulIn oracle col0 pmat query
+    if !oracle.stepsLeft > 0 then
+      answer
+    else
+      searchUseful (startSearch oracle) pmat query
+
+-- The steps the direct recursion may take: the ones a match of [pmat]'s size takes
+-- without a blow-up, over a floor that costs no time to speak of.
+directSteps : List (List Pat) -> Int
+directSteps pmat = 10000 + 4 * listLen pmat
+
+startSearch : Oracle -> Search
+startSearch oracle =
+  let s = newSearch (oGetArity oracle) (oGetCtorSiblings oracle) searchBudget
+  oracle.search := Some s
+  s
+
+-- The matrix cells the search of one match may read.
+searchBudget : Int
+searchBudget = 20000000
+
+usefulIn : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
+usefulIn _ _ [] _ = True
+usefulIn _ _ (_ :: _) [] = False
+usefulIn oracle col0 pmat (h :: restQ)
+  | !oracle.stepsLeft <= 0 = True
+  | otherwise =
+    oracle.stepsLeft := !oracle.stepsLeft - 1
+    usefulHead oracle col0 (expandOrHeads oracle pmat) h restQ
 
 -- A row whose head is an or-pattern stands for one row per alternative.  Expanding
 -- at the head, where the column is being decided, keeps the matrix at its source
@@ -654,11 +702,11 @@ usefulHead : Oracle ->
   List Pat ->
   Bool
 usefulHead oracle _ pmat (PCon c _ args) restQ =
-  useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
+  usefulIn oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
-  useful oracle None (specializeLit l pmat) restQ
+  usefulIn oracle None (specializeLit l pmat) restQ
 usefulHead oracle col0 pmat (POr alts) restQ =
-  anyList (a => useful oracle col0 pmat (a :: restQ)) alts
+  anyList (a => usefulIn oracle col0 pmat (a :: restQ)) alts
 usefulHead oracle col0 pmat _ restQ = usefulWild oracle col0 pmat restQ
 
 usefulWild : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
@@ -671,7 +719,7 @@ usefulWildCtors : Oracle ->
   List Pat ->
   Bool
 usefulWildCtors oracle None pmat restQ =
-  useful oracle None (defaultMatrix pmat) restQ
+  usefulIn oracle None (defaultMatrix pmat) restQ
 usefulWildCtors oracle (Some ctors) pmat restQ =
   usefulCovered oracle ctors pmat restQ
 
@@ -707,7 +755,7 @@ usefulBuckets : Oracle ->
   Bool
 usefulBuckets oracle ctors pmat restQ buckets
   | not (allCovered ctors buckets) =
-    useful oracle None (defaultMatrix pmat) restQ
+    usefulIn oracle None (defaultMatrix pmat) restQ
   | anyWildHead pmat = anyList (usefulBranch oracle pmat restQ) ctors
   | otherwise = anyList (usefulBranchIn oracle buckets restQ) ctors
 
@@ -741,7 +789,7 @@ allCovered ctors buckets = allList (c => omHasKey c buckets) ctors
 usefulBranch : Oracle -> List (List Pat) -> List Pat -> String -> Bool
 usefulBranch oracle pmat restQ c =
   let a = oGetArity oracle c
-  useful oracle None (specializeCon c a pmat) (replicate a PWild ++ restQ)
+  usefulIn oracle None (specializeCon c a pmat) (replicate a PWild ++ restQ)
 
 -- `usefulBranch` with the constructor's rows taken from the prebuilt bucket instead
 -- of re-scanning the matrix.  Only reached when the matrix has no wildcard-headed
@@ -754,7 +802,7 @@ usefulBranchIn : Oracle ->
 usefulBranchIn oracle buckets restQ c =
   let a = oGetArity oracle c
   let rows = reverseL (optionOr [] (omLookup c buckets))
-  useful oracle None rows (replicate a PWild ++ restQ)
+  usefulIn oracle None rows (replicate a PWild ++ restQ)
 
 -- ── redundant / unreachable-arm detection ─────────────────────────────────
 -- The dual of exhaustiveness: an arm is UNREACHABLE when its pattern matches no
@@ -829,8 +877,7 @@ anyEscapes _ _ = False
 export
 headKey : Pat -> Option String
 headKey (PCon c _ _) = Some "con \{c}"
-headKey (PLit (LInt n)) = Some "int \{intToString n}"
-headKey (PLit (LByte n)) = Some "byte \{intToString n}"
+headKey (PLit (LInt n | LByte n)) = Some "int \{intToString n}"
 headKey (PLit (LChar c)) = Some "char \{c}"
 headKey (PLit (LString s)) = Some "string \{s}"
 headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
@@ -853,57 +900,51 @@ unreachableAlts : Oracle ->
   Pat ->
   List (DeadAlt, Option Loc)
 unreachableAlts oracle col0 precMatrix unguarded pat
-  | oracle.scanOr = flatMap deadAt (orSites pat)
+  | oracle.scanOr = deadIn False identity precMatrix pat
   | otherwise = []
   where
-    deadAt (OrSite nested place alts) =
-      map
-        ((k, loc) => (DeadAlt nested k, loc))
-        (deadFrom place 1 precMatrix alts)
-    deadFrom _ _ _ [] = []
-    deadFrom place k covered (a :: rest) =
+    -- The dead alternatives of the or-patterns of [p]: [nested] says whether [p]
+    -- stands inside a larger pattern, [place] puts a pattern where [p] is in the
+    -- arm's, and [covered] is what comes before [p] is tried.
+    deadIn nested place covered (POr alts) =
+      deadFrom nested place 1 covered alts
+    deadIn _ place covered (PCon c org args) =
+      deadAmong (PCon c org >> place) covered args
+    deadIn _ place covered (PTuple args) =
+      deadAmong (PTuple >> place) covered args
+    deadIn _ place covered (PList args) =
+      deadAmong (PList >> place) covered args
+    deadIn _ place covered (PCons h t) =
+      deadIn True (q => place (PCons q t)) covered h
+        ++ deadIn True (q => place (PCons h q)) covered t
+    deadIn _ place covered (PRec c org fields rest) =
+      flatMap
+        ((i, RecPatField n l bid sub) => match sub
+          Some p =>
+            let within q =
+              let field = RecPatField n l bid (Some q)
+              place (PRec c org (updateAt i field fields) rest)
+            deadIn True within covered p
+          None => [])
+        (indexed fields)
+    deadIn nested place covered (PLoc _ p | PAs _ _ _ p | PAnn p _) =
+      deadIn nested place covered p
+    deadIn _ _ _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+    deadAmong place covered args =
+      flatMap
+        ((i, arg) => deadIn True (q => place (updateAt i q args)) covered arg)
+        (indexed args)
+    -- The alternatives from the [k]th on.  What is dead inside a dead alternative
+    -- is dead with it, and is not reported again.
+    deadFrom _ _ _ _ [] = []
+    deadFrom nested place k covered (a :: rest) =
       let q = desugarPat oracle (place a)
       let covered2 = if unguarded then [q] :: covered else covered
-      let later = deadFrom place (k + 1) covered2 rest
+      let later = deadFrom nested place (k + 1) covered2 rest
       if patUnreachable oracle col0 covered q then
-        (k, patLoc a) :: later
+        (DeadAlt nested k, patLoc a) :: later
       else
-        later
-
--- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
--- pattern with a given pattern in its place, and its alternatives.
-data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
-
-orSites : Pat -> List OrSite
-orSites (POr alts) =
-  OrSite False identity alts :: flatMap (nestedSites identity) alts
-orSites (PCon c org args) = sitesAmong (PCon c org) args
-orSites (PTuple args) = sitesAmong PTuple args
-orSites (PList args) = sitesAmong PList args
-orSites (PCons h t) =
-  nestedSites (q => PCons q t) h ++ nestedSites (q => PCons h q) t
-orSites (PRec c org fields rest) =
-  flatMap
-    ((i, RecPatField n l bid sub) => match sub
-      Some p =>
-        let within q =
-          let field = RecPatField n l bid (Some q)
-          PRec c org (updateAt i field fields) rest
-        nestedSites within p
-      None => [])
-    (indexed fields)
-orSites (PLoc _ p | PAs _ _ _ p | PAnn p _) = orSites p
-orSites (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
-
-sitesAmong : (List Pat -> Pat) -> List Pat -> List OrSite
-sitesAmong build args =
-  flatMap
-    ((i, arg) => nestedSites (q => build (updateAt i q args)) arg)
-    (indexed args)
-
-nestedSites : (Pat -> Pat) -> Pat -> List OrSite
-nestedSites outer p =
-  map ((OrSite _ place alts) => OrSite True (place >> outer) alts) (orSites p)
+        deadIn True place covered a ++ later
 
 -- Does the (RAW, pre-desugar) pattern contain a range anywhere?  `desugarPat`
 -- keeps a `PRng` as a head that matches no constructor and no literal, so for
@@ -939,37 +980,75 @@ recFieldHasRange (RecPatField _ _ _ (Some p)) = patHasRange p
 -- columns recurse into each branch; an incomplete column NAMES a missing
 -- constructor and recurses on the default matrix — so the two never disagree
 -- on whether the warning fires.
+--
+-- Where the direct recursion takes too many steps, `exhaust_search` says of each branch
+-- whether it holds a witness before the branch is entered, so the witness is the same
+-- one.  `None` too when that search gives up.
 export
 usefulWitness : Oracle ->
   Option TabKey ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-usefulWitness _ _ [] ncols = Some (replicate ncols PWild)
-usefulWitness _ _ (_ :: _) 0 = None
-usefulWitness oracle col0 pmat0 ncols =
+usefulWitness oracle col0 pmat ncols = match !oracle.search
+  Some s => witnessIn (searchedBranches s) oracle col0 pmat ncols
+  None =>
+    oracle.stepsLeft := directSteps pmat
+    let found =
+      witnessIn (countedBranches oracle.stepsLeft) oracle col0 pmat ncols
+    if !oracle.stepsLeft > 0 then
+      found
+    else
+      witnessIn (searchedBranches (startSearch oracle)) oracle col0 pmat ncols
+
+-- Whether to look for a witness in a branch: its rows and how many columns they have.
+type Enters = List (List Pat) -> Int -> Bool
+
+countedBranches : Ref Int -> Enters
+countedBranches steps =
+  _ _ =>
+    steps := !steps - 1
+    !steps > 0
+
+searchedBranches : Search -> Enters
+searchedBranches s =
+  rows ncols =>
+    searchUseful s rows (replicate ncols PWild) && not (searchSpent s)
+
+witnessIn : Enters ->
+  Oracle ->
+  Option TabKey ->
+  List (List Pat) ->
+  Int ->
+  Option (List Pat)
+witnessIn _ _ _ [] ncols = Some (replicate ncols PWild)
+witnessIn _ _ _ (_ :: _) 0 = None
+witnessIn enters oracle col0 pmat0 ncols =
   let pmat = expandOrHeads oracle pmat0
-  witnessWild oracle (columnCtors oracle col0 pmat) pmat ncols
+  witnessWild enters oracle (columnCtors oracle col0 pmat) pmat ncols
 
 -- An unknown/open column (no signature — e.g. an Int scrutinee matched by
 -- literals): recurse on the default matrix and prepend a bare wildcard head.
-witnessWild : Oracle ->
+witnessWild : Enters ->
+  Oracle ->
   Option (List String) ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-witnessWild oracle None pmat ncols =
+witnessWild enters oracle None pmat ncols =
   witnessPrepend
     PWild
-    (usefulWitness oracle None (defaultMatrix pmat) (ncols - 1))
-witnessWild oracle (Some ctors) pmat ncols = witnessSig oracle ctors pmat ncols
+    (witnessIn enters oracle None (defaultMatrix pmat) (ncols - 1))
+witnessWild enters oracle (Some ctors) pmat ncols =
+  witnessSig enters oracle ctors pmat ncols
 
-witnessSig : Oracle ->
+witnessSig : Enters ->
+  Oracle ->
   List String ->
   List (List Pat) ->
   Int ->
   Option (List Pat)
-witnessSig oracle ctors pmat ncols =
+witnessSig enters oracle ctors pmat ncols =
   let buckets = headBuckets pmat omEmpty
   if allCovered ctors buckets then
     -- Wildcard rows belong to every branch; constructor-only matrices can reuse
@@ -979,32 +1058,42 @@ witnessSig oracle ctors pmat ncols =
         c => specializeCon c (oGetArity oracle c) pmat
       else
         c => reverseL (optionOr [] (omLookup c buckets))
-    firstWitnessBranch oracle ctors branchRows ncols
+    firstWitnessBranch enters oracle ctors branchRows ncols
   else
     map
       (missingCtorPat oracle ctors buckets :: _)
-      (usefulWitness oracle None (defaultMatrix pmat) (ncols - 1))
+      (witnessIn enters oracle None (defaultMatrix pmat) (ncols - 1))
 
 -- Complete signature at this column: the first constructor branch that is still
 -- useful yields the (possibly nested) witness.
-firstWitnessBranch : Oracle ->
+firstWitnessBranch : Enters ->
+  Oracle ->
   List String ->
   (String -> List (List Pat)) ->
   Int ->
   Option (List Pat)
-firstWitnessBranch oracle xs0 branchRows ncols = go xs0
+firstWitnessBranch enters oracle xs0 branchRows ncols = go xs0
   where
     go [] = None
-    go (c :: cs) = match witnessBranch oracle c (branchRows c) ncols
+    go (c :: cs) = match witnessBranch enters oracle c (branchRows c) ncols
       Some w => Some w
       None => go cs
 
-witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
-witnessBranch oracle c rows ncols =
+witnessBranch : Enters ->
+  Oracle ->
+  String ->
+  List (List Pat) ->
+  Int ->
+  Option (List Pat)
+witnessBranch enters oracle c rows ncols =
   let a = oGetArity oracle c
-  map
-    (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
-    (usefulWitness oracle None rows (a + ncols - 1))
+  let width = a + ncols - 1
+  if enters rows width then
+    map
+      (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
+      (witnessIn enters oracle None rows width)
+  else
+    None
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
 witnessPrepend _ None = None
@@ -1064,20 +1153,12 @@ parenWrapWit True s = "(\{s})"
 parenWrapWit False s = s
 
 -- ── guard totality ────────────────────────────────────────────────────────
-isIrrefutablePat : Pat -> Bool
-isIrrefutablePat (PVar _ _ _) = True
-isIrrefutablePat PWild = True
-isIrrefutablePat (PTuple ps) = allList isIrrefutablePat ps
-isIrrefutablePat (PAs _ _ _ p) = isIrrefutablePat p
-isIrrefutablePat (POr ps) = anyList isIrrefutablePat ps
-isIrrefutablePat (PRec _ _ fields _) = allList recFieldIrrefutable fields
-isIrrefutablePat (PAnn p _ | PLoc _ p) = isIrrefutablePat p
-isIrrefutablePat (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PRng _ _ _) =
-  False
-
-recFieldIrrefutable : RecPatField -> Bool
-recFieldIrrefutable (RecPatField _ _ _ None) = True
-recFieldIrrefutable (RecPatField _ _ _ (Some p)) = isIrrefutablePat p
+-- Whether [p] matches every value of its type.
+isIrrefutablePat : Oracle -> Pat -> Bool
+isIrrefutablePat oracle p =
+  plainParameter p
+    || recFieldsKnown oracle p
+      && not (useful oracle None [[desugarPat oracle p]] [PWild])
 
 -- `bound` is `oracle.otherwiseBound`: when the module binds `otherwise`, the
 -- spelling no longer means the prelude's `True`.
@@ -1091,26 +1172,26 @@ boolAlwaysTrue _ (EVar "True") = True
 boolAlwaysTrue _ (ELit (LBool True)) = True
 boolAlwaysTrue _ _ = False
 
-guardAlwaysFires : (Unit -> Bool) -> Guard -> Bool
-guardAlwaysFires bound (GBool e) = boolAlwaysTrue bound e
-guardAlwaysFires _ (GBind p _) = isIrrefutablePat p
+guardAlwaysFires : Oracle -> Guard -> Bool
+guardAlwaysFires oracle (GBool e) = boolAlwaysTrue oracle.otherwiseBound e
+guardAlwaysFires oracle (GBind p _) = isIrrefutablePat oracle p
 
-guardsDecidablyExhaustive : (Unit -> Bool) -> List Guard -> Bool
-guardsDecidablyExhaustive bound gs = allList (guardAlwaysFires bound) gs
+guardsDecidablyExhaustive : Oracle -> List Guard -> Bool
+guardsDecidablyExhaustive oracle gs = allList (guardAlwaysFires oracle) gs
 
-guardArmsTotal : (Unit -> Bool) -> List GuardArm -> Bool
-guardArmsTotal bound arms = anyList (guardArmTotal bound) arms
+guardArmsTotal : Oracle -> List GuardArm -> Bool
+guardArmsTotal oracle arms = anyList (guardArmTotal oracle) arms
 
-guardArmTotal : (Unit -> Bool) -> GuardArm -> Bool
-guardArmTotal bound (GuardArm gs _) = guardsDecidablyExhaustive bound gs
+guardArmTotal : Oracle -> GuardArm -> Bool
+guardArmTotal oracle (GuardArm gs _) = guardsDecidablyExhaustive oracle gs
 
 -- a clause is (params, body); decide guard totality / guarded-partiality
-clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
-clauseGuardsTotal bound c = not (clauseIsGuardedPartial bound c)
+clauseGuardsTotal : Oracle -> (List Pat, Expr) -> Bool
+clauseGuardsTotal oracle c = not (clauseIsGuardedPartial oracle c)
 
-clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
-clauseIsGuardedPartial bound (_, body) = match underWhere body
-  EGuards arms => not (guardArmsTotal bound arms)
+clauseIsGuardedPartial : Oracle -> (List Pat, Expr) -> Bool
+clauseIsGuardedPartial oracle (_, body) = match underWhere body
+  EGuards arms => not (guardArmsTotal oracle arms)
   _ => False
 
 -- A clause's body without its `where` bindings, which its guards can read.
@@ -1146,7 +1227,7 @@ checkGroup : Oracle ->
   List (DiagCode, String, Option Loc)
 checkGroup _ _ [clause]
   | plainCatchAll clause = []
-checkGroup oracle name clauses
+checkGroup oracle0 name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
   | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
@@ -1157,6 +1238,8 @@ checkGroup oracle name clauses
   | otherwise =
     checkGroupCoverage oracle name clauses
       ++ unreachableClauses oracle name clauses
+  where
+    oracle = { oracle0 | search = Ref None }
 
 checkGroupCoverage : Oracle ->
   String ->
@@ -1166,7 +1249,7 @@ checkGroupCoverage oracle name clauses
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
-  | anyList (clauseIsGuardedPartial oracle.otherwiseBound) clauses =
+  | anyList (clauseIsGuardedPartial oracle) clauses =
     checkGroupCovered oracle clauses
   -- Otherwise a plain constructor-matching group: warn when its patterns don't
   -- cover every constructor, naming the missing case like the `match` path.
@@ -1189,8 +1272,7 @@ unreachableClauses oracle name clauses
     go prec cols ((c@(pats, body)) :: rest) =
       let row = map (desugarPat oracle) pats
       let covers =
-        clauseGuardsTotal oracle.otherwiseBound c
-          && allList (coversWhatItMatches oracle) pats
+        clauseGuardsTotal oracle c && allList (coversWhatItMatches oracle) pats
       -- PERF: `useful` scans every row of [prec].
       if not (anyEscapes cols row || useful oracle None prec row) then
         (
@@ -1212,8 +1294,11 @@ unreachableClauseMsg name =
 -- none, and a record pattern of a constructor whose fields are not known reads
 -- as a wildcard.
 coversWhatItMatches : Oracle -> Pat -> Bool
-coversWhatItMatches oracle p =
-  not (patHasRange p) && allList (knownFields oracle) (patRecCtors p)
+coversWhatItMatches oracle p = not (patHasRange p) && recFieldsKnown oracle p
+
+-- Whether the oracle knows the fields of every record pattern in [p].
+recFieldsKnown : Oracle -> Pat -> Bool
+recFieldsKnown oracle p = allList (knownFields oracle) (patRecCtors p)
 
 knownFields : Oracle -> (TyConOrigin, String) -> Bool
 knownFields oracle (org, c) =
@@ -1282,7 +1367,7 @@ checkGroupClauses oracle name clauses =
 -- Build the specialised message.  The clause params are packed into one tuple
 -- column, so the witness is a single tuple pattern; for a one-param function we
 -- unwrap it so the case reads `Blue`, not `(Blue)` (parity with `match`).  Falls
--- back to a generic wording when no witness is recoverable.
+-- back to a wording that claims no missing case when the search for one gave up.
 nonExhaustiveClausesMsg : Oracle -> String -> Int -> List (List Pat) -> String
 nonExhaustiveClausesMsg oracle name arity rows =
   match (usefulWitness
@@ -1291,11 +1376,12 @@ nonExhaustiveClausesMsg oracle name arity rows =
     rows
     1)
     Some (w :: _) =>
-      let witnessStr = renderClauseWitness arity (respelledWitness oracle w)
-      let hint = "add a `\{witnessStr}` clause"
+      let spelled = respelledWitness oracle w
+      let witnessStr = renderClauseWitness arity spelled
+      let hint = "add a `\{name} \{renderClauseParams spelled} = ...` clause"
       "Warning: non-exhaustive clauses of `\{name}`: missing `\{witnessStr}`; \{hint}"
     _ =>
-      "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
+      "Warning: the clauses of `\{name}` overlap in too many ways to check that they cover every value; add a clause that takes any argument"
 
 -- [w] with each constructor as the module under check spells it, for a message
 -- alone: a spelling is no key.
@@ -1313,6 +1399,11 @@ respelledWitness _ p = p
 renderClauseWitness : Int -> Pat -> String
 renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
+
+-- The parameters of a clause that takes the witness: the tuple's parts as a clause writes
+-- them.
+renderClauseParams : Pat -> String
+renderClauseParams w = joinWith " " (map (renderWit True) (ctorArgs w))
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
 -- A guarded clause's body is the `EGuards` node itself — it carries no `Loc` of
@@ -1384,7 +1475,7 @@ groupArity (c :: _) = listLen (clausePats c)
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
 totalClauseRows _ [] = []
 totalClauseRows oracle (c :: rest)
-  | clauseGuardsTotal oracle.otherwiseBound c =
+  | clauseGuardsTotal oracle c =
     [desugarPat oracle (PTuple (clausePats c))] :: totalClauseRows oracle rest
   | otherwise = totalClauseRows oracle rest
 

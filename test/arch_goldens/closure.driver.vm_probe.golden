@@ -56,6 +56,7 @@ driver.main_autoprint
 driver.manifest_keys
 driver.package_graph
 driver.parse_diag_adapter
+driver.parse_failures
 driver.version
 eval.eval
 eval.file_place
@@ -67,6 +68,7 @@ frontend.decl_heads
 frontend.desugar
 frontend.desugar_cache
 frontend.exhaust
+frontend.exhaust_search
 frontend.import_qualifier
 frontend.let_order
 frontend.lex_layout
@@ -83,14 +85,17 @@ frontend.parse_foreign
 frontend.parse_hints
 frontend.parse_locate
 frontend.parse_positions
+frontend.parse_recovery
 frontend.parse_result
 frontend.parser
+frontend.recovery_result
 frontend.resolve
 frontend.resolve_repeats
 frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
 frontend.source_sites
+frontend.syntax_source
 frontend.typo_index
 frontend.visibility
 ir.constructor_facts
@@ -200,6 +205,7 @@ types.runtime_types
 types.scopes
 types.serve_policy
 types.solver_contract
+types.stored_reads
 types.superclass
 types.symbol_origins
 types.target_profile

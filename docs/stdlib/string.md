@@ -898,7 +898,8 @@ The lines of `s`, split on `\n`.
 
 A `\r` before the `\n` is removed, so Windows line endings work too.
 Unlike `fs.readLines`, this keeps the final empty line when `s` ends in
-a newline; `splitLines` drops it.
+a newline, so it counts one line too many for the text of a file;
+`splitLines` drops it.
 
 ```medaka
 > lines "a\nb\nc"

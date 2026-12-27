@@ -58,7 +58,7 @@ import driver.loader.{
   scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest,
   noteStandIn, readTargetE, stdinPath
 }
-import driver.front_gate.{loadFailureDiag, loadFailureText}
+import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.diagnostics.{
   stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
   FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules,
@@ -663,8 +663,10 @@ prepareInvocation invocation sourcesMatch argv =
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
             if jsonMode then
-              let (file, src, d) = loadFailureDiag stdlibDir tsrc target lerr
-              runAbortJson [(file, src, [withModulesHelp stdlibDir lerr d])]
+              let (file, src, ds) = loadFailureDiags stdlibDir tsrc target lerr
+              runAbortJson [
+                (file, src, map (withModulesHelp stdlibDir lerr) ds),
+              ]
             else
               runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"

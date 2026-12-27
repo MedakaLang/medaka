@@ -103,7 +103,7 @@ test "the sentence follows the help the refusal already has" = withErrorsOf
     expectEqual
       [
         Some
-          "`h`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs; \{sentence "p"}",
+          "`h`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it, as in `name : String @(FileRead \"cfg/*\")`; \{sentence "p"}",
       ]
       (map snd errs))
 

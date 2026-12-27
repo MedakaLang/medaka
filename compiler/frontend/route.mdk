@@ -33,7 +33,7 @@ export
 instanceRoute : String -> List Route -> List Route -> Route
 instanceRoute word [] [] = RKey childless word [] []
 instanceRoute word reqs supers =
-  let key = "\{spelled word}\{childKeys reqs}|\{childKeys supers}"
+  let key = "\{spelled word}\{routeKeys reqs}|\{routeKeys supers}"
   RKey (RouteId (digestOf key)) word reqs supers
 
 -- 192 bits of the SHA-256 of [key], six to a character.
@@ -47,20 +47,21 @@ digestOf key =
   spell 0
   byteBlockToString block
 
-childKeys : List Route -> String
-childKeys routes = join "" (map childKey routes)
+routeKeys : List Route -> String
+routeKeys routes = join "" (map routeKey routes)
 
 -- Each form starts with its own letter and ends where its length or a `;` says,
 -- so a list of keys reads back one way.
-childKey : Route -> String
-childKey (RKey _ word [] []) = "k\{spelled word}"
-childKey (RKey (RouteId digest) _ _ _) = "#\{digest};"
-childKey (RDict name) = "d\{spelled name}"
-childKey (RDictFwd name) = "f\{spelled name}"
-childKey (RScalar name) = "s\{spelled name}"
-childKey (RProj root path) =
-  "p\{childKey root}\{join "." (map intToString path)};"
-childKey RNone = "n"
+export
+routeKey : Route -> String
+routeKey (RKey _ word [] []) = "k\{spelled word}"
+routeKey (RKey (RouteId digest) _ _ _) = "#\{digest};"
+routeKey (RDict name) = "d\{spelled name}"
+routeKey (RDictFwd name) = "f\{spelled name}"
+routeKey (RScalar name) = "s\{spelled name}"
+routeKey (RProj root path) =
+  "p\{routeKey root}\{join "." (map intToString path)};"
+routeKey RNone = "n"
 
 spelled : String -> String
 spelled word = "\{intToString (stringLength word)}:\{word}"
