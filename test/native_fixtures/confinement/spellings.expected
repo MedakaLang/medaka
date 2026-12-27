@@ -91,10 +91,10 @@ lfile       x/..        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR 
 lfile       x//         ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
 lfile       x/./        ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
 lfile       x/../       ENOTDIR     no,no       ENOTDIR     ENOTDIR     ENOTDIR     ENOTDIR
-dangling    x           ENOTCAPABLE -           link        ok          ENOTSUP     ENOTCAPABLE
-dangling    x/          ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
-dangling    x/.         ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
-dangling    x/..        ENOENT      -           ENOENT      ENOENT      ENOENT      ENOENT
-dangling    x//         ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
-dangling    x/./        ENOTCAPABLE -           ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE ENOTCAPABLE
-dangling    x/../       ENOENT      -           ENOENT      ENOENT      ENOENT      ENOENT
+dangling    x           ENOENT      no,yes      link        ok          ENOTSUP     ENOTCAPABLE
+dangling    x/          ENOENT      no,no       ENOENT      ENOENT      ENOTCAPABLE ENOTCAPABLE
+dangling    x/.         ENOENT      no,no       ENOENT      ENOENT      ENOTCAPABLE ENOTCAPABLE
+dangling    x/..        ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT
+dangling    x//         ENOENT      no,no       ENOENT      ENOENT      ENOTCAPABLE ENOTCAPABLE
+dangling    x/./        ENOENT      no,no       ENOENT      ENOENT      ENOTCAPABLE ENOTCAPABLE
+dangling    x/../       ENOENT      no,no       ENOENT      ENOENT      ENOENT      ENOENT

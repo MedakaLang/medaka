@@ -313,13 +313,19 @@ first by its text and then by a walk of the file system:
   the way. A path that ends in `/` or `.` names a directory to it: what the
   path leads to must be one, and a write to such a path makes no file. A link
   at the last component whose target is absent, in a directory that is
-  there, names no place.
+  there, names no place: a write through it is refused, and a read finds no
+  file (`ENOENT`, and `False` from `fileExists`), as the system answers.
 - An exact element admits the path whose text is its own. To an extern that
   acts on an entry it admits the entry it names: `removeFile "latest"` under
   the grant `"latest"` removes a link of that name, and never what the link
   points at. To any other extern it admits the file it led to when its
   authority was taken, and a link found at that file's place later admits
-  nothing. A pattern `d/s*` admits what lies in `d` under a first component
+  nothing. An element that was a link with no target then led to no file. To
+  a read it admits the place the link pointed at: the read finds no file while
+  nothing is there and the link still points there, reads the file once one
+  is made there, and is refused once the link points elsewhere. To a write it
+  admits nothing. An element that led to nothing for another reason (a link
+  to itself, a link through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
   that begins with `s`, and `*` alone admits every path. A pattern whose stem
   `s` is empty also admits `d` itself. To an extern that acts on an entry,
   and where no directory is at `d` yet, that is the name `d` has in the
@@ -381,13 +387,13 @@ an ordinary link:
   canonical `d` followed by `/s`. A path with no canonical form is refused.
 
 The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`,
-or, for the empty path, a link whose target is absent, and a path with no
-canonical form,
+or, for the empty path, a write through a link whose target is absent, and a
+path with no canonical form,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. A
-link whose target is absent and would lie outside the element is outside it:
-the target is not looked at. `<path>` is the path as the program wrote it,
+link whose target is absent and would lie outside a pattern is outside it, to
+a read as to a write: the target is not looked at. `<path>` is the path as the program wrote it,
 also when the file it named was moved elsewhere while the call held it: a
 refusal never names a place outside the authority. A component that is
 absent on the way, in the path or in a link's target, or is no

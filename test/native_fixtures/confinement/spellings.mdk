@@ -57,14 +57,8 @@ new dir sp = match createNew "sp/\{dir}x\{sp}"
 mode : String -> <FileRead "sp/*"> String
 mode p = code (fileMode "sp/\{p}")
 
--- A link with no target, followed, is a refusal, which a presence call
--- reports by a panic: those cells are not asked.
-present : String -> String -> <FileRead "sp/*"> String
-present kind p =
-  if kind == "dangling" then
-    "-"
-  else
-    "\{yes (fileExists "sp/\{p}")},\{yes (pathEntryExists "sp/\{p}")}"
+present : String -> <FileRead "sp/*"> String
+present p = "\{yes (fileExists "sp/\{p}")},\{yes (pathEntryExists "sp/\{p}")}"
 
 link : String -> <FileRead "sp/*"> String
 link p = match isSymlink "sp/\{p}"
@@ -102,7 +96,7 @@ entryRow kind (i, sp) =
 askRow : String -> (Int, String) -> <IO> Unit
 askRow kind (i, sp) =
   let p = "\{cell "ask" i kind}x\{sp}"
-  let cells = [mode p, present kind p, link p, target p, chmod p, touch p]
+  let cells = [mode p, present p, link p, target p, chmod p, touch p]
   println
     (trimRight (join "" (map (padRight 12 ' ') ([kind, "x\{sp}"] ++ cells))))
 

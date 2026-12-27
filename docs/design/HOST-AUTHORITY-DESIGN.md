@@ -912,9 +912,38 @@ after every authority has admitted it.
 checks nothing a bound does not, and is skipped: the bounds give the place.
 A call at a literal path always has one, because a call runs inside the bound
 of its own row (the ruling of 2026-12-21), and that row is the path. So such a
-call is judged once and not twice, and nothing it was refused is admitted: a
-dangling link at a literal path is refused as before, whatever the row of the
-function around it.
+call is judged once and not twice, and no write it was refused is admitted: a
+write through a dangling link at a literal path is refused as before, whatever
+the row of the function around it.
+
+**A link that leads to no file** (#5562, adopted under decision-triage on
+2026-12-27; until then every call that followed such a link was refused, and
+`fileExists` panicked where the system says `False`). A read, or a question
+whether a file exists, is judged by where the link points:
+
+- Under a pattern, a target that stays beneath the held directory and is
+  absent is an absent file. The call is not made and fails with `ENOENT`, as
+  a failure of the walk does, so a refusal by any other authority still comes
+  first. A target that leaves is refused as any link out is.
+- Under an exact element at the link itself there is no directory to stay
+  beneath. The place the link points at is read when the element is fixed
+  (`pointed`: the canonical form of the target's directory, and its last
+  name), and a read is at that place. It is `ENOENT` while nothing is there
+  and the link still points there, the file once one is made, and a refusal
+  when the link has been pointed elsewhere since. So a read under an exact
+  grant at a link reaches the link's target wherever it is, as it does when
+  the target is there as the bound is entered.
+- Every write through such a link is refused, before and after its target is
+  there: the rule admits no write.
+- An exact element that led to nothing for another reason names no place and
+  keeps its refusal, for a read too (`MDK_WALK_UNRESOLVED`): a link to
+  itself, a link through a file, a target with a `..` after an absent name. A
+  call at a literal path is under such an element, since its own row is the
+  path. An element that names a directory by its spelling (`link/`, `link/.`)
+  at a link with no target is read as the link is. Under a pattern the walk has its own answer
+  for each of these (the system's `ELOOP`, `ENOTDIR` or `ENOENT`), and the
+  two are not made one here.
+- A path its canonical form judges (§5) keeps its refusal.
 
 **Refusals** are `ENOTCAPABLE` with the path as the program wrote it and the
 authority, and never name a place outside the bound. A path that climbs out,
@@ -1241,8 +1270,9 @@ fails.
 
 **Where the answer is not the system's.**
 
-- A link with no target is a refusal wherever the spelling has it followed
-  (stage 1), where the system says `ENOENT`, `ENOTDIR` or `EEXIST`. That is
+- A write through a link with no target is a refusal wherever the spelling
+  has it followed (stage 1), where the system says `ENOENT`, `ENOTDIR` or
+  `EEXIST`; a read there has the system's `ENOENT` (#5562). That is
   a link whose target's last name is absent in a directory that is there. A
   target whose directory is missing fails the walk before any last name, and
   is the system's `ENOENT`.

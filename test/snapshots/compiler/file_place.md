@@ -1,5 +1,5 @@
 # META
-source_lines=591
+source_lines=672
 stages=DESUGAR,MARK
 # SOURCE
 -- A file call's place, as the tree evaluator reads it.  `mdk_judge` and the
@@ -23,27 +23,33 @@ import support.util.{
   initList,
 }
 import list.{last}
-import string.{dropWhileEnd, trim}
+import string.{dropWhileEnd, stripSuffix, trim}
 
 -- One element of an authority as it was fixed.  A pattern has its directory
 -- as its text reads, that directory's canonical path, and its stem.  An exact
--- element has its text, its canonical form, and that form taken as an entry's.
+-- element has its text, its canonical form, and that form taken as an entry's;
+-- one that was a link with no target has, last, the canonical form of the
+-- place the link named, which only a read is judged by.
 -- A part that could not be read is absent.
 public export data Held =
   | HeldAll
   | HeldPattern (Option String) (Option String) String
-  | HeldExact (Option String) (Option String) (Option String)
+  | HeldExact (Option String) (Option String) (Option String) (Option String)
 
 -- What an element, or an authority, says of a path: the place the call acts
 -- at, or why it names none.  `Failed` is a failure of the host on the way,
 -- with the host's token and what it says: no refusal, and no place either, so
--- the call is not made.  `Inexact` is a place, or a link's target, whose text
--- holds U+FFFD, which is how the host answers a name that is not UTF-8, so
--- two such names can read the same.
+-- the call is not made.  `Dangling` is a path that ends at a link, inside,
+-- whose target is absent: no file to a read, and a refusal to a write.
+-- `Unresolved` is an element that led to nothing when it was fixed, or a path
+-- with no text, and so names no place.  `Inexact` is a place, or a link's
+-- target, whose text holds U+FFFD, which is how the host answers a name that
+-- is not UTF-8, so two such names can read the same.
 public export data Said =
   | At String
   | Outside
   | Dangling
+  | Unresolved
   | Inexact
   | Canonical
   | Failed String String
@@ -191,7 +197,7 @@ heldElement : (Bool -> String -> <FileRead | e> Option String) ->
 heldElement canon cwd el =
   if stringByteLength el >= pathMax then
     -- `mdk_element_parse`: an element too long to be a path names no place.
-    HeldExact None None None
+    HeldExact None None None None
   else if endsWith "*" el then
     let concrete = stringSlice 0 (stringLength el - 1) el
     match reverseL (splitOnChar '/' concrete)
@@ -208,9 +214,15 @@ heldElement canon cwd el =
         else
           HeldPattern (writtenText cwd dirText) (canon False dirText) stem
   else if el == "" then
-    HeldExact None None None
+    HeldExact None None None None
   else
-    HeldExact (writtenText cwd el) (canon False el) (canon True el)
+    let followed = canon False el
+    let pointed = match followed
+      Some _ => None
+      None => do
+        at <- linkEnd el
+        canon False at
+    HeldExact (writtenText cwd el) followed (canon True el) pointed
 
 writtenText : Option String -> String -> Option String
 writtenText cwd text =
@@ -249,6 +261,47 @@ kindOf p = match readLink p
       Ok (_, True, _, _) => Directory
       Ok _ => Other
       Err e2 => Unknown e2
+
+-- `mdk_pointed_place`, before the canonical form is taken: the text a path
+-- whose last name is a link with no target ends at.  The links at the last
+-- name are read one at a time, each target taken from its link's directory.
+-- A path that names a directory by its spelling (`link/`, `link/.`) asks of
+-- the same link.  Absent when the path leads to a file or when its last name
+-- is no link.
+linkEnd : String -> <FileRead | e> Option String
+linkEnd path =
+  if path == "" || stringByteLength path >= pathMax then
+    None
+  else
+    linkEndFrom 0 (unspelt path)
+
+linkEndFrom : Int -> String -> <FileRead | e> Option String
+linkEndFrom links at = match kindOf at
+  Absent => if links > 0 then Some at else None
+  Link target =>
+    let next =
+      if startsWith "/" target then
+        target
+      else
+        joinWith "/" (initList (splitOnChar '/' at) ++ [target])
+    if target == ""
+      || links >= walkLinks
+      || stringByteLength next >= pathMax then
+      None
+    else
+      linkEndFrom (links + 1) next
+  Directory => None
+  Other => None
+  Unknown _ => None
+
+-- A path without the `/` and the `.` that make it name a directory by its
+-- spelling.
+unspelt : String -> String
+unspelt at = match stripSuffix "/" at
+  Some rest if rest /= "" => unspelt rest
+  _ => match stripSuffix "/." at
+    Some rest => unspelt "\{rest}/"
+    None => at
 
 -- `mdk_open_plain_dir`: whether every name on the absolute path [dir] is a
 -- directory that is no link.  Each is looked at in turn from the root, so a
@@ -375,27 +428,30 @@ namedPlace canon = match plainDir (dirName canon)
   Linked => Outside
   Missing e => failed e
 
--- `mdk_exact_place`.
-exactPlace : Option String ->
-  Option String ->
-  Option String ->
-  String ->
-  Bool ->
-  <FileRead | e> Said
-exactPlace written followed named text entry =
+-- `mdk_exact_place`.  An element that was a link with no target led to
+-- nothing: a call that is not on an entry is at [pointed], which a write is
+-- given none of (`unpointed`).
+exactPlace : Held -> String -> Bool -> <FileRead | e> Said
+exactPlace (HeldExact written followed named pointed) text entry =
   let byEntry = written == Some text || named == Some text
   if not (byEntry || followed == Some text) then
     Outside
   else match if entry && byEntry then named else followed
-    None => Dangling
-    Some canon =>
-      if textSpecial canon then
-        Canonical
-      else if inexact canon then
-        Inexact
-      else match namedPlace canon
-        At place => exactAt place text entry
-        other => other
+    Some canon => exactCanon canon text entry
+    None => match pointed
+      Some canon if not entry => exactCanon canon text entry
+      _ => Unresolved
+exactPlace _ _ _ = Outside
+
+exactCanon : String -> String -> Bool -> <FileRead | e> Said
+exactCanon canon text entry =
+  if textSpecial canon then
+    Canonical
+  else if inexact canon then
+    Inexact
+  else match namedPlace canon
+    At place => exactAt place text entry
+    other => other
 
 -- Whether [text] names the entry [place] is: the same last name, in a
 -- directory that leads to the one that holds the place.
@@ -412,7 +468,15 @@ exactAt place text entry =
     -- What the element led to is no link, so a link at its place was put
     -- there since the element was fixed.
     Link _ => Outside
-    Absent => if byOwnText || sameEntry text place then At place else Dangling
+    Absent =>
+      if byOwnText || sameEntry text place then
+        At place
+      else match linkEnd text
+        -- The text is a link.  It is one with no target only while it still
+        -- points at the place: a link pointed elsewhere since is not this
+        -- element's to answer for.
+        Some at if sameEntry at place => Dangling
+        _ => Outside
     Unknown e => failed e
     _ => if byOwnText || leadsTo text place then At place else Outside
 
@@ -502,8 +566,8 @@ beneathPattern dir stem names entry =
 -- `mdk_element_place`.
 elementPlace : Held -> String -> Bool -> <FileRead | e> Said
 elementPlace HeldAll _ _ = Outside
-elementPlace (HeldExact written followed named) text entry =
-  exactPlace written followed named text entry
+elementPlace (HeldExact written followed named pointed) text entry =
+  exactPlace (HeldExact written followed named pointed) text entry
 elementPlace (HeldPattern _ None _) _ _ = Outside
 elementPlace (HeldPattern written (Some dir) stem) text entry =
   let byWritten = match written
@@ -530,6 +594,7 @@ better : Said -> Said -> Said
 better (Failed token said) _ = Failed token said
 better _ (Failed token said) = Failed token said
 better Outside said = said
+better Unresolved Dangling = Dangling
 better best _ = best
 
 isAll : Held -> Bool
@@ -549,29 +614,39 @@ ownText cwd path text el =
 -- the call first and then the bounds from the innermost out, and the first to
 -- refuse is the one the refusal names.  Each that names a place must name the
 -- same one.
+-- A write is at no place under an element that was a link with no target.
+unpointed : Authority -> Authority
+unpointed (Authority elements fixed own) = Authority elements (map exact fixed) own
+  where
+    exact (HeldExact written followed named _) =
+      HeldExact written followed named None
+    exact held = held
+
 export
-judge : String -> Bool -> List Authority -> <FileRead | e> Judged
-judge path entry0 authorities =
+judge : String -> Bool -> Bool -> List Authority -> <FileRead | e> Judged
+judge path entry0 write authorities0 =
+  let authorities = if write then map unpointed authorities0 else authorities0
   let cwd = toOption (canonicalizePath ".")
   let first = match authorities
     (Authority elements _ _) :: _ => elements
     [] => []
   let entry = entry0 && not (namesDirectory path)
   match if path == "" then None else writtenText cwd path
-    None => Refused first Dangling
+    None => Refused first Unresolved
     Some text =>
       if textSpecial text then
         ByCanonical
       else
-        askAll cwd path text entry authorities
+        askAll cwd path text entry (not write) authorities
 
 askAll : Option String ->
   String ->
   String ->
   Bool ->
+  Bool ->
   List Authority ->
   <FileRead | e> Judged
-askAll cwd path text entry authorities = go None None authorities
+askAll cwd path text entry reads authorities = go None None authorities
   where
     go None None [] = Plain
     go (Some _) None [] = Admitted
@@ -592,14 +667,20 @@ askAll cwd path text entry authorities = go None None authorities
               go held fault rest
             else
               Refused elements Outside
+        -- A read at a link that leads to no file, inside what the authority
+        -- admits, finds none: the host's answer for an absent file.  A write
+        -- there is refused, since it would make the file through the link.
+        Dangling if reads => match fault
+          None => go held (Some ("ENOENT", "No such file or directory")) rest
+          Some _ => go held fault rest
         said => Refused elements said
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "endsWith" false) (mem "anyList" false) (mem "allList" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "initList" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "trim" false))))
-(DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
-(DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "stripSuffix" false) (mem "trim" false))))
+(DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
+(DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Unresolved" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
 (DData Public "Judged" () ((variant "Admitted" (ConPos)) (variant "Plain" (ConPos)) (variant "ByCanonical" (ConPos)) (variant "Refused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Said"))) (variant "HostFailed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DTypeSig true "pathMax" (TyCon "Int"))
@@ -639,7 +720,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DTypeSig false "inexact" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inexact" ((PVar "text")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "text"))))
 (DTypeSig true "heldElement" (TyFun (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Held"))))))
-(DFunDef false "heldElement" ((PVar "canon") (PVar "cwd") (PVar "el")) (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "el")) (EVar "pathMax")) (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "HeldAll")) (arm (PList) () (EVar "HeldAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirText") (EMatch (EVar "revDir") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "reverseL") (EVar "revDir")))) (DoExpr (EIf (EBinOp "==" (EVar "joined") (ELit (LString ""))) (ELit (LString "/")) (EVar "joined"))))))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "stem")) (EVar "nameMax")) (EApp (EApp (EApp (EVar "HeldPattern") (EVar "None")) (EVar "None")) (EVar "stem")) (EApp (EApp (EApp (EVar "HeldPattern") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "dirText"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "dirText"))) (EVar "stem"))))))))) (EIf (EBinOp "==" (EVar "el") (ELit (LString ""))) (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EVar "HeldExact") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "el"))) (EApp (EApp (EVar "canon") (EVar "True")) (EVar "el")))))))
+(DFunDef false "heldElement" ((PVar "canon") (PVar "cwd") (PVar "el")) (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "el")) (EVar "pathMax")) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EVar "None")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "HeldAll")) (arm (PList) () (EVar "HeldAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirText") (EMatch (EVar "revDir") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "reverseL") (EVar "revDir")))) (DoExpr (EIf (EBinOp "==" (EVar "joined") (ELit (LString ""))) (ELit (LString "/")) (EVar "joined"))))))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "stem")) (EVar "nameMax")) (EApp (EApp (EApp (EVar "HeldPattern") (EVar "None")) (EVar "None")) (EVar "stem")) (EApp (EApp (EApp (EVar "HeldPattern") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "dirText"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "dirText"))) (EVar "stem"))))))))) (EIf (EBinOp "==" (EVar "el") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EVar "None")) (EBlock (DoLet false false (PVar "followed") (EApp (EApp (EVar "canon") (EVar "False")) (EVar "el"))) (DoLet false false (PVar "pointed") (EMatch (EVar "followed") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "linkEnd") (EVar "el"))) (ELam ((PVar "at")) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "at"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HeldExact") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el"))) (EVar "followed")) (EApp (EApp (EVar "canon") (EVar "True")) (EVar "el"))) (EVar "pointed"))))))))
 (DTypeSig false "writtenText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "writtenText" ((PVar "cwd") (PVar "text")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "text")) (EApp (EApp (EVar "pathText") (ELit (LString "/"))) (EVar "text")) (EApp (EApp (EVar "$core.andThen") (EVar "cwd")) (ELam ((PVar "dir")) (EApp (EApp (EVar "pathText") (EVar "dir")) (EVar "text"))))))
 (DTypeSig false "hostError" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
@@ -649,6 +730,12 @@ askAll cwd path text entry authorities = go None None authorities
 (DData Private "Kind" () ((variant "Absent" (ConPos)) (variant "Link" (ConPos (TyCon "String"))) (variant "Directory" (ConPos)) (variant "Other" (ConPos)) (variant "Unknown" (ConPos (TyCon "String")))) ())
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Kind"))))
 (DFunDef false "kindOf" ((PVar "p")) (EMatch (EApp (EVar "readLink") (EVar "p")) (arm (PCon "Ok" (PVar "target")) () (EApp (EVar "Link") (EVar "target"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PTuple (PVar "token") PWild) (EApp (EVar "hostError") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EVar "token") (ELit (LString "ENOENT"))) (EVar "Absent") (EIf (EBinOp "/=" (EVar "token") (ELit (LString "EINVAL"))) (EApp (EVar "Unknown") (EVar "e")) (EMatch (EApp (EVar "statFile") (EVar "p")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EVar "Directory")) (arm (PCon "Ok" PWild) () (EVar "Other")) (arm (PCon "Err" (PVar "e2")) () (EApp (EVar "Unknown") (EVar "e2")))))))))))
+(DTypeSig false "linkEnd" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "linkEnd" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "path")) (EVar "pathMax"))) (EVar "None") (EApp (EApp (EVar "linkEndFrom") (ELit (LInt 0))) (EApp (EVar "unspelt") (EVar "path")))))
+(DTypeSig false "linkEndFrom" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "linkEndFrom" ((PVar "links") (PVar "at")) (EMatch (EApp (EVar "kindOf") (EVar "at")) (arm (PCon "Absent") () (EIf (EBinOp ">" (EVar "links") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "at")) (EVar "None"))) (arm (PCon "Link" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EBinOp "++" (EApp (EVar "initList") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "at"))) (EListLit (EVar "target")))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "target") (ELit (LString ""))) (EBinOp ">=" (EVar "links") (EVar "walkLinks"))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "next")) (EVar "pathMax"))) (EVar "None") (EApp (EApp (EVar "linkEndFrom") (EBinOp "+" (EVar "links") (ELit (LInt 1)))) (EVar "next")))))) (arm (PCon "Directory") () (EVar "None")) (arm (PCon "Other") () (EVar "None")) (arm (PCon "Unknown" PWild) () (EVar "None"))))
+(DTypeSig false "unspelt" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unspelt" ((PVar "at")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "at")) (arm (PCon "Some" (PVar "rest")) ((GBool (EBinOp "/=" (EVar "rest") (ELit (LString ""))))) (EApp (EVar "unspelt") (EVar "rest"))) (arm PWild () (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/."))) (EVar "at")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "unspelt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "/"))))) (arm (PCon "None") () (EVar "at"))))))
 (DData Private "Plain" () ((variant "Held" (ConPos)) (variant "Linked" (ConPos)) (variant "Missing" (ConPos (TyCon "String")))) ())
 (DTypeSig false "plainDir" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Plain"))))
 (DFunDef false "plainDir" ((PVar "dir")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "Held")) (clause ((PVar "at") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "appendComponent") (EVar "at")) (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": Invalid argument")))) (EMatch (EApp (EVar "kindOf") (EVar "here")) (arm (PCon "Directory") () (EApp (EApp (EVar "go") (EVar "here")) (EVar "rest"))) (arm (PCon "Link" PWild) () (EVar "Linked")) (arm (PCon "Absent") () (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": No such file or directory"))))) (arm (PCon "Other") () (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": Not a directory"))))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "Missing") (EVar "e")))))))))) (EApp (EApp (EVar "go") (ELit (LString "/"))) (EApp (EVar "pathComponents") (EVar "dir")))))
@@ -672,12 +759,15 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "baseName" ((PVar "text")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "pathComponents") (EVar "text")))))
 (DTypeSig false "namedPlace" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))
 (DFunDef false "namedPlace" ((PVar "canon")) (EMatch (EApp (EVar "plainDir") (EApp (EVar "dirName") (EVar "canon"))) (arm (PCon "Held") () (EApp (EVar "At") (EVar "canon"))) (arm (PCon "Linked") () (EVar "Outside")) (arm (PCon "Missing" (PVar "e")) () (EApp (EVar "failed") (EVar "e")))))
-(DTypeSig false "exactPlace" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))))
-(DFunDef false "exactPlace" ((PVar "written") (PVar "followed") (PVar "named") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byEntry") (EBinOp "||" (EBinOp "==" (EVar "written") (EApp (EVar "Some") (EVar "text"))) (EBinOp "==" (EVar "named") (EApp (EVar "Some") (EVar "text"))))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EVar "byEntry") (EBinOp "==" (EVar "followed") (EApp (EVar "Some") (EVar "text"))))) (EVar "Outside") (EMatch (EIf (EBinOp "&&" (EVar "entry") (EVar "byEntry")) (EVar "named") (EVar "followed")) (arm (PCon "None") () (EVar "Dangling")) (arm (PCon "Some" (PVar "canon")) () (EIf (EApp (EVar "textSpecial") (EVar "canon")) (EVar "Canonical") (EIf (EApp (EVar "inexact") (EVar "canon")) (EVar "Inexact") (EMatch (EApp (EVar "namedPlace") (EVar "canon")) (arm (PCon "At" (PVar "place")) () (EApp (EApp (EApp (EVar "exactAt") (EVar "place")) (EVar "text")) (EVar "entry"))) (arm (PVar "other") () (EVar "other")))))))))))
+(DTypeSig false "exactPlace" (TyFun (TyCon "Held") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
+(DFunDef false "exactPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") (PVar "pointed")) (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byEntry") (EBinOp "||" (EBinOp "==" (EVar "written") (EApp (EVar "Some") (EVar "text"))) (EBinOp "==" (EVar "named") (EApp (EVar "Some") (EVar "text"))))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EVar "byEntry") (EBinOp "==" (EVar "followed") (EApp (EVar "Some") (EVar "text"))))) (EVar "Outside") (EMatch (EIf (EBinOp "&&" (EVar "entry") (EVar "byEntry")) (EVar "named") (EVar "followed")) (arm (PCon "Some" (PVar "canon")) () (EApp (EApp (EApp (EVar "exactCanon") (EVar "canon")) (EVar "text")) (EVar "entry"))) (arm (PCon "None") () (EMatch (EVar "pointed") (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "not") (EVar "entry")))) (EApp (EApp (EApp (EVar "exactCanon") (EVar "canon")) (EVar "text")) (EVar "entry"))) (arm PWild () (EVar "Unresolved")))))))))
+(DFunDef false "exactPlace" (PWild PWild PWild) (EVar "Outside"))
+(DTypeSig false "exactCanon" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
+(DFunDef false "exactCanon" ((PVar "canon") (PVar "text") (PVar "entry")) (EIf (EApp (EVar "textSpecial") (EVar "canon")) (EVar "Canonical") (EIf (EApp (EVar "inexact") (EVar "canon")) (EVar "Inexact") (EMatch (EApp (EVar "namedPlace") (EVar "canon")) (arm (PCon "At" (PVar "place")) () (EApp (EApp (EApp (EVar "exactAt") (EVar "place")) (EVar "text")) (EVar "entry"))) (arm (PVar "other") () (EVar "other"))))))
 (DTypeSig false "sameEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Bool")))))
 (DFunDef false "sameEntry" ((PVar "text") (PVar "place")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseName") (EVar "text")) (EApp (EVar "baseName") (EVar "place"))) (EApp (EApp (EVar "leadsTo") (EApp (EVar "dirName") (EVar "text"))) (EApp (EVar "dirName") (EVar "place")))))
 (DTypeSig false "exactAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
-(DFunDef false "exactAt" ((PVar "place") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byOwnText") (EBinOp "==" (EVar "text") (EVar "place"))) (DoExpr (EIf (EVar "entry") (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside")) (EMatch (EApp (EVar "kindOf") (EVar "place")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Absent") () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Dangling"))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "leadsTo") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside"))))))))
+(DFunDef false "exactAt" ((PVar "place") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byOwnText") (EBinOp "==" (EVar "text") (EVar "place"))) (DoExpr (EIf (EVar "entry") (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside")) (EMatch (EApp (EVar "kindOf") (EVar "place")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Absent") () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EMatch (EApp (EVar "linkEnd") (EVar "text")) (arm (PCon "Some" (PVar "at")) ((GBool (EApp (EApp (EVar "sameEntry") (EVar "at")) (EVar "place")))) (EVar "Dangling")) (arm PWild () (EVar "Outside"))))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "leadsTo") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside"))))))))
 (DTypeSig false "climbs" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "climbs" ((PVar "floor") (PVar "names")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "depth") (PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EBinOp "||" (EBinOp "<" (EBinOp "-" (EVar "depth") (ELit (LInt 1))) (EVar "floor")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "names"))))
 (DTypeSig false "patternPlaceFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))))
@@ -688,7 +778,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "beneathPattern" ((PVar "dir") (PVar "stem") (PVar "names") (PVar "entry")) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EApp (EApp (EVar "walk") (EVar "dir")) (EVar "names")) (EVar "entry")) (EMatch (EVar "names") (arm (PList) () (EVar "Outside")) (arm (PList (PVar "only")) () (EMatch (EApp (EApp (EApp (EVar "walk") (EVar "dir")) (EListLit (EVar "only"))) (EVar "True")) (arm (PCon "At" (PVar "here")) () (EIf (EVar "entry") (EApp (EVar "At") (EVar "here")) (EMatch (EApp (EVar "kindOf") (EVar "here")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EApp (EVar "At") (EVar "here")))))) (arm (PVar "said") () (EVar "said")))) (arm (PCons (PVar "first") (PVar "more")) () (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "first")) (EVar "nameMax")) (EVar "tooLong") (EMatch (EApp (EVar "kindOf") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "first"))) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Directory") () (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "first"))) (EVar "more")) (EVar "entry"))) (arm (PCon "Absent") () (EApp (EApp (EVar "Failed") (ELit (LString "ENOENT"))) (ELit (LString "No such file or directory")))) (arm (PCon "Other") () (EApp (EApp (EVar "Failed") (ELit (LString "ENOTDIR"))) (ELit (LString "Not a directory")))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e")))))))))
 (DTypeSig false "elementPlace" (TyFun (TyCon "Held") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
 (DFunDef false "elementPlace" ((PCon "HeldAll") PWild PWild) (EVar "Outside"))
-(DFunDef false "elementPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named")) (PVar "text") (PVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "exactPlace") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "text")) (EVar "entry")))
+(DFunDef false "elementPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") (PVar "pointed")) (PVar "text") (PVar "entry")) (EApp (EApp (EApp (EVar "exactPlace") (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "pointed"))) (EVar "text")) (EVar "entry")))
 (DFunDef false "elementPlace" ((PCon "HeldPattern" PWild (PCon "None") PWild) PWild PWild) (EVar "Outside"))
 (DFunDef false "elementPlace" ((PCon "HeldPattern" (PVar "written") (PCon "Some" (PVar "dir")) (PVar "stem")) (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byWritten") (EMatch (EVar "written") (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EApp (EApp (EApp (EVar "patternPlaceFrom") (EVar "root")) (EVar "dir")) (EVar "stem")) (EVar "text")) (EVar "entry"))) (arm (PCon "None") () (EVar "Outside")))) (DoExpr (EMatch (EVar "byWritten") (arm (PCon "Outside") ((GBool (EBinOp "/=" (EVar "written") (EApp (EVar "Some") (EVar "dir"))))) (EApp (EApp (EApp (EApp (EApp (EVar "patternPlaceFrom") (EVar "dir")) (EVar "dir")) (EVar "stem")) (EVar "text")) (EVar "entry"))) (arm (PVar "said") () (EVar "said"))))))
 (DTypeSig false "authoritySaid" (TyFun (TyApp (TyCon "List") (TyCon "Held")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
@@ -697,23 +787,26 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "better" ((PCon "Failed" (PVar "token") (PVar "said")) PWild) (EApp (EApp (EVar "Failed") (EVar "token")) (EVar "said")))
 (DFunDef false "better" (PWild (PCon "Failed" (PVar "token") (PVar "said"))) (EApp (EApp (EVar "Failed") (EVar "token")) (EVar "said")))
 (DFunDef false "better" ((PCon "Outside") (PVar "said")) (EVar "said"))
+(DFunDef false "better" ((PCon "Unresolved") (PCon "Dangling")) (EVar "Dangling"))
 (DFunDef false "better" ((PVar "best") PWild) (EVar "best"))
 (DTypeSig false "isAll" (TyFun (TyCon "Held") (TyCon "Bool")))
 (DFunDef false "isAll" ((PCon "HeldAll")) (EVar "True"))
 (DFunDef false "isAll" (PWild) (EVar "False"))
 (DTypeSig false "ownText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "ownText" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "el")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "el") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")))) (EBinOp "==" (EApp (EVar "namesDirectory") (EVar "el")) (EApp (EVar "namesDirectory") (EVar "path")))) (EBinOp "==" (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el")) (EApp (EVar "Some") (EVar "text")))))
-(DTypeSig true "judge" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged"))))))
-(DFunDef false "judge" ((PVar "path") (PVar "entry0") (PVar "authorities")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (DoLet false false (PVar "first") (EMatch (EVar "authorities") (arm (PCons (PCon "Authority" (PVar "elements") PWild PWild) PWild) () (EVar "elements")) (arm (PList) () (EListLit)))) (DoLet false false (PVar "entry") (EBinOp "&&" (EVar "entry0") (EApp (EVar "not") (EApp (EVar "namesDirectory") (EVar "path"))))) (DoExpr (EMatch (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "path"))) (arm (PCon "None") () (EApp (EApp (EVar "Refused") (EVar "first")) (EVar "Dangling"))) (arm (PCon "Some" (PVar "text")) () (EIf (EApp (EVar "textSpecial") (EVar "text")) (EVar "ByCanonical") (EApp (EApp (EApp (EApp (EApp (EVar "askAll") (EVar "cwd")) (EVar "path")) (EVar "text")) (EVar "entry")) (EVar "authorities"))))))))
-(DTypeSig false "askAll" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged"))))))))
-(DFunDef false "askAll" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "entry") (PVar "authorities")) (ELetGroup ((lgb "go" (clause ((PCon "None") (PCon "None") (PList)) (EVar "Plain")) (clause ((PCon "Some" PWild) (PCon "None") (PList)) (EVar "Admitted")) (clause (PWild (PCon "Some" (PTuple (PVar "token") (PVar "said"))) (PList)) (EApp (EApp (EVar "HostFailed") (EVar "token")) (EVar "said"))) (clause ((PVar "held") (PVar "fault") (PCons (PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own")) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isAll")) (EVar "fixed")) (EBinOp "&&" (EVar "own") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "ownText") (EVar "cwd")) (EVar "path")) (EVar "text"))) (EVar "elements")))) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EVar "authoritySaid") (EVar "fixed")) (EVar "text")) (EVar "entry")) (arm (PCon "Canonical") () (EVar "ByCanonical")) (arm (PCon "Failed" (PVar "token") (PVar "said")) () (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (EVar "token") (EVar "said")))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PCon "At" (PVar "place")) () (EMatch (EVar "held") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "place"))) (EVar "fault")) (EVar "rest"))) (arm (PCon "Some" (PVar "other")) () (EIf (EBinOp "==" (EVar "other") (EVar "place")) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "Outside")))))) (arm (PVar "said") () (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "said")))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (EVar "None")) (EVar "authorities"))))
+(DTypeSig false "unpointed" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "unpointed" ((PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own"))) (ELetGroup ((lgb "exact" (clause ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") PWild)) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "None"))) (clause ((PVar "held")) (EVar "held")))) (EApp (EApp (EApp (EVar "Authority") (EVar "elements")) (EApp (EApp (EVar "map") (EVar "exact")) (EVar "fixed"))) (EVar "own"))))
+(DTypeSig true "judge" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged")))))))
+(DFunDef false "judge" ((PVar "path") (PVar "entry0") (PVar "write") (PVar "authorities0")) (EBlock (DoLet false false (PVar "authorities") (EIf (EVar "write") (EApp (EApp (EVar "map") (EVar "unpointed")) (EVar "authorities0")) (EVar "authorities0"))) (DoLet false false (PVar "cwd") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (DoLet false false (PVar "first") (EMatch (EVar "authorities") (arm (PCons (PCon "Authority" (PVar "elements") PWild PWild) PWild) () (EVar "elements")) (arm (PList) () (EListLit)))) (DoLet false false (PVar "entry") (EBinOp "&&" (EVar "entry0") (EApp (EVar "not") (EApp (EVar "namesDirectory") (EVar "path"))))) (DoExpr (EMatch (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "path"))) (arm (PCon "None") () (EApp (EApp (EVar "Refused") (EVar "first")) (EVar "Unresolved"))) (arm (PCon "Some" (PVar "text")) () (EIf (EApp (EVar "textSpecial") (EVar "text")) (EVar "ByCanonical") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "askAll") (EVar "cwd")) (EVar "path")) (EVar "text")) (EVar "entry")) (EApp (EVar "not") (EVar "write"))) (EVar "authorities"))))))))
+(DTypeSig false "askAll" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged")))))))))
+(DFunDef false "askAll" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "entry") (PVar "reads") (PVar "authorities")) (ELetGroup ((lgb "go" (clause ((PCon "None") (PCon "None") (PList)) (EVar "Plain")) (clause ((PCon "Some" PWild) (PCon "None") (PList)) (EVar "Admitted")) (clause (PWild (PCon "Some" (PTuple (PVar "token") (PVar "said"))) (PList)) (EApp (EApp (EVar "HostFailed") (EVar "token")) (EVar "said"))) (clause ((PVar "held") (PVar "fault") (PCons (PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own")) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isAll")) (EVar "fixed")) (EBinOp "&&" (EVar "own") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "ownText") (EVar "cwd")) (EVar "path")) (EVar "text"))) (EVar "elements")))) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EVar "authoritySaid") (EVar "fixed")) (EVar "text")) (EVar "entry")) (arm (PCon "Canonical") () (EVar "ByCanonical")) (arm (PCon "Failed" (PVar "token") (PVar "said")) () (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (EVar "token") (EVar "said")))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PCon "At" (PVar "place")) () (EMatch (EVar "held") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "place"))) (EVar "fault")) (EVar "rest"))) (arm (PCon "Some" (PVar "other")) () (EIf (EBinOp "==" (EVar "other") (EVar "place")) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "Outside")))))) (arm (PCon "Dangling") ((GBool (EVar "reads"))) (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (ELit (LString "ENOENT")) (ELit (LString "No such file or directory"))))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PVar "said") () (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "said")))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (EVar "None")) (EVar "authorities"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "endsWith" false) (mem "anyList" false) (mem "allList" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "initList" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "trim" false))))
-(DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
-(DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "stripSuffix" false) (mem "trim" false))))
+(DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
+(DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Unresolved" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
 (DData Public "Judged" () ((variant "Admitted" (ConPos)) (variant "Plain" (ConPos)) (variant "ByCanonical" (ConPos)) (variant "Refused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Said"))) (variant "HostFailed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DTypeSig true "pathMax" (TyCon "Int"))
@@ -753,7 +846,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DTypeSig false "inexact" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inexact" ((PVar "text")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "text"))))
 (DTypeSig true "heldElement" (TyFun (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Held"))))))
-(DFunDef false "heldElement" ((PVar "canon") (PVar "cwd") (PVar "el")) (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "el")) (EVar "pathMax")) (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "HeldAll")) (arm (PList) () (EVar "HeldAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirText") (EMatch (EVar "revDir") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "reverseL") (EVar "revDir")))) (DoExpr (EIf (EBinOp "==" (EVar "joined") (ELit (LString ""))) (ELit (LString "/")) (EVar "joined"))))))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "stem")) (EVar "nameMax")) (EApp (EApp (EApp (EVar "HeldPattern") (EVar "None")) (EVar "None")) (EVar "stem")) (EApp (EApp (EApp (EVar "HeldPattern") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "dirText"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "dirText"))) (EVar "stem"))))))))) (EIf (EBinOp "==" (EVar "el") (ELit (LString ""))) (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EVar "HeldExact") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "el"))) (EApp (EApp (EVar "canon") (EVar "True")) (EVar "el")))))))
+(DFunDef false "heldElement" ((PVar "canon") (PVar "cwd") (PVar "el")) (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "el")) (EVar "pathMax")) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EVar "None")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")) (EBlock (DoLet false false (PVar "concrete") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "el")) (ELit (LInt 1)))) (EVar "el"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "concrete"))) (arm (PList (PLit (LString ""))) () (EVar "HeldAll")) (arm (PList) () (EVar "HeldAll")) (arm (PCons (PVar "stem") (PVar "revDir")) () (EBlock (DoLet false false (PVar "dirText") (EMatch (EVar "revDir") (arm (PList) () (ELit (LString "."))) (arm PWild () (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "reverseL") (EVar "revDir")))) (DoExpr (EIf (EBinOp "==" (EVar "joined") (ELit (LString ""))) (ELit (LString "/")) (EVar "joined"))))))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "stem")) (EVar "nameMax")) (EApp (EApp (EApp (EVar "HeldPattern") (EVar "None")) (EVar "None")) (EVar "stem")) (EApp (EApp (EApp (EVar "HeldPattern") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "dirText"))) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "dirText"))) (EVar "stem"))))))))) (EIf (EBinOp "==" (EVar "el") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "None")) (EVar "None")) (EVar "None")) (EVar "None")) (EBlock (DoLet false false (PVar "followed") (EApp (EApp (EVar "canon") (EVar "False")) (EVar "el"))) (DoLet false false (PVar "pointed") (EMatch (EVar "followed") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "linkEnd") (EVar "el"))) (ELam ((PVar "at")) (EApp (EApp (EVar "canon") (EVar "False")) (EVar "at"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HeldExact") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el"))) (EVar "followed")) (EApp (EApp (EVar "canon") (EVar "True")) (EVar "el"))) (EVar "pointed"))))))))
 (DTypeSig false "writtenText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "writtenText" ((PVar "cwd") (PVar "text")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "text")) (EApp (EApp (EVar "pathText") (ELit (LString "/"))) (EVar "text")) (EApp (EApp (EVar "$core.andThen") (EVar "cwd")) (ELam ((PVar "dir")) (EApp (EApp (EVar "pathText") (EVar "dir")) (EVar "text"))))))
 (DTypeSig false "hostError" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
@@ -763,6 +856,12 @@ askAll cwd path text entry authorities = go None None authorities
 (DData Private "Kind" () ((variant "Absent" (ConPos)) (variant "Link" (ConPos (TyCon "String"))) (variant "Directory" (ConPos)) (variant "Other" (ConPos)) (variant "Unknown" (ConPos (TyCon "String")))) ())
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Kind"))))
 (DFunDef false "kindOf" ((PVar "p")) (EMatch (EApp (EVar "readLink") (EVar "p")) (arm (PCon "Ok" (PVar "target")) () (EApp (EVar "Link") (EVar "target"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PTuple (PVar "token") PWild) (EApp (EVar "hostError") (EVar "e"))) (DoExpr (EIf (EBinOp "==" (EVar "token") (ELit (LString "ENOENT"))) (EVar "Absent") (EIf (EBinOp "/=" (EVar "token") (ELit (LString "EINVAL"))) (EApp (EVar "Unknown") (EVar "e")) (EMatch (EApp (EVar "statFile") (EVar "p")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EVar "Directory")) (arm (PCon "Ok" PWild) () (EVar "Other")) (arm (PCon "Err" (PVar "e2")) () (EApp (EVar "Unknown") (EVar "e2")))))))))))
+(DTypeSig false "linkEnd" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "linkEnd" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "path")) (EVar "pathMax"))) (EVar "None") (EApp (EApp (EVar "linkEndFrom") (ELit (LInt 0))) (EApp (EVar "unspelt") (EVar "path")))))
+(DTypeSig false "linkEndFrom" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "linkEndFrom" ((PVar "links") (PVar "at")) (EMatch (EApp (EVar "kindOf") (EVar "at")) (arm (PCon "Absent") () (EIf (EBinOp ">" (EVar "links") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "at")) (EVar "None"))) (arm (PCon "Link" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EBinOp "++" (EApp (EVar "initList") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "at"))) (EListLit (EVar "target")))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "target") (ELit (LString ""))) (EBinOp ">=" (EVar "links") (EVar "walkLinks"))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "next")) (EVar "pathMax"))) (EVar "None") (EApp (EApp (EVar "linkEndFrom") (EBinOp "+" (EVar "links") (ELit (LInt 1)))) (EVar "next")))))) (arm (PCon "Directory") () (EVar "None")) (arm (PCon "Other") () (EVar "None")) (arm (PCon "Unknown" PWild) () (EVar "None"))))
+(DTypeSig false "unspelt" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unspelt" ((PVar "at")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "at")) (arm (PCon "Some" (PVar "rest")) ((GBool (EBinOp "/=" (EVar "rest") (ELit (LString ""))))) (EApp (EVar "unspelt") (EVar "rest"))) (arm PWild () (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/."))) (EVar "at")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "unspelt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "/"))))) (arm (PCon "None") () (EVar "at"))))))
 (DData Private "Plain" () ((variant "Held" (ConPos)) (variant "Linked" (ConPos)) (variant "Missing" (ConPos (TyCon "String")))) ())
 (DTypeSig false "plainDir" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Plain"))))
 (DFunDef false "plainDir" ((PVar "dir")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "Held")) (clause ((PVar "at") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "appendComponent") (EVar "at")) (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "EINVAL: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": Invalid argument")))) (EMatch (EApp (EVar "kindOf") (EVar "here")) (arm (PCon "Directory") () (EApp (EApp (EVar "go") (EVar "here")) (EVar "rest"))) (arm (PCon "Link" PWild) () (EVar "Linked")) (arm (PCon "Absent") () (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOENT: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": No such file or directory"))))) (arm (PCon "Other") () (EApp (EVar "Missing") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString ": Not a directory"))))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "Missing") (EVar "e")))))))))) (EApp (EApp (EVar "go") (ELit (LString "/"))) (EApp (EVar "pathComponents") (EVar "dir")))))
@@ -786,12 +885,15 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "baseName" ((PVar "text")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "pathComponents") (EVar "text")))))
 (DTypeSig false "namedPlace" (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))
 (DFunDef false "namedPlace" ((PVar "canon")) (EMatch (EApp (EVar "plainDir") (EApp (EVar "dirName") (EVar "canon"))) (arm (PCon "Held") () (EApp (EVar "At") (EVar "canon"))) (arm (PCon "Linked") () (EVar "Outside")) (arm (PCon "Missing" (PVar "e")) () (EApp (EVar "failed") (EVar "e")))))
-(DTypeSig false "exactPlace" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))))
-(DFunDef false "exactPlace" ((PVar "written") (PVar "followed") (PVar "named") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byEntry") (EBinOp "||" (EBinOp "==" (EVar "written") (EApp (EVar "Some") (EVar "text"))) (EBinOp "==" (EVar "named") (EApp (EVar "Some") (EVar "text"))))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EVar "byEntry") (EBinOp "==" (EVar "followed") (EApp (EVar "Some") (EVar "text"))))) (EVar "Outside") (EMatch (EIf (EBinOp "&&" (EVar "entry") (EVar "byEntry")) (EVar "named") (EVar "followed")) (arm (PCon "None") () (EVar "Dangling")) (arm (PCon "Some" (PVar "canon")) () (EIf (EApp (EVar "textSpecial") (EVar "canon")) (EVar "Canonical") (EIf (EApp (EVar "inexact") (EVar "canon")) (EVar "Inexact") (EMatch (EApp (EVar "namedPlace") (EVar "canon")) (arm (PCon "At" (PVar "place")) () (EApp (EApp (EApp (EVar "exactAt") (EVar "place")) (EVar "text")) (EVar "entry"))) (arm (PVar "other") () (EVar "other")))))))))))
+(DTypeSig false "exactPlace" (TyFun (TyCon "Held") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
+(DFunDef false "exactPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") (PVar "pointed")) (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byEntry") (EBinOp "||" (EBinOp "==" (EVar "written") (EApp (EVar "Some") (EVar "text"))) (EBinOp "==" (EVar "named") (EApp (EVar "Some") (EVar "text"))))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EVar "byEntry") (EBinOp "==" (EVar "followed") (EApp (EVar "Some") (EVar "text"))))) (EVar "Outside") (EMatch (EIf (EBinOp "&&" (EVar "entry") (EVar "byEntry")) (EVar "named") (EVar "followed")) (arm (PCon "Some" (PVar "canon")) () (EApp (EApp (EApp (EVar "exactCanon") (EVar "canon")) (EVar "text")) (EVar "entry"))) (arm (PCon "None") () (EMatch (EVar "pointed") (arm (PCon "Some" (PVar "canon")) ((GBool (EApp (EVar "not") (EVar "entry")))) (EApp (EApp (EApp (EVar "exactCanon") (EVar "canon")) (EVar "text")) (EVar "entry"))) (arm PWild () (EVar "Unresolved")))))))))
+(DFunDef false "exactPlace" (PWild PWild PWild) (EVar "Outside"))
+(DTypeSig false "exactCanon" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
+(DFunDef false "exactCanon" ((PVar "canon") (PVar "text") (PVar "entry")) (EIf (EApp (EVar "textSpecial") (EVar "canon")) (EVar "Canonical") (EIf (EApp (EVar "inexact") (EVar "canon")) (EVar "Inexact") (EMatch (EApp (EVar "namedPlace") (EVar "canon")) (arm (PCon "At" (PVar "place")) () (EApp (EApp (EApp (EVar "exactAt") (EVar "place")) (EVar "text")) (EVar "entry"))) (arm (PVar "other") () (EVar "other"))))))
 (DTypeSig false "sameEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Bool")))))
 (DFunDef false "sameEntry" ((PVar "text") (PVar "place")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseName") (EVar "text")) (EApp (EVar "baseName") (EVar "place"))) (EApp (EApp (EVar "leadsTo") (EApp (EVar "dirName") (EVar "text"))) (EApp (EVar "dirName") (EVar "place")))))
 (DTypeSig false "exactAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
-(DFunDef false "exactAt" ((PVar "place") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byOwnText") (EBinOp "==" (EVar "text") (EVar "place"))) (DoExpr (EIf (EVar "entry") (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside")) (EMatch (EApp (EVar "kindOf") (EVar "place")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Absent") () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Dangling"))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "leadsTo") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside"))))))))
+(DFunDef false "exactAt" ((PVar "place") (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byOwnText") (EBinOp "==" (EVar "text") (EVar "place"))) (DoExpr (EIf (EVar "entry") (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside")) (EMatch (EApp (EVar "kindOf") (EVar "place")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Absent") () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "sameEntry") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EMatch (EApp (EVar "linkEnd") (EVar "text")) (arm (PCon "Some" (PVar "at")) ((GBool (EApp (EApp (EVar "sameEntry") (EVar "at")) (EVar "place")))) (EVar "Dangling")) (arm PWild () (EVar "Outside"))))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EIf (EBinOp "||" (EVar "byOwnText") (EApp (EApp (EVar "leadsTo") (EVar "text")) (EVar "place"))) (EApp (EVar "At") (EVar "place")) (EVar "Outside"))))))))
 (DTypeSig false "climbs" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "climbs" ((PVar "floor") (PVar "names")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "depth") (PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EBinOp "||" (EBinOp "<" (EBinOp "-" (EVar "depth") (ELit (LInt 1))) (EVar "floor")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "names"))))
 (DTypeSig false "patternPlaceFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))))
@@ -802,7 +904,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "beneathPattern" ((PVar "dir") (PVar "stem") (PVar "names") (PVar "entry")) (EIf (EBinOp "==" (EVar "stem") (ELit (LString ""))) (EApp (EApp (EApp (EVar "walk") (EVar "dir")) (EVar "names")) (EVar "entry")) (EMatch (EVar "names") (arm (PList) () (EVar "Outside")) (arm (PList (PVar "only")) () (EMatch (EApp (EApp (EApp (EVar "walk") (EVar "dir")) (EListLit (EVar "only"))) (EVar "True")) (arm (PCon "At" (PVar "here")) () (EIf (EVar "entry") (EApp (EVar "At") (EVar "here")) (EMatch (EApp (EVar "kindOf") (EVar "here")) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e"))) (arm PWild () (EApp (EVar "At") (EVar "here")))))) (arm (PVar "said") () (EVar "said")))) (arm (PCons (PVar "first") (PVar "more")) () (EIf (EBinOp ">" (EApp (EVar "stringByteLength") (EVar "first")) (EVar "nameMax")) (EVar "tooLong") (EMatch (EApp (EVar "kindOf") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "first"))) (arm (PCon "Link" PWild) () (EVar "Outside")) (arm (PCon "Directory") () (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "first"))) (EVar "more")) (EVar "entry"))) (arm (PCon "Absent") () (EApp (EApp (EVar "Failed") (ELit (LString "ENOENT"))) (ELit (LString "No such file or directory")))) (arm (PCon "Other") () (EApp (EApp (EVar "Failed") (ELit (LString "ENOTDIR"))) (ELit (LString "Not a directory")))) (arm (PCon "Unknown" (PVar "e")) () (EApp (EVar "failed") (EVar "e")))))))))
 (DTypeSig false "elementPlace" (TyFun (TyCon "Held") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
 (DFunDef false "elementPlace" ((PCon "HeldAll") PWild PWild) (EVar "Outside"))
-(DFunDef false "elementPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named")) (PVar "text") (PVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "exactPlace") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "text")) (EVar "entry")))
+(DFunDef false "elementPlace" ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") (PVar "pointed")) (PVar "text") (PVar "entry")) (EApp (EApp (EApp (EVar "exactPlace") (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "pointed"))) (EVar "text")) (EVar "entry")))
 (DFunDef false "elementPlace" ((PCon "HeldPattern" PWild (PCon "None") PWild) PWild PWild) (EVar "Outside"))
 (DFunDef false "elementPlace" ((PCon "HeldPattern" (PVar "written") (PCon "Some" (PVar "dir")) (PVar "stem")) (PVar "text") (PVar "entry")) (EBlock (DoLet false false (PVar "byWritten") (EMatch (EVar "written") (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EApp (EApp (EApp (EVar "patternPlaceFrom") (EVar "root")) (EVar "dir")) (EVar "stem")) (EVar "text")) (EVar "entry"))) (arm (PCon "None") () (EVar "Outside")))) (DoExpr (EMatch (EVar "byWritten") (arm (PCon "Outside") ((GBool (EBinOp "/=" (EVar "written") (EApp (EVar "Some") (EVar "dir"))))) (EApp (EApp (EApp (EApp (EApp (EVar "patternPlaceFrom") (EVar "dir")) (EVar "dir")) (EVar "stem")) (EVar "text")) (EVar "entry"))) (arm (PVar "said") () (EVar "said"))))))
 (DTypeSig false "authoritySaid" (TyFun (TyApp (TyCon "List") (TyCon "Held")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("FileRead") (Some "e") (TyCon "Said"))))))
@@ -811,13 +913,16 @@ askAll cwd path text entry authorities = go None None authorities
 (DFunDef false "better" ((PCon "Failed" (PVar "token") (PVar "said")) PWild) (EApp (EApp (EVar "Failed") (EVar "token")) (EVar "said")))
 (DFunDef false "better" (PWild (PCon "Failed" (PVar "token") (PVar "said"))) (EApp (EApp (EVar "Failed") (EVar "token")) (EVar "said")))
 (DFunDef false "better" ((PCon "Outside") (PVar "said")) (EVar "said"))
+(DFunDef false "better" ((PCon "Unresolved") (PCon "Dangling")) (EVar "Dangling"))
 (DFunDef false "better" ((PVar "best") PWild) (EVar "best"))
 (DTypeSig false "isAll" (TyFun (TyCon "Held") (TyCon "Bool")))
 (DFunDef false "isAll" ((PCon "HeldAll")) (EVar "True"))
 (DFunDef false "isAll" (PWild) (EVar "False"))
 (DTypeSig false "ownText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "ownText" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "el")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "el") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "el")))) (EBinOp "==" (EApp (EVar "namesDirectory") (EVar "el")) (EApp (EVar "namesDirectory") (EVar "path")))) (EBinOp "==" (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "el")) (EApp (EVar "Some") (EVar "text")))))
-(DTypeSig true "judge" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged"))))))
-(DFunDef false "judge" ((PVar "path") (PVar "entry0") (PVar "authorities")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (DoLet false false (PVar "first") (EMatch (EVar "authorities") (arm (PCons (PCon "Authority" (PVar "elements") PWild PWild) PWild) () (EVar "elements")) (arm (PList) () (EListLit)))) (DoLet false false (PVar "entry") (EBinOp "&&" (EVar "entry0") (EApp (EVar "not") (EApp (EVar "namesDirectory") (EVar "path"))))) (DoExpr (EMatch (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "path"))) (arm (PCon "None") () (EApp (EApp (EVar "Refused") (EVar "first")) (EVar "Dangling"))) (arm (PCon "Some" (PVar "text")) () (EIf (EApp (EVar "textSpecial") (EVar "text")) (EVar "ByCanonical") (EApp (EApp (EApp (EApp (EApp (EVar "askAll") (EVar "cwd")) (EVar "path")) (EVar "text")) (EVar "entry")) (EVar "authorities"))))))))
-(DTypeSig false "askAll" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged"))))))))
-(DFunDef false "askAll" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "entry") (PVar "authorities")) (ELetGroup ((lgb "go" (clause ((PCon "None") (PCon "None") (PList)) (EVar "Plain")) (clause ((PCon "Some" PWild) (PCon "None") (PList)) (EVar "Admitted")) (clause (PWild (PCon "Some" (PTuple (PVar "token") (PVar "said"))) (PList)) (EApp (EApp (EVar "HostFailed") (EVar "token")) (EVar "said"))) (clause ((PVar "held") (PVar "fault") (PCons (PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own")) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isAll")) (EVar "fixed")) (EBinOp "&&" (EVar "own") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "ownText") (EVar "cwd")) (EVar "path")) (EVar "text"))) (EVar "elements")))) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EVar "authoritySaid") (EVar "fixed")) (EVar "text")) (EVar "entry")) (arm (PCon "Canonical") () (EVar "ByCanonical")) (arm (PCon "Failed" (PVar "token") (PVar "said")) () (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (EVar "token") (EVar "said")))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PCon "At" (PVar "place")) () (EMatch (EVar "held") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "place"))) (EVar "fault")) (EVar "rest"))) (arm (PCon "Some" (PVar "other")) () (EIf (EBinOp "==" (EVar "other") (EVar "place")) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "Outside")))))) (arm (PVar "said") () (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "said")))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (EVar "None")) (EVar "authorities"))))
+(DTypeSig false "unpointed" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "unpointed" ((PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own"))) (ELetGroup ((lgb "exact" (clause ((PCon "HeldExact" (PVar "written") (PVar "followed") (PVar "named") PWild)) (EApp (EApp (EApp (EApp (EVar "HeldExact") (EVar "written")) (EVar "followed")) (EVar "named")) (EVar "None"))) (clause ((PVar "held")) (EVar "held")))) (EApp (EApp (EApp (EVar "Authority") (EVar "elements")) (EApp (EApp (EMethodRef "map") (EVar "exact")) (EVar "fixed"))) (EVar "own"))))
+(DTypeSig true "judge" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged")))))))
+(DFunDef false "judge" ((PVar "path") (PVar "entry0") (PVar "write") (PVar "authorities0")) (EBlock (DoLet false false (PVar "authorities") (EIf (EVar "write") (EApp (EApp (EMethodRef "map") (EVar "unpointed")) (EVar "authorities0")) (EVar "authorities0"))) (DoLet false false (PVar "cwd") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (ELit (LString "."))))) (DoLet false false (PVar "first") (EMatch (EVar "authorities") (arm (PCons (PCon "Authority" (PVar "elements") PWild PWild) PWild) () (EVar "elements")) (arm (PList) () (EListLit)))) (DoLet false false (PVar "entry") (EBinOp "&&" (EVar "entry0") (EApp (EVar "not") (EApp (EVar "namesDirectory") (EVar "path"))))) (DoExpr (EMatch (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "writtenText") (EVar "cwd")) (EVar "path"))) (arm (PCon "None") () (EApp (EApp (EVar "Refused") (EVar "first")) (EVar "Unresolved"))) (arm (PCon "Some" (PVar "text")) () (EIf (EApp (EVar "textSpecial") (EVar "text")) (EVar "ByCanonical") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "askAll") (EVar "cwd")) (EVar "path")) (EVar "text")) (EVar "entry")) (EApp (EVar "not") (EVar "write"))) (EVar "authorities"))))))))
+(DTypeSig false "askAll" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyEffect ("FileRead") (Some "e") (TyCon "Judged")))))))))
+(DFunDef false "askAll" ((PVar "cwd") (PVar "path") (PVar "text") (PVar "entry") (PVar "reads") (PVar "authorities")) (ELetGroup ((lgb "go" (clause ((PCon "None") (PCon "None") (PList)) (EVar "Plain")) (clause ((PCon "Some" PWild) (PCon "None") (PList)) (EVar "Admitted")) (clause (PWild (PCon "Some" (PTuple (PVar "token") (PVar "said"))) (PList)) (EApp (EApp (EVar "HostFailed") (EVar "token")) (EVar "said"))) (clause ((PVar "held") (PVar "fault") (PCons (PCon "Authority" (PVar "elements") (PVar "fixed") (PVar "own")) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isAll")) (EVar "fixed")) (EBinOp "&&" (EVar "own") (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "ownText") (EVar "cwd")) (EVar "path")) (EVar "text"))) (EVar "elements")))) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EVar "authoritySaid") (EVar "fixed")) (EVar "text")) (EVar "entry")) (arm (PCon "Canonical") () (EVar "ByCanonical")) (arm (PCon "Failed" (PVar "token") (PVar "said")) () (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (EVar "token") (EVar "said")))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PCon "At" (PVar "place")) () (EMatch (EVar "held") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "place"))) (EVar "fault")) (EVar "rest"))) (arm (PCon "Some" (PVar "other")) () (EIf (EBinOp "==" (EVar "other") (EVar "place")) (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest")) (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "Outside")))))) (arm (PCon "Dangling") ((GBool (EVar "reads"))) (EMatch (EVar "fault") (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EApp (EVar "Some") (ETuple (ELit (LString "ENOENT")) (ELit (LString "No such file or directory"))))) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "go") (EVar "held")) (EVar "fault")) (EVar "rest"))))) (arm (PVar "said") () (EApp (EApp (EVar "Refused") (EVar "elements")) (EVar "said")))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (EVar "None")) (EVar "authorities"))))
