@@ -18,7 +18,7 @@ import support.stage_count.{stageBump}
 import support.content_digest.{sha256Hex}
 import support.path.{
   hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
-  joinPath
+  joinPath, realPathsOnce
 }
 import fs.{errCode}
 import support.ordmap.{
@@ -3544,7 +3544,7 @@ walkJudged : ModuleParser ->
   String ->
   List String ->
   <IO> JudgedWalk
-walkJudged parseFn read typed roots =
+walkJudged parseFn read typed roots = realPathsOnce (_ =>
   let judged = judgeGraphOfTyped roots typed
   match judged.gjResult
     Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
@@ -3553,7 +3553,7 @@ walkJudged parseFn read typed roots =
       jwWalked = match namelessFault entry
         Some e => Err e
         None => walkGraph parseFn read roots entry graph,
-    }
+    })
 
 -- The fault of an entry file named `.mdk`: the module it would be has no name.
 export
@@ -3915,7 +3915,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false) (mem "joinPath" false) (mem "realPathsOnce" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "bareDecl" false) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "SiblingPair" true) (mem "moduleKey" false))))
@@ -4616,7 +4616,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "walkFromEntry" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
 (DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parseFn")) (EVar "read")) (EVar "typed")) (EVar "roots")) "jwWalked"))
 (DTypeSig false "walkJudged" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedWalk")))))))
-(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EMatch (EApp (EVar "namelessFault") (EVar "entry")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))))
+(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EApp (EVar "realPathsOnce") (ELam (PWild) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EMatch (EApp (EVar "namelessFault") (EVar "entry")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))))))
 (DTypeSig true "namelessFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LoadError"))))
 (DFunDef false "namelessFault" ((PVar "entry")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "entry")) (ELit (LString ".mdk"))) (EApp (EVar "Some") (EApp (EVar "LoadMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString ": a source file needs a name before `.mdk`; rename it, for example to `main.mdk`"))))) (EVar "None")))
 (DTypeSig false "walkGraph" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))
@@ -4673,7 +4673,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false) (mem "joinPath" false) (mem "realPathsOnce" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "bareDecl" false) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "SiblingPair" true) (mem "moduleKey" false))))
@@ -5374,7 +5374,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "walkFromEntry" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
 (DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parseFn")) (EVar "read")) (EVar "typed")) (EVar "roots")) "jwWalked"))
 (DTypeSig false "walkJudged" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedWalk")))))))
-(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EMatch (EApp (EVar "namelessFault") (EVar "entry")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))))
+(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EApp (EVar "realPathsOnce") (ELam (PWild) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EMatch (EApp (EVar "namelessFault") (EVar "entry")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))))))
 (DTypeSig true "namelessFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LoadError"))))
 (DFunDef false "namelessFault" ((PVar "entry")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "entry")) (ELit (LString ".mdk"))) (EApp (EVar "Some") (EApp (EVar "LoadMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString ": a source file needs a name before `.mdk`; rename it, for example to `main.mdk`"))))) (EVar "None")))
 (DTypeSig false "walkGraph" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))

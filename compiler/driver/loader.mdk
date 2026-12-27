@@ -14,7 +14,7 @@ import support.stage_count.{stageBump}
 import support.content_digest.{sha256Hex}
 import support.path.{
   hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
-  joinPath
+  joinPath, realPathsOnce
 }
 import fs.{errCode}
 import support.ordmap.{
@@ -3540,7 +3540,7 @@ walkJudged : ModuleParser ->
   String ->
   List String ->
   <IO> JudgedWalk
-walkJudged parseFn read typed roots =
+walkJudged parseFn read typed roots = realPathsOnce (_ =>
   let judged = judgeGraphOfTyped roots typed
   match judged.gjResult
     Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
@@ -3549,7 +3549,7 @@ walkJudged parseFn read typed roots =
       jwWalked = match namelessFault entry
         Some e => Err e
         None => walkGraph parseFn read roots entry graph,
-    }
+    })
 
 -- The fault of an entry file named `.mdk`: the module it would be has no name.
 export

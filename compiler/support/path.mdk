@@ -6,6 +6,7 @@
 -- text without its token for a message the CLI prints.
 
 import fs.{errCode}
+import hash_map.{HashMap, new, get, insertInPlace}
 
 -- dirname: the path up to (not including) the final "/"; "." if none.
 export
@@ -59,10 +60,40 @@ asArgument path =
   else
     path
 
--- The real path of `path`, or `path` itself when it has none.
+-- The real paths found while a load is under way (`realPathsOnce`), each under
+-- the path that was asked for; `None` outside one.
+realPathsFound : Ref (Option (HashMap String String))
+realPathsFound = Ref None
+
+-- The real path of `path`, or `path` itself when it has none.  Inside
+-- `realPathsOnce` a path that has one is asked of the host once.
 export
 canonicalOrSelf : (path : String) -> <FileRead path> String
-canonicalOrSelf path = resultOr path (canonicalizePath path)
+canonicalOrSelf path = match !realPathsFound
+  None => resultOr path (canonicalizePath path)
+  Some found => match get path found
+    Some real => real
+    None => match canonicalizePath path
+      Ok real =>
+        insertInPlace path real found
+        real
+      Err _ => path
+
+-- Run [body], the load of a program, asking the host for the real path of each
+-- path once.  A load walks one state of the file system, and asks for the real
+-- path of a root and of a module's file at every import that reaches them.
+-- A path that has no real path is asked for again: the load may create it.
+-- Nothing is kept past [body], so a process that loads again sees the file
+-- system as it is then.
+export
+realPathsOnce : (Unit -> <e> a) -> <e> a
+realPathsOnce body = match !realPathsFound
+  Some _ => body ()
+  None =>
+    realPathsFound := Some (new ())
+    let out = body ()
+    realPathsFound := None
+    out
 
 -- The host's own text of an fs or net `Err`, without its leading error token,
 -- for a message the CLI prints as its own (`medaka check x.mdk` on a missing
