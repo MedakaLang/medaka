@@ -927,8 +927,8 @@ checkWithDependents session toolchain limit within dir change =
   let changedRoots = reverse !order
   let changed = hmNew ()
   each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
-  -- A path that is gone changed the project it was in, with no file of that
-  -- project left to check.
+  -- A path that is gone, or stands for something else, changed the project it
+  -- is in, which may have no file left to check.
   let goneRoots =
     unique
       (sort
@@ -936,7 +936,7 @@ checkWithDependents session toolchain limit within dir change =
           (isProject stdlibDir)
           (map
             (path => rootOf stdlibDir (dirAt path))
-            (change.chGone ++ change.chTurned))))
+            (change.chGone ++ change.chTurned ++ change.chLinks))))
   let reached = hmNew ()
   each
     (root => hmSet (canonicalOrSelf root) () reached)

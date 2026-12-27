@@ -1,7 +1,7 @@
 -- Sibling test module for `compiler/tools/mcp.mdk` ([P-TEST-SIBLING]): what medaka_check
 -- answers for several files at once.
 
-import fs.{createSymlink, withTempDir}
+import fs.{createSymlink, removeFile, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
 import test.{
@@ -1863,6 +1863,49 @@ test "an error that only a load of unrelated programs together has is no error o
             []
             (filter (contains "T-FFI-SYMBOL-SIGNATURE") found.cdLines),
         ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a link that stands for another directory of a package is a change to the project that reads the package" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
+      (
+        "main.mdk",
+        "import lib.sub.util.{u}\n\nmain = println (intToString u)\n",
+      ),
+      ("lib/medaka.toml", package "lib"),
+      ("lib/v1/util.mdk", "export\nu : Int\nu = 1\n"),
+      ("lib/v2/util.mdk", "export\nu : String\nu = \"s\"\n"),
+    ]
+    if all isOk (map (writeIn dir) files)
+      && isOk (createSymlink "v1" "\{dir}/lib/sub")
+      && all ran (gitSteps dir) then
+      let before = checkOf "\{dir}/lib"
+      let turned =
+        ran ["-C", dir, "rm", "-q", "--cached", "lib/sub"]
+          && isOk (removeFile "\{dir}/lib/sub")
+          && isOk (createSymlink "v2" "\{dir}/lib/sub")
+          && ran ["-C", dir, "add", "lib/sub"]
+      let found = checkOf "\{dir}/lib"
+      [
+        ("nothing differs at first", expectEqual 0 before.cdErrors),
+        ("setup", expectTrue turned),
+        (
+          "the program that imports through the link is refused",
+          expectTextContainsAll
+            [
+              "Checked the 1 file that imports a package the change reaches (`lib`)",
+              "main.mdk",
+              "T-TYPE-MISMATCH",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
       ]
     else
       [("setup", fail "cannot make the repository")])

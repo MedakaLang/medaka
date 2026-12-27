@@ -150,9 +150,10 @@ a tool error. The server continues handling subsequent requests.
   to write, and every file under the working directory whose imports write
   that name is checked as a changed file, with its own dependents: `The 2 files
   under the working directory whose imports name util are checked as changed
-  files.` When a manifest above the working directory governs it, the files
-  of that whole project are searched, those above the working directory
-  included, and the line names the project: `The 1 file in the project at ..
+  files.` When a manifest above the working directory, inside the same git
+  repository, governs it, the files of that whole project are searched, those
+  above the working directory included, and the line names the project: `The
+  1 file in the project at ..
   whose imports name util is checked as a changed file.` A file that imports
   another module of that name is checked too. The paths are:
   - a `.mdk` file, a directory, a link or a submodule that was deleted or
