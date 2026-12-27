@@ -23,7 +23,7 @@ import driver.loader.{
   targetSearchRoots, canonicalPathId, findProjectRootOrSelf, readDeps
 }
 import driver.package_graph.{entryDirOfRoots}
-import tools.doctest.{Example, extractExamples}
+import tools.doctest.{Example, NotRun, extractExamples, notRunExamples}
 
 -- The file under test: its path, its text, its desugared declarations, the
 -- roots its imports resolve against and the id a load gives it (`singleRootId`),
@@ -123,15 +123,26 @@ singleRootId roots target =
   let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 
-examplesRef : Ref (Option (String, List Example))
+examplesRef : Ref (Option (String, (List Example, List NotRun)))
 examplesRef = Ref None
 
--- `extractExamples (collectComments src)`, computed once.
+-- The examples of [src]'s comments and the lines that only look like one, computed
+-- once.
+commentExamples : String -> (List Example, List NotRun)
+commentExamples src = match !examplesRef
+  Some (key, held) if key == src => held
+  _ =>
+    let comments = collectComments src
+    let held = (extractExamples comments, notRunExamples comments)
+    examplesRef := Some (src, held)
+    held
+
+-- The examples `medaka test` runs of [src].
 export
 targetExamples : String -> List Example
-targetExamples src = match !examplesRef
-  Some (key, exs) if key == src => exs
-  _ =>
-    let exs = extractExamples (collectComments src)
-    examplesRef := Some (src, exs)
-    exs
+targetExamples src = fst (commentExamples src)
+
+-- The comment lines of [src] that look like an example and are not run.
+export
+targetNotRun : String -> List NotRun
+targetNotRun src = snd (commentExamples src)

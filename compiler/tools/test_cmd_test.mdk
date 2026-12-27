@@ -1208,6 +1208,16 @@ test "a doctest that panics in the compiled program is an error of its own" =
         out,
     ]))
 
+test "a line that looks like an example and is not run is named" =
+  withFixtures
+    [("near.mdk", "--  > 1 + 1\n-- 3\nx = 1\n")]
+    (dir => withSpawn (seededTest (Some 7) [
+      "\{dir}/near.mdk",
+    ]) ((exit, out, _) => expectAll [
+      expectEqual 0 exit,
+      expectTextContainsAll ["  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n"] out,
+    ]))
+
 test "a panic in a doctest prints the run's seed in every mode" =
   abortSeedRows panicDoctestSrc "E-PANIC"
 

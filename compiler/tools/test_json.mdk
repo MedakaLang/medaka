@@ -2,8 +2,9 @@
 -- rows of one file rendered as JSON.
 
 import tools.doctest.{
-  Example, ExResult(..), RunResult(..), Engine, engineName, runDetails,
-  runPassed, runFailed, runErrors, exampleInput, exampleLine, exResultJsonFields
+  Example, ExResult(..), NotRun(..), RunResult(..), Engine, engineName,
+  runDetails, runPassed, runFailed, runErrors, exampleInput, exampleLine,
+  exResultJsonFields
 }
 import tools.prop_runner.{
   propResultName, propResultDetail, propResultEngine, propResultSeed,
@@ -68,6 +69,22 @@ cliDoctestsJson runs =
 cliEngineExamplesJson : (Engine, RunResult) -> List Json
 cliEngineExamplesJson (engine, run) =
   map (cliExampleJson engine) (runDetails run)
+
+-- The comment lines that look like an example and were not run; no field when the
+-- file has none.
+export
+cliNotRunField : List NotRun -> List (String, Json)
+cliNotRunField [] = []
+cliNotRunField lines = [
+  (
+    "notRun",
+    jArray
+      (map
+        ((NotRun line text) =>
+          jObject [("line", JInt line), ("text", JString text)])
+        lines),
+  ),
+]
 
 cliTypeErrorField : Result TestReportError a -> List (String, Json)
 cliTypeErrorField (Err err) =
@@ -176,7 +193,8 @@ cliGradedTestReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 cliGradedTestReportJson path engines outcome =
-  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
+  let GradedReport { doctests, props, propLines, tests, notRun } =
+    gradedRows outcome
   let runEngines =
     if isOk outcome then cliDoctestRunEngineNames doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
@@ -191,6 +209,9 @@ cliGradedTestReportJson path engines outcome =
         ("doctests", cliDoctestsJson doctests),
         ("properties", jArray (map (cliGradedPropJson propLines) props)),
         ("tests", jArray (map cliGradedTestJson tests)),
+      ]
+      ++ cliNotRunField notRun
+      ++ [
         (
           "summary",
           jObject [

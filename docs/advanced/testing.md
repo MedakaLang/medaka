@@ -33,6 +33,11 @@ The expected result is written the way `debug` renders it, which is how the valu
 would be written in source: strings in quotes, lists in brackets, constructors by
 name. That is why the first expectation is `"hello, Ada"` with its quotes.
 
+In a `--` comment the line is written `-- > expr`, with one space on each side of the
+`>`. In a block comment `> expr` stands on a line of its own, at any indentation. A
+line that looks like an example with its result and is written another way, such as
+`--  > expr` or `{- | > expr`, does not run, and the report names it as `NOT RUN`.
+
 The third example is wrong on purpose. A failed doctest reports both sides:
 
 ```
