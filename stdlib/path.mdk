@@ -6,7 +6,7 @@
 
    An extension includes its leading dot: `extname "a.txt"` is `".txt"`.
    A name that starts with a dot and has no other dot, such as `.bashrc`,
-   has no extension. -}
+   has no extension, and neither has `..`. -}
 
 -- This module is the public-API sibling of the compiler-private
 -- `compiler/support/path.mdk` (a minimal internal helper used by the
@@ -70,11 +70,13 @@ basename path = match lastIndexOf "/" path
 {- | The extension of the last component, with its dot.
 
    `""` when there is none, including for a name that starts with its only
-   dot.
+   dot and for the parent directory `..`.
 
    > extname "a/b/c.txt"
    ".txt"
    > extname ".bashrc"
+   ""
+   > extname "a/.."
    "" -}
 export
 extname : String -> String
@@ -82,7 +84,8 @@ extname path =
   let b = basename path
   match lastIndexOf "." b
     None => ""
-    Some j => if j == 0 then "" else stringSlice j (stringLength b) b
+    Some j =>
+      if j == 0 || b == ".." then "" else stringSlice j (stringLength b) b
 
 -- > extname "README"
 -- ""
@@ -266,8 +269,8 @@ filterEmpty (s :: rest) =
 
    A class matches one character: `[abc]` one of those listed, `[a-z]` one
    in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
-   the `[`, or after its `!` or `^`, is listed rather than closing the
-   class, and a `[` that no `]` closes is matched as written. There are no
+   the `[`, or after its `!` or `^`, is listed, or starts a range, rather than
+   closing the class, and a `[` that no `]` closes is matched as written. There are no
    braces or escapes.
 
    The cost is at most the product of the lengths of the pattern and the path,
@@ -336,6 +339,8 @@ filterEmpty (s :: rest) =
    > matchGlob "[^a-c]x" "dx"
    True
    > matchGlob "[]a]" "]"
+   True
+   > matchGlob "[]-a]" "^"
    True
    > matchGlob "a[" "a["
    True -}
@@ -426,8 +431,11 @@ classAfter ('!' :: ps) = classMembers True ps
 classAfter ('^' :: ps) = classMembers True ps
 classAfter ps = classMembers False ps
 
--- A `]` first is a member; any later one closes the class.
+-- A `]` first is a member, or the start of a range; any later one closes the
+-- class.
 classMembers : Bool -> List Char -> Option (GlobPiece, List Char)
+classMembers negated (']' :: '-' :: hi :: ps)
+  | hi /= ']' = classRanges negated [(']', hi)] ps
 classMembers negated (']' :: ps) = classRanges negated [(']', ']')] ps
 classMembers negated ps = classRanges negated [] ps
 
