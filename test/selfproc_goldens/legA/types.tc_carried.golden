@@ -1,0 +1,47 @@
+alikeComponents : Map Int (List IndexBound) -> List (List OpenGoal) -> List AlikeComponents
+anchoredComponents : List OpenGoal -> List (List OpenGoal)
+carriedBy : ModuleCtx -> Int -> List Mono -> List UObligation -> GoalIndices
+carriedIndices : ModuleCtx -> List Mono -> GoalIndices
+carriedTypes : ModuleCtx -> Map Int Unit -> (List Mono -> Bool) -> List UObligation -> List Mono
+carryingIndices : GoalIndices -> List Int -> ScopeRoles -> ScopeRoles
+componentKey : Map Int (List IndexBound) -> List OpenGoal -> List OpenVar -> String
+endScopes : ModuleCtx -> GoalIndices -> Unit
+goalRoles : ModuleCtx -> (ModuleCtx -> Int -> List UObligation -> List UObligation) -> List Mono -> List Mono -> List Int -> ScopeRoles -> ScopeRoles
+goalsReachingOut : List Mono -> ModuleCtx -> Int -> List UObligation -> List UObligation
+idSet : List Int -> Map Int Unit
+indexIds : Mono -> Map Int Unit -> Map Int Unit
+indexVarKey : Int -> Int
+indexedGoals : ModuleCtx -> Int -> List UObligation -> List (UObligation, List Mono)
+indicesBeside : Mono -> Map Int Unit -> Map Int Unit
+indicesBut : GoalIndices -> GoalIndices -> GoalIndices
+indicesIn : List Mono -> GoalIndices
+joinAlike : ModuleCtx -> AlikeComponents -> Unit
+joinAlikeGoals : ModuleCtx -> List Mono -> Unit
+joinedTypeIds : ModuleCtx -> Int -> List Mono -> List UObligation -> Map Int Unit
+leaveGoalIndices : ModuleCtx -> (ModuleCtx -> Int -> List UObligation -> List UObligation) -> List Mono -> GoalIndices
+leavingIndices : GoalIndices -> ScopeRoles -> ScopeRoles
+liveGoals : ModuleCtx -> OpenEffectScope -> List UObligation
+lowerIndices : ModuleCtx -> Int -> GoalIndices -> GoalIndices
+namesNone : GoalIndices -> Bool
+noIndices : GoalIndices
+openCellsOf : List OpenGoal -> List OpenVar
+openGoals : ModuleCtx -> Int -> ScopeTypes -> List UObligation -> List OpenGoal
+openIndexId : OpenVar -> List Int
+openMono : OpenVar -> Mono
+openTypeIds : List OpenVar -> List Int
+openVarKey : OpenVar -> Int
+ownIndices : ModuleCtx -> Int -> List Mono -> GoalIndices
+ownTypeIds : Int -> Mono -> Map Int Unit
+ownsAuthority : ModuleCtx -> Int -> Ref Authvar -> Bool
+ownsLevel : Int -> Int -> Bool
+quantifiedByAll : Int -> List Mono -> Map Int Unit
+quantifyCarriedIndices : ModuleCtx -> List UObligation -> List Scheme -> List Scheme
+quantifyStatedContext : ModuleCtx -> List Mono -> Scheme -> Scheme
+quantifyingIndices : GoalIndices -> Scheme -> Scheme
+reachedGoals : OpenGoalGraph -> Map Int Unit -> Map Int Unit -> List Int -> Map Int Unit
+schemeRowIds : Scheme -> List Int
+scopeOfTypes : ModuleCtx -> Int -> List Mono -> Map Int Unit -> ScopeTypes
+suppliedByContext : ModuleCtx -> List Mono -> List UObligation -> Map Int Unit
+withContextSources : List Mono -> Scheme -> Scheme
+withRelatedAuths : ModuleCtx -> Int -> GoalIndices -> GoalIndices
+withoutDeclared : ModuleCtx -> Int -> GoalIndices -> GoalIndices

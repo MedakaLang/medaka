@@ -6,11 +6,11 @@ import map as M
 import map.{Map}
 import types.effect_authority.{
   renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
-  isClosedLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
-  linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
-  authOrder, authTop, authvarDomain, domainsApart, pathReadingUnmet,
-  authPathBeyond, authUnknownTextVars, authUnheldTexts, authvarBinder,
-  AuthBinder(..)
+  isClosedLevel, authBeyond, authNorm, authNormVars, authSub, authSubN,
+  authVars, authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
+  markAuthvarPattern, authOrder, authTop, authvarDomain, domainsApart,
+  pathReadingUnmet, authPathBeyond, authUnknownTextVars, authUnheldTexts,
+  authvarBinder, AuthBinder(..)
 }
 import types.effect_rows.{
   Atom(..), atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -127,6 +127,10 @@ public export data ScopeRoles = ScopeRoles {
   -- patterns opened, mean nothing to the scope an obligation moves out to
   -- (`leavingScope`)
   rlRigidAfter : Option (Map Int Unit),
+  -- the effect rows of the goals the members' schemes carry: the use's
+  -- instance fixes each, so it stays a variable, and it may include more than
+  -- its lower bound
+  rlCarriedRows : Map Int (Ref Effvar),
 }
 
 export
@@ -139,6 +143,7 @@ noScopeRoles = ScopeRoles {
   rlBindsMembers = False,
   rlMemberAuths = _ => [],
   rlRigidAfter = None,
+  rlCarriedRows = M.empty,
 }
 
 -- The roles of a scope that closes no binding and whose value has the type
@@ -819,12 +824,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     filter
       (rel => not (relationProven escape rel))
       (reverseL scope.essRelations.value)
-  let relationRoots =
-    fold
-      (acc rel =>
-        M.foldWithKey (roots id _ => M.insert id () roots) acc rel.esrProtected)
-      protected
-      untransferred
+  let relationRoots = protectedBy protected untransferred
   let frozen = relationRoots
   let initialAllowances =
     snd (rowFlatMembers [] (M.values scope.essAllowances.value))
@@ -833,11 +833,15 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let pending = transferAllowanceRelations solver publish outward untransferred
   transferAllowances solver initialAllowances
   transferOutwardChoices solver roles.rlOutwardRows
-  let retained2 = collapseInclusionCycles scope frozen retained pending
+  let retained1 = M.union retained (map (_ => ()) roles.rlCarriedRows)
+  let retained2 = collapseInclusionCycles scope frozen retained1 pending
   let allowanceCells =
     snd (rowFlatMembers [] (M.values scope.essAllowances.value))
   let allowanceRoots = leafSet allowanceCells
-  let inputRoots = leafSet (snd (rowFlatMembers [] (M.values borrowed)))
+  let inputRoots =
+    leafSet
+      (snd
+        (rowFlatMembers [] (M.values borrowed ++ M.values roles.rlCarriedRows)))
   let relations = filter (rel => not (relationProven escape rel)) pending
   let summaryNodes = map (node => newWorkNode node.esnCell) scope.essNodes.value
   let choices = snd (rowFlatMembers [] (M.values scope.essExistentials.value))
@@ -877,7 +881,10 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let _ = collapseInclusionCycles scope frozen retained2 local
   let residual = filter (rel => not (relationProven escape rel)) local
   let retainedNodes = relationNodes scope frozen residual M.empty
-  let borrowedRoots = leafSet (snd (rowFlatMembers [] (M.values borrowed)))
+  let borrowedRoots =
+    leafSet
+      (snd
+        (rowFlatMembers [] (M.values borrowed ++ M.values roles.rlCarriedRows)))
   solveEquations
     scope.essOwner
     retainedNodes
@@ -2092,6 +2099,41 @@ idsAbove idOf starts bounds =
       bounds
   componentOf edges first M.empty
 
+-- One term that bounds a variable from below, by the kind of the variable: neither kind is
+-- a failure.
+-- lint-disable-next-line rule-clone-type
+public export data IndexBound = RowBound EffRow | AuthBound Authority
+
+-- What the relations of the closing scope say of its rows and authorities, by id: the
+-- terms below each that is the whole upper side of an inclusion, and those a relation
+-- names above in any other way, or equates.
+export
+indexBounds : SummarySolver c -> (Map Int (List IndexBound), Map Int Unit)
+indexBounds solver =
+  let scope = currentScope solver
+  let holding ids held = fold (acc id => M.insert id () acc) held ids
+  let bounding id bound bounds =
+    M.insert id (bound :: optionOr [] (M.get id bounds)) bounds
+  let rowIds row =
+    let (atoms, cells) = rowFlat row
+    map effvarId cells ++ flatMap (map authvarId << authVars << atomAuth) atoms
+  let addRow (bounds, held) rel = match rowFlat rel.esrUpper
+    ([], [cell]) if not rel.esrExact =>
+      (bounding (effvarId cell) (RowBound rel.esrLower) bounds, held)
+    _ =>
+      let below = if rel.esrExact then rowIds rel.esrLower else []
+      (bounds, holding (rowIds rel.esrUpper ++ below) held)
+  let addAuth (bounds, held) w = match authNorm w.awUpper
+    AVar cell if not w.awExact =>
+      (bounding (authvarId cell) (AuthBound w.awLower) bounds, held)
+    upper =>
+      let below = if w.awExact then authVars w.awLower else []
+      (bounds, holding (map authvarId (authVars upper ++ below)) held)
+  fold
+    addAuth
+    (fold addRow (M.empty, M.empty) scope.essRelations.value)
+    scope.essAuthorities.value
+
 -- [cells], which goals the closing scope leaves undecided name, become choices of the
 -- enclosing scope, or of the root.
 export
@@ -2485,6 +2527,30 @@ seedBorrowedResidual work borrowed makeResidual id node =
     && not (M.has id work.eswExactTargets.value) then
     let residual = makeResidual (inclusionLevel node.ewnCell)
     grow work id [] (M.insert (effvarId residual) residual M.empty)
+
+-- [protected] with the rows that one of [relations] protects.
+protectedBy : Map Int Unit -> List (RowRelation c) -> Map Int Unit
+protectedBy protected relations =
+  fold
+    (acc rel =>
+      M.foldWithKey (roots id _ => M.insert id () roots) acc rel.esrProtected)
+    protected
+    relations
+
+-- Makes one of the rows that the open scope's inclusions run round a cycle, as its close
+-- will, so that a reader before the close sees them as one.
+export
+joinInclusionCycles : SummarySolver c -> Map Int Unit -> Unit
+joinInclusionCycles solver protected =
+  let scope = currentScope solver
+  let relations = scope.essRelations.value
+  let _ =
+    collapseInclusionCycles
+      scope
+      (protectedBy protected relations)
+      M.empty
+      relations
+  ()
 
 -- Mutual reachability of unfiltered singleton inclusions proves equality.
 -- Collapse precisely those classes before least solving; an unconstrained

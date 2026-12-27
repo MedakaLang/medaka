@@ -1566,7 +1566,8 @@ tracked as #1082, gated on this clause).
   nothing outside a set mentions its open variables, so every use answers both
   alike, and one dictionary serves both. `f1 x = f0 x ++ f0 x` abstracts `K` once,
   not once for each call of `f0`
-  (`test/dict_fixtures/g5-alike-goals-one-dictionary.mdk`).
+  (`test/dict_fixtures/g5-alike-goals-one-dictionary.mdk`). A row or an authority that is the
+  goals' alone counts as such a variable (`EFFECTS-SEMANTICS.md` §6.9, "Goals that are one").
 
 **Implementation note (`registerLocalScheme`, `compiler/types/tc_infer.mdk`).**
 Local-scheme obligations are registered everywhere a local generalizes, not only

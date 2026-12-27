@@ -2559,6 +2559,12 @@ selectionArgKey : Mono -> String
 selectionArgKey m =
   argKeyWith intToString (rowKeyNaming intToString) (_ => "") (_ => "") m
 
+-- The same key with every row erased too: that of the types alone, which choose an
+-- instance and an assumption.
+export
+typeArgKey : Mono -> String
+typeArgKey m = argKeyWith intToString (_ => "") (_ => "") (_ => "") m
+
 argKeyWith : (Int -> String) ->
   (EffRow -> String) ->
   (Authority -> String) ->

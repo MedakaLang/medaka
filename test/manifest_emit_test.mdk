@@ -419,6 +419,28 @@ refusedUnder source grantsOf needles = withScratchDir
       expectTextContainsAll needles err,
     ])
 
+-- An instance determines a variable of the entry's context, and a host chooses none.
+test "manifest_emit: a variable of the entry's context is charged with what an instance gives it" =
+  let shows fn capabilities =
+    golden "context_row_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  expectEach [
+    ("the goal writes the row", shows "written" "\nStdout = true"),
+    ("the value handed back runs it", shows "handed" "\nStdout = true"),
+    ("a signature writes the goal", shows "stated" "\nStdout = true"),
+    ("an instance's head writes it", shows "fromHead" "\nStderr = true"),
+    ("a premise's instance does", shows "fromPremise" "\nStderr = true"),
+    (
+      "a field of what an instance gives has it",
+      shows "held" "\nStderr = true\nStdout = true",
+    ),
+    ("no instance and no goal writes one", shows "passed" ""),
+    ("the host's callback has it", shows "called" ""),
+    (
+      "an authority is not known, so the label is whole",
+      shows "looked" "\nEnv = true  # unresolved: authority variable `p`",
+    ),
+  ]
+
 test "manifest_emit: a manifest is a policy that admits its program" = expectEach
   [
     ("a product label", runs productProgram "200\n"),

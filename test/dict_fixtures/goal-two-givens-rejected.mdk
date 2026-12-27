@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: two predicates of the goal's types are in scope, so neither answers a goal
+-- whose row nothing else fixes.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g : (Conv a b (Job e), Conv a b (Job f)) =>
+  a ->
+  b ->
+  (Unit -> <e> Int) ->
+  <f> Int
+g x w _ = work (conv x w)
+main = println (g 1 (Job loud) loud)

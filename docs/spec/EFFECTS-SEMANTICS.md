@@ -2187,7 +2187,53 @@ pure row, where the instance a use selects gives an effect
 The scheme quantifies such a row or authority too where only its context has it, as the inner
 `conv` of `outer x y = conv x (idH (conv x y))` does
 (`test/dict_fixtures/goal-context-index-each-use.mdk`,
-`test/dict_fixtures/goal-context-index-each-use-rejected.mdk`).
+`test/dict_fixtures/goal-context-index-each-use-rejected.mdk`), and one is carried that reaches
+the type only through a type variable of another goal of the context: the scheme quantifies that
+variable with those of the type
+(`test/dict_fixtures/goal-joined-through-context.mdk`,
+`test/dict_fixtures/goal-joined-through-context-rejected.mdk`). What holds of a row holds of an
+authority: `g x s = rd (conv x s)`, with `rd : (p : String) -> <Env p> String`, has a type at the
+authority a use's instance gives
+(`test/dict_fixtures/goal-context-authority.mdk`,
+`test/dict_fixtures/goal-context-authority-rejected.mdk`).
+
+What the body gives such a variable is a bound from below and not its solution. In
+`g k = conv k (Job loud)` the row of `loud` is included in that of the goal's `Job`, which may
+hold more, as it may at the direct call: the scheme's goal is `Conv k (Job <Stdout | e>) b`, with
+`e` the use's to choose. An authority variable the body bounds so is quantified with its
+bound, as a residual of the scheme (§4.1)
+(`test/dict_fixtures/goal-context-row-included.mdk`,
+`test/dict_fixtures/goal-context-row-included-rejected.mdk`).
+
+The rows and authorities that a written context names are the signature's own, declared as those
+of its type are, though its type names none of them: rigid in the body, and quantified, so that
+each use answers the context at its own
+(`test/dict_fixtures/goal-stated-index-each-use.mdk`,
+`test/dict_fixtures/goal-stated-index-each-use-rejected.mdk`).
+
+**Goals that are one.** Two goals an unsigned binding carries are one goal, with one dictionary
+and one instance of each index, when they are the same but for variables that are *the goal's
+alone*, place for place. A type variable is the goal's alone when no member's type has it. A row
+or an authority is when the members' types have it nowhere, or only among the effects the binding performs when
+it is called; and when no relation holds it above anything, or both are held above the same
+terms. Goals that share such a variable are compared together, as one set. So
+`f1 k x = f0 k x + f0 k x`, where each call of `f0 k x = work (conv k x)` poses
+`Conv k a (Job ?)`, has the one goal `Conv k a (Job e)` and the row `e`
+(`test/dict_fixtures/goals-alike-are-one.mdk`).
+
+Making two goals one equates their variables, and an equation admits no program that the two
+goals apart would refuse: it is one of the choices a use could make of them. What it could do is refuse one, and
+the conditions are what prevent that. An instance is selected by types, which the two goals have
+in common, so one instance answers both at every use; it determines each variable from the same
+terms, or leaves both open. In a performed row the two stand joined, `<e1 | e2>`, which is
+`<e>` where they are equal. Two rows a type tells apart stay two: `h k x y = (conv k x, conv k y)`
+has two, one for each half of the pair, and a caller that runs the pure half performs nothing.
+So do two goals held above different terms, which an instance may answer differently:
+`g k = two (conv k (Job quiet)) (conv k (Job loud))` makes the two results one type and so one row, but not the
+arguments, and that row has what `loud` performs
+(`test/dict_fixtures/goals-alike-apart-rejected.mdk`). Without the rule a context has a goal for
+each call of a function that has one, and doubles where each function calls the one before it
+twice.
 
 A row or an authority that a signature declares does not leave with a goal that names it: each
 caller of the signature chooses one, and no enclosing binding has it to solve
@@ -2227,7 +2273,9 @@ top-level group's (`test/dict_fixtures/goal-row-in-local.mdk`), and what an inst
 so is no predicate of a recursive group
 (`test/dict_fixtures/goal-answered-in-group.mdk`). Because types alone are compared, a goal
 beside one being determined does not refute an instance over an index that is still open
-(`test/dict_fixtures/goal-key-by-goal.mdk`), and a prerequisite is determined by its types
+(`test/dict_fixtures/goal-key-by-goal.mdk`), unless the head has one type where the goal has two
+whose rows nothing makes one, as `<Stdout | e>` and `<>`
+(`test/effect_param_fixtures/group_sibling_goal_reject.mdk`), and a prerequisite is determined by its types
 (DICT-SEMANTICS §3, "Through a prerequisite").
 
 A goal need not be ground for an instance to be selected for it. `rank xs`
@@ -2299,14 +2347,25 @@ A given is evidence built at one type. It answers a goal only when the goal is
 that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
 answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
 at `List (String @q)` is the use at `List String` an instance at that head
-gives. A goal a given answers is not also reduced through an instance. The rule
+gives. A row or an authority of the goal that is still a variable inference may solve is no type
+of its own yet. Where the goal and one predicate in scope agree in their types, no other
+predicate in scope and no instance does, the predicate is the evidence and the goal is at its
+rows and authorities: `g : Conv a b (Job e) => a -> b -> <e> Int` with
+`g x w = work (conv x w)` runs `e` (`test/dict_fixtures/goal-answered-by-given.mdk`,
+`test/dict_fixtures/goal-answered-by-given-rejected.mdk`,
+`test/dict_fixtures/goal-two-givens-rejected.mdk`). An annotation states every goal over the
+variables it declares, so the scheme of an annotated local carries no other: such a goal takes
+the row of the annotation's predicate of its types, or its least one where no predicate has them
+(`test/dict_fixtures/goal-annotated-local.mdk`,
+`test/dict_fixtures/goal-annotated-local-rejected.mdk`). A goal a given answers is not also reduced through an instance. The rule
 is the same for a given written in a signature, one an impl `requires`, one
 reached through a superinterface, and for a goal whose other arguments are still
 variables: `Conv a String =>` does not answer `Conv a (String @"a.com/*")`.
 
 Two predicates that differ only in a row, a qualifier or an authority index are
-two predicates. An inferred context keeps both, each judged where it is used, and
-a written context may hold both, each goal answered by the given at its own type.
+two predicates. An inferred context keeps both, each judged where it is used, unless
+they differ only in variables that are the goal's alone ("Goals that are one"
+above), and a written context may hold both, each goal answered by the given at its own type.
 A type in a `requires` clause is read as it is written, so
 `requires C a (String @"a.com/*")` is a goal at that type.
 
@@ -2445,6 +2504,16 @@ declared variance (§6.4). Starting positive at the entry's type:
   an index is invariant (§6.4), so an effect index is charged in either
   position. That over-charges an index a type only ever uses covariantly
   where the type sits in a negative position, which is safe.
+- a variable, of a type, a row or an authority, in a charged position is the
+  host's to choose, and charges nothing, unless a goal of the entry's context
+  names it. The instance that answers the goal determines that one (§6.9),
+  and a host chooses no instance. So where a goal names a variable in a charged
+  position, everything it could become is charged: each type of the goal, and of
+  the head and the `requires` of an instance whose types admit the goal, is read as
+  an invariant argument is, and so is each goal that shares a variable with it. An
+  authority so determined is not known, so its label is charged whole.
+  `plugin k = work (conv k (Job loud))` has the manifest `Stdout`, by its
+  goal, though its own row is a variable.
 
 `manifest` and `check-policy` share this summary
 (`compiler/types/effect_invocation.mdk`).

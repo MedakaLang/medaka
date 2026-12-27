@@ -353,7 +353,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "the one instance the group's other goals leave is held to the goal",
       expectCheckReject (fixture "group_sibling_goal_reject.mdk") [
-        "group_sibling_goal_reject.mdk:24:7: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
+        "group_sibling_goal_reject.mdk:24:7: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout | e> Int) (Unit -> Int)`",
         "group_sibling_goal_reject.mdk:33:8: `impl Conv a b b` is the instance for `Conv c (List String) (List (String @FileRead \"a/*\"))`",
       ],
     ),

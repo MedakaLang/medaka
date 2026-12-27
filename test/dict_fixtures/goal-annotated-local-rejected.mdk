@@ -1,0 +1,14 @@
+-- EFFECTS §6.9: the row the annotation's predicate has is not the one the value performs.
+interface Cv a b where
+  cv : a -> b -> <Stdout> Int
+impl Cv Bool (Unit -> <Stdout> Int) where
+  cv _ g = g ()
+call : Cv c d => c -> d -> <Stdout> Int
+call z w = cv z w
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+main =
+  let f : Cv a (Unit -> Int) => a -> <Stdout> Int = x => call x loud
+  println 1

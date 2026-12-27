@@ -175,7 +175,8 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.liveMemberMonosRef | types of closed top-level members that left a variable open | module | ModuleCtx | liveMemberIds | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.quiescentGoalsRef | goals on live-member variables with their boundary data | module | ModuleCtx | judgeQuiescentGoals, undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldLiveGoalsRef | goals a boundary held without a verdict | module | ModuleCtx | undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
-| ModuleCells.heldWrittenGoalsRef | goals over a written context's variables that were open at its binder's close | module | ModuleCtx | checkWrittenGoal, settleWrittenGoals | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.heldWrittenGoals | goals over a written context's variables that were open at its binder's close | module | ModuleCtx | checkWrittenGoal, settleWrittenGoals | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.annotatedGoalsRef | goals an annotation's predicates may yet answer by their types | module | ModuleCtx | equateAnnotation, equateAnnotatedGoals | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.determinedRowsRef | impl row chosen by each determination commit or boundary verdict, by variable | module | ModuleCtx | fileDeterminedRow, refileDeterminedRows | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.declaredSigVarIds | variables a closed binder declares, held rigid | module | ModuleCtx | declareRigidVars | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.tupleCallCandidates | tuple-call hint candidates | module | ModuleCtx | inferAppExpr | freshModuleCtx | ModuleCtx | no | - | - |

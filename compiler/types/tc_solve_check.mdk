@@ -136,7 +136,10 @@ import types.tc_state.{
   isDeeperThanOwner,
   renderEvidenceBinder,
   wLive,
+  wAll,
+  wPush,
   wRest,
+  wRestore,
   wWindow,
 }
 import types.tc_env.{
@@ -220,6 +223,7 @@ import types.tc_solve_entail.{
   univHeadless,
 }
 import types.tc_solve.{
+  equateAnnotatedGoals,
   builtinClassPresent,
   determinationCandidates,
   givenReachable,
@@ -969,6 +973,7 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     nbGuard = guard,
   }
   settle ()
+  equateAnnotatedGoals dyn (owner + 1)
 
 -- The variables a goal rests on once no local boundary has anything left to do with it
 -- (`wRest`): none for one that is closed, its rows and authorities too, since an instance
@@ -2416,13 +2421,11 @@ checkWrittenGoal mctx ctx o =
   judgeWrittenGoal mctx ctx o
   let args = uOblArgs mctx.mcGraph o
   if goalIsOpen ctx args && mentionsDeclared ctx args then
-    mctx.mcCells.heldWrittenGoalsRef :=
-      HeldWrittenGoal {
-          hwContext = ctx,
-          hwGoal = o,
-          hwFrozen = frozenAnnotationGoal mctx ctx o,
-        }
-        :: mctx.mcCells.heldWrittenGoalsRef.value
+    wPush mctx.mcCells.heldWrittenGoals HeldWrittenGoal {
+      hwContext = ctx,
+      hwGoal = o,
+      hwFrozen = frozenAnnotationGoal mctx ctx o,
+    }
 
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 mentionsDeclared ctx args =
@@ -2493,8 +2496,8 @@ settleWrittenGoals : ModuleCtx ->
   Map Int Unit ->
   List (WrittenContext, UObligation)
 settleWrittenGoals mctx liveIds =
-  let held = reverse mctx.mcCells.heldWrittenGoalsRef.value
-  mctx.mcCells.heldWrittenGoalsRef := []
+  let held = reverse (wAll mctx.mcCells.heldWrittenGoals)
+  wRestore mctx.mcCells.heldWrittenGoals ([], 0)
   filterMap (settleWrittenGoal mctx liveIds) held
 
 settleWrittenGoal : ModuleCtx ->

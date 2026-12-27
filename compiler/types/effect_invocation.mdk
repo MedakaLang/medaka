@@ -21,13 +21,31 @@
 -- drop a charge here. An
 -- abstract or builtin head has no visible fields and is read through its
 -- variance only.
+--
+-- A variable is the host's to answer for, but not one that a goal of the
+-- scheme's context names: the instance that answers the goal determines it
+-- (EFFECTS-SEMANTICS §6.9), and the host chooses no instance.  So where such a
+-- variable stands in a charged position, the summary charges what a value of any
+-- type the goal has, or an instance able to answer it is declared at, could
+-- perform, and the same of each goal that shares a variable with it.
 import types.repr.{
-  Scheme(..), Mono(..), normalize, spineParts, tupleSpine, ppMono
+  Scheme(..), Mono(..), Tyvar(..), normalize, spineParts, tupleSpine, ppMono
 }
-import types.effect_rows.{Atom, EffRow, effrowLabels, atomsUnion}
+import types.effect_authority.{Authority, authVars, authvarId}
+import types.effect_rows.{
+  Atom, EffRow, atomAuth, atomsUnion, effrowLabels, effvarId, rowFlat
+}
 import support.util.{joinWith}
+import list.{partition}
 import map as M
 import map.{Map}
+
+-- A goal of a scheme's context: its types, and those that the instances able to answer it
+-- are declared at.
+public export data ContextGoal = ContextGoal {
+  cgArgs : List Mono,
+  cgAnswered : List Mono,
+}
 
 public export data Variance = VCo | VContra | VInv
 
@@ -46,17 +64,76 @@ public export data InvocationOps = InvocationOps {
 -- The atoms a host can reach through [scheme]: its forcing row, and every
 -- row charged by the walk above.
 export
-invocationSummary : InvocationOps -> Scheme -> List Atom
-invocationSummary ops (Forall _ _ _ _ force mono) =
-  let st = reach ops VCo mono (Walk [] M.empty)
-  atomsUnion (effrowLabels force) (walkAtoms st)
+invocationSummary : InvocationOps -> List ContextGoal -> Scheme -> List Atom
+invocationSummary ops context (Forall _ _ _ _ force mono) =
+  let (Walk atoms open _) =
+    reach ops VCo mono (chargeRow VCo force (Walk [] M.empty M.empty))
+  chargeContext ops context open atoms
 
--- The walk's state: the atoms charged so far, and the openings done, each
--- keyed by head, position and authority arguments.
-data Walk = Walk (List Atom) (Map String Unit)
+-- [atoms] with those of each goal of [context] that names a variable of [open], and then
+-- of each that names a variable of such a goal.
+-- A type an instance gives a variable can stand anywhere in one, so each is read as an
+-- invariant slot is.
+chargeContext : InvocationOps ->
+  List ContextGoal ->
+  Map Int Unit ->
+  List Atom ->
+  List Atom
+chargeContext ops context open atoms =
+  let names (_, vars) = any (v => M.has v open) (M.keys vars)
+  match partition names (map (g => (g, variablesOf g.cgArgs)) context)
+    ([], _) => atoms
+    (charged, rest) =>
+      let types = flatMap ((g, _) => g.cgArgs ++ g.cgAnswered) charged
+      let (Walk performed _ _) =
+        reachAll ops VInv types (Walk [] M.empty M.empty)
+      chargeContext
+        ops
+        (map fst rest)
+        (M.unions (open :: map snd charged))
+        (atomsUnion atoms performed)
 
-walkAtoms : Walk -> List Atom
-walkAtoms (Walk atoms _) = atoms
+-- The variables of [types], each by the one number it has among types, rows and
+-- authorities.
+variablesOf : List Mono -> Map Int Unit
+variablesOf types = fold (acc t => addVariables t acc) M.empty types
+
+addVariables : Mono -> Map Int Unit -> Map Int Unit
+addVariables t acc = match normalize t
+  TVar cell => M.insert (typeKey cell) () acc
+  TCon _ _ | TRigid _ => acc
+  TApp a b => addVariables b (addVariables a acc)
+  TFun a row b => addVariables b (addRow row (addVariables a acc))
+  TQual a q => addAuthority q (addVariables a acc)
+  TEff row => addRow row acc
+  TAuth q => addAuthority q acc
+
+addRow : EffRow -> Map Int Unit -> Map Int Unit
+addRow row acc =
+  let (atoms, tails) = rowFlat row
+  fold
+    (m cell => M.insert (indexKey (effvarId cell)) () m)
+    (fold (m atom => addAuthority (atomAuth atom) m) acc atoms)
+    tails
+
+addAuthority : Authority -> Map Int Unit -> Map Int Unit
+addAuthority q acc =
+  fold (m cell => M.insert (indexKey (authvarId cell)) () m) acc (authVars q)
+
+typeKey : Ref Tyvar -> Int
+typeKey cell = 2 * tyvarIdOf cell
+
+indexKey : Int -> Int
+indexKey id = 2 * id + 1
+
+tyvarIdOf : Ref Tyvar -> Int
+tyvarIdOf cell = match !cell
+  Unbound id _ => id
+  Link _ => panic "a normalized type variable is linked"
+
+-- The walk's state: the atoms charged so far, the variables in charged positions, and
+-- the openings done, each keyed by head, position and authority arguments.
+data Walk = Walk (List Atom) (Map Int Unit) (Map String Unit)
 
 reach : InvocationOps -> Variance -> Mono -> Walk -> Walk
 reach ops pol m st = match normalize m
@@ -69,20 +146,23 @@ reach ops pol m st = match normalize m
     Some elems => reachAll ops pol elems st
     None =>
       let (h, args) = spineParts (TApp a b)
-      openHead
-        ops
-        pol
-        (TApp a b)
-        h
-        args
-        (reachArgs ops pol (ops.headVariances h) 0 args st)
+      let inside = reachArgs ops pol (ops.headVariances h) 0 args st
+      openHead ops pol (TApp a b) h args (match normalize h
+        TVar cell => chargeVariable pol cell inside
+        _ => inside)
   h@(TCon _ _) => openHead ops pol h h [] st
+  TVar cell => chargeVariable pol cell st
   _ => st
+
+chargeVariable : Variance -> Ref Tyvar -> Walk -> Walk
+chargeVariable VContra _ st = st
+chargeVariable _ cell (Walk atoms open done) =
+  Walk atoms (M.insert (typeKey cell) () open) done
 
 chargeRow : Variance -> EffRow -> Walk -> Walk
 chargeRow VContra _ st = st
-chargeRow _ row (Walk atoms done) =
-  Walk (atomsUnion atoms (effrowLabels row)) done
+chargeRow _ row (Walk atoms open done) =
+  Walk (atomsUnion atoms (effrowLabels row)) (addRow row open) done
 
 reachAll : InvocationOps -> Variance -> List Mono -> Walk -> Walk
 reachAll ops pol xs0 st0 = go xs0 st0
@@ -116,17 +196,17 @@ openHead : InvocationOps ->
   List Mono ->
   Walk ->
   Walk
-openHead ops pol applied h args (Walk atoms done) =
+openHead ops pol applied h args (Walk atoms open done) =
   let key =
     "\{ops.headKey h}@\{varianceTag pol}:\{joinWith "," (authorityArgs args)}"
   if M.has key done then
-    Walk atoms done
+    Walk atoms open done
   else
     reachAll
       ops
       pol
       (ops.appliedFields applied)
-      (Walk atoms (M.insert key () done))
+      (Walk atoms open (M.insert key () done))
 
 authorityArgs : List Mono -> List String
 authorityArgs [] = []

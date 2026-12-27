@@ -231,6 +231,7 @@ tySubsumesV : List Ty -> List Ty -> Bool
 tyVarListOnto : List Ty -> List String -> List String
 tyVarNames : Ty -> List String
 tyVarNamesOnto : Ty -> List String -> List String
+typeArgKey : Mono -> String
 tyvarId : Ref Tyvar -> Int
 unquantifiedAuthIds : Scheme -> Map Int Unit
 unquantifiedRowIds : Scheme -> Map Int Unit

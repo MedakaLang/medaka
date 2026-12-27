@@ -71,7 +71,7 @@ freeAuthvars : ModuleCtx -> Mono -> List Int
 freeEffvars : ModuleCtx -> Mono -> List Int
 freeGenVars : Int -> Mono -> List Int
 freshAuthBinderRanged : ModuleCtx -> Bool -> (String, Param) -> (String, Ref Authvar)
-freshAuthSubstFor : ModuleCtx -> List Int -> Mono -> EffRow -> List (Int, Authority)
+freshAuthSubstFor : ModuleCtx -> List Int -> List AuthResidual -> Mono -> EffRow -> List (Int, Authority)
 freshAuthSubstOpening : ModuleCtx -> List Int -> Mono -> (List (Int, Authority), List (Ref Authvar))
 freshAuthSubstOpeningIn : ModuleCtx -> List Int -> Map Int (Ref Authvar) -> (List (Int, Authority), List (Ref Authvar))
 freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar

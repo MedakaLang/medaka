@@ -56,6 +56,7 @@ types.scopes
 types.solver_contract
 types.superclass
 types.target_profile
+types.tc_carried
 types.tc_decls
 types.tc_decls_types
 types.tc_decls_variance

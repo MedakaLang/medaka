@@ -123,11 +123,14 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
-  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
-  settleDeterminedReads, uOblArgs
+  equateAnnotatedGoals, equateGoalIndices, returnPosMethodNames, goalsMark,
+  goalsSince, goalWindowOf, improveByUniqueImpl, outerRigidIds,
+  refileDeterminedRows, settleDeterminedReads, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
+import types.tc_carried.{
+  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
+}
 import types.tc_effects.{
   beginEffectContract,
   beginEffectSummaryScope,
@@ -137,13 +140,9 @@ import types.tc_effects.{
   closeModuleRows,
   finishEffectContract,
   finishEffectSummaryScopeKeeping,
-  goalsReachingOut,
-  leaveGoalIndices,
-  leavingIndices,
   flushPendingEscapes,
   freshEffectSummary,
   memberEffectRoots,
-  retainCarriedRows,
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
@@ -191,8 +190,8 @@ import types.tc_groups.{
   publishContracts, standingSignatures, declRefNames, depGraphMap,
   groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
   memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  quantifiableAuthorities, registerSchemeObligations, quantifyGoalVars,
-  sccProtectedSignatureIds, sccSchemes
+  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
+  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1362,8 +1361,10 @@ settleLiveGoals mctx _ =
     determineGoals mctx quantified [] goals
   -- A goal a group left to the module can be on no variable by now: a later group gave
   -- it every type, and its instance still fixes the rows and authorities it names.
+  let dyn = dynFor mctx
+  equateAnnotatedGoals dyn 0
   equateGoalIndices
-    (dynFor mctx)
+    dyn
     (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
 
 -- Records, at the module's end, the variables its non-generalized members still
@@ -2088,23 +2089,27 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
   enterLevel env.teDyn.dcModule ()
-  let left =
-    leaveGoalIndices
+  let retained =
+    fold (acc member => memberEffectRoots member acc) Map.empty scopedMembers
+  let groupRoles = { quantifiableAuthorities env2 grouped scopedMembers |
+    rlRigidAfter = Some savedRigidAuths,
+  }
+  let isSigned = anyList (member => member.smSigned.value) scopedMembers
+  let types = map snd placeholders
+  let roles =
+    goalRoles
       env.teDyn.dcModule
       (goalsReachingOut [])
-      (map snd placeholders)
+      types
+      (if isSigned then [] else types)
+      (contextualMembers env2 grouped scopedMembers)
+      groupRoles
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
       (Some groupCtx)
-      (leavingIndices
-        left
-        { quantifiableAuthorities env2 grouped scopedMembers |
-          rlRigidAfter = Some savedRigidAuths,
-        })
-      (scopedMembers
-        |> fold (acc member => memberEffectRoots member acc) Map.empty
-        |> retainCarriedRows env.teDyn.dcModule (map snd placeholders))
+      roles
+      retained
       (fold
         (acc member =>
           borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
@@ -2140,13 +2145,18 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let verdicts = memberVerdicts env2 marks grouped scopedMembers
   checkSigsFixedByExpansive env2 verdicts sigTvMaps
+  let supplied =
+    if isSigned then
+      IdMap.empty
+    else
+      suppliedByContext env.teDyn.dcModule types groupObls
   let typeSchemes =
-    sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
+    sccSchemes env2 sigs (isLetrecGroup members) supplied residuals 0 verdicts
       |> publishContracts rejected scopedMembers
   -- A signed member's context is the one it declares.
   let schemes =
-    if anyList (member => member.smSigned.value) scopedMembers then
-      typeSchemes
+    if isSigned then
+      map (quantifyWrittenContext env.teDyn.dcModule regs) typeSchemes
     else
       zipL
         (map fst typeSchemes)
@@ -2299,6 +2309,17 @@ scopeMembers mctx parent grouped members0 = go members0
           smScope = sid,
         }
         :: go rest
+
+-- The scheme of a signed member, whose context is the one its signature writes.
+quantifyWrittenContext : ModuleCtx ->
+  List ConstraintReg ->
+  (String, Scheme) ->
+  (String, Scheme)
+quantifyWrittenContext mctx regs (name, scheme) =
+  match find (reg => reg.crName == name) regs
+    Some reg =>
+      (name, quantifyStatedContext mctx (flatMap identity reg.crArgVecs) scheme)
+    None => (name, scheme)
 
 alignScopedSchemes : List ScopedMember ->
   List (String, Scheme) ->

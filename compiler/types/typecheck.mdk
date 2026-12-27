@@ -397,9 +397,7 @@ import types.tc_solve_entail.{
   directSuperGoals,
 }
 import types.tc_solve.{
-  goalsMark,
-  returnPosMethodNames,
-  routesOfMonosTopV,
+  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
 }
 import types.tc_solve_check.{
   checkCallObligationsU,
@@ -2241,7 +2239,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   let corePub = publishedCore coreClosed coreContexts coreSchemes.mbSchemes
   let (requests, manifests, manifestDiags) =
     publishSelected
-      lastCtx.mcGraph.effectDomains.value
+      (publicationFacts lastCtx)
       (invocationResolver
         (frozenInvocationOps
           lastInvocationOps

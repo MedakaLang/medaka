@@ -7948,6 +7948,179 @@ table = [
     pinned = "",
     codes = [Present "T-AUTHORITY"],
   },
+  Row {
+    entry = "goal-context-authority.mdk",
+    label =
+      "EFFECTS §6.9: an authority that only the goal of a context names is each use's own. Hand-derived: unset twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\nunset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-context-authority-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the authority a use gives the context is held to the use's bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-annotated-local.mdk",
+    label =
+      "EFFECTS §6.9: an annotation's predicate answers the goal of its types, at its row. Hand-derived: 2; 3 + 4",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "2\n7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-annotated-local-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the row that predicate has is the one the value performs",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-answered-by-given.mdk",
+    label =
+      "EFFECTS §6.9: the one predicate of its types in scope answers a goal whose row is the goal's alone. Hand-derived: loud, 3; 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-answered-by-given-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the row that predicate has is the one the body performs",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LAUNDER"],
+  },
+  Row {
+    entry = "goal-two-givens-rejected.mdk",
+    label =
+      "EFFECTS §6.9: two predicates of its types answer no goal whose row nothing fixes",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "goal-joined-through-context.mdk",
+    label =
+      "EFFECTS §6.9: a goal joined to the type by another goal of the context is carried. Hand-derived: loud, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-joined-through-context-rejected.mdk",
+    label = "EFFECTS §6.9: the row a use gives that goal is charged at the use",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-context-row-included.mdk",
+    label =
+      "EFFECTS §6.9: a row of a carried goal may include more than the body gives it. Hand-derived: loud, 3 three times",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\nloud\n3\nloud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-context-row-included-rejected.mdk",
+    label = "EFFECTS §6.9: and never less",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-stated-index-each-use.mdk",
+    label =
+      "EFFECTS §6.9: an index only a written context names is each use's own. Hand-derived: 1 + 2 + 1 + 2",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "6\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-stated-index-each-use-rejected.mdk",
+    label = "EFFECTS §6.9: and the caller's to choose, not the body's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "goal-signed-least-row.mdk",
+    label =
+      "EFFECTS §6.9: a goal a signed body answers is not carried, so its row is least. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goals-alike-are-one.mdk",
+    label =
+      "EFFECTS §6.9: goals alike but for rows nothing else names are one; rows a type tells apart are two. Hand-derived: loud, loud, 6; 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\nloud\n6\n7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goals-alike-apart-rejected.mdk",
+    label =
+      "EFFECTS §6.9: goals made one keep the join of what their arguments perform",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7959,7 +8132,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 711
+tableRows = 727
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

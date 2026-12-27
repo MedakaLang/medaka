@@ -21,6 +21,7 @@
 
 import frontend.route.{instanceRoute}
 import types.tc_types.{
+  AnnotatedGoal(..),
   methodPredicateSlotsFor,
   MethodInstantiationSubst(..),
   siteFor,
@@ -72,6 +73,7 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   allConcreteHeads,
+  typeArgKey,
   authCellsIn,
   effectCells,
   anyListM,
@@ -115,7 +117,14 @@ import types.tc_state.{
   moduleWindow,
   wMark,
 }
+import types.publish.{GraphFacts(..)}
+import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
 import types.tc_env.{
+  ieRowInst,
+  ieRowOfIface,
+  ieRowsAll,
+  instRefMid,
+  instRefSeq,
   anyArgMentions,
   dispatchTyparams,
   ieIfaceHeadRows,
@@ -226,7 +235,7 @@ import frontend.ast.{
   mkIdent,
   tyConBuiltin,
 }
-import types.effect_rows.{EffRow(..), pureRow}
+import types.effect_rows.{EffRow(..), atomLabelOf, labelKey, pureRow, rowFlat}
 import types.evidence.{
   SolverEvidence(..),
   PrerequisiteEvidence(..),
@@ -259,13 +268,14 @@ import support.util.{
   filterList,
   isEmptyL,
   isNonEmptyL,
+  zipL,
   listLen,
   lookupAssoc,
   orElseOpt,
   reverseL,
   splitOnChar,
 }
-import list.{filterMap, get, head, indexed, reverse, zip}
+import list.{span, filterMap, get, head, indexed, reverse, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -877,10 +887,81 @@ settleLocalGoals dyn chosenByUses goals =
 -- through the instance's prerequisites and its supers' (EFFECTS-SEMANTICS §6.9).
 -- Improvement and determination compare no row, so this runs after them, once the
 -- types they settle say which instance it is.  A row or an authority the head writes out
--- is the goal's too, where the goal's is still a variable.
+-- is the goal's too, where the goal's is still a variable.  A goal no instance answers so
+-- and one predicate in scope has the types of is that predicate, rows and authorities
+-- included.
 export
 equateGoalIndices : DynCtx -> List UObligation -> Unit
-equateGoalIndices dyn obls =
+equateGoalIndices dyn obls = equateGoalsBeside dyn [] obls
+
+-- `equateGoalIndices` for the goals of an annotated expression over the variables the
+-- annotation declares, [declared], which the predicates it states, [stated], answer too
+-- and no scope has.  A goal still open is held for the boundary around the annotation.
+export
+equateAnnotation : DynCtx ->
+  OrdMap Unit ->
+  List PredicateSlot ->
+  List UObligation ->
+  Unit
+equateAnnotation dyn declared stated obls =
+  let goals =
+    filterList
+      (uOblArgs dyn.dcModule.mcGraph
+        >> flatMap monoUnboundIds
+        >> any (id => omHasKey (intToString id) declared))
+      obls
+  equateStated dyn stated goals
+  holdAnnotated
+    dyn.dcModule
+    (map
+      (goal => AnnotatedGoal {
+        agLevel = dyn.dcModule.mcCells.currentLevel.value,
+        agGivens = stated,
+        agGoal = goal,
+      })
+      goals)
+
+-- The goals of the annotations checked at [level] or deeper, now that the boundary around
+-- them has settled its types.  Those still open stay held.
+-- PERF: the list is newest first and an enclosing boundary's annotations are older and
+-- less deep, so a boundary reads its own alone.
+export
+equateAnnotatedGoals : DynCtx -> Int -> Unit
+equateAnnotatedGoals dyn level =
+  let cell = dyn.dcModule.mcCells.annotatedGoalsRef
+  let (own, older) = span (g => g.agLevel >= level) cell.value
+  cell := older
+  each (g => equateStated dyn g.agGivens [g.agGoal]) own
+  holdAnnotated dyn.dcModule (reverseL own)
+
+equateStated : DynCtx -> List PredicateSlot -> List UObligation -> Unit
+equateStated _ [] _ = ()
+equateStated dyn stated goals = equateGoalsBeside dyn stated goals
+
+-- Hands the goals held for the annotations at [level] or deeper to the enclosing boundary,
+-- and answers with their types.
+export
+passAnnotatedGoals : ModuleCtx -> Int -> List Mono
+passAnnotatedGoals mctx level =
+  let cell = mctx.mcCells.annotatedGoalsRef
+  let (own, older) = span (g => g.agLevel >= level) cell.value
+  cell := map (g => { g | agLevel = level - 1 }) own ++ older
+  flatMap (g => uOblArgs mctx.mcGraph g.agGoal) own
+
+holdAnnotated : ModuleCtx -> List AnnotatedGoal -> Unit
+holdAnnotated mctx goals =
+  let open g =
+    let args = uOblArgs mctx.mcGraph g.agGoal
+    hasOpenIndex args
+      && not (posedByLocalUses mctx.mcGraph (flatMap monoUnboundIds args))
+  mctx.mcCells.annotatedGoalsRef :=
+    fold
+      (acc g => if open g then g :: acc else acc)
+      mctx.mcCells.annotatedGoalsRef.value
+      goals
+
+equateGoalsBeside : DynCtx -> List PredicateSlot -> List UObligation -> Unit
+equateGoalsBeside dyn stated obls =
   each
     (o =>
       let args = map normalize (uOblArgs dyn.dcModule.mcGraph o)
@@ -890,34 +971,69 @@ equateGoalIndices dyn obls =
             dyn.dcModule.mcGraph
             (flatMap monoUnboundIds args)) then
         let at = mctxAt o.loc dyn.dcModule
-        equateAnswered { dyn | dcModule = at } o.uoScope (o.pred.iface, args))
+        equateAnswered
+          { dyn | dcModule = at }
+          stated
+          o.uoScope
+          (o.pred.iface, args))
     obls
 
--- Whether a predicate in scope answers the goal [iface args], or could once the goal's
--- variables have met the types a signature declares, which happens after its body.
-evidenceMayAnswer : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
-evidenceMayAnswer mctx scope iface args =
-  isNonEmptyL (contextVectorsAt mctx iface args scope)
-    || anyList
-      (vector => cohOverlap vector args)
-      (ifaceVectorsAt mctx iface args scope)
+-- What predicate of [stated] or in scope answers the goal [iface args], or could once the
+-- goal's variables have met the types a signature declares, which happens after its body.
+data ScopeEvidence =
+  | NoEvidence
+  | EvidenceMayAnswer
+  -- The one predicate in scope that could answer the goal, which has the goal's types
+  -- and differs from it in rows or authorities.
+  | EvidenceByTypes (List Mono)
 
-equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
-equateAnswered dyn scope goal = go selectionDepth goal
+scopeEvidence : ModuleCtx ->
+  List PredicateSlot ->
+  ScopeId ->
+  IfaceRef ->
+  List Mono ->
+  ScopeEvidence
+scopeEvidence mctx stated scope iface args
+  | anyList (slotStates iface args) stated
+    || isNonEmptyL (contextVectorsAt mctx iface args scope) = EvidenceMayAnswer
+  | otherwise =
+    let goalKey = map typeArgKey args
+    let own =
+      filterList (s => sameIfaceDecl s.psIface iface) stated
+        |> map (s => predicateSlotKnownArgs s.psArgs)
+    match (filterList
+      (vector => cohOverlap vector args)
+      (own ++ ifaceVectorsAt mctx iface args scope))
+      [] => NoEvidence
+      [vector] if map typeArgKey vector == goalKey => EvidenceByTypes vector
+      _ => EvidenceMayAnswer
+
+equateAnswered : DynCtx ->
+  List PredicateSlot ->
+  ScopeId ->
+  (IfaceRef, List Mono) ->
+  Unit
+equateAnswered dyn stated scope goal = go selectionDepth goal
   where
     go depth (iface, args)
       | depth <= 0 || not (hasOpenIndex args) = ()
-      | evidenceMayAnswer dyn.dcModule scope iface args = ()
-      | otherwise = match answeringRow dyn.dcModule iface args
-        None => ()
-        Some row =>
-          each
-            ((first, again) => equateIndices dyn first again)
-            (repeatedGoalPairs (ieRowTys row) args)
-          equateHead dyn (freshRowHeads dyn.dcModule row) args
-          each
-            ((below, vec) => go (depth - 1) (below, map normalize vec))
-            (rowFollowUps (siteFor dyn.dcModule) row args)
+      | otherwise = match scopeEvidence dyn.dcModule stated scope iface args
+        EvidenceMayAnswer => ()
+        EvidenceByTypes vector =>
+          if isNone (answeringRow dyn.dcModule iface args) then
+            each
+              ((mine, given) => equateIndices dyn mine given)
+              (zipL args vector)
+        NoEvidence =>
+          each (byInstance depth args) (answeringRow dyn.dcModule iface args)
+    byInstance depth args row =
+      each
+        ((first, again) => equateIndices dyn first again)
+        (repeatedGoalPairs (ieRowTys row) args)
+      equateHead dyn (freshRowHeads dyn.dcModule row) args
+      each
+        ((below, vec) => go (depth - 1) (below, map normalize vec))
+        (rowFollowUps (siteFor dyn.dcModule) row args)
 
 -- The types of the goal [iface args], and of each goal below the instances that answer it
 -- by its types, that a scheme carries: no evidence in scope answers one, and no instance
@@ -954,6 +1070,37 @@ answeringRow mctx iface args =
           (other => tySubsumesV (ieRowTys other) (ieRowTys row))
           reached
     head (filterList least reached)
+
+-- What the summary of a published binding reads of the graph [mctx] closed.
+export
+publicationFacts : ModuleCtx -> GraphFacts
+publicationFacts mctx = GraphFacts {
+  gfDomains = mctx.mcGraph.effectDomains.value,
+  gfAnswering = answeringTypes mctx,
+}
+
+-- The heads of the program's instances that could answer the goal [iface args], and the
+-- goals that those pose below them, with what answers these.  An instance's own authority
+-- there is read as the whole domain: the goal determines it.
+answeringTypes : ModuleCtx -> IfaceRef -> List Mono -> List Mono
+answeringTypes mctx iface0 args0 = snd (answer (omEmpty, []) (iface0, args0))
+  where
+    rows = ieRowsAll mctx.mcGraph.declEnvsRef.value.deImpls
+    answer found (iface, args) =
+      fold (byRow args) found (filterList (ieRowOfIface iface) rows)
+    byRow args (seen, types) row =
+      let heads = freshRowHeads mctx row
+      let instance = ieRowInst row
+      let key = "\{instRefMid instance}#\{intToString (instRefSeq instance)}"
+      if omHasKey key seen || not (cohOverlap heads args) then
+        (seen, types)
+      else
+        let posed = rowFollowUps (siteFor mctx) row heads
+        let own = heads ++ flatMap snd posed
+        each
+          (cell => linkAuthvar cell (authTop (authvarDomain cell)))
+          (IdMap.values (fold (acc t => authCellsIn t acc) IdMap.empty own))
+        fold answer (omInsert key () seen, own ++ types) posed
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as
@@ -2192,7 +2339,8 @@ siblingsStaySatisfiable mctx window subst =
 
 -- A sibling the commit leaves open stays satisfiable, and a closed one needs an
 -- instance whose head matches it, or can once its open rows and authorities are solved
--- (`equateGoalIndices`).  A sibling with fewer arguments than some
+-- (`equateGoalIndices`), which no head can that writes one type where the sibling has two
+-- whose rows no solution makes one (`rowsApart`).  A sibling with fewer arguments than some
 -- instance of its interface has heads is a truncation, the projection of a wider
 -- goal onto its first positions (a per-slot goal `recordCallObligations` shatters
 -- a predicate into), so matching rows cannot refute it and it stays satisfiable.
@@ -2208,9 +2356,41 @@ siblingStaysSatisfiable mctx scratch bound s =
   else
     let after = map (cohApply scratch) args
     let reached row =
-      listLen (ieRowTys row) > listLen after || rowTakesGoal after row
+      listLen (ieRowTys row) > listLen after
+        || rowTakesGoal after row
+          && not
+            (anyList
+              (uncurry rowsApart)
+              (repeatedGoalPairs (ieRowTys row) after))
     not (monoVectorClosed after)
       || anyList reached (improvementPool mctx s.pred.iface after)
+
+-- Whether [a] and [b], alike but for their rows and authorities, differ in a row whatever
+-- the open ones become: one of the two rows has a label that the other, closed, lacks.
+rowsApart : Mono -> Mono -> Bool
+rowsApart a b = match (normalize a, normalize b)
+  (TFun a1 row1 b1, TFun a2 row2 b2) =>
+    lacksLabel row1 row2
+      || lacksLabel row2 row1
+      || rowsApart a1 a2
+      || rowsApart b1 b2
+  (TApp a1 b1, TApp a2 b2) => rowsApart a1 a2 || rowsApart b1 b2
+  (TEff row1, TEff row2) => lacksLabel row1 row2 || lacksLabel row2 row1
+  (TQual a1 _, b1) => rowsApart a1 b1
+  (a1, TQual b1 _) => rowsApart a1 b1
+  _ => False
+
+lacksLabel : EffRow -> EffRow -> Bool
+lacksLabel row other = match rowFlat row
+  (atoms, []) =>
+    anyList
+      (atom =>
+        not
+          (anyList
+            (own => labelKey (atomLabelOf own) == labelKey (atomLabelOf atom))
+            atoms))
+      (fst (rowFlat other))
+  _ => False
 
 -- Whether a goal over the variables [ids] is a closed local binding's: one of them is
 -- quantified by its scheme.  The local's dictionary parameter answers it, and each use

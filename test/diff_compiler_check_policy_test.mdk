@@ -10,8 +10,8 @@ import test_process.{
   medakaBin, underRoot, boundedVerb, scratchDir, withScratchDir
 }
 import test.{
-  Expectation, expectAll, expectEach, expectGolden, expectEqualText,
-  expectTextContainsAll, expectTrue, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectGolden,
+  expectEqualText, expectTextContainsAll, expectTrue, fail, pass
 }
 import string.{contains, join, lines, replaceAll, trim}
 
@@ -511,6 +511,28 @@ test "diff_compiler_check_policy: the route leaves a recursion for the function 
       fail "recursive route: exited \{intToString code}, want 1: \{out}\{err}"
 
 -- The #2047 control flips only entry presence and must still accept.
+test "diff_compiler_check_policy: a variable of the entry's context is what an instance gives it" =
+  let file = "test/check_policy_fixtures/context_row_plugin.mdk"
+  let refused fn =
+    refuseCase fn file "Clock" fn "rejected." "Not permitted by policy {Clock}"
+  let accepted fn allow =
+    let argv = ["check-policy", underRoot file, "--allow", allow, "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) =>
+        expectEqual (0, True) (code, contains "accepted." out)
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  expectEach [
+    ("written", refused "written"),
+    ("handed", refused "handed"),
+    ("stated", refused "stated"),
+    ("fromHead", refused "fromHead"),
+    ("fromPremise", refused "fromPremise"),
+    ("looked", refused "looked"),
+    ("written, allowed", accepted "written" "Stdout"),
+    ("passed", accepted "passed" "Clock"),
+    ("called", accepted "called" "Clock"),
+  ]
+
 test "diff_compiler_check_policy: missing-entry control accepts" =
   match boundedVerb (medakaBin ()) [
     "check-policy",

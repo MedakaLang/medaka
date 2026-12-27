@@ -1,5 +1,5 @@
 # META
-source_lines=4303
+source_lines=4312
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -661,6 +661,7 @@ headRowName watch cell =
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
 -- to that binding, so no inner scope quantifies what it holds.
+export
 bindRow : ModuleCtx -> Ref Effvar -> EffRow -> Unit
 bindRow mctx cell row =
   let level = effvarLevel cell
@@ -2687,8 +2688,9 @@ export
 generalize : ModuleCtx -> Mono -> Scheme
 generalize mctx t = quantifyFree mctx [] pureRow t
 
--- [declared] are the authority cells a written signature binds: rigid through
--- the body and published as written, never defaulted.  [residual] are the
+-- [declared] are the authority cells a written signature binds, rigid through
+-- the body and published as written, and those a goal of the binding's context
+-- names (`suppliedByContext`); neither is defaulted.  [residual] are the
 -- obligations the binding's scope kept over its own quantified authorities.
 export
 generalizeBindingDeclared : DynCtx ->
@@ -2790,12 +2792,12 @@ freeGenVars lvl t0 = before t0 []
 
 export
 instantiate : ModuleCtx -> Scheme -> Mono
-instantiate mctx (Forall ids evars avars _ _ t) =
+instantiate mctx (Forall ids evars avars residual _ t) =
   substMono
     mctx.mcGraph
     (freshSubst mctx ids)
     (freshEffSubst mctx evars)
-    (freshAuthSubstFor mctx avars t pureRow)
+    (freshAuthSubstFor mctx avars residual t pureRow)
     t
 
 -- Like `freshAuthSubstFor`, returning the cells minted for the ids recorded
@@ -2889,15 +2891,21 @@ freshRecordRows mctx result =
 
 -- A use freshens each quantified authority to a flexible variable of the
 -- current scope.  The fresh cell copies the binder's domain and name from the
--- scheme's own cell, found by id in the scheme body and forcing row.
+-- scheme's own cell, found by id in the scheme body, forcing row and relations.
 freshAuthSubstFor : ModuleCtx ->
   List Int ->
+  List AuthResidual ->
   Mono ->
   EffRow ->
   List (Int, Authority)
-freshAuthSubstFor _mctx [] _ _ = []
-freshAuthSubstFor mctx ids body force =
-  let cells = authCellsIn body (authRowCells force Map.empty)
+freshAuthSubstFor _mctx [] _ _ _ = []
+freshAuthSubstFor mctx ids residual body force =
+  let related =
+    residual
+      |> flatMap (r => authVars r.arLower ++ authVars r.arUpper)
+      |> map (cell => (authvarId cell, cell))
+      |> Map.fromList
+  let cells = authCellsIn body (authRowCells force related)
   map
     (id => (id, AVar (freshInferenceAuthvar mctx id (IdMap.get id cells))))
     ids
@@ -2948,7 +2956,8 @@ generalizableAuthvars mctx cells =
     cells
 
 -- An authority variable is quantified only where the published type gives a
--- caller a way to supply it: a qualified argument slot.  A variable that
+-- caller a way to supply it: a qualified argument slot, or a goal the scheme
+-- carries, whose instance supplies it ([declared]).  A variable that
 -- occurs only in rows has no source, so publication takes the domain's top
 -- for it rather than claiming an authority nothing determines.
 defaultSourcelessAuthorities : ModuleCtx ->
@@ -3382,7 +3391,7 @@ instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
 instantiateMethodTracked mctx (Forall ids evars avars residual force body) =
   let typeSubst = freshSubst mctx ids
   let effectSubst = freshEffSubst mctx evars
-  let authSubst = freshAuthSubstFor mctx avars body force
+  let authSubst = freshAuthSubstFor mctx avars residual body force
   MethodTrackedInstantiation {
     mtiBody = substMono mctx.mcGraph typeSubst effectSubst authSubst body,
     mtiForce = substRow mctx.mcGraph effectSubst authSubst force,
@@ -4416,7 +4425,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "fixesRowOf" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "headRowName" (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "headRowName" ((PVar "watch") (PVar "cell")) (EBlock (DoLet false true (PVar "isHere") (ELam ((PVar "bound")) (EMatch (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "bound")))) (arm (PTuple (PList) (PList (PVar "root"))) () (EBinOp "==" (EApp (EVar "effvarId") (EVar "root")) (EApp (EVar "effvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "find") (ELam ((PVar "named")) (EApp (EVar "isHere") (EApp (EVar "snd") (EVar "named"))))) (EFieldAccess (EVar "watch") "pwRows"))))))
-(DTypeSig false "bindRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
+(DTypeSig true "bindRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "bindRow" ((PVar "mctx") (PVar "cell") (PVar "row")) (EBlock (DoLet false false (PVar "level") (EApp (EVar "effvarLevel") (EVar "cell"))) (DoExpr (EIf (EApp (EVar "isClosedLevel") (EVar "level")) (EApp (EApp (EApp (EVar "reportClosedVariable") (EVar "mctx")) (EApp (EVar "effvarId") (EVar "cell"))) (EVar "None")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "lowerRowLevels") (EVar "mctx")) (EVar "level")) (EVar "row"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "row")))))
 (DTypeSig false "bindEach" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "bindEach" ((PVar "mctx") (PVar "cells") (PVar "row")) (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "bindRow") (EVar "mctx")) (EVar "c")) (EVar "row")))) (EVar "cells")))
@@ -4754,7 +4763,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "freeGenVars" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t0")) (ELetGroup ((lgb "before" (clause ((PVar "t") (PVar "later")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "later")) (EVar "later"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "before") (EVar "a")) (EVar "later"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "later")))))) (EApp (EApp (EVar "before") (EVar "t0")) (EListLit))))
 (DTypeSig true "instantiate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))
-(DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
+(DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "residual")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
 (DTypeSig true "freshAuthSubstOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))))
 (DFunDef false "freshAuthSubstOpening" ((PVar "_mctx") (PList) PWild) (ETuple (EListLit) (EListLit)))
 (DFunDef false "freshAuthSubstOpening" ((PVar "mctx") (PVar "ids") (PVar "body")) (EApp (EApp (EApp (EVar "freshAuthSubstOpeningIn") (EVar "mctx")) (EVar "ids")) (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EVar "Map.empty"))))
@@ -4775,9 +4784,9 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "freshEffSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "freshInferenceEffvar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "cell")) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "rest"))))))
 (DTypeSig true "freshRecordRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "freshRecordRows" ((PVar "mctx") (PVar "result")) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EApp (EVar "IdMap.keys") (EApp (EApp (EVar "effectRoots") (EVar "result")) (EVar "Map.empty")))))
-(DTypeSig false "freshAuthSubstFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
-(DFunDef false "freshAuthSubstFor" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
-(DFunDef false "freshAuthSubstFor" ((PVar "mctx") (PVar "ids") (PVar "body") (PVar "force")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authRowCells") (EVar "force")) (EVar "Map.empty")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells"))))))) (EVar "ids")))))
+(DTypeSig false "freshAuthSubstFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))))))
+(DFunDef false "freshAuthSubstFor" ((PVar "_mctx") (PList) PWild PWild PWild) (EListLit))
+(DFunDef false "freshAuthSubstFor" ((PVar "mctx") (PVar "ids") (PVar "residual") (PVar "body") (PVar "force")) (EBlock (DoLet false false (PVar "related") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "residual") (EApp (EVar "flatMap") (ELam ((PVar "r")) (EBinOp "++" (EApp (EVar "authVars") (EFieldAccess (EVar "r") "arLower")) (EApp (EVar "authVars") (EFieldAccess (EVar "r") "arUpper")))))) (EApp (EVar "map") (ELam ((PVar "cell")) (ETuple (EApp (EVar "authvarId") (EVar "cell")) (EVar "cell"))))) (EVar "Map.fromList"))) (DoLet false false (PVar "cells") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authRowCells") (EVar "force")) (EVar "related")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells"))))))) (EVar "ids")))))
 (DTypeSig true "freshInferenceAuthvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
 (DFunDef false "freshInferenceAuthvar" ((PVar "mctx") PWild (PCon "Some" (PVar "source"))) (EApp (EApp (EApp (EApp (EVar "freshAuthvarRanged") (EVar "mctx")) (EApp (EVar "authvarDomain") (EVar "source"))) (EApp (EVar "authvarIsPattern") (EVar "source"))) (EApp (EVar "authvarBinder") (EVar "source"))))
 (DFunDef false "freshInferenceAuthvar" ((PVar "mctx") (PVar "id") (PCon "None")) (EIf (EBinOp "&&" (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "patternAuthIdsRef") "value")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the pattern-ranging authority variable #")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString " has no cell in the scheme that quantifies it, so its range would be lost at instantiation")))) (EApp (EApp (EApp (EVar "freshAuthvar") (EVar "mctx")) (EVar "PUnit")) (EVar "None"))))
@@ -4884,7 +4893,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "instantiateTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyTuple (TyCon "Mono") (TyCon "MethodInstantiationSubst")))))
 (DFunDef false "instantiateTracked" ((PVar "mctx") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoExpr (ETuple (EFieldAccess (EVar "inst") "mtiBody") (EFieldAccess (EVar "inst") "mtiSubstitution")))))
 (DTypeSig true "instantiateMethodTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))
-(DFunDef false "instantiateMethodTracked" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "typeSubst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (DoLet false false (PVar "effectSubst") (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (DoLet false false (PVar "authSubst") (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "body")) (EVar "force"))) (DoExpr (ERecordCreate "MethodTrackedInstantiation" ((fa "mtiBody" (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "typeSubst")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "body"))) (fa "mtiForce" (EApp (EApp (EApp (EApp (EVar "substRow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "force"))) (fa "mtiResidual" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arLower"))) (fa "arUpper" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arUpper"))) (fa "arExact" (EFieldAccess (EVar "r") "arExact")))))) (EVar "residual"))) (fa "mtiSubstitution" (ERecordCreate "MethodInstantiationSubst" ((fa "misTypeSubst" (EVar "typeSubst")) (fa "misEffectSubst" (EVar "effectSubst")) (fa "misAuthSubst" (EVar "authSubst"))))))))))
+(DFunDef false "instantiateMethodTracked" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "typeSubst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (DoLet false false (PVar "effectSubst") (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (DoLet false false (PVar "authSubst") (EApp (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "residual")) (EVar "body")) (EVar "force"))) (DoExpr (ERecordCreate "MethodTrackedInstantiation" ((fa "mtiBody" (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "typeSubst")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "body"))) (fa "mtiForce" (EApp (EApp (EApp (EApp (EVar "substRow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "force"))) (fa "mtiResidual" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arLower"))) (fa "arUpper" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arUpper"))) (fa "arExact" (EFieldAccess (EVar "r") "arExact")))))) (EVar "residual"))) (fa "mtiSubstitution" (ERecordCreate "MethodInstantiationSubst" ((fa "misTypeSubst" (EVar "typeSubst")) (fa "misEffectSubst" (EVar "effectSubst")) (fa "misAuthSubst" (EVar "authSubst"))))))))))
 (DTypeSig true "forceInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyCon "Mono")))))
 (DFunDef false "forceInstantiation" ((PVar "mctx") (PVar "name") (PVar "inst")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "performEffect") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "curEffect")) (EFieldAccess (EVar "inst") "mtiForce"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EApp (EVar "Some") (EVar "name"))) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))) (ELit LUnit)) (EFieldAccess (EVar "inst") "mtiResidual"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateValueTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation")))))
@@ -5162,7 +5171,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "fixesRowOf" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "headRowName" (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "headRowName" ((PVar "watch") (PVar "cell")) (EBlock (DoLet false true (PVar "isHere") (ELam ((PVar "bound")) (EMatch (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "bound")))) (arm (PTuple (PList) (PList (PVar "root"))) () (EBinOp "==" (EApp (EVar "effvarId") (EVar "root")) (EApp (EVar "effvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EDictApp "find") (ELam ((PVar "named")) (EApp (EVar "isHere") (EApp (EVar "snd") (EVar "named"))))) (EFieldAccess (EVar "watch") "pwRows"))))))
-(DTypeSig false "bindRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
+(DTypeSig true "bindRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "bindRow" ((PVar "mctx") (PVar "cell") (PVar "row")) (EBlock (DoLet false false (PVar "level") (EApp (EVar "effvarLevel") (EVar "cell"))) (DoExpr (EIf (EApp (EVar "isClosedLevel") (EVar "level")) (EApp (EApp (EApp (EVar "reportClosedVariable") (EVar "mctx")) (EApp (EVar "effvarId") (EVar "cell"))) (EVar "None")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "lowerRowLevels") (EVar "mctx")) (EVar "level")) (EVar "row"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "row")))))
 (DTypeSig false "bindEach" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "bindEach" ((PVar "mctx") (PVar "cells") (PVar "row")) (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "bindRow") (EVar "mctx")) (EVar "c")) (EVar "row")))) (EVar "cells")))
@@ -5500,7 +5509,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "freeGenVars" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "freeGenVars" ((PVar "lvl") (PVar "t0")) (ELetGroup ((lgb "before" (clause ((PVar "t") (PVar "later")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EBinOp ">" (EApp (EVar "tyvarLevel") (EVar "cell")) (EVar "lvl")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "later")) (EVar "later"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EApp (EApp (EVar "before") (EVar "a")) (EApp (EApp (EVar "before") (EVar "b")) (EVar "later")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "before") (EVar "a")) (EVar "later"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "later")))))) (EApp (EApp (EVar "before") (EVar "t0")) (EListLit))))
 (DTypeSig true "instantiate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))
-(DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
+(DFunDef false "instantiate" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (EApp (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "residual")) (EVar "t")) (EVar "pureRow"))) (EVar "t")))
 (DTypeSig true "freshAuthSubstOpening" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))))
 (DFunDef false "freshAuthSubstOpening" ((PVar "_mctx") (PList) PWild) (ETuple (EListLit) (EListLit)))
 (DFunDef false "freshAuthSubstOpening" ((PVar "mctx") (PVar "ids") (PVar "body")) (EApp (EApp (EApp (EVar "freshAuthSubstOpeningIn") (EVar "mctx")) (EVar "ids")) (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EVar "Map.empty"))))
@@ -5521,9 +5530,9 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "freshEffSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "freshInferenceEffvar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "cell")) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "rest"))))))
 (DTypeSig true "freshRecordRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "freshRecordRows" ((PVar "mctx") (PVar "result")) (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EApp (EVar "IdMap.keys") (EApp (EApp (EVar "effectRoots") (EVar "result")) (EVar "Map.empty")))))
-(DTypeSig false "freshAuthSubstFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
-(DFunDef false "freshAuthSubstFor" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
-(DFunDef false "freshAuthSubstFor" ((PVar "mctx") (PVar "ids") (PVar "body") (PVar "force")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authRowCells") (EVar "force")) (EVar "Map.empty")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells"))))))) (EVar "ids")))))
+(DTypeSig false "freshAuthSubstFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))))))
+(DFunDef false "freshAuthSubstFor" ((PVar "_mctx") (PList) PWild PWild PWild) (EListLit))
+(DFunDef false "freshAuthSubstFor" ((PVar "mctx") (PVar "ids") (PVar "residual") (PVar "body") (PVar "force")) (EBlock (DoLet false false (PVar "related") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "residual") (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EBinOp "++" (EApp (EVar "authVars") (EFieldAccess (EVar "r") "arLower")) (EApp (EVar "authVars") (EFieldAccess (EVar "r") "arUpper")))))) (EApp (EMethodRef "map") (ELam ((PVar "cell")) (ETuple (EApp (EVar "authvarId") (EVar "cell")) (EVar "cell"))))) (EVar "Map.fromList"))) (DoLet false false (PVar "cells") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authRowCells") (EVar "force")) (EVar "related")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells"))))))) (EVar "ids")))))
 (DTypeSig true "freshInferenceAuthvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
 (DFunDef false "freshInferenceAuthvar" ((PVar "mctx") PWild (PCon "Some" (PVar "source"))) (EApp (EApp (EApp (EApp (EVar "freshAuthvarRanged") (EVar "mctx")) (EApp (EVar "authvarDomain") (EVar "source"))) (EApp (EVar "authvarIsPattern") (EVar "source"))) (EApp (EVar "authvarBinder") (EVar "source"))))
 (DFunDef false "freshInferenceAuthvar" ((PVar "mctx") (PVar "id") (PCon "None")) (EIf (EBinOp "&&" (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "patternAuthIdsRef") "value")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the pattern-ranging authority variable #")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString " has no cell in the scheme that quantifies it, so its range would be lost at instantiation")))) (EApp (EApp (EApp (EVar "freshAuthvar") (EVar "mctx")) (EVar "PUnit")) (EVar "None"))))
@@ -5630,7 +5639,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "instantiateTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyTuple (TyCon "Mono") (TyCon "MethodInstantiationSubst")))))
 (DFunDef false "instantiateTracked" ((PVar "mctx") (PVar "scheme")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "instantiateMethodTracked") (EVar "mctx")) (EVar "scheme"))) (DoExpr (ETuple (EFieldAccess (EVar "inst") "mtiBody") (EFieldAccess (EVar "inst") "mtiSubstitution")))))
 (DTypeSig true "instantiateMethodTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))
-(DFunDef false "instantiateMethodTracked" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "typeSubst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (DoLet false false (PVar "effectSubst") (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (DoLet false false (PVar "authSubst") (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "body")) (EVar "force"))) (DoExpr (ERecordCreate "MethodTrackedInstantiation" ((fa "mtiBody" (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "typeSubst")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "body"))) (fa "mtiForce" (EApp (EApp (EApp (EApp (EVar "substRow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "force"))) (fa "mtiResidual" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arLower"))) (fa "arUpper" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arUpper"))) (fa "arExact" (EFieldAccess (EVar "r") "arExact")))))) (EVar "residual"))) (fa "mtiSubstitution" (ERecordCreate "MethodInstantiationSubst" ((fa "misTypeSubst" (EVar "typeSubst")) (fa "misEffectSubst" (EVar "effectSubst")) (fa "misAuthSubst" (EVar "authSubst"))))))))))
+(DFunDef false "instantiateMethodTracked" ((PVar "mctx") (PCon "Forall" (PVar "ids") (PVar "evars") (PVar "avars") (PVar "residual") (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "typeSubst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "ids"))) (DoLet false false (PVar "effectSubst") (EApp (EApp (EVar "freshEffSubst") (EVar "mctx")) (EVar "evars"))) (DoLet false false (PVar "authSubst") (EApp (EApp (EApp (EApp (EApp (EVar "freshAuthSubstFor") (EVar "mctx")) (EVar "avars")) (EVar "residual")) (EVar "body")) (EVar "force"))) (DoExpr (ERecordCreate "MethodTrackedInstantiation" ((fa "mtiBody" (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "typeSubst")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "body"))) (fa "mtiForce" (EApp (EApp (EApp (EApp (EVar "substRow") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "effectSubst")) (EVar "authSubst")) (EVar "force"))) (fa "mtiResidual" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arLower"))) (fa "arUpper" (EApp (EApp (EVar "substAuth") (EVar "authSubst")) (EFieldAccess (EVar "r") "arUpper"))) (fa "arExact" (EFieldAccess (EVar "r") "arExact")))))) (EVar "residual"))) (fa "mtiSubstitution" (ERecordCreate "MethodInstantiationSubst" ((fa "misTypeSubst" (EVar "typeSubst")) (fa "misEffectSubst" (EVar "effectSubst")) (fa "misAuthSubst" (EVar "authSubst"))))))))))
 (DTypeSig true "forceInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyCon "Mono")))))
 (DFunDef false "forceInstantiation" ((PVar "mctx") (PVar "name") (PVar "inst")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "performEffect") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "curEffect")) (EFieldAccess (EVar "inst") "mtiForce"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EApp (EVar "Some") (EVar "name"))) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))) (ELit LUnit)) (EFieldAccess (EVar "inst") "mtiResidual"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateValueTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation")))))

@@ -4872,9 +4872,14 @@ test "super-goal judgment matrix: stability test" = expectEach [
   ),
 ]
 
+-- The arrow's row is the goal's alone, so the scheme quantifies it.
+superShapeGoalType : String -> String
+superShapeGoalType "arrow" = "(Int -> <e> a)"
+superShapeGoalType s = superShapeType s "a"
+
 test "super-goal judgment matrix: generalized scheme" =
   superShapeVerdicts
-    (s => "g : Sub (Wrap Bool) \{superShapeType s "a"} => a -> String")
+    (s => "g : Sub (Wrap Bool) \{superShapeGoalType s} => a -> String")
     (s => superGoalScheme "g" (superShapeOverlap s []))
 
 -- Pins the scheme only: the variable shape's program builds the wrong super

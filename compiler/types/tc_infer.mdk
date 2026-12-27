@@ -181,11 +181,12 @@ import types.tc_decls.{
 import types.tc_solve.{
   determineKeeping,
   goalsMark,
+  equateAnnotation,
   improveAnnotatedGoals,
   isLocalAbsName,
   pushLocalDictApp,
 }
-import types.tc_solve_givens.{stateContext}
+import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
 import types.tc_solve_check.{
   localAbsSlots,
   checkWrittenContext,
@@ -196,6 +197,7 @@ import types.tc_solve_check.{
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
+import types.tc_carried.{withContextSources}
 import types.tc_effects.{
   finishValueEffectsKeeping,
   beginEffectSummaryScope,
@@ -3192,7 +3194,9 @@ checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
   else
     let goals =
       wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
+    let givens = withKnownSupers mctx given
     improveAnnotatedGoals env.teDyn declared goals
+    equateAnnotation env.teDyn declared givens goals
     checkWrittenContext
       mctx
       WrittenContext {
@@ -3200,7 +3204,7 @@ checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
-        wcGivens = withKnownSupers mctx given,
+        wcGivens = givens,
         wcReported = gateRefutesSigned mctx,
       }
       goals
@@ -3825,8 +3829,12 @@ preunifySigsEx mctx xs0 = go xs0
           let (signedMono, tvs, sigVars, forceBound) =
             instantiateSigTracked mctx ty
           noteDeclaration mctx member.smScope tvs None
-          let valueRows = effectRoots signedMono Map.empty
-          let valueAuths = authRoots signedMono Map.empty
+          let contextArgs =
+            constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs
+          -- a caller chooses what the context alone names too
+          let stated = signedMono :: flatMap identity contextArgs
+          let valueRows = fold (acc t => effectRoots t acc) Map.empty stated
+          let valueAuths = fold (acc t => authRoots t acc) Map.empty stated
           member.smDeclaredVars :=
             declaredVarMonos tvs (sigVarsIn valueRows valueAuths sigVars)
           member.smDeclaredRoots :=
@@ -3846,8 +3854,7 @@ preunifySigsEx mctx xs0 = go xs0
             crScope = member.smScope,
             crSigVars = sigVars,
             crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
-            crArgVecs =
-              constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs,
+            crArgVecs = contextArgs,
           }
           stateContext
             mctx
@@ -3866,9 +3873,11 @@ preunifySigsEx mctx xs0 = go xs0
 export
 contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 contractBinding mctx ty inferredForce =
-  let (Forall ids eids aids _ declaredForce declaredValue, tvs, sigVars) =
-    sigToSchemeTvs mctx ty
+  let (declared, tvs, sigVars) = sigToSchemeTvs mctx ty
   let slots = writtenPredicates mctx ty tvs sigVars
+  let context = flatMap (slot => predicateSlotKnownArgs slot.psArgs) slots
+  let (Forall ids eids aids sources declaredForce declaredValue) =
+    withContextSources context declared
   EnvBinding {
     ebValue = ValueScheme {
       vsScheme =
@@ -3876,7 +3885,7 @@ contractBinding mctx ty inferredForce =
           ids
           eids
           aids
-          []
+          sources
           (optionOr declaredForce inferredForce)
           declaredValue,
       vsDeclared = Some CDeclared {

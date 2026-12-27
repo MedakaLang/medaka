@@ -14,7 +14,8 @@
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
-  Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
+  IfaceRef, Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..),
+  ppSchemeCon
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
@@ -35,7 +36,7 @@ import types.capability_manifest.{
   ManifestDefect(..),
 }
 import types.effect_domain.{Param}
-import types.effect_invocation.{InvocationOps}
+import types.effect_invocation.{ContextGoal(..), InvocationOps}
 import types.manifest_publish.{
   InvocationOwner(..), ManifestEntryInput(..), publishManifests
 }
@@ -188,10 +189,17 @@ publishedCore : Option (List (String, PubScheme)) ->
 publishedCore (Some rows) _ _ = rows
 publishedCore None contexts schemes = freezeRows (publishCore contexts schemes)
 
+-- What a summary of a published binding reads of the checked graph: the domain of each
+-- label, and the types that the instances able to answer a goal are declared at.
+public export data GraphFacts = GraphFacts {
+  gfDomains : List (String, Param),
+  gfAnswering : IfaceRef -> List Mono -> List Mono,
+}
+
 -- Resolve against checked source rows before erasure; wrappers always name their
 -- owning module rather than the entry's same-spelled binding.
 export
-publishSelected : List (String, Param) ->
+publishSelected : GraphFacts ->
   (InvocationOwner -> Option InvocationOps) ->
   List ManifestSelector ->
   List ModDiags ->
@@ -201,7 +209,7 @@ publishSelected : List (String, Param) ->
   Bool ->
   (List ManifestRequest, List CapabilityManifest, List TcDiag)
 publishSelected _ _ [] _ _ _ _ _ = ([], [], [])
-publishSelected domains resolveOps selectors perMod core outcome executes valueMain =
+publishSelected facts resolveOps selectors perMod core outcome executes valueMain =
   let entry = optionOr ("", ([], [], [])) (last perMod)
   let byModule =
     IdMap.fromList
@@ -261,6 +269,13 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
               request = request,
               owner = owner,
               scheme = p.psScheme,
+              context =
+                map
+                  (o => ContextGoal {
+                    cgArgs = o.voArgs,
+                    cgAnswered = facts.gfAnswering o.voIface o.voArgs,
+                  })
+                  p.psContext,
               wrappers = wrappers request,
             },
           ])
@@ -307,7 +322,7 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
                 TcAlone,
             ])
         resolved
-  match publishManifests domains resolveOps inputs
+  match publishManifests facts.gfDomains resolveOps inputs
     Ok manifests => (selected, manifests, missing)
     Err defects => (
       selected,

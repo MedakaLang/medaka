@@ -61,9 +61,16 @@ import types.capability_manifest.{
 import types.tc_types.{DriveInputs(..), ElabFacts(..)}
 import types.effect_domain.{drender}
 import types.target_profile.{lookupProfile}
-import types.publish.{publishSelected}
+import types.publish.{GraphFacts(..), publishSelected}
 import types.effect_invocation.{InvocationOps(..)}
 import types.effect_rows.{Atom(..), EffLabel(..)}
+
+-- The facts of a graph that declares the label domains [domains] and no instance.
+factsOf : List (String, Param) -> GraphFacts
+factsOf domains = GraphFacts {
+  gfDomains = domains,
+  gfAnswering = _ _ => [],
+}
 
 manifestRequest : String -> String -> InvocationProtocol -> ManifestRequest
 manifestRequest mid name protocol = ManifestRequest {
@@ -353,7 +360,7 @@ test "checked scheme indexes preserve the first published row in own and core sc
   }
   let (_, manifests, diags) =
     publishSelected
-      []
+      (factsOf [])
       (_ => Some ops)
       [
         EntryOverPrelude "same" HostInvocation,
@@ -398,7 +405,7 @@ test "frozen selected manifests survive source cell mutation and P U P publicati
   }
   let select rows =
     publishSelected
-      [("Net", PPrefix None)]
+      (factsOf [("Net", PPrefix None)])
       (_ => Some ops)
       [EntryOverPrelude "p" HostInvocation]
       [("entry", (rows, [], []))]
@@ -1943,7 +1950,7 @@ test "core declaration basis preserves its abstract constructor ownership on col
 test "missing selected owner view withholds checked manifests" =
   let (_, manifests, diags) =
     publishSelected
-      []
+      (factsOf [])
       (_ => None)
       [
         ExactEntry

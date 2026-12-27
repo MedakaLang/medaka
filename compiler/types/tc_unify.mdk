@@ -657,6 +657,7 @@ headRowName watch cell =
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
 -- to that binding, so no inner scope quantifies what it holds.
+export
 bindRow : ModuleCtx -> Ref Effvar -> EffRow -> Unit
 bindRow mctx cell row =
   let level = effvarLevel cell
@@ -2683,8 +2684,9 @@ export
 generalize : ModuleCtx -> Mono -> Scheme
 generalize mctx t = quantifyFree mctx [] pureRow t
 
--- [declared] are the authority cells a written signature binds: rigid through
--- the body and published as written, never defaulted.  [residual] are the
+-- [declared] are the authority cells a written signature binds, rigid through
+-- the body and published as written, and those a goal of the binding's context
+-- names (`suppliedByContext`); neither is defaulted.  [residual] are the
 -- obligations the binding's scope kept over its own quantified authorities.
 export
 generalizeBindingDeclared : DynCtx ->
@@ -2786,12 +2788,12 @@ freeGenVars lvl t0 = before t0 []
 
 export
 instantiate : ModuleCtx -> Scheme -> Mono
-instantiate mctx (Forall ids evars avars _ _ t) =
+instantiate mctx (Forall ids evars avars residual _ t) =
   substMono
     mctx.mcGraph
     (freshSubst mctx ids)
     (freshEffSubst mctx evars)
-    (freshAuthSubstFor mctx avars t pureRow)
+    (freshAuthSubstFor mctx avars residual t pureRow)
     t
 
 -- Like `freshAuthSubstFor`, returning the cells minted for the ids recorded
@@ -2885,15 +2887,21 @@ freshRecordRows mctx result =
 
 -- A use freshens each quantified authority to a flexible variable of the
 -- current scope.  The fresh cell copies the binder's domain and name from the
--- scheme's own cell, found by id in the scheme body and forcing row.
+-- scheme's own cell, found by id in the scheme body, forcing row and relations.
 freshAuthSubstFor : ModuleCtx ->
   List Int ->
+  List AuthResidual ->
   Mono ->
   EffRow ->
   List (Int, Authority)
-freshAuthSubstFor _mctx [] _ _ = []
-freshAuthSubstFor mctx ids body force =
-  let cells = authCellsIn body (authRowCells force Map.empty)
+freshAuthSubstFor _mctx [] _ _ _ = []
+freshAuthSubstFor mctx ids residual body force =
+  let related =
+    residual
+      |> flatMap (r => authVars r.arLower ++ authVars r.arUpper)
+      |> map (cell => (authvarId cell, cell))
+      |> Map.fromList
+  let cells = authCellsIn body (authRowCells force related)
   map
     (id => (id, AVar (freshInferenceAuthvar mctx id (IdMap.get id cells))))
     ids
@@ -2944,7 +2952,8 @@ generalizableAuthvars mctx cells =
     cells
 
 -- An authority variable is quantified only where the published type gives a
--- caller a way to supply it: a qualified argument slot.  A variable that
+-- caller a way to supply it: a qualified argument slot, or a goal the scheme
+-- carries, whose instance supplies it ([declared]).  A variable that
 -- occurs only in rows has no source, so publication takes the domain's top
 -- for it rather than claiming an authority nothing determines.
 defaultSourcelessAuthorities : ModuleCtx ->
@@ -3378,7 +3387,7 @@ instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
 instantiateMethodTracked mctx (Forall ids evars avars residual force body) =
   let typeSubst = freshSubst mctx ids
   let effectSubst = freshEffSubst mctx evars
-  let authSubst = freshAuthSubstFor mctx avars body force
+  let authSubst = freshAuthSubstFor mctx avars residual body force
   MethodTrackedInstantiation {
     mtiBody = substMono mctx.mcGraph typeSubst effectSubst authSubst body,
     mtiForce = substRow mctx.mcGraph effectSubst authSubst force,
