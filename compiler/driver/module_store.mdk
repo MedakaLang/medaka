@@ -917,8 +917,9 @@ versionLimit : Int
 versionLimit = 16384
 
 -- Remove the oldest versions of [dir] when it holds more than [limit], leaving
--- half of [limit].  A version is as old as its facts file; one another check
--- removed, or is writing, is skipped.
+-- half of [limit].  A version is as old as its facts file, and one with no
+-- facts file is the oldest: nothing reads what else it holds.  One another
+-- check removed, or is writing, is skipped.
 trimChecked : Int -> String -> <IO> Unit
 trimChecked limit dir = trimVersions versionAge limit dir
 
@@ -941,12 +942,19 @@ versionAge version = match statFile (joinPath version "m.mdki")
 removeVersions : String -> List String -> <IO> Unit
 removeVersions _ [] = ()
 removeVersions dir (name :: rest) =
-  let base = joinPath (joinPath dir name) "m.mdk"
-  bestEffort "another check may have removed it" (removeFile "\{base}i")
-  bestEffort
-    "another check may have removed it"
-    (removeFile (observedPath base))
-  bestEffort "another check may be writing it" (removeDir (joinPath dir name))
+  let version = joinPath dir name
+  -- Every file of the version, whatever a check keeps beside the facts: a
+  -- directory left with one stays, and is listed by every later trim.
+  let files = match listDir version
+    Ok found => found
+    Err _ => []
+  each
+    (file =>
+      bestEffort
+        "another check may have removed it"
+        (removeFile (joinPath version file)))
+    files
+  bestEffort "another check may be writing it" (removeDir version)
   removeVersions dir rest
 
 -- The modules of [graph] (each with its imports, imports first) that [clean]

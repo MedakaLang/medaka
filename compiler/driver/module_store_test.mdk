@@ -5,7 +5,8 @@
 import driver.source_closure.{closureDigest, sourcesUnder}
 import driver.module_store.{
   Found(..), ModuleStore(..), checkMadeBy, checkStoreAsked, keptModules,
-  soundModules, storeAsked, storedModulePath, storedDeclsPath, trimVersions
+  soundModules, storeAsked, storedModulePath, storedDeclsPath, trimChecked,
+  trimVersions
 }
 import support.ordmap.{omKeys}
 import list.{partition, sort, zip}
@@ -1671,7 +1672,9 @@ test "a trim of a store over its limit leaves half the limit, the newest" = with
     let stage n = do
       _ <- makeDir (version n)
       _ <- writeFile "\{version n}/m.mdki" "facts"
-      writeFile "\{version n}/m.mdkp" "observed"
+      _ <- writeFile "\{version n}/m.mdkp" "observed"
+      _ <- writeFile "\{version n}/m.mdkr0" "bodies"
+      writeFile "\{version n}/m.mdkr1" "bodies"
     -- The versions are staged within one second, so the test gives their ages:
     -- the third is the oldest and the rest are of one age, told by name.
     let age path = if S.endsWith "v3" path then 0.0 else 1.0
@@ -1870,3 +1873,29 @@ test "a module kept with its errors is served with them until its source changes
                 "row \{intToString n}"
                 (expectChecked modules writes over plain))
             (zip (zip [1..=9] rows) checks)))
+
+test "a trim removes a version that holds no facts file before any that holds one" = withScratchDir
+  (dir =>
+    let version n = "\{dir}/v\{intToString n}"
+    let stage n = do
+      _ <- makeDir (version n)
+      _ <- if n == 4 then Ok () else writeFile "\{version n}/m.mdki" "facts"
+      writeFile "\{version n}/m.mdkr1" "bodies"
+    match traverse stage [1..=5]
+      Err e => fail e
+      Ok _ =>
+        trimChecked 8 dir
+        let within = map sort (listDir dir)
+        trimChecked 4 dir
+        let left = match listDir dir
+          Ok names => names
+          Err _ => []
+        expectAll [
+          labelFail
+            "within the limit"
+            (expectEqual (Ok ["v1", "v2", "v3", "v4", "v5"]) within),
+          labelFail "two are left" (expectEqual 2 (length left)),
+          labelFail
+            "the one with no facts is gone"
+            (expectFalse (elem "v4" left)),
+        ])

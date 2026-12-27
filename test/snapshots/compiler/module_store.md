@@ -1,5 +1,5 @@
 # META
-source_lines=1075
+source_lines=1083
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -921,8 +921,9 @@ versionLimit : Int
 versionLimit = 16384
 
 -- Remove the oldest versions of [dir] when it holds more than [limit], leaving
--- half of [limit].  A version is as old as its facts file; one another check
--- removed, or is writing, is skipped.
+-- half of [limit].  A version is as old as its facts file, and one with no
+-- facts file is the oldest: nothing reads what else it holds.  One another
+-- check removed, or is writing, is skipped.
 trimChecked : Int -> String -> <IO> Unit
 trimChecked limit dir = trimVersions versionAge limit dir
 
@@ -945,12 +946,19 @@ versionAge version = match statFile (joinPath version "m.mdki")
 removeVersions : String -> List String -> <IO> Unit
 removeVersions _ [] = ()
 removeVersions dir (name :: rest) =
-  let base = joinPath (joinPath dir name) "m.mdk"
-  bestEffort "another check may have removed it" (removeFile "\{base}i")
-  bestEffort
-    "another check may have removed it"
-    (removeFile (observedPath base))
-  bestEffort "another check may be writing it" (removeDir (joinPath dir name))
+  let version = joinPath dir name
+  -- Every file of the version, whatever a check keeps beside the facts: a
+  -- directory left with one stays, and is listed by every later trim.
+  let files = match listDir version
+    Ok found => found
+    Err _ => []
+  each
+    (file =>
+      bestEffort
+        "another check may have removed it"
+        (removeFile (joinPath version file)))
+    files
+  bestEffort "another check may be writing it" (removeDir version)
   removeVersions dir rest
 
 -- The modules of [graph] (each with its imports, imports first) that [clean]
@@ -1221,7 +1229,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "versionAge" ((PVar "version")) (EMatch (EApp (EVar "statFile") (EApp (EApp (EVar "joinPath") (EVar "version")) (ELit (LString "m.mdki")))) (arm (PCon "Ok" (PTuple PWild PWild PWild (PVar "mtime"))) () (EVar "mtime")) (arm (PCon "Err" PWild) () (ELit (LFloat 0.0)))))
 (DTypeSig false "removeVersions" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeVersions" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeVersions" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (ELit (LString "m.mdk")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i")))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EApp (EVar "observedPath") (EVar "base"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may be writing it"))) (EApp (EVar "removeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EVar "rest")))))
+(DFunDef false "removeVersions" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "version") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (DoLet false false (PVar "files") (EMatch (EApp (EVar "listDir") (EVar "version")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" PWild) () (EListLit)))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "joinPath") (EVar "version")) (EVar "file")))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may be writing it"))) (EApp (EVar "removeDir") (EVar "version")))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EVar "rest")))))
 (DTypeSig true "soundModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "soundModules" ((PVar "clean") (PVar "graph")) (EBlock (DoLet false false (PVar "among") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (ELit LUnit)))) (EVar "graph"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "sound") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "clean") (EVar "mid")) (EApp (EApp (EVar "all") (ELam ((PVar "i")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "among"))) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "sound"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "sound")) (EVar "sound")))) (EVar "omEmpty")) (EVar "graph")))))
 (DTypeSig true "keptModules" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Found"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
@@ -1380,7 +1388,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "versionAge" ((PVar "version")) (EMatch (EApp (EVar "statFile") (EApp (EApp (EVar "joinPath") (EVar "version")) (ELit (LString "m.mdki")))) (arm (PCon "Ok" (PTuple PWild PWild PWild (PVar "mtime"))) () (EVar "mtime")) (arm (PCon "Err" PWild) () (ELit (LFloat 0.0)))))
 (DTypeSig false "removeVersions" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeVersions" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeVersions" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (ELit (LString "m.mdk")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i")))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EApp (EVar "observedPath") (EVar "base"))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may be writing it"))) (EApp (EVar "removeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EVar "rest")))))
+(DFunDef false "removeVersions" ((PVar "dir") (PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "version") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (DoLet false false (PVar "files") (EMatch (EApp (EVar "listDir") (EVar "version")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" PWild) () (EListLit)))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may have removed it"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "joinPath") (EVar "version")) (EVar "file")))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "another check may be writing it"))) (EApp (EVar "removeDir") (EVar "version")))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EVar "rest")))))
 (DTypeSig true "soundModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "soundModules" ((PVar "clean") (PVar "graph")) (EBlock (DoLet false false (PVar "among") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (ELit LUnit)))) (EVar "graph"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "sound") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "clean") (EVar "mid")) (EApp (EApp (EDictApp "all") (ELam ((PVar "i")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "among"))) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "sound"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "sound")) (EVar "sound")))) (EVar "omEmpty")) (EVar "graph")))))
 (DTypeSig true "keptModules" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Found"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
