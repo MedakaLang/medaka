@@ -935,12 +935,15 @@ whether a file exists, is judged by where the link points:
   the target is there as the bound is entered.
 - The place may be one the walk cannot reach, its directory not there (a
   link to `missing/x`, or a target whose directory was removed after the
-  bound was entered). The walk's failure is the element's answer only while
-  the path still names the place, so the path is read again
+  bound was entered). The walk's failure is the element's answer only for a
+  path that is shown to name the place still, so the path is read again
   (`mdk_names_now`): by its canonical form, or by where it points when it is
-  a link with no target. A path that has come to name another place, or a
-  file, is refused. An exact element answers "no file" for no path but one
-  that names its place now.
+  a link with no target. Any other path is refused as outside: one that has
+  come to name another place or a file, and also one whose reading fails for
+  another reason though its link was not touched, where the system has an
+  error of its own (a directory on the way replaced by a file, `ENOTDIR`; a
+  target with a `..` after an absent name, `ENOENT`). An exact element
+  answers "no file" for no path but one that names its place now.
 - The check by canonical form (§5) admits the same place to a read under a
   bound, so a reader opened at the link once its target is there, and
   `canonicalizePath` of it, are held as the read is.
