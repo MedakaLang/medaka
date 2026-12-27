@@ -317,13 +317,14 @@ scanDeps cache dir ls = go "" ls
       RefusedLine n text why opens =>
         let code = codeOf text
         let key = lineKeyOf text code
+        let (name, fault) = refusedName text code
         let said =
           if isDependenciesSection section
             && not (Str.contains "=" code)
             && isNone (lineKey text) then
             [depLine n code code (BadSource NoEquals)]
-          else if isDependenciesSection section then
-            let (name, fault) = refusedName text code
+          else if isDependenciesSection section
+            && not (onlyKeyRefused text opens fault) then
             [
               depLine
                 n
@@ -745,6 +746,12 @@ refusedName text code = match lineKey text
 refusedFault : Option Opener -> Option FormFault -> FormFault
 refusedFault (Some opens) _ = NotAString (Some opens)
 refusedFault None fault = optionOr (NotAString None) fault
+
+-- Whether nothing but what the reader says is wrong with a refused `[dependencies]`
+-- line: it reads no key there, and the text before the `=` is a name.
+onlyKeyRefused : String -> Option Opener -> Option FormFault -> Bool
+onlyKeyRefused text opens fault =
+  isNone (lineKey text) && isNone opens && isNone fault
 
 -- The key of a refused line: the reader's, else the text before its first `=`.
 lineKeyOf : String -> String -> String
