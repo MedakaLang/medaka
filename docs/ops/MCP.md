@@ -206,10 +206,37 @@ a tool error. The server continues handling subsequent requests.
   are judged in every build that reaches it, whether or not a file imports
   it. The packages between are read where they are, so one git ignores, or
   one outside the working directory, is passed through. The manifests asked
-  are those under the working directory and above it; a project elsewhere in
+  are those under the working directory, those inside a submodule that is
+  checked out (and inside a submodule of that one, eight deep at most), and
+  those above the working directory; a project elsewhere in
   the repository that depends on the package is not looked for. The dependencies are the ones the
   loader reads from the manifest; any other quoted text of the manifest is
   taken as a path as well.
+
+  A directory or a module that has the name of a dependency is a change to
+  the project too. A load refuses a dependency `util` when the package that
+  declares it, or the build's root package, has a directory `util` or a file
+  `util.mdk`, since an import could mean either. So a manifest asked is taken
+  as changed when such an entry is there and the commit `since` does not hold
+  it: one that came since, one git does not track or is told to ignore, an
+  empty directory, which git does not see at all, or a directory where the
+  commit holds a file. A directory with a manifest of its own is a package
+  and is not one. A link the commit holds at that path counts as held,
+  whatever it stood for then and stands for now. Inside a submodule the
+  commit asked is the one that `since` records for the submodule. This is
+  looked for in every call, with nothing else changed.
+
+  A manifest in a git repository of its own that differs is taken as changed
+  as well, as each `.mdk` file there is, and so are the files and manifests
+  of the repositories that one records as its own in turn.
+
+  A manifest that is taken as changed for one of these reasons, and is not
+  itself edited, is not named in the `Changed:` line. The reason has a line
+  of its own that names the manifests, the first twenty of them: `Taken as a
+  changed manifest, since util has the name of a dependency, and the commit
+  HEAD does not hold it: medaka.toml.` Its project's line reads `the 2 files
+  of the project, taken as changed`, and its member of `projects` has the
+  reason as `takenAsChanged` in place of `manifestChanged`.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. In a project, an import through a link reads the file the link stands

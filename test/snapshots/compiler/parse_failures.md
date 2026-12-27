@@ -26,8 +26,8 @@ import string.{contains, join, split, take, toChars}
 -- The errors of [src], which failed to parse with [e], in source order: one for
 -- each declaration that does not parse.  The declarations after the first bad one
 -- are judged by recovery, which can lose its place; when what it found does not
--- hold [e] itself, [e] stands alone.  Recovery may read a signature again with the
--- clauses under it, and then finds the one mistake twice.
+-- hold [e] itself, [e] stands alone.  Recovery may read a declaration again, and
+-- then finds the one mistake twice.
 export
 parseFailureDiags : String -> String -> ParseError -> List Diag
 parseFailureDiags path src e =

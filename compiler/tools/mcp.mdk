@@ -821,7 +821,10 @@ runCheckTool session toolchain args = match (
       Ok change =>
         let changed =
           change.chFiles
-            ++ change.chManifests
+            ++ filter
+              (manifest =>
+                not (any (reached => fst reached == manifest) change.chReached))
+              change.chManifests
             ++ map (path => "\{path} (gone)") change.chGone
             ++ map (path => "\{path} (a link)") change.chLinks
             ++ map (path => "\{path} (a repository of its own)") change.chRepos
@@ -830,9 +833,12 @@ runCheckTool session toolchain args = match (
             session
             toolchain
             args
-            [
-              "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
-            ]
+            (if isEmpty changed then
+              []
+            else
+              [
+                "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
+              ])
             change)
   (Some path, None, None) => checkAsked session toolchain args [path]
   (None, Some _, None) => match pathsArg args
