@@ -190,10 +190,11 @@ changedSince dir since =
       Some (up, below) =>
         path => option path under (stripPrefix "\{up}/\{below}/" path)
       None => identity
+    let counted = unique (sort (filter isManifest paths ++ naming))
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
       chManifests =
-        unique (sort (filter isManifest paths ++ naming)) ++ governing,
+        counted ++ filter (above => not (any (== above) counted)) governing,
       chAdded = fresh,
       chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
       chGone = gone,
@@ -526,26 +527,6 @@ export
 homeOf : String -> <IO> String
 homeOf path = canonicalOrSelf (dirAt path)
 
--- The manifests whose build reads one of [places] or [packages] through any
--- chain of dependencies: those that name one (`manifestsNaming`), those that
--- name the package of such a manifest, and so on.  A package's name and its
--- own dependencies are judged in every build that reaches it, whether or not
--- a file imports it.
-manifestsReaching : String ->
-  List String ->
-  List String ->
-  <IO> Result String (List String)
-manifestsReaching dir places packages =
-  let go found frontier = match frontier
-    [] => Ok found
-    _ => do
-      naming <- manifestsNaming dir places frontier
-      let more = filter (m => not (any (== m) found)) naming
-      if isEmpty more then Ok found else go (found ++ more) (map dirAt more)
-  do
-    first <- manifestsNaming dir places packages
-    go first (map dirAt first)
-
 -- The manifests above [dir] inside its git repository, nearest first, as
 -- paths from [dir].
 manifestsAbove : String -> <IO> List String
@@ -561,16 +542,23 @@ manifestsAbove dir = match gitSays dir "--show-cdup"
     go (dirAbove dir) (count (== "..") (split "/" up))
   None => []
 
--- The manifests under [dir], and above it inside its git repository, that
--- write, in quotes, a path which read from the manifest's directory is one of
--- [places] or is under one, or is one of [packages], as a dependency's
--- directory is written.
-manifestsNaming : String ->
+-- The manifests whose build reads a path that is one of [places] or under
+-- one, or is one of [packages].  Two searches give them:
+--
+--   * a manifest under [dir] that writes such a path in quotes, read from the
+--     manifest's directory, as a dependency's directory is written;
+--   * a manifest under [dir], or above it inside its git repository, whose
+--     dependencies lead to such a path through any number of packages.  The
+--     dependencies are read from each package's manifest where it is, as a
+--     load reads them, so a package git does not list is still passed
+--     through.  A package's name and its own dependencies are judged in
+--     every build that reaches it, whether or not a file imports it.
+manifestsReaching : String ->
   List String ->
   List String ->
   <IO> Result String (List String)
-manifestsNaming _ [] [] = Ok []
-manifestsNaming dir places packages =
+manifestsReaching _ [] [] = Ok []
+manifestsReaching dir places packages =
   let here = canonicalOrSelf "."
   let under base path = if startsWith "/" path then path else "\{base}/\{path}"
   let from base path = normalize (under base path)
@@ -596,12 +584,35 @@ manifestsNaming dir places packages =
       Err _ => []
     any (dep => names (snd dep)) (readDeps (dirAt manifest))
       || any (text => names (under home text)) quoted
+  let declared = hmNew ()
+  let depsOf root = match hmGet root declared
+    Some deps => deps
+    None =>
+      let deps = map snd (readDeps root)
+      hmSet root deps declared
+      deps
+  -- One search for each manifest, with its own set of directories met, so a
+  -- cycle among packages ends.
+  let leads start =
+    let met = hmNew ()
+    let go package =
+      let real = canonicalOrSelf package
+      if isSome (hmGet real met) then
+        False
+      else
+        hmSet real () met
+        names package || any go (depsOf package)
+    any go (depsOf start)
   map
-    (manifests =>
-      filter
-        writes
-        (map (name => if dir == "." then name else "\{dir}/\{name}") manifests
-          ++ manifestsAbove dir))
+    (listed =>
+      let below =
+        map (name => if dir == "." then name else "\{dir}/\{name}") listed
+      let written = filter writes below
+      written
+        ++ filter
+          (manifest =>
+            not (any (== manifest) written) && leads (dirAt manifest))
+          (below ++ manifestsAbove dir))
     (gitNames dir [
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
       "medaka.toml", "*/medaka.toml"
