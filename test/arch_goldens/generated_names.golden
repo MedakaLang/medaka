@@ -224,6 +224,7 @@ tools.mcp stopName "stoppedDelimiter" spellable	1
 tools.mcp stopName "stoppedLexically" spellable	1
 tools.native_doctest probeBindingName "__ndt_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_doctest resultName "\{probeBindingName nonce i}r" unspellable	1
+tools.native_doctest runnerName "__ndr_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_doctest scratchEntryName "dt_" spellable	1
 tools.native_doctest text "__ndt_" text-level	2
 tools.native_probe entryName "__nps_\{probeNameNonce nonce}_\{intToString k}__" unspellable	1
@@ -235,6 +236,7 @@ tools.native_props generatedPrefix "__np_\{probeNameNonce nonce}_" unspellable	1
 tools.native_props graphNodeName "\{prefix}_node_\{intToString ident}" unspellable	1
 tools.native_props propName "<invalid prop>" unspellable	1
 tools.native_props runName "\{generatedPrefix nonce}run_\{intToString i}" unspellable	1
+tools.native_props runnerName "\{generatedPrefix nonce}runner_\{intToString i}" unspellable	1
 tools.native_props scratchEntryName "prop_" spellable	1
 tools.native_props shrinkName "\{generatedPrefix nonce}shrink_\{intToString i}" unspellable	1
 tools.native_props shrinkNodeName "\{prefix}_shrink_\{intToString ident}" unspellable	1

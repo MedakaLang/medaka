@@ -175,6 +175,32 @@ test "native properties structurally generate an imported recursive applied ADT"
         [("native", "imported tree", "pass")]
         (runReport ["--native"] target))
 
+test "a property that panics leaves the others their own verdicts on both engines" =
+  withFixtures
+    [
+      (
+        "main.mdk",
+        unlines [
+          "prop \"before\" (n : Int) = True",
+          "prop \"boom\" (n : Int) = if n > 5000 then True else panic \"boom\"",
+          "prop \"after\" (n : Int) = True",
+          "prop \"false\" (n : Int) = False",
+        ],
+      ),
+    ]
+    (target =>
+      gradeReport
+        1
+        (flatMap
+          (engine => [
+            (engine, "before", "pass"),
+            (engine, "boom", "error"),
+            (engine, "after", "pass"),
+            (engine, "false", "fail"),
+          ])
+          ["eval", "native"])
+        (runReport ["--engines", "eval,native"] target))
+
 test "custom shrinking runs on both property engines" =
   withFixtures
     [

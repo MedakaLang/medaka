@@ -69,7 +69,7 @@ import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{contains, indexOf, replaceAll, stripPrefix, trimAscii}
 import int as Int
-import list.{last}
+import list.{drop, last, take}
 
 -- One native arm's part of a merged probe (`tools/native_probe.mdk`): the
 -- sentinel prefix its transcript is read under, its import lines, its
@@ -469,6 +469,59 @@ lookupChunk _ [] = None
 lookupChunk tag ((Chunk t ls done) :: rest)
   | t == tag = Some (Chunk t ls done)
   | otherwise = lookupChunk tag rest
+
+-- ── resuming ────────────────────────────────────────────────────────────────
+-- A panic cannot be caught, so a probe's entry is a chain of runners, one per item,
+-- entered at the item its program arguments name.  When a run ends inside item j
+-- and items remain, the driver runs the same compiled probe again from item j + 1:
+-- one item that ends the process does not take the rest of the file with it.  An
+-- argument rather than an environment variable, because `args` performs no effect a
+-- policy would have to grant.
+
+-- What a run of the probe with the given program arguments came to: its exit
+-- code, its standard output and its standard error.
+export type ProbeRun = List String -> <IO> Result String (Int, String, String)
+
+-- The program arguments of a run that starts at item [i].
+resumeArguments : Int -> List String
+resumeArguments i = [intToString i]
+
+-- The lines of an entry that calls [runner] of the item its program arguments
+-- name, or of item [first] when they name none of the [count] - 1 later ones.
+export
+entryArms : (Int -> String) -> Int -> Int -> List String
+entryArms runner first count =
+  map
+      (i => "    [\"\{intToString i}\"] => \{runner i} ()")
+      [first + 1..first + count]
+    ++ ["    _ => \{runner first} ()"]
+
+-- The results of the run [ran] over the items from number [first] on, with every
+-- item after one the run ended in taken from a further run, through [rerun],
+-- that starts at the next item.  [read] reads one run back as one result per
+-- item, with the number of the item the run ended in when one had started and
+-- not finished.  A further run that cannot be read leaves the items it would
+-- have run as this run reported them.
+export
+resumeAfter : (Int -> List a -> (Int, String, String) -> Result e (List b, Option Int)) ->
+  Int ->
+  List a ->
+  (Int, String, String) ->
+  ProbeRun ->
+  <IO> Result e (List b)
+resumeAfter read first0 items0 ran0 rerun = go first0 items0 ran0
+  where
+    go first items ran = do
+      (results, ended) <- read first items ran
+      match ended
+        Some j if j - first + 1 < listLen items =>
+          let done = j - first + 1
+          let notRun = drop done results
+          let rest = match rerun (resumeArguments (j + 1))
+            Err _ => notRun
+            Ok again => resultOr notRun (go (j + 1) (drop done items) again)
+          Ok (take done results ++ rest)
+        _ => Ok results
 
 -- The probe's stderr, reduced to the one line worth quoting in an abort note.
 export
