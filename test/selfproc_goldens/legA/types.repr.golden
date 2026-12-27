@@ -58,5 +58,6 @@ tupleTagArity : String -> Option Int
 tupleTagArityGo : String -> Int -> Option Int
 typeNameOf : Int -> TypeNames -> Option String
 typeNamesOf : List (Int, String) -> TypeNames
+vecOblTypes : VecObl -> List Mono
 withTypeName : Int -> String -> TypeNames -> TypeNames
 wrapIf : Bool -> String -> String

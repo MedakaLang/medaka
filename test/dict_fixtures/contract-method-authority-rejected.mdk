@@ -1,0 +1,16 @@
+-- EFFECTS §6.9: a method that declares the authority of its argument does not read at the one
+-- only its context names.
+data H (p : Authority Env) = H (String @p)
+rd : H p -> <Env p> Int
+rd (H s) = match getEnv s
+  None => 5
+  Some _ => 6
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+interface G s where
+  g : Conv k (H p) (H q) => s -> k -> H p -> <Env p> Int
+impl G Unit where
+  g _ k x = rd (conv k x)
+main = println (g () 1 (H "UNSET_A"))

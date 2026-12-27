@@ -1243,10 +1243,14 @@ public export data PredicateSlot = PredicateSlot {
 }
 
 -- The predicates a binder's declaration writes, and the types it writes them for: its
--- signature's, with the head's at an impl method.
+-- signature's, with the head's at an impl method.  [scGives] is whether the body receives
+-- a dictionary for each.  An annotation's receives none: its predicates say which rows and
+-- authorities the goals it covers have, and what gives those their evidence is the binder
+-- the annotated expression is in.
 public export data StatedContext = StatedContext {
   scSlots : List PredicateSlot,
   scTypes : List Mono,
+  scGives : Bool,
 }
 
 -- [slots] with their argument vectors dropped, as the bare cross-module table stores
@@ -2425,7 +2429,7 @@ public export data ModuleCells = ModuleCells {
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoals : Windowed HeldWrittenGoal,  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
-  annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals an annotation's predicates may yet answer by their types, newest first (`equateAnnotatedGoals`)
+  annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals that an annotation's predicates answer but for rows and authorities, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
@@ -3482,13 +3486,11 @@ public export data HeldWrittenGoal = HeldWrittenGoal {
   hwFrozen : Option (WrittenContext, UObligation),
 }
 
--- A goal of an annotated expression over a variable the annotation declares whose rows or
--- authorities were open when it was checked, with the predicates the annotation states and
--- the level it was checked at.  A type of the goal can be settled only at the binding
--- boundary around it, and a predicate then answers the goal by its types.
+-- A goal of an annotated expression that a predicate of the annotation's context has the
+-- types of, while it did not have its rows and authorities when the annotation was checked:
+-- the boundaries around it solve those.
 public export data AnnotatedGoal = AnnotatedGoal {
-  agLevel : Int,
-  agGivens : List PredicateSlot,
+  agContext : WrittenContext,
   agGoal : UObligation,
 }
 
@@ -3619,6 +3621,12 @@ public export data MethodBodyCheck = MethodBodyCheck {
 -- lint-disable-next-line rule-clone-type
 public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 
+-- The rows and the authorities that a declaration names, by id.
+public export data DeclaredIndices = DeclaredIndices {
+  dxRows : Map Int Unit,
+  dxAuths : Map Int Unit,
+}
+
 -- [smDeclaredVars]: every variable the member's declared type leaves to a caller,
 -- under its written name: a type variable, a row (`TEff`) or an authority
 -- (`TAuth`).
@@ -3626,8 +3634,7 @@ public export data ScopedMember = ScopedMember {
   smName : String,
   smMono : Mono,
   smOwned : BindingSummary,
-  smDeclaredRoots : Ref (Map Int Unit),
-  smDeclaredAuths : Ref (Map Int Unit),
+  smDeclared : Ref DeclaredIndices,
   smDeclaredVars : Ref (List (String, Mono)),
   smSigned : Ref Bool,
   smRecursive : Ref (Option EnvBinding),

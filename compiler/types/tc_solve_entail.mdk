@@ -146,7 +146,7 @@ import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
-  contextVectorsAt, givenEntryRoute, givenFor, noteAssumption
+  answersAt, contextVectorsAt, givenEntryRoute, givenFor, noteAssumption
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
@@ -1319,7 +1319,7 @@ undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
   where
     go depth iface goals
       | goalVectorClosed goals
-        || isNonEmptyL (contextVectorsAt sx.sxModule iface goals scope) = []
+        || isNonEmptyL (answersAt sx.sxModule iface goals scope) = []
       | depth <= 0 = goals
       | otherwise =
         let rows = goalRows sx.sxModule iface goals

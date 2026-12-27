@@ -293,6 +293,13 @@ public export data VecObl = VecObl {
   voArgs : List Mono,
 }
 
+-- The argument types of [o]: its vector, or the variables it is over in order.
+export
+vecOblTypes : VecObl -> List Mono
+vecOblTypes o = match o.voArgs
+  [] => map (id => TVar (Ref (Unbound id 0))) o.voIds
+  args => args
+
 -- ── small helpers ─────────────────────────────────────────────────────────
 export
 lookupAssocI : Int -> List (Int, b) -> Option b

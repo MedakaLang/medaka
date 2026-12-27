@@ -37,6 +37,7 @@ import types.tc_types.{
   MethodReturnTraceStage(..),
   GoalReach(..),
   GivenProvenance(..),
+  AnnotatedGoal(..),
   HeldWrittenGoal(..),
   CDeclaredPrefix(..),
   BuiltinClass(..),
@@ -185,6 +186,7 @@ import types.tc_solve_givens.{
   givenVectorAt,
   goalGivenAt,
   slotsGivenWithin,
+  slotHasTypes,
   slotStates,
   predicateSlotKnownArgs,
   predicateSlotKnownSupers,
@@ -223,7 +225,6 @@ import types.tc_solve_entail.{
   univHeadless,
 }
 import types.tc_solve.{
-  equateAnnotatedGoals,
   builtinClassPresent,
   determinationCandidates,
   givenReachable,
@@ -973,7 +974,6 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     nbGuard = guard,
   }
   settle ()
-  equateAnnotatedGoals dyn (owner + 1)
 
 -- The variables a goal rests on once no local boundary has anything left to do with it
 -- (`wRest`): none for one that is closed, its rows and authorities too, since an instance
@@ -2420,12 +2420,62 @@ checkWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 checkWrittenGoal mctx ctx o =
   judgeWrittenGoal mctx ctx o
   let args = uOblArgs mctx.mcGraph o
+  if annotationOwes mctx ctx o then
+    mctx.mcCells.annotatedGoalsRef :=
+      AnnotatedGoal { agContext = ctx, agGoal = o }
+        :: mctx.mcCells.annotatedGoalsRef.value
   if goalIsOpen ctx args && mentionsDeclared ctx args then
     wPush mctx.mcCells.heldWrittenGoals HeldWrittenGoal {
       hwContext = ctx,
       hwGoal = o,
       hwFrozen = frozenAnnotationGoal mctx ctx o,
     }
+
+-- Whether [ctx] is an annotation's, and one of its predicates has the types of the goal
+-- [iface args], rows and authorities aside.  Those are solved at the boundaries around the
+-- annotation, as a signature's body has its solved before its context is checked.
+annotationHasTypes : WrittenContext -> IfaceRef -> List Mono -> Bool
+annotationHasTypes ctx iface args = match ctx.wcBinder
+  DeclaredByAnnotation _ => anyList (slotHasTypes iface args) ctx.wcGivens
+  DeclaredBySignature | DeclaredByMethod _ _ => False
+
+-- Whether the goal [o] has such types and no predicate is it at its rows and authorities.
+annotationOwes : ModuleCtx -> WrittenContext -> UObligation -> Bool
+annotationOwes mctx ctx o =
+  let iface = o.pred.iface
+  let args = map normalize (uOblArgs mctx.mcGraph o)
+  annotationHasTypes ctx iface args
+    && not (statedAsWritten mctx ctx o iface args)
+
+-- Whether a predicate given to [ctx]'s body, or one that a binder inside it is given
+-- around the goal [o], is the goal [iface args] with its rows and authorities.
+statedAsWritten : ModuleCtx ->
+  WrittenContext ->
+  UObligation ->
+  IfaceRef ->
+  List Mono ->
+  Bool
+statedAsWritten mctx ctx o iface args = match ctx.wcBinder
+  DeclaredByAnnotation outer =>
+    anyList
+        (slotStates iface args)
+        (slotsGivenWithin mctx.mcGraph outer o.uoScope)
+      || anyList (givenAnswers iface args) ctx.wcGivens
+  DeclaredBySignature | DeclaredByMethod _ _ =>
+    goalGivenAt mctx.mcGraph iface args o.uoScope
+      || anyList (givenAnswers iface args) ctx.wcGivens
+
+-- An annotated goal once every boundary has closed.  One that no predicate is at the rows
+-- and authorities it was solved at is an instance's to answer, as a signature's is.
+judgeAnnotatedGoal : ModuleCtx -> AnnotatedGoal -> Unit
+judgeAnnotatedGoal mctx (AnnotatedGoal { agContext = ctx, agGoal = o }) =
+  if annotationOwes mctx ctx o then match standingAnnotation ctx
+    Some standing =>
+      judgeGoalUnder mctx standing (statedAsWritten mctx standing o) o
+    None => reportUncovered mctx ctx o.loc (
+      o.pred.iface,
+      map normalize (uOblArgs mctx.mcGraph o),
+    )
 
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 mentionsDeclared ctx args =
@@ -2496,6 +2546,9 @@ settleWrittenGoals : ModuleCtx ->
   Map Int Unit ->
   List (WrittenContext, UObligation)
 settleWrittenGoals mctx liveIds =
+  let annotated = reverse mctx.mcCells.annotatedGoalsRef.value
+  mctx.mcCells.annotatedGoalsRef := []
+  each (judgeAnnotatedGoal mctx) annotated
   let held = reverse (wAll mctx.mcCells.heldWrittenGoals)
   wRestore mctx.mcCells.heldWrittenGoals ([], 0)
   filterMap (settleWrittenGoal mctx liveIds) held
@@ -2567,19 +2620,20 @@ standingAnnotation ctx =
 export
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 judgeWrittenGoal mctx ctx o =
+  let given goal vector =
+    statedAsWritten mctx ctx o goal vector || annotationHasTypes ctx goal vector
+  judgeGoalUnder mctx ctx given o
+
+-- `judgeWrittenGoal` with [given] saying which predicates the context states.
+judgeGoalUnder : ModuleCtx ->
+  WrittenContext ->
+  (IfaceRef -> List Mono -> Bool) ->
+  UObligation ->
+  Unit
+judgeGoalUnder mctx ctx given o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let cells = flatMap monoVarCells args
   let iface = o.pred.iface
-  let given = match ctx.wcBinder
-    DeclaredByAnnotation outer =>
-      let inner = slotsGivenWithin mctx.mcGraph outer o.uoScope
-      goal vector =>
-        anyList (slotStates goal vector) inner
-          || anyList (givenAnswers goal vector) ctx.wcGivens
-    DeclaredBySignature | DeclaredByMethod _ _ =>
-      goal vector =>
-        goalGivenAt mctx.mcGraph goal vector o.uoScope
-          || anyList (givenAnswers goal vector) ctx.wcGivens
   if isEmptyL (sigCellsOf ctx.wcVars cells) || given iface args then
     ()
   else if fixesDeclaredVariable mctx ctx.wcVars iface args then

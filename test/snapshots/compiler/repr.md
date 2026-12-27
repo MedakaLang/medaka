@@ -1,5 +1,5 @@
 # META
-source_lines=919
+source_lines=926
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -296,6 +296,13 @@ public export data VecObl = VecObl {
   voIds : List Int,
   voArgs : List Mono,
 }
+
+-- The argument types of [o]: its vector, or the variables it is over in order.
+export
+vecOblTypes : VecObl -> List Mono
+vecOblTypes o = match o.voArgs
+  [] => map (id => TVar (Ref (Unbound id 0))) o.voIds
+  args => args
 
 -- ── small helpers ─────────────────────────────────────────────────────────
 export
@@ -937,6 +944,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DData Public "AuthResidual" () ((variant "AuthResidual" (ConNamed (field "arLower" (TyCon "Authority")) (field "arUpper" (TyCon "Authority")) (field "arExact" (TyCon "Bool"))))) ())
 (DData Public "IfaceRef" () ((variant "IfaceRef" (ConNamed (field "irName" (TyCon "String")) (field "irOrigin" (TyCon "TyConOrigin"))))) ())
 (DData Public "VecObl" () ((variant "VecObl" (ConNamed (field "voIface" (TyCon "IfaceRef")) (field "voIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "voArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DTypeSig true "vecOblTypes" (TyFun (TyCon "VecObl") (TyApp (TyCon "List") (TyCon "Mono"))))
+(DFunDef false "vecOblTypes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "voArgs") (arm (PList) () (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))) (EFieldAccess (EVar "o") "voIds"))) (arm (PVar "args") () (EVar "args"))))
 (DTypeSig true "lookupAssocI" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "b"))) (TyApp (TyCon "Option") (TyVar "b")))))
 (DFunDef false "lookupAssocI" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -1102,6 +1111,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DData Public "AuthResidual" () ((variant "AuthResidual" (ConNamed (field "arLower" (TyCon "Authority")) (field "arUpper" (TyCon "Authority")) (field "arExact" (TyCon "Bool"))))) ())
 (DData Public "IfaceRef" () ((variant "IfaceRef" (ConNamed (field "irName" (TyCon "String")) (field "irOrigin" (TyCon "TyConOrigin"))))) ())
 (DData Public "VecObl" () ((variant "VecObl" (ConNamed (field "voIface" (TyCon "IfaceRef")) (field "voIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "voArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DTypeSig true "vecOblTypes" (TyFun (TyCon "VecObl") (TyApp (TyCon "List") (TyCon "Mono"))))
+(DFunDef false "vecOblTypes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "voArgs") (arm (PList) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))) (EFieldAccess (EVar "o") "voIds"))) (arm (PVar "args") () (EVar "args"))))
 (DTypeSig true "lookupAssocI" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "b"))) (TyApp (TyCon "Option") (TyVar "b")))))
 (DFunDef false "lookupAssocI" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))

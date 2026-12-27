@@ -21,7 +21,6 @@
 
 import frontend.route.{instanceRoute}
 import types.tc_types.{
-  AnnotatedGoal(..),
   methodPredicateSlotsFor,
   MethodInstantiationSubst(..),
   siteFor,
@@ -161,6 +160,8 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
+  annotatedTypesAt,
+  answersAt,
   contextVectorsAt,
   givenEvidence,
   givenFor,
@@ -252,7 +253,9 @@ import types.repr.{
   Mono(..),
   Tyvar(..),
   lookupAssocI,
+  noTypeNames,
   normalize,
+  ppEach,
   tupleSpine,
 }
 import map.{Map}
@@ -263,11 +266,13 @@ import support.ordmap.{
 import support.util.{
   allList,
   anyList,
+  dedup,
   endsWith,
   eqStr,
   filterList,
   isEmptyL,
   isNonEmptyL,
+  joinWith,
   zipL,
   listLen,
   lookupAssoc,
@@ -275,7 +280,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{span, filterMap, get, head, indexed, reverse, zip}
+import list.{filterMap, get, head, indexed, reverse, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -892,76 +897,7 @@ settleLocalGoals dyn chosenByUses goals =
 -- included.
 export
 equateGoalIndices : DynCtx -> List UObligation -> Unit
-equateGoalIndices dyn obls = equateGoalsBeside dyn [] obls
-
--- `equateGoalIndices` for the goals of an annotated expression over the variables the
--- annotation declares, [declared], which the predicates it states, [stated], answer too
--- and no scope has.  A goal still open is held for the boundary around the annotation.
-export
-equateAnnotation : DynCtx ->
-  OrdMap Unit ->
-  List PredicateSlot ->
-  List UObligation ->
-  Unit
-equateAnnotation dyn declared stated obls =
-  let goals =
-    filterList
-      (uOblArgs dyn.dcModule.mcGraph
-        >> flatMap monoUnboundIds
-        >> any (id => omHasKey (intToString id) declared))
-      obls
-  equateStated dyn stated goals
-  holdAnnotated
-    dyn.dcModule
-    (map
-      (goal => AnnotatedGoal {
-        agLevel = dyn.dcModule.mcCells.currentLevel.value,
-        agGivens = stated,
-        agGoal = goal,
-      })
-      goals)
-
--- The goals of the annotations checked at [level] or deeper, now that the boundary around
--- them has settled its types.  Those still open stay held.
--- PERF: the list is newest first and an enclosing boundary's annotations are older and
--- less deep, so a boundary reads its own alone.
-export
-equateAnnotatedGoals : DynCtx -> Int -> Unit
-equateAnnotatedGoals dyn level =
-  let cell = dyn.dcModule.mcCells.annotatedGoalsRef
-  let (own, older) = span (g => g.agLevel >= level) cell.value
-  cell := older
-  each (g => equateStated dyn g.agGivens [g.agGoal]) own
-  holdAnnotated dyn.dcModule (reverseL own)
-
-equateStated : DynCtx -> List PredicateSlot -> List UObligation -> Unit
-equateStated _ [] _ = ()
-equateStated dyn stated goals = equateGoalsBeside dyn stated goals
-
--- Hands the goals held for the annotations at [level] or deeper to the enclosing boundary,
--- and answers with their types.
-export
-passAnnotatedGoals : ModuleCtx -> Int -> List Mono
-passAnnotatedGoals mctx level =
-  let cell = mctx.mcCells.annotatedGoalsRef
-  let (own, older) = span (g => g.agLevel >= level) cell.value
-  cell := map (g => { g | agLevel = level - 1 }) own ++ older
-  flatMap (g => uOblArgs mctx.mcGraph g.agGoal) own
-
-holdAnnotated : ModuleCtx -> List AnnotatedGoal -> Unit
-holdAnnotated mctx goals =
-  let open g =
-    let args = uOblArgs mctx.mcGraph g.agGoal
-    hasOpenIndex args
-      && not (posedByLocalUses mctx.mcGraph (flatMap monoUnboundIds args))
-  mctx.mcCells.annotatedGoalsRef :=
-    fold
-      (acc g => if open g then g :: acc else acc)
-      mctx.mcCells.annotatedGoalsRef.value
-      goals
-
-equateGoalsBeside : DynCtx -> List PredicateSlot -> List UObligation -> Unit
-equateGoalsBeside dyn stated obls =
+equateGoalIndices dyn obls =
   each
     (o =>
       let args = map normalize (uOblArgs dyn.dcModule.mcGraph o)
@@ -971,14 +907,10 @@ equateGoalsBeside dyn stated obls =
             dyn.dcModule.mcGraph
             (flatMap monoUnboundIds args)) then
         let at = mctxAt o.loc dyn.dcModule
-        equateAnswered
-          { dyn | dcModule = at }
-          stated
-          o.uoScope
-          (o.pred.iface, args))
+        equateAnswered { dyn | dcModule = at } o.uoScope (o.pred.iface, args))
     obls
 
--- What predicate of [stated] or in scope answers the goal [iface args], or could once the
+-- What predicate in scope answers the goal [iface args], or could once the
 -- goal's variables have met the types a signature declares, which happens after its body.
 data ScopeEvidence =
   | NoEvidence
@@ -987,37 +919,24 @@ data ScopeEvidence =
   -- and differs from it in rows or authorities.
   | EvidenceByTypes (List Mono)
 
-scopeEvidence : ModuleCtx ->
-  List PredicateSlot ->
-  ScopeId ->
-  IfaceRef ->
-  List Mono ->
-  ScopeEvidence
-scopeEvidence mctx stated scope iface args
-  | anyList (slotStates iface args) stated
-    || isNonEmptyL (contextVectorsAt mctx iface args scope) = EvidenceMayAnswer
+scopeEvidence : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> ScopeEvidence
+scopeEvidence mctx scope iface args
+  | isNonEmptyL (contextVectorsAt mctx iface args scope) = EvidenceMayAnswer
   | otherwise =
     let goalKey = map typeArgKey args
-    let own =
-      filterList (s => sameIfaceDecl s.psIface iface) stated
-        |> map (s => predicateSlotKnownArgs s.psArgs)
     match (filterList
       (vector => cohOverlap vector args)
-      (own ++ ifaceVectorsAt mctx iface args scope))
+      (ifaceVectorsAt mctx iface args scope))
       [] => NoEvidence
       [vector] if map typeArgKey vector == goalKey => EvidenceByTypes vector
       _ => EvidenceMayAnswer
 
-equateAnswered : DynCtx ->
-  List PredicateSlot ->
-  ScopeId ->
-  (IfaceRef, List Mono) ->
-  Unit
-equateAnswered dyn stated scope goal = go selectionDepth goal
+equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
+equateAnswered dyn scope goal = go selectionDepth goal
   where
     go depth (iface, args)
       | depth <= 0 || not (hasOpenIndex args) = ()
-      | otherwise = match scopeEvidence dyn.dcModule stated scope iface args
+      | otherwise = match scopeEvidence dyn.dcModule scope iface args
         EvidenceMayAnswer => ()
         EvidenceByTypes vector =>
           if isNone (answeringRow dyn.dcModule iface args) then
@@ -1037,18 +956,21 @@ equateAnswered dyn stated scope goal = go selectionDepth goal
 
 -- The types of the goal [iface args], and of each goal below the instances that answer it
 -- by its types, that a scheme carries: no evidence in scope answers one, and no instance
--- does whatever its open variables become.
+-- does whatever its open variables become.  A goal that a closed annotation states by its
+-- types is carried as the annotation writes it.
 export
 goalsCarried : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 goalsCarried mctx scope iface0 args0 = go selectionDepth (iface0, args0)
   where
     go depth (iface, args)
       | goalVectorClosed args
-        || isNonEmptyL (contextVectorsAt mctx iface args scope)
+        || isNonEmptyL (answersAt mctx iface args scope)
         || goalIsProjection args (goalRows mctx iface args) = []
       | depth <= 0 = args
       | otherwise = match answeringRow mctx iface args
-        None => args
+        None => match annotatedTypesAt mctx iface args scope
+          [] => args
+          stated => flatMap (v => v) stated
         Some row =>
           flatMap
             ((below, vec) => go (depth - 1) (below, map normalize vec))
@@ -1080,27 +1002,38 @@ publicationFacts mctx = GraphFacts {
 }
 
 -- The heads of the program's instances that could answer the goal [iface args], and the
--- goals that those pose below them, with what answers these.  An instance's own authority
+-- goals that those pose below them, with what answers these; and each open goal among them
+-- that no instance could answer, as a program writes it.  An instance's own authority
 -- there is read as the whole domain: the goal determines it.
-answeringTypes : ModuleCtx -> IfaceRef -> List Mono -> List Mono
-answeringTypes mctx iface0 args0 = snd (answer (omEmpty, []) (iface0, args0))
+answeringTypes : ModuleCtx -> IfaceRef -> List Mono -> (List Mono, List String)
+answeringTypes mctx iface0 args0 =
+  let ((_, types), unanswered) = answer ((omEmpty, []), []) (iface0, args0)
+  (types, dedup unanswered)
   where
     rows = ieRowsAll mctx.mcGraph.declEnvsRef.value.deImpls
-    answer found (iface, args) =
-      fold (byRow args) found (filterList (ieRowOfIface iface) rows)
-    byRow args (seen, types) row =
+    answer (found, unanswered) (iface, args) =
+      let able row =
+        ieRowOfIface iface row && cohOverlap (freshRowHeads mctx row) args
+      match filterList able rows
+        [] if not (goalVectorClosed args) => (
+          found,
+          "\{iface.irName} \{joinWith " " (ppEach (Ref noTypeNames) (Ref 0) 3 args)}"
+            :: unanswered,
+        )
+        ready => fold byRow (found, unanswered) ready
+    byRow ((seen, types), unanswered) row =
       let heads = freshRowHeads mctx row
       let instance = ieRowInst row
       let key = "\{instRefMid instance}#\{intToString (instRefSeq instance)}"
-      if omHasKey key seen || not (cohOverlap heads args) then
-        (seen, types)
+      if omHasKey key seen then
+        ((seen, types), unanswered)
       else
         let posed = rowFollowUps (siteFor mctx) row heads
         let own = heads ++ flatMap snd posed
         each
           (cell => linkAuthvar cell (authTop (authvarDomain cell)))
           (IdMap.values (fold (acc t => authCellsIn t acc) IdMap.empty own))
-        fold answer (omInsert key () seen, own ++ types) posed
+        fold answer ((omInsert key () seen, own ++ types), unanswered) posed
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as

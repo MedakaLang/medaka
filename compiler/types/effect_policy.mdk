@@ -60,6 +60,7 @@ policyRefusals domains atoms policy =
         protocol = HostInvocation,
       },
       atoms = freezeAtoms domains atoms,
+      unanswered = [],
     }
     policy
 

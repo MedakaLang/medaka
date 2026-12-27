@@ -2402,6 +2402,7 @@ manifestEntry = EntryKey { moduleId = "checked", binding = "main" }
 
 manifestControl : CapabilityManifest
 manifestControl = CapabilityManifest {
+  unanswered = [],
   request = ManifestRequest { entry = manifestEntry, protocol = ExecutedMain },
   atoms = [
     FrozenAtom {

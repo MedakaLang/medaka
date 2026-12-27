@@ -1694,14 +1694,14 @@ if grep -Fq 'argImplDictRoutesFor :' "$tc_union_src"; then
 fi
 
 # The readers of the one relation between a goal and a given are the goal lookup
-# (`givenFor`), the stated-context reader (`contextVectorsAt`), the written-slot test
-# (`givenAnswers`), the annotation's inner givens (`judgeWrittenGoal`), the predicates an
-# annotation states for the goals beside it (`scopeEvidence`) and the exact
-# return's published-given check (`methodReturnResolutionValid`).
+# (`givenFor`), the stated-context readers (`contextVectorsAt`, `answersAt`,
+# `annotatedTypesAt`), the written-slot test (`givenAnswers`), the givens inside an
+# annotation (`statedAsWritten`) and the exact return's published-given check
+# (`methodReturnResolutionValid`).
 predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
   | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
-if [ "$predicate_relation_uses" -ne 7 ]; then
-  echo "FAIL: #1318 shared goal/given relation must serve its six readers plus its definition (got $predicate_relation_uses)"
+if [ "$predicate_relation_uses" -ne 8 ]; then
+  echo "FAIL: #1318 shared goal/given relation must serve its seven readers plus its definition (got $predicate_relation_uses)"
   exit 1
 fi
 

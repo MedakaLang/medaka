@@ -1,5 +1,5 @@
 # META
-source_lines=4181
+source_lines=4188
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1247,10 +1247,14 @@ public export data PredicateSlot = PredicateSlot {
 }
 
 -- The predicates a binder's declaration writes, and the types it writes them for: its
--- signature's, with the head's at an impl method.
+-- signature's, with the head's at an impl method.  [scGives] is whether the body receives
+-- a dictionary for each.  An annotation's receives none: its predicates say which rows and
+-- authorities the goals it covers have, and what gives those their evidence is the binder
+-- the annotated expression is in.
 public export data StatedContext = StatedContext {
   scSlots : List PredicateSlot,
   scTypes : List Mono,
+  scGives : Bool,
 }
 
 -- [slots] with their argument vectors dropped, as the bare cross-module table stores
@@ -2429,7 +2433,7 @@ public export data ModuleCells = ModuleCells {
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoals : Windowed HeldWrittenGoal,  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
-  annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals an annotation's predicates may yet answer by their types, newest first (`equateAnnotatedGoals`)
+  annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals that an annotation's predicates answer but for rows and authorities, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
@@ -3486,13 +3490,11 @@ public export data HeldWrittenGoal = HeldWrittenGoal {
   hwFrozen : Option (WrittenContext, UObligation),
 }
 
--- A goal of an annotated expression over a variable the annotation declares whose rows or
--- authorities were open when it was checked, with the predicates the annotation states and
--- the level it was checked at.  A type of the goal can be settled only at the binding
--- boundary around it, and a predicate then answers the goal by its types.
+-- A goal of an annotated expression that a predicate of the annotation's context has the
+-- types of, while it did not have its rows and authorities when the annotation was checked:
+-- the boundaries around it solve those.
 public export data AnnotatedGoal = AnnotatedGoal {
-  agLevel : Int,
-  agGivens : List PredicateSlot,
+  agContext : WrittenContext,
   agGoal : UObligation,
 }
 
@@ -3623,6 +3625,12 @@ public export data MethodBodyCheck = MethodBodyCheck {
 -- lint-disable-next-line rule-clone-type
 public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 
+-- The rows and the authorities that a declaration names, by id.
+public export data DeclaredIndices = DeclaredIndices {
+  dxRows : Map Int Unit,
+  dxAuths : Map Int Unit,
+}
+
 -- [smDeclaredVars]: every variable the member's declared type leaves to a caller,
 -- under its written name: a type variable, a row (`TEff`) or an authority
 -- (`TAuth`).
@@ -3630,8 +3638,7 @@ public export data ScopedMember = ScopedMember {
   smName : String,
   smMono : Mono,
   smOwned : BindingSummary,
-  smDeclaredRoots : Ref (Map Int Unit),
-  smDeclaredAuths : Ref (Map Int Unit),
+  smDeclared : Ref DeclaredIndices,
   smDeclaredVars : Ref (List (String, Mono)),
   smSigned : Ref Bool,
   smRecursive : Ref (Option EnvBinding),
@@ -4272,7 +4279,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "CSlot" () ((variant "CSlot" (ConNamed (field "csIface" (TyCon "IfaceRef")) (field "csId" (TyCon "Int"))))) ())
 (DData Public "PredicateSlotArgs" () ((variant "PSArgsUnknown" (ConPos)) (variant "PSArgsKnown" (ConPos (TyApp (TyCon "List") (TyCon "Mono"))))) ())
 (DData Public "PredicateSlot" () ((variant "PredicateSlot" (ConNamed (field "psIface" (TyCon "IfaceRef")) (field "psArgs" (TyCon "PredicateSlotArgs")) (field "psBoundIds" (TyApp (TyCon "List") (TyCon "Int")))))) ())
-(DData Public "StatedContext" () ((variant "StatedContext" (ConNamed (field "scSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scTypes" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DData Public "StatedContext" () ((variant "StatedContext" (ConNamed (field "scSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scTypes" (TyApp (TyCon "List") (TyCon "Mono"))) (field "scGives" (TyCon "Bool"))))) ())
 (DTypeSig true "predicateSlotsWithoutArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))
 (DFunDef false "predicateSlotsWithoutArgs" ((PVar "slots")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EFieldAccess (EVar "s") "psIface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EFieldAccess (EVar "s") "psBoundIds")))))) (EVar "slots")))
 (DTypeSig true "predicateSlotRowWithoutArgs" (TyFun (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
@@ -4464,7 +4471,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos (TyCon "ScopeId")))) ())
 (DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "HeldWrittenGoal" () ((variant "HeldWrittenGoal" (ConNamed (field "hwContext" (TyCon "WrittenContext")) (field "hwGoal" (TyCon "UObligation")) (field "hwFrozen" (TyApp (TyCon "Option") (TyTuple (TyCon "WrittenContext") (TyCon "UObligation"))))))) ())
-(DData Public "AnnotatedGoal" () ((variant "AnnotatedGoal" (ConNamed (field "agLevel" (TyCon "Int")) (field "agGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "agGoal" (TyCon "UObligation"))))) ())
+(DData Public "AnnotatedGoal" () ((variant "AnnotatedGoal" (ConNamed (field "agContext" (TyCon "WrittenContext")) (field "agGoal" (TyCon "UObligation"))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
@@ -4478,7 +4485,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaundered" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom")))) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
+(DData Public "DeclaredIndices" () ((variant "DeclaredIndices" (ConNamed (field "dxRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "dxAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))) ())
+(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclared" (TyApp (TyCon "Ref") (TyCon "DeclaredIndices"))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
 (DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())
@@ -4606,7 +4614,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "CSlot" () ((variant "CSlot" (ConNamed (field "csIface" (TyCon "IfaceRef")) (field "csId" (TyCon "Int"))))) ())
 (DData Public "PredicateSlotArgs" () ((variant "PSArgsUnknown" (ConPos)) (variant "PSArgsKnown" (ConPos (TyApp (TyCon "List") (TyCon "Mono"))))) ())
 (DData Public "PredicateSlot" () ((variant "PredicateSlot" (ConNamed (field "psIface" (TyCon "IfaceRef")) (field "psArgs" (TyCon "PredicateSlotArgs")) (field "psBoundIds" (TyApp (TyCon "List") (TyCon "Int")))))) ())
-(DData Public "StatedContext" () ((variant "StatedContext" (ConNamed (field "scSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scTypes" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DData Public "StatedContext" () ((variant "StatedContext" (ConNamed (field "scSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scTypes" (TyApp (TyCon "List") (TyCon "Mono"))) (field "scGives" (TyCon "Bool"))))) ())
 (DTypeSig true "predicateSlotsWithoutArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))
 (DFunDef false "predicateSlotsWithoutArgs" ((PVar "slots")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EFieldAccess (EVar "s") "psIface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EFieldAccess (EVar "s") "psBoundIds")))))) (EVar "slots")))
 (DTypeSig true "predicateSlotRowWithoutArgs" (TyFun (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
@@ -4798,7 +4806,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos (TyCon "ScopeId")))) ())
 (DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "HeldWrittenGoal" () ((variant "HeldWrittenGoal" (ConNamed (field "hwContext" (TyCon "WrittenContext")) (field "hwGoal" (TyCon "UObligation")) (field "hwFrozen" (TyApp (TyCon "Option") (TyTuple (TyCon "WrittenContext") (TyCon "UObligation"))))))) ())
-(DData Public "AnnotatedGoal" () ((variant "AnnotatedGoal" (ConNamed (field "agLevel" (TyCon "Int")) (field "agGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "agGoal" (TyCon "UObligation"))))) ())
+(DData Public "AnnotatedGoal" () ((variant "AnnotatedGoal" (ConNamed (field "agContext" (TyCon "WrittenContext")) (field "agGoal" (TyCon "UObligation"))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
@@ -4812,7 +4820,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaundered" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom")))) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
+(DData Public "DeclaredIndices" () ((variant "DeclaredIndices" (ConNamed (field "dxRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "dxAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))) ())
+(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclared" (TyApp (TyCon "Ref") (TyCon "DeclaredIndices"))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
 (DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())

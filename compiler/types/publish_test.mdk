@@ -69,7 +69,7 @@ import types.effect_rows.{Atom(..), EffLabel(..)}
 factsOf : List (String, Param) -> GraphFacts
 factsOf domains = GraphFacts {
   gfDomains = domains,
-  gfAnswering = _ _ => [],
+  gfAnswering = _ _ => ([], []),
 }
 
 manifestRequest : String -> String -> InvocationProtocol -> ManifestRequest

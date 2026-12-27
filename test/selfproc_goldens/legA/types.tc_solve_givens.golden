@@ -1,3 +1,5 @@
+annotatedTypesAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
+answersAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
 contextVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
@@ -29,9 +31,12 @@ projectedGivenOf : GraphCtx -> EvidenceBinderId -> List Int -> Option GivenEntry
 publishMethodPredGivens : ModuleCtx -> Ty -> MethodBodyInstance -> ScopeId -> Unit
 pushGiven : GraphCtx -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit
 registerSlotPredGivens : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> Unit
+slotHasTypes : IfaceRef -> List Mono -> PredicateSlot -> Bool
 slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
 slotsGivenWithin : GraphCtx -> ScopeId -> ScopeId -> List PredicateSlot
-stateContext : ModuleCtx -> ScopeId -> List Mono -> List PredicateSlot -> Unit
+slotsOfContexts : ModuleCtx -> ScopeId -> List StatedContext -> List PredicateSlot
+stateContext : ModuleCtx -> ScopeId -> StatedContext -> Unit
 statedContextsAt : ModuleCtx -> ScopeId -> List StatedContext
 untypedVarIds : List StatedContext -> List Int
 vectorsStating : (PredicateSlot -> Bool) -> List PredicateSlot -> List (List Mono)
+withSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot

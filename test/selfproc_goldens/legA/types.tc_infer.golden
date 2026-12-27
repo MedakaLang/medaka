@@ -27,7 +27,7 @@ builtArgument : TcEnv -> Option Mono -> Mono -> (Expr, Mono) -> Expr -> (Expr, M
 builtAt : TcEnv -> Mono -> Mono -> Bool
 callMeantHelp : TcEnv -> List Pat -> Option String
 calleeName : TcEnv -> Expr -> Option String
-checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> Int -> Int -> Unit
+checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> ScopeId -> Int -> Int -> Unit
 checkAnnotationRow : ModuleCtx -> Ty -> Unit
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
@@ -88,7 +88,7 @@ inferArmGuards : TcEnv -> List Guard -> TcEnv
 inferArmOpening : TcEnv -> Option Mono -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArms : TcEnv -> Option Mono -> Expr -> Mono -> List Arm -> List (Option Loc, Mono)
 inferArrayLit : TcEnv -> List Expr -> Mono
-inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
+inferAscribed : TcEnv -> Expr -> Mono -> Unit
 inferBindingChecked : Bool -> TcEnv -> Option Mono -> List Pat -> Expr -> (Mono, EffRow)
 inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
 inferBinopE : TcEnv -> EvId -> String -> Expr -> Expr -> Mono
@@ -175,6 +175,7 @@ noteDoStatement : DynCtx -> Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
 occurrenceName : Expr -> Option String
 occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 operandSpan : Expr -> Option Loc

@@ -3,7 +3,7 @@ admittedDeclGoal : List MethodRow -> Mono -> IfaceRef -> Option (IfaceRef, List 
 admittedSelection : SiteCtx -> ImplEnv -> String -> Mono -> AdmittedAnswer
 answeredOnlyByBindingHead : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
 answeringRow : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
-answeringTypes : ModuleCtx -> IfaceRef -> List Mono -> List Mono
+answeringTypes : ModuleCtx -> IfaceRef -> List Mono -> (List Mono, List String)
 anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
 arithEntry : Obligation -> List (Ref Route, Mono)
 atInstantiation : ModuleCtx -> MethodInstantiationSubst -> Mono -> Mono
@@ -33,12 +33,8 @@ dispatchMonoOr : String -> Ty -> Mono -> List (String, Mono) -> Option Mono
 dispatchMonosEach : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 enclosingVarIds : Option Int -> List Mono -> List Int
-equateAnnotatedGoals : DynCtx -> Int -> Unit
-equateAnnotation : DynCtx -> Map String Unit -> List PredicateSlot -> List UObligation -> Unit
-equateAnswered : DynCtx -> List PredicateSlot -> ScopeId -> (IfaceRef, List Mono) -> Unit
+equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
 equateGoalIndices : DynCtx -> List UObligation -> Unit
-equateGoalsBeside : DynCtx -> List PredicateSlot -> List UObligation -> Unit
-equateStated : DynCtx -> List PredicateSlot -> List UObligation -> Unit
 evCell : EvDest -> Ref Route
 exactReturnBlockers : List Mono -> List SolverBlocker
 exactReturnDefers : ModuleCtx -> Wanted -> List Mono -> Bool
@@ -66,7 +62,6 @@ goalsMark : GraphCtx -> Unit -> Int
 goalsOfKindIn : GoalKind -> List Obligation -> List Obligation
 goalsOnVar : GoalWindow -> Int -> List Int
 goalsSince : GraphCtx -> Int -> List Obligation
-holdAnnotated : ModuleCtx -> List AnnotatedGoal -> Unit
 ifaceRefBare : String -> IfaceRef
 ifaceRefNone : IfaceRef
 improveAnnotatedGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
@@ -129,7 +124,6 @@ numericReturnRoute : Route -> List Route -> Route
 occurrenceDispatchMonos : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 openIndexIds : List Mono -> (List Int, List Int)
 outerRigidIds : Option Int -> List Mono -> Map String Unit -> Map String Unit
-passAnnotatedGoals : ModuleCtx -> Int -> List Mono
 posedByLocalUses : GraphCtx -> List Int -> Bool
 posing : UObligation -> List Mono -> List PosedPredicate -> Option (List PosedPredicate, Bool)
 predicateHeads : IfaceRef -> List Mono -> List String
@@ -160,7 +154,7 @@ rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowsApart : Mono -> Mono -> Bool
 sameButIndices : IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Bool
 sameTraceEvId : EvId -> EvId -> Bool
-scopeEvidence : ModuleCtx -> List PredicateSlot -> ScopeId -> IfaceRef -> List Mono -> ScopeEvidence
+scopeEvidence : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> ScopeEvidence
 settleDeterminedReads : DynCtx -> (Unit -> Map String Unit) -> (Unit -> Map String Unit) -> (Unit -> List UObligation) -> Unit
 settleLocalGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
 siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool

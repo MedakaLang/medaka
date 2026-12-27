@@ -822,7 +822,7 @@ toShape (SList ((SAtom "abi") :: [written, core, SList params, result, signature
 toShape _ = panic "core_ir_sexp_parse: bad extern ABI"
 
 toManifest : SExp -> CapabilityManifest
-toManifest (SList [SAtom "manifest", mid, binding, protocol, SList atoms]) = CapabilityManifest {
+toManifest (SList ((SAtom "manifest") :: mid :: binding :: protocol :: (SList atoms) :: rest)) = CapabilityManifest {
   request = ManifestRequest {
     entry = EntryKey { moduleId = toStr mid, binding = toStr binding },
     protocol = match protocol
@@ -831,6 +831,9 @@ toManifest (SList [SAtom "manifest", mid, binding, protocol, SList atoms]) = Cap
       _ => panic "core_ir_sexp_parse: bad manifest protocol",
   },
   atoms = map toFrozenAtom atoms,
+  unanswered = match rest
+    [SList goals] => map toStr goals
+    _ => [],
 }
 toManifest other =
   panic ("core_ir_sexp_parse: bad manifest: " ++ sexprToStr other)

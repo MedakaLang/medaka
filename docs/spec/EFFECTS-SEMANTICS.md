@@ -1742,7 +1742,7 @@ performs within `q`, and `f a`, which runs no body, is charged `p` all the same.
 An annotation on an expression or a local value bounds no forcing: the expression is
 evaluated where it stands, as part of the body around it. A row its type leads with,
 written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). A row variable
-in its type is chosen where the expression is used, as a signed binding's is at each
+in its type or its context is chosen where the expression is used, as a signed binding's is at each
 use: a pure lambda annotated `Unit →^q String` runs under a closed row, and one that
 performs `Stdout` or a caller's `e` adds it to the row it runs under. The body of a `test`
 or a `prop` is judged as a binding's body with no written row.
@@ -2205,11 +2205,20 @@ bound, as a residual of the scheme (§4.1)
 (`test/dict_fixtures/goal-context-row-included.mdk`,
 `test/dict_fixtures/goal-context-row-included-rejected.mdk`).
 
-The rows and authorities that a written context names are the signature's own, declared as those
+The rows and authorities that a written context names are its declaration's own, declared as those
 of its type are, though its type names none of them: rigid in the body, and quantified, so that
 each use answers the context at its own
 (`test/dict_fixtures/goal-stated-index-each-use.mdk`,
-`test/dict_fixtures/goal-stated-index-each-use-rejected.mdk`).
+`test/dict_fixtures/goal-stated-index-each-use-rejected.mdk`). That is one rule for every
+declaration that can write a context: the signature of a binding, the type of an interface's
+method, for the body an instance supplies and for a default body alike
+(`test/dict_fixtures/contract-method-row.mdk`,
+`test/dict_fixtures/contract-method-row-rejected.mdk`,
+`test/dict_fixtures/contract-default-row-rejected.mdk`), and the `requires` of an instance, for
+each of its methods (`test/dict_fixtures/contract-requires-row.mdk`,
+`test/dict_fixtures/contract-requires-row-rejected.mdk`). An expression annotation is no such
+declaration: its type variables are its own to declare, and its rows and authorities are chosen
+at the use (§5.1).
 
 **Goals that are one.** Two goals an unsigned binding carries are one goal, with one dictionary
 and one instance of each index, when they are the same but for variables that are *the goal's
@@ -2353,10 +2362,14 @@ predicate in scope and no instance does, the predicate is the evidence and the g
 rows and authorities: `g : Conv a b (Job e) => a -> b -> <e> Int` with
 `g x w = work (conv x w)` runs `e` (`test/dict_fixtures/goal-answered-by-given.mdk`,
 `test/dict_fixtures/goal-answered-by-given-rejected.mdk`,
-`test/dict_fixtures/goal-two-givens-rejected.mdk`). An annotation states every goal over the
-variables it declares, so the scheme of an annotated local carries no other: such a goal takes
-the row of the annotation's predicate of its types, or its least one where no predicate has them
-(`test/dict_fixtures/goal-annotated-local.mdk`,
+`test/dict_fixtures/goal-two-givens-rejected.mdk`). An annotation's context states every goal over the
+type variables the annotation declares that no instance answers as it stands, and is no evidence for
+one: a goal that neither covers is refused (DICT-SEMANTICS §4.1), and one whose types a single
+predicate has takes that predicate's rows and authorities. The enclosing binder discharges it where
+the expression is used. A goal of an unsigned local inside the annotated expression is held to the
+same context (`test/dict_fixtures/goal-annotated-nested-let.mdk`,
+`test/dict_fixtures/goal-annotated-nested-let-rejected.mdk`,
+`test/dict_fixtures/goal-annotated-local.mdk`,
 `test/dict_fixtures/goal-annotated-local-rejected.mdk`). A goal a given answers is not also reduced through an instance. The rule
 is the same for a given written in a signature, one an impl `requires`, one
 reached through a superinterface, and for a goal whose other arguments are still
@@ -2513,7 +2526,13 @@ declared variance (§6.4). Starting positive at the entry's type:
   an invariant argument is, and so is each goal that shares a variable with it. An
   authority so determined is not known, so its label is charged whole.
   `plugin k = work (conv k (Job loud))` has the manifest `Stdout`, by its
-  goal, though its own row is a variable.
+  goal, though its own row is a variable. Every goal of the entry's scheme is read so,
+  one whose arguments are all variables included.
+- a goal that names a variable in a charged position, and that no instance in the
+  program could answer, is unanswered: a module that imports these can declare its
+  instance, and that instance can perform any effect. No list of labels covers it, so
+  `manifest` prints it as `# unresolved` under the labels, and every policy refuses the
+  entry.
 
 `manifest` and `check-policy` share this summary
 (`compiler/types/effect_invocation.mdk`).

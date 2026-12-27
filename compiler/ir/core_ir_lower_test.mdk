@@ -140,6 +140,7 @@ holdsPLoc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 clockManifest : CapabilityManifest
 clockManifest = CapabilityManifest {
+  unanswered = [],
   request = ManifestRequest {
     entry = EntryKey { moduleId = "source", binding = "dead" },
     protocol = HostInvocation,

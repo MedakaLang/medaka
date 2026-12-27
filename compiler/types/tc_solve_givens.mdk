@@ -33,6 +33,7 @@ import types.tc_mono.{
   monoUnboundIds,
   monoVecSameGiven,
   oblArgKey,
+  typeArgKey,
 }
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_env.{oblIfaceKey, sameIfaceDecl, superLookup}
@@ -210,6 +211,16 @@ slotStates iface args slot = match slot.psArgs
       && monoVecSameGiven slotArgs args
   PSArgsUnknown => False
 
+-- Whether [slot] is of the predicate [iface args] but for rows and authorities.
+export
+slotHasTypes : IfaceRef -> List Mono -> PredicateSlot -> Bool
+slotHasTypes iface args slot = match slot.psArgs
+  PSArgsKnown slotArgs =>
+    iface.irName /= ""
+      && sameIfaceDecl slot.psIface iface
+      && map typeArgKey slotArgs == map typeArgKey args
+  PSArgsUnknown => False
+
 export
 predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
 predicateSlotKnownArgs PSArgsUnknown = []
@@ -274,19 +285,22 @@ givenVectorAt gctx iface args scope =
 -- dictionary parameters and the surviving variables they are filed under are known;
 -- the predicates themselves are the declaration's, and a scope that closes inside the
 -- body already reads its goals' authorities against them (`settleGoalQualifiers`).
+-- [context] is an annotation's (`scGives`) or a declaration's.  It is noted with the
+-- supers of its predicates: every goal of the body is read against them.
 export
-stateContext : ModuleCtx -> ScopeId -> List Mono -> List PredicateSlot -> Unit
-stateContext _mctx _ _ [] = ()
-stateContext mctx scope types slots =
-  mctx.mcCells.statedContextRef :=
-    Map.insert
-      (Scopes.scopeOrdinal scope)
-      StatedContext { scSlots = slots, scTypes = types }
-      mctx.mcCells.statedContextRef.value
+stateContext : ModuleCtx -> ScopeId -> StatedContext -> Unit
+stateContext mctx scope context =
+  if not (isEmpty context.scSlots) then
+    mctx.mcCells.statedContextRef :=
+      Map.insert
+        (Scopes.scopeOrdinal scope)
+        { context | scSlots = withSupers mctx context.scSlots }
+        mctx.mcCells.statedContextRef.value
 
--- The vectors that answer the goal [iface args], one per type: those of the contexts
--- stated on [scope]'s chain and their supers, then those of the givens registered so
--- far.
+-- The vectors a goal [iface args] is held to, one per type: those of the innermost
+-- annotation around it that states it, and with none the ones that answer it
+-- (`answersAt`).
+-- lint-disable-next-line rule-param-clump
 export
 contextVectorsAt : ModuleCtx ->
   IfaceRef ->
@@ -294,7 +308,55 @@ contextVectorsAt : ModuleCtx ->
   ScopeId ->
   List (List Mono)
 contextVectorsAt mctx iface args scope =
-  vectorsStating (slotStates iface args) (contextSlotsAt mctx scope)
+  let written =
+    statedContextsAt mctx scope
+      |> filter (c => not c.scGives)
+      |> map (c => vectorsStating (slotStates iface args) c.scSlots)
+  optionOrElse
+    (_ => answersAt mctx iface args scope)
+    (find (vectors => not (isEmpty vectors)) written)
+
+-- The vectors of the goal's types that the innermost annotation around [scope] and inside
+-- the open scope writes, where none of them states the goal itself.  The annotation has
+-- closed, so the goal is one of them once its rows and authorities are solved.
+export
+annotatedTypesAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List (List Mono)
+annotatedTypesAt mctx iface args scope =
+  let stated = mctx.mcCells.statedContextRef.value
+  if Map.isEmpty stated then
+    []
+  else
+    let store = currentScopeStore mctx.mcGraph ()
+    let open = match mctx.mcCells.currentScope.value
+      Scopes.ScopeOpen current => Scopes.visibleChain store current
+      Scopes.ScopeClosed => []
+    let written =
+      Scopes.visibleChain store scope
+        |> takeWhile (i => not (elem i open))
+        |> filterMap (i => Map.get i stated)
+        |> filter (c => not c.scGives)
+        |> map (c => filter (slotHasTypes iface args) c.scSlots)
+    match find (slots => not (isEmpty slots)) written
+      Some slots if not (any (slotStates iface args) slots) =>
+        map (s => predicateSlotKnownArgs s.psArgs) slots
+      _ => []
+
+-- The vectors that answer the goal [iface args], one per type: those of the contexts
+-- declared on [scope]'s chain and their supers, then those of the givens registered so
+-- far.
+export
+answersAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
+answersAt mctx iface args scope =
+  vectorsStating
+    (slotStates iface args)
+    (slotsOfContexts
+      mctx
+      scope
+      (filter (c => c.scGives) (statedContextsAt mctx scope)))
 
 -- The vector of each predicate of [iface] in the same contexts that the open goal [args]
 -- could still become.  One whose every variable is missing from the types its
@@ -357,9 +419,19 @@ vectorsStating wanted slots =
 
 contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
 contextSlotsAt mctx scope =
-  let slots = flatMap (c => c.scSlots) (statedContextsAt mctx scope)
-  flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+  slotsOfContexts mctx scope (statedContextsAt mctx scope)
+
+slotsOfContexts : ModuleCtx ->
+  ScopeId ->
+  List StatedContext ->
+  List PredicateSlot
+slotsOfContexts mctx scope contexts =
+  flatMap (c => c.scSlots) contexts
     ++ map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)
+
+withSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot
+withSupers mctx slots =
+  flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool

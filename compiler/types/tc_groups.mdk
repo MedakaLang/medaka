@@ -151,7 +151,6 @@ import types.tc_solve_entail.{
 }
 import types.tc_solve.{
   determineByUniqueInstance,
-  equateAnnotatedGoals,
   equateGoalIndices,
   determinePrerequisite,
   goalVarsAllHeld,
@@ -1354,7 +1353,6 @@ determineGoals : ModuleCtx ->
 determineGoals mctx unownedIds quantified obls =
   sweep ()
   let dyn = dynFor mctx
-  equateAnnotatedGoals dyn (mctx.mcCells.currentLevel.value + 2)
   equateGoalIndices dyn obls
   where
     sweep () =
@@ -1908,7 +1906,7 @@ sccSchemes env _sigs _isLetrec supplied residuals index0 verdicts =
       let inferred =
         genBindingRestricted
           env.teDyn
-          (IdMap.union member.smDeclaredAuths.value supplied)
+          (IdMap.union member.smDeclared.value.dxAuths supplied)
           (residualsOf index residuals)
           isVal
           (memberForce member)

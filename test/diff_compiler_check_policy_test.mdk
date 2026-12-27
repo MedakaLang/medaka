@@ -510,6 +510,35 @@ test "diff_compiler_check_policy: the route leaves a recursion for the function 
     Ok (code, out, err) =>
       fail "recursive route: exited \{intToString code}, want 1: \{out}\{err}"
 
+-- An importer can declare the instance no module here has, so no policy covers what it performs.
+test "diff_compiler_check_policy: a goal no instance answers is refused by every policy" =
+  let file = "test/check_policy_fixtures/bare_goal_plugin.mdk"
+  let everything =
+    "Clock,Env,Exec,FileLink,FileRead,FileWrite,Net,Rand,Signal,Stderr,Stdin,Stdout"
+  let refused fn allow words = refuseCase fn file allow fn "rejected." words
+  let accepted fn =
+    let argv = ["check-policy", underRoot file, "--allow", "Clock", "--fn", fn]
+    match boundedVerb (medakaBin ()) argv
+      Ok (code, out, _) =>
+        expectEqual (0, True) (code, contains "accepted." out)
+      Err e => fail "\{fn}: could not spawn: \{e}"
+  expectEach [
+    (
+      "a goal over variables alone",
+      refused "bare" "Clock" "Not permitted by policy {Clock}",
+    ),
+    (
+      "no instance",
+      refused "unanswered" everything "no instance in the program answers",
+    ),
+    (
+      "no instance, over variables alone",
+      refused "unansweredBare" everything "no instance in the program answers",
+    ),
+    ("the context writes the row", accepted "closed"),
+    ("a goal over the argument alone", accepted "compared"),
+  ]
+
 -- The #2047 control flips only entry presence and must still accept.
 test "diff_compiler_check_policy: a variable of the entry's context is what an instance gives it" =
   let file = "test/check_policy_fixtures/context_row_plugin.mdk"

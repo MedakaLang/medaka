@@ -112,6 +112,7 @@ test "manifest serialization retains protocols origins domains variables joins a
     },
   ]
   let manifest protocol = CapabilityManifest {
+    unanswered = [],
     request = ManifestRequest {
       entry = EntryKey { moduleId = "source", binding = "dead" },
       protocol = protocol,

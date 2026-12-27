@@ -8089,6 +8089,100 @@ table = [
     codes = [Present "T-MISSING-CONSTRAINT"],
   },
   Row {
+    entry = "contract-method-row.mdk",
+    label =
+      "EFFECTS §6.9: a row a method's context names is each use's own. Hand-derived: 3 + 7 + 3 + 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\nloud\n20\n",
+    codes = [],
+  },
+  Row {
+    entry = "contract-method-row-rejected.mdk",
+    label = "EFFECTS §6.9: and rigid in the body an instance supplies",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LAUNDER"],
+  },
+  Row {
+    entry = "contract-default-row-rejected.mdk",
+    label = "EFFECTS §6.9: and in a default body",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LAUNDER"],
+  },
+  Row {
+    entry = "contract-method-authority.mdk",
+    label =
+      "EFFECTS §6.9: an authority a method's context names is the argument's. Hand-derived: unset, 5",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    codes = [],
+  },
+  Row {
+    entry = "contract-method-authority-rejected.mdk",
+    label = "EFFECTS §6.9: and rigid in the body",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY"],
+  },
+  Row {
+    entry = "contract-requires-row.mdk",
+    label =
+      "EFFECTS §6.9: a row an instance's requires names is the head's. Hand-derived: 3 + 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n10\n",
+    codes = [],
+  },
+  Row {
+    entry = "contract-requires-row-rejected.mdk",
+    label = "EFFECTS §6.9: and rigid in the instance's methods",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LAUNDER"],
+  },
+  Row {
+    entry = "goal-annotated-nested-let.mdk",
+    label =
+      "EFFECTS §6.9: a local inside an annotated one poses the annotation's goal. Hand-derived: 1 + 4",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-annotated-nested-let-rejected.mdk",
+    label = "EFFECTS §6.9: and no goal at another authority",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
     entry = "goal-signed-least-row.mdk",
     label =
       "EFFECTS §6.9: a goal a signed body answers is not carried, so its row is least. Hand-derived: 7",
@@ -8132,7 +8226,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 727
+tableRows = 736
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

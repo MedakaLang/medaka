@@ -1,5 +1,5 @@
 # META
-source_lines=237
+source_lines=252
 stages=DESUGAR,MARK
 # SOURCE
 -- The invocation summary: the effects a host can make an entry perform.
@@ -40,15 +40,25 @@ import types.effect_rows.{
   Atom, EffRow, atomAuth, atomsUnion, effrowLabels, effvarId, rowFlat
 }
 import support.util.{joinWith}
-import list.{partition}
+import list.{partition, unique}
 import map as M
 import map.{Map}
 
 -- A goal of a scheme's context: its types, and those that the instances able to answer it
--- are declared at.
+-- are declared at.  [cgUnanswered] are those of it and of the goals below it that no instance
+-- of the program is able to answer, as written.
 public export data ContextGoal = ContextGoal {
   cgArgs : List Mono,
   cgAnswered : List Mono,
+  cgUnanswered : List String,
+}
+
+-- What a host can reach through an entry: the atoms it performs, and the goals of its context
+-- that decide what more it does while no instance of the program answers them.  A module that
+-- imports the entry's can declare one, which may give a value that performs anything.
+public export data Invocation = Invocation {
+  ivAtoms : List Atom,
+  ivUnanswered : List String,
 }
 
 public export data Variance = VCo | VContra | VInv
@@ -65,37 +75,42 @@ public export data InvocationOps = InvocationOps {
   headKey : Mono -> String,
 }
 
--- The atoms a host can reach through [scheme]: its forcing row, and every
--- row charged by the walk above.
+-- What a host can reach through [scheme]: its forcing row, and every row charged by the walk
+-- above.
 export
-invocationSummary : InvocationOps -> List ContextGoal -> Scheme -> List Atom
+invocationSummary : InvocationOps -> List ContextGoal -> Scheme -> Invocation
 invocationSummary ops context (Forall _ _ _ _ force mono) =
   let (Walk atoms open _) =
     reach ops VCo mono (chargeRow VCo force (Walk [] M.empty M.empty))
-  chargeContext ops context open atoms
+  chargeContext ops context open Invocation {
+    ivAtoms = atoms,
+    ivUnanswered = [],
+  }
 
--- [atoms] with those of each goal of [context] that names a variable of [open], and then
+-- [reached] with what each goal of [context] that names a variable of [open] adds, and then
 -- of each that names a variable of such a goal.
 -- A type an instance gives a variable can stand anywhere in one, so each is read as an
 -- invariant slot is.
 chargeContext : InvocationOps ->
   List ContextGoal ->
   Map Int Unit ->
-  List Atom ->
-  List Atom
-chargeContext ops context open atoms =
+  Invocation ->
+  Invocation
+chargeContext ops context open reached =
   let names (_, vars) = any (v => M.has v open) (M.keys vars)
   match partition names (map (g => (g, variablesOf g.cgArgs)) context)
-    ([], _) => atoms
+    ([], _) => reached
     (charged, rest) =>
       let types = flatMap ((g, _) => g.cgArgs ++ g.cgAnswered) charged
       let (Walk performed _ _) =
         reachAll ops VInv types (Walk [] M.empty M.empty)
-      chargeContext
-        ops
-        (map fst rest)
-        (M.unions (open :: map snd charged))
-        (atomsUnion atoms performed)
+      chargeContext ops (map fst rest) (M.unions
+        (open :: map snd charged)) Invocation {
+        ivAtoms = atomsUnion reached.ivAtoms performed,
+        ivUnanswered =
+          unique
+            (reached.ivUnanswered ++ flatMap ((g, _) => g.cgUnanswered) charged),
+      }
 
 -- The variables of [types], each by the one number it has among types, rows and
 -- authorities.
@@ -245,16 +260,17 @@ varianceTag VInv = "="
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authVars" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" false) (mem "atomAuth" false) (mem "atomsUnion" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "unique" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DData Public "ContextGoal" () ((variant "ContextGoal" (ConNamed (field "cgArgs" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgAnswered" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DData Public "ContextGoal" () ((variant "ContextGoal" (ConNamed (field "cgArgs" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgAnswered" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgUnanswered" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "Invocation" () ((variant "Invocation" (ConNamed (field "ivAtoms" (TyApp (TyCon "List") (TyCon "Atom"))) (field "ivUnanswered" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "Variance" () ((variant "VCo" (ConPos)) (variant "VContra" (ConPos)) (variant "VInv" (ConPos))) ())
 (DData Public "InvocationOps" () ((variant "InvocationOps" (ConNamed (field "headVariances" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))) (field "appliedFields" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))) (field "headKey" (TyFun (TyCon "Mono") (TyCon "String")))))) ())
-(DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "invocationSummary" ((PVar "ops") (PVar "context") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PCon "Walk" (PVar "atoms") (PVar "open") PWild) (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EApp (EVar "chargeRow") (EVar "VCo")) (EVar "force")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EVar "context")) (EVar "open")) (EVar "atoms")))))
-(DTypeSig false "chargeContext" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))))
-(DFunDef false "chargeContext" ((PVar "ops") (PVar "context") (PVar "open") (PVar "atoms")) (EBlock (DoLet false true (PVar "names") (ELam ((PTuple PWild (PVar "vars"))) (EApp (EApp (EVar "any") (ELam ((PVar "v")) (EApp (EApp (EVar "M.has") (EVar "v")) (EVar "open")))) (EApp (EVar "M.keys") (EVar "vars"))))) (DoExpr (EMatch (EApp (EApp (EVar "partition") (EVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "variablesOf") (EFieldAccess (EVar "g") "cgArgs"))))) (EVar "context"))) (arm (PTuple (PList) PWild) () (EVar "atoms")) (arm (PTuple (PVar "charged") (PVar "rest")) () (EBlock (DoLet false false (PVar "types") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EBinOp "++" (EFieldAccess (EVar "g") "cgArgs") (EFieldAccess (EVar "g") "cgAnswered")))) (EVar "charged"))) (DoLet false false (PCon "Walk" (PVar "performed") PWild PWild) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "VInv")) (EVar "types")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "rest"))) (EApp (EVar "M.unions") (EBinOp "::" (EVar "open") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "charged"))))) (EApp (EApp (EVar "atomsUnion") (EVar "atoms")) (EVar "performed"))))))))))
+(DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyCon "Scheme") (TyCon "Invocation")))))
+(DFunDef false "invocationSummary" ((PVar "ops") (PVar "context") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PCon "Walk" (PVar "atoms") (PVar "open") PWild) (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EApp (EVar "chargeRow") (EVar "VCo")) (EVar "force")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EVar "context")) (EVar "open")) (ERecordCreate "Invocation" ((fa "ivAtoms" (EVar "atoms")) (fa "ivUnanswered" (EListLit))))))))
+(DTypeSig false "chargeContext" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "Invocation") (TyCon "Invocation"))))))
+(DFunDef false "chargeContext" ((PVar "ops") (PVar "context") (PVar "open") (PVar "reached")) (EBlock (DoLet false true (PVar "names") (ELam ((PTuple PWild (PVar "vars"))) (EApp (EApp (EVar "any") (ELam ((PVar "v")) (EApp (EApp (EVar "M.has") (EVar "v")) (EVar "open")))) (EApp (EVar "M.keys") (EVar "vars"))))) (DoExpr (EMatch (EApp (EApp (EVar "partition") (EVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "variablesOf") (EFieldAccess (EVar "g") "cgArgs"))))) (EVar "context"))) (arm (PTuple (PList) PWild) () (EVar "reached")) (arm (PTuple (PVar "charged") (PVar "rest")) () (EBlock (DoLet false false (PVar "types") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EBinOp "++" (EFieldAccess (EVar "g") "cgArgs") (EFieldAccess (EVar "g") "cgAnswered")))) (EVar "charged"))) (DoLet false false (PCon "Walk" (PVar "performed") PWild PWild) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "VInv")) (EVar "types")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "rest"))) (EApp (EVar "M.unions") (EBinOp "::" (EVar "open") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "charged"))))) (ERecordCreate "Invocation" ((fa "ivAtoms" (EApp (EApp (EVar "atomsUnion") (EFieldAccess (EVar "reached") "ivAtoms")) (EVar "performed"))) (fa "ivUnanswered" (EApp (EVar "unique") (EBinOp "++" (EFieldAccess (EVar "reached") "ivUnanswered") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EFieldAccess (EVar "g") "cgUnanswered"))) (EVar "charged")))))))))))))))
 (DTypeSig false "variablesOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "variablesOf" ((PVar "types")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "addVariables") (EVar "t")) (EVar "acc")))) (EVar "M.empty")) (EVar "types")))
 (DTypeSig false "addVariables" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
@@ -310,16 +326,17 @@ varianceTag VInv = "="
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authVars" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" false) (mem "atomAuth" false) (mem "atomsUnion" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "unique" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DData Public "ContextGoal" () ((variant "ContextGoal" (ConNamed (field "cgArgs" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgAnswered" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
+(DData Public "ContextGoal" () ((variant "ContextGoal" (ConNamed (field "cgArgs" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgAnswered" (TyApp (TyCon "List") (TyCon "Mono"))) (field "cgUnanswered" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "Invocation" () ((variant "Invocation" (ConNamed (field "ivAtoms" (TyApp (TyCon "List") (TyCon "Atom"))) (field "ivUnanswered" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "Variance" () ((variant "VCo" (ConPos)) (variant "VContra" (ConPos)) (variant "VInv" (ConPos))) ())
 (DData Public "InvocationOps" () ((variant "InvocationOps" (ConNamed (field "headVariances" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))) (field "appliedFields" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))) (field "headKey" (TyFun (TyCon "Mono") (TyCon "String")))))) ())
-(DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "invocationSummary" ((PVar "ops") (PVar "context") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PCon "Walk" (PVar "atoms") (PVar "open") PWild) (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EApp (EVar "chargeRow") (EVar "VCo")) (EVar "force")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EVar "context")) (EVar "open")) (EVar "atoms")))))
-(DTypeSig false "chargeContext" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))))
-(DFunDef false "chargeContext" ((PVar "ops") (PVar "context") (PVar "open") (PVar "atoms")) (EBlock (DoLet false true (PVar "names") (ELam ((PTuple PWild (PVar "vars"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "v")) (EApp (EApp (EVar "M.has") (EVar "v")) (EVar "open")))) (EApp (EVar "M.keys") (EVar "vars"))))) (DoExpr (EMatch (EApp (EApp (EVar "partition") (EVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "variablesOf") (EFieldAccess (EVar "g") "cgArgs"))))) (EVar "context"))) (arm (PTuple (PList) PWild) () (EVar "atoms")) (arm (PTuple (PVar "charged") (PVar "rest")) () (EBlock (DoLet false false (PVar "types") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EBinOp "++" (EFieldAccess (EVar "g") "cgArgs") (EFieldAccess (EVar "g") "cgAnswered")))) (EVar "charged"))) (DoLet false false (PCon "Walk" (PVar "performed") PWild PWild) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "VInv")) (EVar "types")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "rest"))) (EApp (EVar "M.unions") (EBinOp "::" (EVar "open") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "charged"))))) (EApp (EApp (EVar "atomsUnion") (EVar "atoms")) (EVar "performed"))))))))))
+(DTypeSig true "invocationSummary" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyCon "Scheme") (TyCon "Invocation")))))
+(DFunDef false "invocationSummary" ((PVar "ops") (PVar "context") (PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EBlock (DoLet false false (PCon "Walk" (PVar "atoms") (PVar "open") PWild) (EApp (EApp (EApp (EApp (EVar "reach") (EVar "ops")) (EVar "VCo")) (EVar "mono")) (EApp (EApp (EApp (EVar "chargeRow") (EVar "VCo")) (EVar "force")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EVar "context")) (EVar "open")) (ERecordCreate "Invocation" ((fa "ivAtoms" (EVar "atoms")) (fa "ivUnanswered" (EListLit))))))))
+(DTypeSig false "chargeContext" (TyFun (TyCon "InvocationOps") (TyFun (TyApp (TyCon "List") (TyCon "ContextGoal")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "Invocation") (TyCon "Invocation"))))))
+(DFunDef false "chargeContext" ((PVar "ops") (PVar "context") (PVar "open") (PVar "reached")) (EBlock (DoLet false true (PVar "names") (ELam ((PTuple PWild (PVar "vars"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "v")) (EApp (EApp (EVar "M.has") (EVar "v")) (EVar "open")))) (EApp (EVar "M.keys") (EVar "vars"))))) (DoExpr (EMatch (EApp (EApp (EVar "partition") (EVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "variablesOf") (EFieldAccess (EVar "g") "cgArgs"))))) (EVar "context"))) (arm (PTuple (PList) PWild) () (EVar "reached")) (arm (PTuple (PVar "charged") (PVar "rest")) () (EBlock (DoLet false false (PVar "types") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EBinOp "++" (EFieldAccess (EVar "g") "cgArgs") (EFieldAccess (EVar "g") "cgAnswered")))) (EVar "charged"))) (DoLet false false (PCon "Walk" (PVar "performed") PWild PWild) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "VInv")) (EVar "types")) (EApp (EApp (EApp (EVar "Walk") (EListLit)) (EVar "M.empty")) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "chargeContext") (EVar "ops")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "rest"))) (EApp (EVar "M.unions") (EBinOp "::" (EVar "open") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "charged"))))) (ERecordCreate "Invocation" ((fa "ivAtoms" (EApp (EApp (EVar "atomsUnion") (EFieldAccess (EVar "reached") "ivAtoms")) (EVar "performed"))) (fa "ivUnanswered" (EApp (EVar "unique") (EBinOp "++" (EFieldAccess (EVar "reached") "ivUnanswered") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "g") PWild)) (EFieldAccess (EVar "g") "cgUnanswered"))) (EVar "charged")))))))))))))))
 (DTypeSig false "variablesOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "variablesOf" ((PVar "types")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "addVariables") (EVar "t")) (EVar "acc")))) (EVar "M.empty")) (EVar "types")))
 (DTypeSig false "addVariables" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))

@@ -606,14 +606,21 @@ shapeSexp shape = node "abi" [
 ]
 
 manifestSexp : CapabilityManifest -> String
-manifestSexp manifest = node "manifest" [
-  escStr manifest.request.entry.moduleId,
-  escStr manifest.request.entry.binding,
-  match manifest.request.protocol
-    HostInvocation => "host"
-    ExecutedMain => "executed",
-  slist (map frozenAtomSexp manifest.atoms),
-]
+manifestSexp manifest =
+  let unanswered = match manifest.unanswered
+    [] => []
+    goals => [slist (map escStr goals)]
+  node
+    "manifest"
+    ([
+        escStr manifest.request.entry.moduleId,
+        escStr manifest.request.entry.binding,
+        match manifest.request.protocol
+          HostInvocation => "host"
+          ExecutedMain => "executed",
+        slist (map frozenAtomSexp manifest.atoms),
+      ]
+      ++ unanswered)
 
 frozenAtomSexp : FrozenAtom -> String
 frozenAtomSexp atom = node "atom" [

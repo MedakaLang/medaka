@@ -13,7 +13,6 @@ indexIds : Mono -> Map Int Unit -> Map Int Unit
 indexVarKey : Int -> Int
 indexedGoals : ModuleCtx -> Int -> List UObligation -> List (UObligation, List Mono)
 indicesBeside : Mono -> Map Int Unit -> Map Int Unit
-indicesBut : GoalIndices -> GoalIndices -> GoalIndices
 indicesIn : List Mono -> GoalIndices
 joinAlike : ModuleCtx -> AlikeComponents -> Unit
 joinAlikeGoals : ModuleCtx -> List Mono -> Unit
@@ -42,6 +41,5 @@ reachedGoals : OpenGoalGraph -> Map Int Unit -> Map Int Unit -> List Int -> Map 
 schemeRowIds : Scheme -> List Int
 scopeOfTypes : ModuleCtx -> Int -> List Mono -> Map Int Unit -> ScopeTypes
 suppliedByContext : ModuleCtx -> List Mono -> List UObligation -> Map Int Unit
-withContextSources : List Mono -> Scheme -> Scheme
 withRelatedAuths : ModuleCtx -> Int -> GoalIndices -> GoalIndices
 withoutDeclared : ModuleCtx -> Int -> GoalIndices -> GoalIndices

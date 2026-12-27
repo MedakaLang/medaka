@@ -46,14 +46,10 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   oncePerVars,
-  authRoots,
-  authRowRoots,
   containerParamScalarArg,
   monoUnboundIds,
   containsI,
   domainIsTupleOfArity,
-  effectRoots,
-  effectRowRoots,
   expectedParamTypes,
   funArity,
   headMonoNode,
@@ -181,12 +177,12 @@ import types.tc_decls.{
 import types.tc_solve.{
   determineKeeping,
   goalsMark,
-  equateAnnotation,
+  equateGoalIndices,
   improveAnnotatedGoals,
   isLocalAbsName,
   pushLocalDictApp,
+  uOblArgs,
 }
-import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
 import types.tc_solve_check.{
   localAbsSlots,
   checkWrittenContext,
@@ -197,8 +193,11 @@ import types.tc_solve_check.{
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
-import types.tc_carried.{withContextSources}
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
+  declareContract,
+  instantiatedIndices,
   finishValueEffectsKeeping,
   beginEffectSummaryScope,
   collectProducedSummary,
@@ -3128,15 +3127,15 @@ storedAt env members elem =
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty
   | isEmptyL (tyVarNames ty) =
-    let (annot, _, _) = inferAscribed env e ty
+    checkAnnotationRow env.teDyn.dcModule ty
+    let (annot, _, _) = astTypeFreshTbl env.teDyn.dcModule ty
+    inferAscribed env e annot
     annot
   | otherwise = inferAnnotOverVars env e ty
 
--- [e] at the type [ty] writes, with [ty]'s type variables, and its rows and authorities.
-inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
-inferAscribed env e ty =
-  checkAnnotationRow env.teDyn.dcModule ty
-  let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
+-- [e] at [annot], the type an annotation writes.
+inferAscribed : TcEnv -> Expr -> Mono -> Unit
+inferAscribed env e annot =
   -- The written type is known before the expression is inferred, so an annotated
   -- lambda takes its parameters' types and its result's from it, as a signed
   -- binding's does.
@@ -3146,7 +3145,6 @@ inferAscribed env e ty =
   -- not of the written type is no fault of the monad of a do-chain around it.
   let apart = { env | teDyn = { env.teDyn | dcDo = None } }
   argumentIntoOrd True apart (Some e) annot t
-  (annot, written, sigVars)
 
 -- An annotation with type variables.  It is inferred one level in, so a variable that met
 -- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
@@ -3158,7 +3156,11 @@ inferAnnotOverVars env e ty =
   let callN0 = wMark mctx.mcCells.obls
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
-  let (annot, written, sigVars) = inferAscribed env e ty
+  checkAnnotationRow mctx ty
+  let (annot, written, sigVars) = astTypeFreshTbl mctx ty
+  let given = writtenPredicates mctx ty written sigVars
+  let scope = openAnnotationScope mctx annot given
+  inferAscribed env e annot
   -- A join recorded in the expression can equate one of the annotation's variables with
   -- another type.
   settlePendingJoins env.teDyn mctx.mcCells.currentLevel.value
@@ -3172,20 +3174,46 @@ inferAnnotOverVars env e ty =
   -- The annotation's variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as
   -- its quantified variables, and one that does not leaves them to its binder.
-  let given = writtenPredicates mctx ty written sigVars
-  checkAnnotatedGoals env (ty, own, given) oblN0 callN0
+  checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0
+  if isNonEmptyL given then closeScope mctx ()
   exitLevel mctx ()
   lowerToCurrent mctx annot
   annot
 
+-- The scope of the goals of an expression annotated with [annot] in the context [given]:
+-- one of its own when there is a context.
+openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
+openAnnotationScope mctx _ [] = captureScope mctx ()
+openAnnotationScope mctx annot given =
+  let parent = captureScope mctx ()
+  let store = currentScopeStore mctx.mcGraph ()
+  let scope =
+    Scopes.freshScope
+      store
+      (Some parent)
+      mctx.mcCells.currentLevel.value
+      (Scopes.scopeFrame store parent).sfModuleId
+      AnnotationOwner
+  let _ = declareContract mctx DeclaredContract {
+    dclBy = ByAnnotation,
+    dclScope = scope,
+    dclHeads = [],
+    dclType = annot,
+    dclForce = pureRow,
+    dclContext = given,
+  }
+  openScope mctx scope
+  scope
+
 -- Holds the goals recorded since the marks to an annotation: its type, its own variables
--- and the predicates its context states.
+-- and the predicates its context states, in [scope].
 checkAnnotatedGoals : TcEnv ->
   (Ty, List (String, Mono), List PredicateSlot) ->
+  ScopeId ->
   Int ->
   Int ->
   Unit
-checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
+checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0 =
   let mctx = env.teDyn.dcModule
   let annotation = [("", ty, own)]
   let declared = sccProtectedSignatureIds annotation
@@ -3196,11 +3224,17 @@ checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
       wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
     let givens = withKnownSupers mctx given
     improveAnnotatedGoals env.teDyn declared goals
-    equateAnnotation env.teDyn declared givens goals
+    let mentionsOwn args =
+      anyList
+        (id => omHasKey (intToString id) declared)
+        (flatMap monoUnboundIds args)
+    equateGoalIndices
+      env.teDyn
+      (filterList (uOblArgs mctx.mcGraph >> mentionsOwn) goals)
     checkWrittenContext
       mctx
       WrittenContext {
-        wcBinder = DeclaredByAnnotation (captureScope mctx ()),
+        wcBinder = DeclaredByAnnotation scope,
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
@@ -3831,16 +3865,19 @@ preunifySigsEx mctx xs0 = go xs0
           noteDeclaration mctx member.smScope tvs None
           let contextArgs =
             constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs
-          -- a caller chooses what the context alone names too
-          let stated = signedMono :: flatMap identity contextArgs
-          let valueRows = fold (acc t => effectRoots t acc) Map.empty stated
-          let valueAuths = fold (acc t => authRoots t acc) Map.empty stated
+          let ifaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs
+          let contract = DeclaredContract {
+            dclBy = ByDeclaration,
+            dclScope = member.smScope,
+            dclHeads = [],
+            dclType = signedMono,
+            dclForce = optionOr pureRow forceBound,
+            dclContext = declaredPredicateSlots ifaceMonos contextArgs,
+          }
+          let named = instantiatedIndices contract
           member.smDeclaredVars :=
-            declaredVarMonos tvs (sigVarsIn valueRows valueAuths sigVars)
-          member.smDeclaredRoots :=
-            effectRowRoots (optionOr pureRow forceBound) valueRows
-          member.smDeclaredAuths :=
-            authRowRoots (optionOr pureRow forceBound) valueAuths
+            declaredVarMonos tvs (sigVarsIn named.dxRows named.dxAuths sigVars)
+          member.smDeclared := declareContract mctx contract
           member.smForceBound := forceBound
           member.smRecursive :=
             Some
@@ -3853,14 +3890,9 @@ preunifySigsEx mctx xs0 = go xs0
             crName = m,
             crScope = member.smScope,
             crSigVars = sigVars,
-            crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
+            crIfaceMonos = ifaceMonos,
             crArgVecs = contextArgs,
           }
-          stateContext
-            mctx
-            member.smScope
-            [signedMono]
-            (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs)
           (reg :: restRegs, (m, ty, tvs) :: restTvs)
         None =>
           unify mctx v member.smOwned.bsValue
@@ -3875,9 +3907,7 @@ contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 contractBinding mctx ty inferredForce =
   let (declared, tvs, sigVars) = sigToSchemeTvs mctx ty
   let slots = writtenPredicates mctx ty tvs sigVars
-  let context = flatMap (slot => predicateSlotKnownArgs slot.psArgs) slots
-  let (Forall ids eids aids sources declaredForce declaredValue) =
-    withContextSources context declared
+  let (Forall ids eids aids sources declaredForce declaredValue) = declared
   EnvBinding {
     ebValue = ValueScheme {
       vsScheme =

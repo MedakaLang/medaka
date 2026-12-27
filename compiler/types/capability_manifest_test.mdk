@@ -24,8 +24,11 @@ request moduleId protocol = ManifestRequest {
 }
 
 manifest : List FrozenAtom -> CapabilityManifest
-manifest atoms =
-  CapabilityManifest { request = request "entry" HostInvocation, atoms = atoms }
+manifest atoms = CapabilityManifest {
+  request = request "entry" HostInvocation,
+  atoms = atoms,
+  unanswered = [],
+}
 
 atom : FrozenAuthority -> FrozenAtom
 atom authority = FrozenAtom {

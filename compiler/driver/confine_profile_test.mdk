@@ -15,6 +15,7 @@ import test.{expectEach, expectEqual}
 
 manifestOf : List FrozenAtom -> CapabilityManifest
 manifestOf atoms = CapabilityManifest {
+  unanswered = [],
   request = ManifestRequest {
     entry = EntryKey { moduleId = "m", binding = "main" },
     protocol = ExecutedMain,

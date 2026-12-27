@@ -33,6 +33,7 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
+  AuthResidual(..),
   TypeNames,
   noTypeNames,
   IfaceRef(..),
@@ -983,6 +984,23 @@ authRowCells row acc =
 authTermCells : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authTermCells q acc =
   fold (m cell => IdMap.insert (authvarId cell) cell m) acc (authVars q)
+
+-- A relation to itself for each of [cells] that neither [force] nor [body], what a scheme
+-- says of its value, names.  A use copies an authority's domain from a cell of the scheme
+-- (`freshAuthSubstFor`), and has none for one that only the scheme's context names.
+export
+sourcesBeside : EffRow -> Mono -> Map Int (Ref Authvar) -> List AuthResidual
+sourcesBeside force body cells
+  | IdMap.isEmpty cells = []
+  | otherwise =
+    let typed = authCellsIn body (authCellsIn (TEff force) IdMap.empty)
+    map
+      (cell => AuthResidual {
+        arLower = AVar cell,
+        arUpper = AVar cell,
+        arExact = False,
+      })
+      (IdMap.values (IdMap.difference cells typed))
 
 export
 authRoots : Mono -> Map Int Unit -> Map Int Unit

@@ -1,4 +1,6 @@
 absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
+annotationHasTypes : WrittenContext -> IfaceRef -> List Mono -> Bool
+annotationOwes : ModuleCtx -> WrittenContext -> UObligation -> Bool
 argsReaching : ModuleCtx -> ImplRow -> List (ImplRow, List (Int, Mono)) -> List Mono -> List Mono
 armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
 bareVarIds : List Mono -> Option (List Int)
@@ -78,6 +80,8 @@ inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
 isUnboundVar : Int -> Mono -> Bool
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
 joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
+judgeAnnotatedGoal : ModuleCtx -> AnnotatedGoal -> Unit
+judgeGoalUnder : ModuleCtx -> WrittenContext -> (IfaceRef -> List Mono -> Bool) -> UObligation -> Unit
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
@@ -167,6 +171,7 @@ settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (Writ
 settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligation)
 slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
 standingAnnotation : WrittenContext -> Option WrittenContext
+statedAsWritten : ModuleCtx -> WrittenContext -> UObligation -> IfaceRef -> List Mono -> Bool
 statedForSome : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> ScopeId -> Bool
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)

@@ -2,7 +2,8 @@
 -- control that differs in one position.
 import test.{expectAll, expectEqual}
 import types.effect_invocation.{
-  ContextGoal(..), InvocationOps(..), Variance(..), invocationSummary
+  ContextGoal(..), Invocation(..), InvocationOps(..), Variance(..),
+  invocationSummary
 }
 import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..)}
@@ -66,7 +67,8 @@ summary force mono = summaryUnder [] force mono
 
 summaryUnder : List ContextGoal -> EffRow -> Mono -> String
 summaryUnder context force mono =
-  renderAtoms (invocationSummary ops context (Forall [] [] [] [] force mono))
+  renderAtoms
+    (invocationSummary ops context (Forall [] [] [] [] force mono)).ivAtoms
 
 callback : String -> Mono
 callback path = TFun unit (net path) unit
@@ -129,6 +131,7 @@ test "a variable of the context is charged with what answers the context" =
   let goal args path = ContextGoal {
     cgArgs = args,
     cgAnswered = [callback path],
+    cgUnanswered = [],
   }
   expectAll
     [
@@ -167,10 +170,32 @@ test "a variable of the context is charged with what answers the context" =
       expectEqual
         "Net \"api/\""
         (summaryUnder
-          [ContextGoal { cgArgs = [a], cgAnswered = [con "Api"] }]
+          [
+            ContextGoal {
+              cgArgs = [a],
+              cgAnswered = [con "Api"],
+              cgUnanswered = [],
+            },
+          ]
           pure
           a),
     ]
+
+test "a goal nothing answers is unanswered where the host could run its answer" =
+  let e = Ref (EUnbound 1 1)
+  let row = EffRow [] (Some e)
+  let runs = TFun unit row unit
+  let goal = ContextGoal {
+    cgArgs = [TEff row],
+    cgAnswered = [],
+    cgUnanswered = ["Open e"],
+  }
+  let unanswered mono =
+    (invocationSummary ops [goal] (Forall [] [] [] [] pure mono)).ivUnanswered
+  expectAll [
+    expectEqual ["Open e"] (unanswered runs),
+    expectEqual [] (unanswered (TFun runs pure unit)),
+  ]
 
 test "each authority instantiation of a head is opened, and a growing type ends" = expectAll
   [

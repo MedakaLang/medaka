@@ -15,7 +15,7 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   IfaceRef, Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..),
-  ppSchemeCon
+  ppSchemeCon, vecOblTypes
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
@@ -190,10 +190,11 @@ publishedCore (Some rows) _ _ = rows
 publishedCore None contexts schemes = freezeRows (publishCore contexts schemes)
 
 -- What a summary of a published binding reads of the checked graph: the domain of each
--- label, and the types that the instances able to answer a goal are declared at.
+-- label; the types that the instances able to answer a goal are declared at, with the goals
+-- among it and those below it that no instance is able to answer.
 public export data GraphFacts = GraphFacts {
   gfDomains : List (String, Param),
-  gfAnswering : IfaceRef -> List Mono -> List Mono,
+  gfAnswering : IfaceRef -> List Mono -> (List Mono, List String),
 }
 
 -- Resolve against checked source rows before erasure; wrappers always name their
@@ -271,10 +272,15 @@ publishSelected facts resolveOps selectors perMod core outcome executes valueMai
               scheme = p.psScheme,
               context =
                 map
-                  (o => ContextGoal {
-                    cgArgs = o.voArgs,
-                    cgAnswered = facts.gfAnswering o.voIface o.voArgs,
-                  })
+                  (o =>
+                    let args = vecOblTypes o
+                    let (answered, unanswered) =
+                      facts.gfAnswering o.voIface args
+                    ContextGoal {
+                      cgArgs = args,
+                      cgAnswered = answered,
+                      cgUnanswered = unanswered,
+                    })
                   p.psContext,
               wrappers = wrappers request,
             },

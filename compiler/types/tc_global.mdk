@@ -211,7 +211,6 @@ import types.tc_solve_givens.{
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerSlotPredGivens,
-  stateContext,
 }
 import types.tc_solve_entail.{
   goalCandidates,
@@ -249,6 +248,8 @@ import types.tc_solve_check.{
   reqWalkReported,
 }
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
   EffectContract,
   beginEffectContract,
   checkMethodEffVarRigidity,
@@ -2207,11 +2208,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let inst = instantiateMethodBody env.teDyn.dcModule kind params mty gscope
-  stateContext
-    env.teDyn.dcModule
-    bodyScope
-    (inst.mbiExpected :: methodBodyHeadMonos kind)
-    (methodBodyContext env.teDyn.dcModule kind mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
@@ -2236,11 +2232,16 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let subject = methodBodySubject kind iface.irName mname
   -- #821: the method's effect variables are RIGID for the body — two of them
   -- meeting in an ambient row join rather than being identified.
-  let contract =
-    beginEffectContract
-      env.teDyn.dcModule
-      inst.mbiContractForce
-      inst.mbiExpected
+  let contract = beginEffectContract
+    env.teDyn.dcModule
+    DeclaredContract {
+      dclBy = ByDeclaration,
+      dclScope = bodyScope,
+      dclHeads = methodBodyHeadMonos kind,
+      dclType = inst.mbiExpected,
+      dclForce = inst.mbiContractForce,
+      dclContext = methodBodyContext env.teDyn.dcModule kind mty inst,
+    }
   -- issue 1146: "did the body DETECT an error" is a CONTROL judgment, so it is read
   -- off the occurrence counter, not off `listLen typeErrors`.  The region is the
   -- whole body check, which also pushes T-EFFECT-LAUNDER and contains its own gated
@@ -2805,11 +2806,11 @@ closeMethodBody dyn iface kind mname contract check loc =
       True
   match kind
     ImplBody _ =>
-      finishEffectContract dyn contract (methodBodyHeadMonos kind)
+      finishEffectContract dyn contract
       report ()
     DefaultBody =>
       let _ = report ()
-      finishEffectContract dyn contract []
+      finishEffectContract dyn contract
       False
 
 -- A default body answers for whichever instance inherits it, so a sibling or superclass

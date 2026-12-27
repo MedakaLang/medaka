@@ -15,9 +15,10 @@
 import types.tc_types.{ModuleCtx, OpenEffectScope(..), UObligation, siteFor}
 import types.tc_mono.{
   authCellsIn, containsI, effectCells, effvarLevel, monoUnboundIds,
-  monoVarCells, oblArgKeyNaming, schemeAuthIds, schemeIds, tyvarId, dedupI
+  monoVarCells, oblArgKeyNaming, schemeAuthIds, schemeIds, sourcesBeside,
+  tyvarId, dedupI
 }
-import types.tc_solve.{goalsCarried, passAnnotatedGoals, uOblArgs}
+import types.tc_solve.{goalsCarried, uOblArgs}
 import types.tc_solve_check.{connectedIds}
 import types.tc_solve_entail.{undecidedGoals}
 import types.tc_state.{mctxAt, wLive, wWindow}
@@ -32,9 +33,7 @@ import types.effect_authority.{
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
 import types.effect_solver.{ScopeRoles(..), IndexBound(..)}
 import types.effect_solver as EffectSolver
-import types.repr.{
-  AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), normalize
-}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), normalize}
 import types.route_key.{ifaceWordOf}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup}
 import support.util.{
@@ -56,12 +55,6 @@ noIndices = GoalIndices { giRows = IdMap.empty, giAuths = IdMap.empty }
 namesNone : GoalIndices -> Bool
 namesNone indices =
   IdMap.isEmpty indices.giRows && IdMap.isEmpty indices.giAuths
-
-indicesBut : GoalIndices -> GoalIndices -> GoalIndices
-indicesBut left indices = GoalIndices {
-  giRows = IdMap.difference indices.giRows left.giRows,
-  giAuths = IdMap.difference indices.giAuths left.giAuths,
-}
 
 -- Every row and authority that is still a variable in [types].
 indicesIn : List Mono -> GoalIndices
@@ -422,43 +415,17 @@ endScopes mctx indices =
     (IdMap.values indices.giRows)
   each (cell => ends (TAuth (AVar cell))) (IdMap.values indices.giAuths)
 
--- [scheme] quantifying the rows and authorities [named] too.  An authority that its type
--- does not have is named by a relation to itself: a use copies its domain from the cell
--- there (`freshAuthSubstFor`).
+-- [scheme] quantifying the rows and authorities [named] too.
 quantifyingIndices : GoalIndices -> Scheme -> Scheme
 quantifyingIndices named (Forall ids rows auths kept force body) =
   let newIn own cells = IdMap.keys (IdMap.difference cells (idSet own))
-  let typed _ =
-    IdMap.union
-      (authCellsIn body IdMap.empty)
-      (authCellsIn (TEff force) IdMap.empty)
-  let sourceless =
-    if IdMap.isEmpty named.giAuths then
-      named.giAuths
-    else
-      IdMap.difference named.giAuths (typed ())
-  let sources =
-    map
-      (cell => AuthResidual {
-        arLower = AVar cell,
-        arUpper = AVar cell,
-        arExact = False,
-      })
-      (IdMap.values sourceless)
   Forall
     ids
     (rows ++ newIn rows named.giRows)
     (auths ++ newIn auths named.giAuths)
-    (kept ++ sources)
+    (kept ++ sourcesBeside force body named.giAuths)
     force
     body
-
--- [scheme], built from a signature, with a source for each authority that only [context],
--- the types of the signature's context, names.
-export
-withContextSources : List Mono -> Scheme -> Scheme
-withContextSources context scheme =
-  quantifyingIndices (indicesIn context) scheme
 
 schemeRowIds : Scheme -> List Int
 schemeRowIds (Forall _ rows _ _ _ _) = rows
@@ -467,9 +434,7 @@ schemeRowIds (Forall _ rows _ _ _ _) = rows
 -- enclosing scope decides handed out, and the rows and authorities of those a scheme
 -- carries kept.  [quantifying] are the types that generalize, and [carrying] those of
 -- them whose context is their goals and not one a signature writes; [members] are the
--- indices in [roles] of the members that have such a type.  A goal over
--- the variables of an annotation is the annotation's to state and no scheme's: its rows and
--- authorities take their least solution.
+-- indices in [roles] of the members that have such a type.
 export
 goalRoles : ModuleCtx ->
   (ModuleCtx -> Int -> List UObligation -> List UObligation) ->
@@ -481,9 +446,7 @@ goalRoles : ModuleCtx ->
 goalRoles mctx leaves quantifying carrying members roles =
   joinAlikeGoals mctx carrying
   let left = leaveGoalIndices mctx leaves quantifying
-  let stated =
-    indicesIn (passAnnotatedGoals mctx (mctx.mcCells.currentLevel.value + 1))
-  let carried = indicesBut stated (carriedIndices mctx carrying)
+  let carried = carriedIndices mctx carrying
   carryingIndices carried members (leavingIndices left roles)
 
 -- ── goals that are one ────────────────────────────────────────────────────

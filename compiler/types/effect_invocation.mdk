@@ -36,15 +36,25 @@ import types.effect_rows.{
   Atom, EffRow, atomAuth, atomsUnion, effrowLabels, effvarId, rowFlat
 }
 import support.util.{joinWith}
-import list.{partition}
+import list.{partition, unique}
 import map as M
 import map.{Map}
 
 -- A goal of a scheme's context: its types, and those that the instances able to answer it
--- are declared at.
+-- are declared at.  [cgUnanswered] are those of it and of the goals below it that no instance
+-- of the program is able to answer, as written.
 public export data ContextGoal = ContextGoal {
   cgArgs : List Mono,
   cgAnswered : List Mono,
+  cgUnanswered : List String,
+}
+
+-- What a host can reach through an entry: the atoms it performs, and the goals of its context
+-- that decide what more it does while no instance of the program answers them.  A module that
+-- imports the entry's can declare one, which may give a value that performs anything.
+public export data Invocation = Invocation {
+  ivAtoms : List Atom,
+  ivUnanswered : List String,
 }
 
 public export data Variance = VCo | VContra | VInv
@@ -61,37 +71,42 @@ public export data InvocationOps = InvocationOps {
   headKey : Mono -> String,
 }
 
--- The atoms a host can reach through [scheme]: its forcing row, and every
--- row charged by the walk above.
+-- What a host can reach through [scheme]: its forcing row, and every row charged by the walk
+-- above.
 export
-invocationSummary : InvocationOps -> List ContextGoal -> Scheme -> List Atom
+invocationSummary : InvocationOps -> List ContextGoal -> Scheme -> Invocation
 invocationSummary ops context (Forall _ _ _ _ force mono) =
   let (Walk atoms open _) =
     reach ops VCo mono (chargeRow VCo force (Walk [] M.empty M.empty))
-  chargeContext ops context open atoms
+  chargeContext ops context open Invocation {
+    ivAtoms = atoms,
+    ivUnanswered = [],
+  }
 
--- [atoms] with those of each goal of [context] that names a variable of [open], and then
+-- [reached] with what each goal of [context] that names a variable of [open] adds, and then
 -- of each that names a variable of such a goal.
 -- A type an instance gives a variable can stand anywhere in one, so each is read as an
 -- invariant slot is.
 chargeContext : InvocationOps ->
   List ContextGoal ->
   Map Int Unit ->
-  List Atom ->
-  List Atom
-chargeContext ops context open atoms =
+  Invocation ->
+  Invocation
+chargeContext ops context open reached =
   let names (_, vars) = any (v => M.has v open) (M.keys vars)
   match partition names (map (g => (g, variablesOf g.cgArgs)) context)
-    ([], _) => atoms
+    ([], _) => reached
     (charged, rest) =>
       let types = flatMap ((g, _) => g.cgArgs ++ g.cgAnswered) charged
       let (Walk performed _ _) =
         reachAll ops VInv types (Walk [] M.empty M.empty)
-      chargeContext
-        ops
-        (map fst rest)
-        (M.unions (open :: map snd charged))
-        (atomsUnion atoms performed)
+      chargeContext ops (map fst rest) (M.unions
+        (open :: map snd charged)) Invocation {
+        ivAtoms = atomsUnion reached.ivAtoms performed,
+        ivUnanswered =
+          unique
+            (reached.ivUnanswered ++ flatMap ((g, _) => g.cgUnanswered) charged),
+      }
 
 -- The variables of [types], each by the one number it has among types, rows and
 -- authorities.

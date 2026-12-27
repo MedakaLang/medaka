@@ -9,7 +9,9 @@ import types.capability_manifest.{
   ManifestDefect(..),
   validateManifest,
 }
-import types.effect_invocation.{ContextGoal, InvocationOps, invocationSummary}
+import types.effect_invocation.{
+  ContextGoal, Invocation(..), InvocationOps, invocationSummary
+}
 import types.repr.{Scheme}
 import types.effect_authority.{Authority(..), Authvar(..), authNorm, authvarId}
 import types.effect_rows.{Atom(..), EffLabel(..), atomsUnion}
@@ -72,18 +74,24 @@ publishManifests domains resolveOps inputs =
     let (_, manifests) =
       mapAccum
         (state (ManifestEntryInput request owner scheme context wrappers) =>
-          let atoms = summary owner context scheme
+          let reached = summary owner context scheme
+          let atoms = reached.ivAtoms
           let charged = match request.protocol
             HostInvocation => atoms
             ExecutedMain =>
               fold
-                (acc (key, scheme) => atomsUnion acc (summary key [] scheme))
+                (acc (key, scheme) =>
+                  atomsUnion acc (summary key [] scheme).ivAtoms)
                 atoms
                 wrappers
           let (more, frozen) = freezeAtomsWith domains state charged
           (
             more,
-            CapabilityManifest { request = request, atoms = frozen },
+            CapabilityManifest {
+              request = request,
+              atoms = frozen,
+              unanswered = reached.ivUnanswered,
+            },
           ))
         M.empty
         inputs

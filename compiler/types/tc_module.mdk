@@ -40,10 +40,10 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  emptyMethodRowUniverse, qualPrepend, QualTable, MethodSchemeRow,
-  MethodRowUniverse(..), AliasKeyBinding(..), funSlotTableWithout,
-  setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
+  DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend, QualTable,
+  MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
+  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
+  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
   GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
@@ -123,15 +123,17 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  equateAnnotatedGoals, equateGoalIndices, returnPosMethodNames, goalsMark,
-  goalsSince, goalWindowOf, improveByUniqueImpl, outerRigidIds,
-  refileDeterminedRows, settleDeterminedReads, uOblArgs
+  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
+  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
+  settleDeterminedReads, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_carried.{
   goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
 }
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
   beginEffectContract,
   beginEffectSummaryScope,
   borrowedEffectCells,
@@ -139,6 +141,8 @@ import types.tc_effects.{
   checkUndeterminedRetEffVars,
   closeModuleRows,
   finishEffectContract,
+  holdDeclared,
+  releaseDeclared,
   finishEffectSummaryScopeKeeping,
   flushPendingEscapes,
   freshEffectSummary,
@@ -1245,8 +1249,17 @@ inferClosedBody outer owner params body bodyTy =
   let mctx = env.teDyn.dcModule
   let local = extendPropParams env params
   enterLevel mctx ()
-  let savedRoots = beginEffectContract mctx pureRow bodyTy
-  openScope mctx (childScope mctx (captureScope mctx ()) owner)
+  let scope = childScope mctx (captureScope mctx ()) owner
+  -- A test or a property writes no context.
+  let contract = beginEffectContract mctx DeclaredContract {
+    dclBy = ByDeclaration,
+    dclScope = scope,
+    dclHeads = [],
+    dclType = bodyTy,
+    dclForce = pureRow,
+    dclContext = [],
+  }
+  openScope mctx scope
   let oblMark = wMark mctx.mcCells.implObls
   let callMark = wMark mctx.mcCells.obls
   let dictMark = goalsMark mctx.mcGraph ()
@@ -1265,7 +1278,7 @@ inferClosedBody outer owner params body bodyTy =
   exitLevel mctx ()
   settleClosedBody mctx bodyTy oblMark callMark dictMark (_ =>
     enterLevel mctx ()
-    finishEffectContract env.teDyn savedRoots []
+    finishEffectContract env.teDyn contract
     exitLevel mctx ())
   closeScope mctx ()
 
@@ -1362,10 +1375,8 @@ settleLiveGoals mctx _ =
     determineGoals mctx quantified [] goals
   -- A goal a group left to the module can be on no variable by now: a later group gave
   -- it every type, and its instance still fixes the rows and authorities it names.
-  let dyn = dynFor mctx
-  equateAnnotatedGoals dyn 0
   equateGoalIndices
-    dyn
+    (dynFor mctx)
     (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
 
 -- Records, at the module's end, the variables its non-generalized members still
@@ -1975,26 +1986,10 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
       grouped
       placeholders
   let (regs, sigTvMaps) = preunifySigsEx env.teDyn.dcModule scopedMembers
-  let savedRigidEffects = env.teDyn.dcModule.mcCells.rigidEffvarsRef.value
-  let savedRigidAuths = env.teDyn.dcModule.mcCells.rigidAuthvarsRef.value
-  env.teDyn.dcModule.mcCells.rigidEffvarsRef :=
-    fold
-      (roots member =>
-        IdMap.foldWithKey
-          (acc id _ => IdMap.insert id () acc)
-          roots
-          member.smDeclaredRoots.value)
-      savedRigidEffects
-      scopedMembers
-  env.teDyn.dcModule.mcCells.rigidAuthvarsRef :=
-    fold
-      (roots member =>
-        IdMap.foldWithKey
-          (acc id _ => IdMap.insert id () acc)
-          roots
-          member.smDeclaredAuths.value)
-      savedRigidAuths
-      scopedMembers
+  let savedDeclared =
+    holdDeclared
+      env.teDyn.dcModule
+      (map (member => member.smDeclared.value) scopedMembers)
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
   let groupCtx = GroupCtx {
     gcPendingEscapes = Ref [],
@@ -2093,7 +2088,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   let retained =
     fold (acc member => memberEffectRoots member acc) Map.empty scopedMembers
   let groupRoles = { quantifiableAuthorities env2 grouped scopedMembers |
-    rlRigidAfter = Some savedRigidAuths,
+    rlRigidAfter = Some savedDeclared.dxAuths,
   }
   let isSigned = anyList (member => member.smSigned.value) scopedMembers
   let types = map snd placeholders
@@ -2116,8 +2111,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
           borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
         Map.empty
         scopedMembers)
-  env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
-  env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
+  releaseDeclared env.teDyn.dcModule savedDeclared
   let rejected = checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
@@ -2300,8 +2294,8 @@ scopeMembers mctx parent grouped members0 = go members0
           smName = name,
           smMono = mono,
           smOwned = owned,
-          smDeclaredRoots = Ref Map.empty,
-          smDeclaredAuths = Ref Map.empty,
+          smDeclared =
+            Ref DeclaredIndices { dxRows = Map.empty, dxAuths = Map.empty },
           smDeclaredVars = Ref [],
           smSigned = Ref False,
           smRecursive = Ref None,

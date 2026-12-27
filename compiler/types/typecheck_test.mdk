@@ -140,7 +140,7 @@ import support.util.{
   contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc,
   preludeModuleId, splitNl, splitOnChar, startsWith
 }
-import list.{get, last, unique, sort, reverse, take}
+import list.{get, last, unique, sort, reverse, take, zip}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{ppPubScheme, TcReport(..)}
 import types.tc_dispatch_evidence.{dispatchTrace}
@@ -7111,3 +7111,176 @@ test "a body that merges and fixes several head variables names every one it nar
       "impl of `pick` for `Pick` fixes the instance-head type variables `a`, `c`, `d`, but the impl is declared for every type in their place; narrow the head to `impl Pick (Four a b Char a)`, or make the body parametric in `a`, `c`, `d`",
     ]
     msgs
+
+-- What the programs below pose their goals with. `Cv` converts, and only its instance decides
+-- what the result performs; `Sb` gives a `Cv` through its superinterface.
+contractDecls : List String
+contractDecls = [
+  "data S1 = S1",
+  "data Yes = Yes",
+  "data No = No",
+  "data Job (e : Effect) = Job (Int -> <e> Int)",
+  "data H (p : Authority FileRead) = H (String @p)",
+  "data PP (e : Effect) (f : Effect) (p : Authority FileRead) (q : Authority FileRead) a b = PP",
+  "shout : Int -> <Stdout> Int",
+  "shout x = x",
+  "run : Job e -> <e> Int",
+  "run (Job f) = f 0",
+  "rd : H p -> <FileRead p> Int",
+  "rd _ = 0",
+  "interface Cv k a b where",
+  "  cv : k -> a -> b",
+  "interface Sb k a b requires Cv k a b where",
+  "  sb : k -> a -> b -> Int",
+  "impl Cv Yes (Job e) (Job <Stdout>) where",
+  "  cv _ _ = Job shout",
+  "impl Cv No a a where",
+  "  cv _ x = x",
+]
+
+-- A kind of variable a context can name: the goal's first type, its second as the type has it
+-- and as a variable of its own, the result, and the body that needs the two to be one.
+data ContractKind = ContractKind {
+  ckName : String,
+  ckFrom : String,
+  ckSame : String,
+  ckOther : String,
+  ckResult : String,
+  ckBody : String,
+}
+
+contractKinds : List ContractKind
+contractKinds = [
+  ContractKind {
+    ckName = "row",
+    ckFrom = "(Job e)",
+    ckSame = "(Job e)",
+    ckOther = "(Job f)",
+    ckResult = "<e> Int",
+    ckBody = "run (cv k x)",
+  },
+  ContractKind {
+    ckName = "authority",
+    ckFrom = "(H p)",
+    ckSame = "(H p)",
+    ckOther = "(H q)",
+    ckResult = "<FileRead p> Int",
+    ckBody = "rd (cv k x)",
+  },
+  ContractKind {
+    ckName = "type",
+    ckFrom = "a",
+    ckSame = "a",
+    ckOther = "b",
+    ckResult = "a",
+    ckBody = "cv k x",
+  },
+]
+
+-- Every declaration that can write a context, each as the program that writes [context] there
+-- and holds the body to it. The codes are those of the refusals, a kind of variable each.
+contractBinders : List (String, List String, ContractKind -> String -> List String)
+contractBinders = [
+  (
+    "signature",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-MISSING-CONSTRAINT"],
+    kind context => [
+      "g : \{context} => k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "g k x = \{kind.ckBody}",
+    ],
+  ),
+  (
+    "method of an instance",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-IMPL-TOO-SPECIFIC"],
+    kind context => [
+      "interface G s where",
+      "  g : \{context} => s -> k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "impl G S1 where",
+      "  g _ k x = \{kind.ckBody}",
+    ],
+  ),
+  (
+    "default body",
+    ["T-EFFECT-LAUNDER", "T-AUTHORITY", "T-IMPL-TOO-SPECIFIC"],
+    kind context => [
+      "interface G s where",
+      "  g : \{context} => s -> k -> \{kind.ckFrom} -> \{kind.ckResult}",
+      "  g _ k x = \{kind.ckBody}",
+      "impl G S1 where",
+    ],
+  ),
+  (
+    "requires of an instance",
+    [
+      "T-IMPL-MISSING-REQUIRES",
+      "T-IMPL-MISSING-REQUIRES",
+      "T-IMPL-MISSING-REQUIRES",
+    ],
+    kind context => [
+      "interface G s k x where",
+      "  g : s -> k -> x -> x",
+      "impl G (PP e f p q a b) k \{kind.ckFrom} requires \{context} where",
+      "  g _ k x = cv k x",
+    ],
+  ),
+]
+
+contractErrors : List String -> List String
+contractErrors lines = declaredNumErrorCodes (joinNl (contractDecls ++ lines))
+
+goal : String -> ContractKind -> String -> String
+goal class kind to = "\{class} k \{kind.ckFrom} \{to}"
+
+contractCase : String ->
+  (ContractKind -> String -> List String) ->
+  (ContractKind, String) ->
+  String ->
+  (String, Expectation)
+contractCase binder program (kind, code) class =
+  let codes to = contractErrors (program kind (goal class kind to))
+  (
+    "\{binder}, \{kind.ckName}, through `\{class}`",
+    expectEqual ([code], []) (take 1 (codes kind.ckOther), codes kind.ckSame),
+  )
+
+test "a body is held to every variable its written context names" =
+  let perBinder (binder, codes, program) =
+    flatMap
+      (kind => map (contractCase binder program kind) ["Cv", "Sb"])
+      (zip contractKinds codes)
+  expectEach (flatMap perBinder contractBinders)
+
+-- `outer` declares that it performs nothing, and uses a local annotated with [context] at [key].
+annotatedLocal : String -> String -> List String
+annotatedLocal context key = [
+  "outer : Int -> <> Int",
+  "outer u =",
+  "  let g : \{context} => k -> Job e -> <f> Int = k x => run (cv k x)",
+  "  g \{key} (Job (u => u))",
+]
+
+test "an annotation's rows are its use's, those only its context names included" = expectEach
+  [
+    (
+      "the instance performs nothing",
+      expectEqual
+        []
+        (contractErrors (annotatedLocal "Cv k (Job e) (Job f)" "No")),
+    ),
+    (
+      "the instance performs",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (contractErrors (annotatedLocal "Cv k (Job e) (Job f)" "Yes")),
+    ),
+    (
+      "an annotation's types are its own",
+      expectEqual
+        ["T-MISSING-CONSTRAINT"]
+        (contractErrors [
+          "outer u =",
+          "  let g : Cv k a b => k -> a -> a = k x => cv k x",
+          "  g No u",
+        ]),
+    ),
+  ]

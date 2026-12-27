@@ -2163,7 +2163,7 @@ main =
     (
       "a variable for the type",
       checks (program " : a -> Int") [
-        "error: main.mdk:11:26: this expression requires `Cv a (Unit -> Int, Int)`, which its annotation `a -> Int` does not declare; add `Cv a (Unit -> Int, Int) =>`",
+        "error: main.mdk:11:26: this expression requires `Cv a (Unit -> <e> Int, Int)`, which its annotation `a -> Int` does not declare; add `Cv a (Unit -> <e> Int, Int) =>`",
       ],
     ),
     ("no annotation", prints (program "") "1\n"),

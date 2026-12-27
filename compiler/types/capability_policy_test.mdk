@@ -25,9 +25,17 @@ judge : List (String, Param) ->
   List FrozenAtom ->
   List (String, EffParamTy) ->
   (List String, List String)
-judge domains atoms policy = match (manifestAllowed
+judge domains atoms policy = judgeWith [] domains atoms policy
+
+judgeWith : List String ->
+  List (String, Param) ->
+  List FrozenAtom ->
+  List (String, EffParamTy) ->
+  (List String, List String)
+judgeWith unanswered domains atoms policy = match (manifestAllowed
   (domains ++ [("Net", PPrefix None), ("FFI", PPrefix None)])
   CapabilityManifest {
+    unanswered = unanswered,
     request = ManifestRequest {
       entry = EntryKey { moduleId = "entry", binding = "main" },
       protocol = HostInvocation,
@@ -58,6 +66,13 @@ test "a label must be granted even when its authority is empty" = expectAll [
       [atom "Net" (PPrefix None) (FrozenJoin [])]
       [("Net", EPLit "a/*")]),
 ]
+
+test "every policy refuses a manifest with an unanswered goal" =
+  let grants = map (l => (l, EPTop)) hostLabels
+  expectAll [
+    expectEqual ([], []) (judgeWith [] [] [] grants),
+    expectEqual 1 (length (snd (judgeWith ["Open a"] [] [] grants))),
+  ]
 
 test "every join operand must fit and grants have no cardinality widening" =
   let prefixes =

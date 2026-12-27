@@ -1,5 +1,5 @@
 # META
-source_lines=176
+source_lines=186
 stages=DESUGAR,MARK
 # SOURCE
 -- Admission compares a frozen demand with constant grants; it never solves cells.
@@ -45,13 +45,23 @@ manifestAllowedBy domains manifest granted =
         Permitted => False
         _ => True)
       judgments
-  match refused
-    [] => PolicyAdmitted
+  match (refused, manifest.unanswered)
+    ([], []) => PolicyAdmitted
     _ =>
       PolicyRefused
         (map (j => (fst j).label) refused)
         (flatMap malformedLine judgments
-          ++ flatMap (notProvenLine granted) judgments)
+          ++ flatMap (notProvenLine granted) judgments
+          ++ map unansweredLine manifest.unanswered)
+
+unansweredLine : String -> String
+unansweredLine goal = "   \{unansweredWhy goal}\n"
+
+-- Why no row and no grant covers an entry whose context has [goal] unanswered.
+export
+unansweredWhy : String -> String
+unansweredWhy goal =
+  "no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
 
 malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =
@@ -194,7 +204,11 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DTypeSig true "manifestAllowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
 (DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowedBy") (EVar "domains")) (EVar "manifest")) (ELam ((PVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")))))
 (DTypeSig true "manifestAllowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments")))))))))
+(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (ETuple (EVar "refused") (EFieldAccess (EVar "manifest") "unanswered")) (arm (PTuple (PList) (PList)) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments"))) (EApp (EApp (EVar "map") (EVar "unansweredLine")) (EFieldAccess (EVar "manifest") "unanswered")))))))))
+(DTypeSig false "unansweredLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unansweredLine" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "   ")) (EApp (EVar "$core.display") (EApp (EVar "unansweredWhy") (EVar "goal")))) (ELit (LString "\n"))))
+(DTypeSig true "unansweredWhy" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unansweredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "no instance in the program answers `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and one that an importer declares can perform any effect"))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
@@ -264,7 +278,11 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DTypeSig true "manifestAllowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
 (DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowedBy") (EVar "domains")) (EVar "manifest")) (ELam ((PVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")))))
 (DTypeSig true "manifestAllowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments")))))))))
+(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (ETuple (EVar "refused") (EFieldAccess (EVar "manifest") "unanswered")) (arm (PTuple (PList) (PList)) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments"))) (EApp (EApp (EMethodRef "map") (EVar "unansweredLine")) (EFieldAccess (EVar "manifest") "unanswered")))))))))
+(DTypeSig false "unansweredLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unansweredLine" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "   ")) (EApp (EVar "$core.display") (EApp (EVar "unansweredWhy") (EVar "goal")))) (ELit (LString "\n"))))
+(DTypeSig true "unansweredWhy" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "unansweredWhy" ((PVar "goal")) (EBinOp "++" (EBinOp "++" (ELit (LString "no instance in the program answers `")) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and one that an importer declares can perform any effect"))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))

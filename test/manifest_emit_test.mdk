@@ -441,6 +441,23 @@ test "manifest_emit: a variable of the entry's context is charged with what an i
     ),
   ]
 
+-- An importer can declare the instance no module here has.
+test "manifest_emit: a goal no instance answers is printed as unresolved" =
+  let shows fn capabilities =
+    golden "bare_goal_plugin.mdk" fn "[package.capabilities]\{capabilities}"
+  let unanswered goal =
+    "\n# unresolved: no instance in the program answers `\{goal}`, and one that an importer declares can perform any effect"
+  expectEach [
+    ("a goal over variables alone", shows "bare" "\nStdout = true"),
+    ("no instance", shows "unanswered" (unanswered "Open a (Job e)")),
+    (
+      "no instance, over variables alone",
+      shows "unansweredBare" (unanswered "Open a b"),
+    ),
+    ("the context writes the row", shows "closed" ""),
+    ("a goal over the argument alone", shows "compared" ""),
+  ]
+
 test "manifest_emit: a manifest is a policy that admits its program" = expectEach
   [
     ("a product label", runs productProgram "200\n"),

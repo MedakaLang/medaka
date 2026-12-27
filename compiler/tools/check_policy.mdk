@@ -3,7 +3,9 @@ import types.capability_manifest.{
   InvocationProtocol(..), FrozenAtom(..), FrozenAuthority(..), FrozenVariable,
   lookupManifest
 }
-import types.capability_policy.{manifestAllowedBy, permitAmong, qualifiedLabel}
+import types.capability_policy.{
+  manifestAllowedBy, permitAmong, qualifiedLabel, unansweredWhy
+}
 import map as FV
 import map.{Map}
 import types.target_profile.{isGatedLabel}
@@ -826,14 +828,28 @@ policyVerdict policy analysis fnName =
             Permitted => True
             _ => False
           let refused = filter (a => not (admits a)) fnEffects
+          let unknown =
+            map (goal => "what answers `\{goal}`") manifest.unanswered
+          let needs =
+            joinWith
+              " and "
+              ((if isEmpty fnEffects && isNonEmptyL unknown then
+                  []
+                else
+                  [frozenRowText fnEffects fnEffects])
+                ++ unknown)
           let chain =
             effectRoute
               analysis.eaTarget
               fnName
               (map (refusedLike domains granted) refused)
           let header =
-            "rejected. \{fnName} requires \{frozenRowText fnEffects fnEffects}. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
-          let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
+            "rejected. \{fnName} requires \{needs}. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
+          let via =
+            if isEmpty refused then
+              ""
+            else
+              "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
           -- A library is named when its own element is what the policy
           -- does not admit, whatever else of `FFI` is refused.
           let unadmitted a lib =
@@ -963,6 +979,7 @@ runTestsManifest analysis (first :: rest) = do
   Ok
     (frozenManifestToml { held |
       atoms = fold (atoms m => fold joinAtom atoms m.atoms) held.atoms others,
+      unanswered = dedup (flatMap (m => m.unanswered) (held :: others)),
     })
 
 -- [atoms], in the order a manifest lists its labels, holding [atom] too: joined
@@ -1095,11 +1112,17 @@ isExecuted HostInvocation = False
 frozenManifestToml : CapabilityManifest -> String
 frozenManifestToml manifest =
   let labels = fold indexFrozenLabel Map.empty manifest.atoms
-  "[package.capabilities]\n"
-    ++ joinTomlLines
+  let grants =
+    joinTomlLines
       (map
         (frozenAtomToml (frozenKey labels (keyedByModule manifest)))
         manifest.atoms)
+  let remarks = stringConcat (map unansweredRemark manifest.unanswered)
+  "[package.capabilities]\n\{grants}\{remarks}"
+
+-- A manifest's remark that no line of it covers what an answer to [goal] would perform.
+unansweredRemark : String -> String
+unansweredRemark goal = "# unresolved: \{unansweredWhy goal}\n"
 
 -- The key a manifest writes an atom under: its label, with its module in front
 -- when two atoms of the manifest share the label or [apart] says the atom is
