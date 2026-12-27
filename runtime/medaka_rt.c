@@ -5094,9 +5094,11 @@ static int mdk_search_next(const char **at, char *dir, int *fits) {
   return 1;
 }
 
-/* The program file posix_spawnp finds for a name without a `/`, into `file`: the
+/* The program file a name without a `/` stands for, into `file`: that of the
  * first directory of the list that holds a regular file of that name this
- * process may execute, an empty directory being the working one.  Otherwise 0,
+ * process may execute, an empty directory being the working one.  The search
+ * does not go on past that file when the system starts nothing by it, where a
+ * search made by the system (posix_spawnp, execvp) does.  Otherwise 0,
  * with errno the reason a search that fails gives: EACCES when some directory
  * holds the name, else ENOENT. */
 static int mdk_find_program(const char *name, char *file) {

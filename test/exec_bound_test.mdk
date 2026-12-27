@@ -189,7 +189,8 @@ test "a call and the bounds around it admit the real file that would run" =
     bounds
     bounds
 
--- No bound is in force in the built program, whose row is the whole `Exec`.
+-- The fixture hands each name to `runCommand` through a parameter under the
+-- whole `Exec`, so no bound is in force and the runtime looks the name up.
 test "a start with no bound hands the first file found to the system as it is" =
   expectRuns "unbound" "true" unbound unbound
 

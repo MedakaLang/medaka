@@ -500,7 +500,8 @@ bounds in force, as it holds a file operation, by the real file that would run:
   `argv[0]` as the call wrote it. The name is not looked up again. With a
   bound or with none, a name is looked up once, by the runtime: the first
   regular file in `PATH` that this process may execute is the program, and
-  the search does not go on to a later one when that file cannot be started.
+  the search does not go on to a later one when that file cannot be started
+  (its interpreter or its loader is missing, or it is no program).
   The file is handed to the system as it is: one the system runs as no
   program (a text with no interpreter line) is not given to a shell, and the
   call has the result of a program that could not be started

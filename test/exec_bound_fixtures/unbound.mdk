@@ -2,7 +2,8 @@ import string.{trim}
 
 -- Starts programs of the tree `test/exec_bound_test.mdk` lays out, from its
 -- directory, with `PATH` set to `late:bin:` and the system's directories, and
--- with no bound on the programs: the row is the whole `Exec`.
+-- with no bound on the programs.  A literal name is a bound of its own, so
+-- each name reaches `runCommand` through a parameter, under the whole `Exec`.
 
 said : Result String (Int, String, String) -> String
 said (Err e) = "Err \{e}"
@@ -10,23 +11,24 @@ said (Ok (0, out, _)) = trim out
 said (Ok (code, out, err)) =
   "exit \{intToString code}: \{debug out}: \{trim err}"
 
+started : String -> <Exec> String
+started name = said (runCommand name [])
+
 -- `late` comes before `bin` in `PATH`: the file there is the one found, and
 -- the system starts nothing by it.
-shadowed : Unit -> <Exec, FileWrite "late/solo"> String
-shadowed () = match writeFileMode "late/solo" 493 "#!/no/such/interpreter\n"
+shadowed : String -> <Exec, FileWrite "late/solo"> String
+shadowed name = match writeFileMode "late/solo" 493 "#!/no/such/interpreter\n"
   Err e => e
   Ok _ =>
-    let result = said (runCommand "solo" [])
+    let result = started name
     match removeFile "late/solo"
       Err e => e
       Ok _ => result
 
 main : <Exec, FileWrite "late/solo", Stdout> Unit
 main =
-  println "a name: \{said (runCommand "tool" [])}"
-  println "a file that is no program, by name: \{said (runCommand "bare" [])}"
-  println
-    "a file that is no program, by path: \{said (runCommand "./bin/bare" [])}"
-  println "a file with no interpreter, earlier in PATH: \{shadowed ()}"
-  println
-    "a path spelled as a directory: \{said (runCommand "./bin/tool/." [])}"
+  println "a name: \{started "tool"}"
+  println "a file that is no program, by name: \{started "bare"}"
+  println "a file that is no program, by path: \{started "./bin/bare"}"
+  println "a file with no interpreter, earlier in PATH: \{shadowed "solo"}"
+  println "a path spelled as a directory: \{started "./bin/tool/."}"
