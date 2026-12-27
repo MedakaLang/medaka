@@ -330,7 +330,7 @@ rc=1
 ```
 
 ✅ **DRAINED by S-3** — re-verified: `medaka check-policy ok.mdk` now prints `rejected. no
-'transform' entry found` to **stderr**, stdout empty, rc 1.
+'transform' entry found; …` to **stderr**, stdout empty, rc 1.
 
 *(c) `codemod` prints its usage error to stdout* (`medaka codemod` with no arguments: exit 2,
 usage on stdout, stderr empty).
