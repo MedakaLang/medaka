@@ -867,10 +867,10 @@ function workingDirectory(vfs) {
 // `p` as an absolute path by its text alone (mdk_path_text): over `cwd` when
 // relative, with `.` and empty names dropped.  A `..` removes the name before it only
 // while that name is one of `cwd`'s own, and at the root it is dropped; any other
-// `..` stays.  Null when the result does not fit PATH_MAX.
+// `..` stays.  Null when the result does not fit PATH_MAX; what is written can be of
+// any length.
 function pathText(cwd, p) {
   const base = p.startsWith('/') ? '' : cwd;
-  if (base.length + p.length + 2 > 2 * PATH_MAX + 2) return null;
   const names = [];
   let own = 0;
   for (const [text, fromCwd] of [[base, true], [p, false]]) {
@@ -1295,7 +1295,9 @@ function judge(vfs, path, grant, bounds, entry) {
 // one followed), or in `.` or `..`, or has no component ({ dots: true }): then it
 // names a directory by itself.
 function spelt(path) {
-  const stem = path.replace(/\/+$/, '');
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end--;
+  const stem = path.slice(0, end);
   const leaf = stem.slice(stem.lastIndexOf('/') + 1);
   if (leaf === '' || leaf === '.' || leaf === '..') return { dots: true };
   return stem === path ? { name: true } : { stem };

@@ -19,7 +19,7 @@ import support.util.{
   initList,
 }
 import list.{last}
-import string.{trim}
+import string.{dropWhileEnd, trim}
 
 -- One element of an authority as it was fixed.  A pattern has its directory
 -- as its text reads, that directory's canonical path, and its stem.  An exact
@@ -164,11 +164,7 @@ spelt p =
     _ => if stem == p then SpeltName else SpeltSlash stem
 
 withoutSlashes : String -> String
-withoutSlashes p =
-  if endsWith "/" p then
-    withoutSlashes (stringSlice 0 (stringLength p - 1) p)
-  else
-    p
+withoutSlashes p = dropWhileEnd (== '/') p
 
 -- `mdk_text_special`: /proc, and the names /dev has for the process's own
 -- descriptors.

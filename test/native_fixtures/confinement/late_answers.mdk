@@ -1,0 +1,63 @@
+-- Answers the system gives late, and a call held to a place gives as late.
+-- A path longer than the system reads is judged by the place it names, as
+-- any other is, and only then is its length answered for: one of 9000 `/`
+-- that names a place inside is ENAMETOOLONG and not a refusal, and one that
+-- leads out is refused.
+-- A source of a move that ends in `/` and is a link is ENOTDIR after the
+-- system's answers for the destination: EBUSY for one that names a directory
+-- by itself, ENOENT where that directory is absent, ENAMETOOLONG for one too
+-- long to read. A source that ends in `/` and leads to a file is ENOTDIR
+-- when the source is looked at, before any answer for the destination, where
+-- Linux says EBUSY.
+-- canonicalizePath walks the names before the system is asked of the whole
+-- path, so a path too long to read is answered for what it leads to first.
+-- The codes are Linux's. run.sh builds the tree: cfg/a.txt is a file and
+-- cfg/sub a directory.
+import fs.{errCode}
+import string.{repeat}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{errCode e}"
+
+plant : String -> String -> <FileWrite "cfg/*", FileLink> String
+plant target name = said (createSymlink target "cfg/\{name}")
+
+made : String -> <FileWrite "cfg/*"> String
+made rest =
+  let path = "cfg/\{rest}"
+  "\{said (makeDir path)}, \{said (removeDir path)}"
+
+seen : String -> <FileRead "cfg/*"> String
+seen rest = if fileExists "cfg/\{rest}" then "there" else "not there"
+
+moved : String -> String -> <FileWrite "cfg/*"> String
+moved from to = said (rename "cfg/\{from}" "cfg/\{to}")
+
+resolved : String -> <FileRead "cfg/*"> String
+resolved rest = said (canonicalizePath "cfg/\{rest}")
+
+padded : Int -> String -> String
+padded dots name = "\{repeat dots "./"}\{name}"
+
+main =
+  println "plant: \{plant "sub" "lsub"}"
+  println "9000 slashes, to a place inside: \{made "\{repeat 9000 "/"}sub"}"
+  println "9000 slashes, looked for: \{seen "\{repeat 9000 "/"}sub"}"
+  println
+    "9000 slashes, to a place outside: \{made "\{repeat 9000 "/"}../outdir/sub/n"}"
+  println
+    "a link and a slash, onto a directory by itself: \{moved "lsub/" "sub/."}"
+  println
+    "a link and a slash, into an absent directory: \{moved "lsub/" "absent/."}"
+  println
+    "a link and a slash, to a path of 4096 bytes: \{moved "lsub/" (padded 2044 "next")}"
+  println "a link and a slash, to a name: \{moved "lsub/" "moved"}"
+  println
+    "a file and a slash, onto a directory by itself: \{moved "a.txt/" "sub/."}"
+  println
+    "canonical, 4096 bytes to an absent name: \{resolved (padded 2044 "gone")}"
+  println
+    "canonical, 4097 bytes through a file: \{resolved (padded 2043 "a.txt/.")}"
+  println
+    "canonical, 4097 bytes to a directory: \{resolved (padded 2045 "sub")}"

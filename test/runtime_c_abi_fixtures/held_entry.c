@@ -343,13 +343,14 @@ int mdk_program_main(int argc, char **argv) {
     entry("outside", "out/empty");
   } else if (strcmp(which, "remove-slash") == 0) {
     /* The directory `in/dir/empty` becomes a file once the call has looked
-     * at it for what the `/` asks. */
+     * at it for what the `/` asks: its third look at the name, after the
+     * walk's and the one that reads what the path leads to. */
     const char *empty = strdup(at("in/dir/empty"));
     swap_name = empty;
     swap_leaf = "empty";
     swap_target = NULL;
     swap_when = AFTER_LOOK;
-    swap_skip = 1;
+    swap_skip = 2;
     armed = 1;
     show("removeFile", mdk_remove_file(str(at("in/dir/empty/")), grant), 0);
     entry("inside", "in/dir/empty");

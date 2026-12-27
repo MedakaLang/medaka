@@ -1037,7 +1037,14 @@ Each is reviewed before merge by an agent that did not write it.
    walk cannot follow, to judge the entry alone as Linux does, let the two
    ports make a call through a link the walk had given up on and a system
    that follows a link before a `/` had not. That answer is withdrawn: the
-   walk's failure is the call's, on every engine.
+   walk's failure is the call's, on every engine. A third review, of the
+   withdrawal, ran eight million changes of name and the two ports under a
+   system made to follow a link before a `/`, with no call outside its
+   bound. It found a path of more than about 8 KiB refused by three engines
+   and answered by the fourth, and answers that differed between engines or
+   from the system and were not named: `rename` from a link with a `/` after
+   it, and `canonicalizePath` of a path too long to read. Each is closed or
+   named below and pinned (`late_answers`).
 3. macOS confirmed in CI; what §10 built that nothing calls any more is
    removed; a faster walk where it is measured to matter.
 
@@ -1065,8 +1072,8 @@ outside that sentence:
   tree. With no `/proc` the mode call is `ENOTSUP`.
 - *A call that no authority holds to a place.* One with no grant and under no
   bound, one whose every authority is `*`, and one whose only authority is an
-  exact grant that is the path's own text are made by the path as written,
-  as before. A path that keeps §5's check (`/proc`, the descriptor names of
+  exact grant that is the path's own text, or that text without the `/` that
+  ends it, are made by the path as written, as before. A path that keeps §5's check (`/proc`, the descriptor names of
   `/dev`) keeps §10's holds.
 
 **How a path spells its last name.** The system reads the spelling to decide
@@ -1134,7 +1141,12 @@ destination's after the look at the source: `ENOENT` for a source that is
 absent, the refusal for one that is a link, and then `ENOTDIR`. `rename` of
 a link is a refusal, as before, and of a
 link with a `/` after it `ENOTDIR`, which is the system's answer to the
-spelling. `renameLink` of a path that names a directory by its spelling
+spelling. The system gives that answer last where the link leads to a
+directory, after its answers for the destination (`EBUSY` for one that names
+a directory by itself, `ENOENT`, `ENAMETOOLONG`), and so does the runtime:
+what the path leads to is looked at where the walk placed it, with no link
+followed. A source that ends in `/` and leads to a file is `ENOTDIR` when
+the source is looked at, on every engine (`late_answers`). `renameLink` of a path that names a directory by its spelling
 follows the last name, so what it leads to is no link: `EINVAL`, or the
 error of leading there. The look and the move are two calls on the same
 name in the same directory. An entry replaced by a link between them is
@@ -1206,11 +1218,12 @@ fails.
   `EISDIR`. The runtime makes its call on the entry and could say the same.
   The two ports make theirs by path, and a system that follows a link before
   a `/` can follow what the walk gave up on, so no engine makes the call.
-- An absent source of a `rename` is `ENOENT` before anything the system says
-  of the destination's last name, where Linux says `ENOTDIR` of a
-  destination such as `cfg/a.txt/.` first. `rename` from a link to a
-  directory with a `/` after it, to a path that names a directory by itself,
-  is `ENOTDIR`, where Linux says `EBUSY` first.
+- The source of a `rename` is looked at before the move is asked for, so
+  what the look says comes before the system's answers for the destination's
+  last name and length. An absent source is `ENOENT`, and a source that ends
+  in `/` and leads to a file is `ENOTDIR`, where Linux says `ENOTDIR` of a
+  destination such as `cfg/a.txt/.` first, `EBUSY` of one that names a
+  directory by itself, and `ENAMETOOLONG` of one too long to read.
 - The links of an authority's own spelling are not counted. The walk
   follows forty links beneath an element's directory, and an element spelt
   through a link (`lnk/*`) had that link followed when it was read. A path
@@ -1223,7 +1236,11 @@ fails.
 Every other answer is Linux's for the path. A path of 4096 bytes that the
 authorities admit is `ENAMETOOLONG`, however short the place it names, as it
 is to every system call; a refusal comes first, and so does a walk that
-failed. `spellings` holds the built binary, `medaka run`, the
+failed. What is written can be of any length, and is judged by the place it
+names: one of 9000 bytes that names a place inside its bound is
+`ENAMETOOLONG` and no refusal. `canonicalizePath` walks the names itself
+before the system is asked of the whole path, so there a name that is absent
+or a file on the way is answered for first (`late_answers`). `spellings` holds the built binary, `medaka run`, the
 tree evaluator and the wasm host to one table of seven kinds of entry by
 seven spellings, for each call, and `system_answers` to the answers the
 system gives without following a name. Another system gives other codes for

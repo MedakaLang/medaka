@@ -1,5 +1,5 @@
 # META
-source_lines=592
+source_lines=588
 stages=DESUGAR,MARK
 # SOURCE
 -- A file call's place, as the tree evaluator reads it.  `mdk_judge` and the
@@ -23,7 +23,7 @@ import support.util.{
   initList,
 }
 import list.{last}
-import string.{trim}
+import string.{dropWhileEnd, trim}
 
 -- One element of an authority as it was fixed.  A pattern has its directory
 -- as its text reads, that directory's canonical path, and its stem.  An exact
@@ -168,11 +168,7 @@ spelt p =
     _ => if stem == p then SpeltName else SpeltSlash stem
 
 withoutSlashes : String -> String
-withoutSlashes p =
-  if endsWith "/" p then
-    withoutSlashes (stringSlice 0 (stringLength p - 1) p)
-  else
-    p
+withoutSlashes p = dropWhileEnd (== '/') p
 
 -- `mdk_text_special`: /proc, and the names /dev has for the process's own
 -- descriptors.
@@ -598,7 +594,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "endsWith" false) (mem "anyList" false) (mem "allList" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "initList" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "trim" false))))
 (DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
@@ -634,7 +630,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DTypeSig true "spelt" (TyFun (TyCon "String") (TyCon "Spelt")))
 (DFunDef false "spelt" ((PVar "p")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "withoutSlashes") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "stem")))) (arm (PLit (LString "")) () (EVar "SpeltDots")) (arm (PLit (LString ".")) () (EVar "SpeltDots")) (arm (PLit (LString "..")) () (EVar "SpeltDots")) (arm PWild () (EIf (EBinOp "==" (EVar "stem") (EVar "p")) (EVar "SpeltName") (EApp (EVar "SpeltSlash") (EVar "stem"))))))))
 (DTypeSig false "withoutSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "withoutSlashes" ((PVar "p")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "p")) (EApp (EVar "withoutSlashes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 1)))) (EVar "p"))) (EVar "p")))
+(DFunDef false "withoutSlashes" ((PVar "p")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "p")))
 (DTypeSig false "textSpecial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "textSpecial" ((PVar "t")) (EApp (EApp (EVar "anyList") (ELam ((PVar "dir")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "dir")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/")))) (EVar "t"))))) (EListLit (ELit (LString "/proc")) (ELit (LString "/dev/fd")) (ELit (LString "/dev/stdin")) (ELit (LString "/dev/stdout")) (ELit (LString "/dev/stderr")))))
 (DTypeSig false "inexact" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -712,7 +708,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "endsWith" false) (mem "anyList" false) (mem "allList" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "initList" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "dropWhileEnd" false) (mem "trim" false))))
 (DData Public "Held" () ((variant "HeldAll" (ConPos)) (variant "HeldPattern" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (variant "HeldExact" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))) ())
 (DData Public "Said" () ((variant "At" (ConPos (TyCon "String"))) (variant "Outside" (ConPos)) (variant "Dangling" (ConPos)) (variant "Inexact" (ConPos)) (variant "Canonical" (ConPos)) (variant "Failed" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Authority" () ((variant "Authority" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Held")) (TyCon "Bool")))) ())
@@ -748,7 +744,7 @@ askAll cwd path text entry authorities = go None None authorities
 (DTypeSig true "spelt" (TyFun (TyCon "String") (TyCon "Spelt")))
 (DFunDef false "spelt" ((PVar "p")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "withoutSlashes") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "stem")))) (arm (PLit (LString "")) () (EVar "SpeltDots")) (arm (PLit (LString ".")) () (EVar "SpeltDots")) (arm (PLit (LString "..")) () (EVar "SpeltDots")) (arm PWild () (EIf (EBinOp "==" (EVar "stem") (EVar "p")) (EVar "SpeltName") (EApp (EVar "SpeltSlash") (EVar "stem"))))))))
 (DTypeSig false "withoutSlashes" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "withoutSlashes" ((PVar "p")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "p")) (EApp (EVar "withoutSlashes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 1)))) (EVar "p"))) (EVar "p")))
+(DFunDef false "withoutSlashes" ((PVar "p")) (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "/"))))) (EVar "p")))
 (DTypeSig false "textSpecial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "textSpecial" ((PVar "t")) (EApp (EApp (EVar "anyList") (ELam ((PVar "dir")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "dir")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/")))) (EVar "t"))))) (EListLit (ELit (LString "/proc")) (ELit (LString "/dev/fd")) (ELit (LString "/dev/stdin")) (ELit (LString "/dev/stdout")) (ELit (LString "/dev/stderr")))))
 (DTypeSig false "inexact" (TyFun (TyCon "String") (TyCon "Bool")))

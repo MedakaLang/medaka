@@ -4746,16 +4746,19 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
  * `cwd` when relative, with `.` and empty names dropped.  A `..` removes the
  * name before it only while that name is one of `cwd`'s own, which is no link,
  * and at the root it is dropped; any other `..` stays.  0 when the result
- * does not fit PATH_MAX. */
+ * does not fit PATH_MAX.  What is written can be of any length: a path
+ * longer than the system reads is judged by the place it names, as any
+ * other is, and the system's answer for its length comes after. */
 static int mdk_path_text(const char *cwd, const char *p, char *out) {
-  char buf[2 * PATH_MAX + 2];
-  char *names[PATH_MAX + 1];
+  char held[2 * PATH_MAX + 2];
+  char *names[PATH_MAX];
   size_t cl = p[0] == '/' ? 0 : strlen(cwd), pl = strlen(p);
-  if (cl + pl + 2 > sizeof buf) return 0;
+  char *buf = cl + pl + 2 > sizeof held ? (char *)malloc(cl + pl + 2) : held;
+  if (!buf) return 0;
   memcpy(buf, cwd, cl);
   buf[cl] = '/';
   memcpy(buf + cl + 1, p, pl + 1);
-  int n = 0, own = 0;
+  int n = 0, own = 0, fits = 1;
   for (char *at = buf; *at;) {
     if (*at == '/') { at++; continue; }
     char *end = at + strcspn(at, "/");
@@ -4765,6 +4768,12 @@ static int mdk_path_text(const char *cwd, const char *p, char *out) {
       if (n > 0) n--;
       own = n;
     } else if (strcmp(at, ".") != 0) {
+      /* More names than PATH_MAX bytes spell.  The count never falls from
+       * here: a `..` removes only a name of `cwd`'s, and those are fewer. */
+      if (n == PATH_MAX) {
+        fits = 0;
+        break;
+      }
       names[n++] = at;
       if (at < buf + cl) own = n;
     }
@@ -4772,16 +4781,22 @@ static int mdk_path_text(const char *cwd, const char *p, char *out) {
     at = end + 1;
   }
   size_t len = 0;
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; fits && i < n; i++) {
     size_t nl = strlen(names[i]);
-    if (len + nl + 2 > PATH_MAX) return 0;
+    if (len + nl + 2 > PATH_MAX) {
+      fits = 0;
+      break;
+    }
     out[len++] = '/';
     memcpy(out + len, names[i], nl);
     len += nl;
   }
-  if (n == 0) out[len++] = '/';
-  out[len] = '\0';
-  return 1;
+  if (fits) {
+    if (n == 0) out[len++] = '/';
+    out[len] = '\0';
+  }
+  if (buf != held) free(buf);
+  return fits;
 }
 
 /* What follows the directory `root` in `text`, both from mdk_path_text; 0
@@ -7589,17 +7604,27 @@ struct mdk_taken_place {
 
 /* Judges the call, as one on an entry when `entry`, and keeps its place.  0,
  * or -1 with `*refused` the refusal when an authority does not admit the
- * path, and errno the reason otherwise. */
-static int mdk_place_take_as(long long path, long long grant, int entry, int writing,
-                             struct mdk_taken_place *taken, long long *refused) {
+ * path, and errno the reason otherwise.  The path's length is not asked
+ * about: mdk_place_take_as does that. */
+static int mdk_place_take_unmeasured(long long path, long long grant, int entry, int writing,
+                                     struct mdk_taken_place *taken, long long *refused) {
   taken->how = mdk_judge(path, grant, entry, writing, &taken->place, refused);
-  if (taken->how == MDK_JUDGED_PLACED && mdk_place_unread(path, &taken->place))
-    taken->how = MDK_JUDGED_FAILED;
   if (taken->how == MDK_JUDGED_CANONICAL) {
     *refused = mdk_confine_canonical(path, grant, entry, writing);
     if (*refused) taken->how = MDK_JUDGED_REFUSED;
   }
   return taken->how == MDK_JUDGED_REFUSED || taken->how == MDK_JUDGED_FAILED ? -1 : 0;
+}
+
+/* mdk_place_take_unmeasured, and then the question of the path's length. */
+static int mdk_place_take_as(long long path, long long grant, int entry, int writing,
+                             struct mdk_taken_place *taken, long long *refused) {
+  if (mdk_place_take_unmeasured(path, grant, entry, writing, taken, refused) < 0) return -1;
+  if (taken->how == MDK_JUDGED_PLACED && mdk_place_unread(path, &taken->place)) {
+    taken->how = MDK_JUDGED_FAILED;
+    return -1;
+  }
+  return 0;
 }
 
 static int mdk_place_take(long long path, long long grant, int writing,
@@ -7743,6 +7768,7 @@ struct mdk_entry_at {
   const char *leaf;
   enum mdk_spelt spelt;
   int placed; /* the walk gave a place, whether or not the call could then be made there */
+  int leads_to_dir; /* a path that ends in `/` after a name: a directory is what it leads to */
   char name[NAME_MAX + 1];
 };
 
@@ -7847,10 +7873,16 @@ static int mdk_entry_take(long long path, long long grant, int writing,
   at->leaf = p;
   at->spelt = MDK_SPELT_NAME;
   at->placed = 0;
+  at->leads_to_dir = 0;
   at->name[0] = '\0';
   enum mdk_judged how = mdk_judge(path, grant, names_entry, writing, &place, refused);
   if (how == MDK_JUDGED_PLACED && spelt == MDK_SPELT_SLASH) {
-    /* The path without its `/` can be longer than the system reads. */
+    /* What the path leads to is looked at where the walk placed it, with
+     * no link followed.  The path without its `/` can be longer than the
+     * system reads. */
+    struct stat led;
+    at->leads_to_dir = fstatat(place.dir, place.name[0] ? place.name : ".", &led,
+                               AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(led.st_mode);
     char *named = (char *)malloc(stem + 1);
     mdk_place_drop(&place);
     if (!named) {
@@ -8614,7 +8646,17 @@ long long mdk_path_entry_exists(long long path, long long grant) {
  * "ERRNO: msg" when realpath fails. */
 long long mdk_canonicalize_path(long long path, long long grant) {
   mdk_performed_extern("canonicalizePath", 1, path);
-  MDK_TAKE_OBJECT(obj, path, grant, 0);
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
+  /* realpath(3) walks the names itself and the system is asked of the whole
+   * path after, so a path longer than the system reads is answered for
+   * what it leads to first: the length is asked about last. */
+  struct mdk_taken_place taken;
+  struct mdk_object_at obj;
+  long long unadmitted = 0;
+  if (mdk_place_take_unmeasured(path, grant, 0, 0, &taken, &unadmitted) < 0 ||
+      mdk_place_object(&taken, path, grant, 0, &obj, &unadmitted) < 0)
+    return unadmitted ? mdk_err_token("ENOTCAPABLE", unadmitted)
+                      : mdk_err_errno_path(errno, path);
   const char *p = (const char *)path + 24;
   char canonical[PATH_MAX];
   if (obj.fd < 0 && obj.dir == AT_FDCWD) {
@@ -8654,7 +8696,9 @@ long long mdk_canonicalize_path(long long path, long long grant) {
     mdk_held_refusal(verdict, path, refusing, 0, &refused);
     return mdk_err_token("ENOTCAPABLE", refused);
   }
-  return placed ? mdk_ok(mdk_str_cstr(canonical)) : mdk_err_errno_path(ENOENT, path);
+  if (!placed) return mdk_err_errno_path(ENOENT, path);
+  if (strlen(p) >= PATH_MAX) return mdk_err_errno_path(ENAMETOOLONG, path);
+  return mdk_ok(mdk_str_cstr(canonical));
 }
 
 /* listDir : String -> Result String (List String).
@@ -8773,9 +8817,13 @@ static long long mdk_rename_entry(long long oldp, long long newp, long long gran
    * entry, so an absent source is ENOENT whatever else the system would
    * have said first.  A source that names a directory by its spelling leads
    * to no link; one that ends in `/` must be a directory, and so must what
-   * is moved to a path that ends in `/`. */
+   * is moved to a path that ends in `/`.  Of a link that leads to a
+   * directory the system says the first of these last, after its answers
+   * for the destination, so that one waits; of anything else that is no
+   * directory it says so when the source is looked at. */
   struct stat st;
   long long wrong = 0;
+  int slashed = 0;
   if (link && mdk_path_resolves_last((const char *)oldp + 24)) {
     struct mdk_object_at led;
     int found = mdk_object_take(oldp, grant_src, 1, &led, &refused);
@@ -8784,9 +8832,10 @@ static long long mdk_rename_entry(long long oldp, long long newp, long long gran
                     : mdk_err_errno_path(found == 0 ? EINVAL : errno, oldp);
   } else if (mdk_entry_look(&from, &st) != 0)
     wrong = mdk_err_errno_path(errno, oldp);
-  else if (from.spelt == MDK_SPELT_SLASH && !S_ISDIR(st.st_mode))
-    wrong = mdk_err_errno_path(ENOTDIR, oldp);
-  else if (S_ISLNK(st.st_mode) && !link)
+  else if (from.spelt == MDK_SPELT_SLASH && !S_ISDIR(st.st_mode)) {
+    if (from.leads_to_dir) slashed = 1;
+    else wrong = mdk_err_errno_path(ENOTDIR, oldp);
+  } else if (S_ISLNK(st.st_mode) && !link)
     wrong = mdk_err_token("ENOTCAPABLE",
         mdk_string_append(oldp, mdk_str_cstr(" is a symbolic link, which rename does not move; renameLink moves one")));
   else if (!S_ISLNK(st.st_mode) && link)
@@ -8794,6 +8843,15 @@ static long long mdk_rename_entry(long long oldp, long long newp, long long gran
   else if (to.spelt == MDK_SPELT_SLASH && !S_ISDIR(st.st_mode))
     wrong = mdk_err_errno_path(ENOTDIR, oldp);
   if (!wrong && unheld) wrong = mdk_err_errno_path(unheld, oldp);
+  if (!wrong && slashed) {
+    /* A destination that names a directory by itself is the system's to
+     * answer for first: no move onto `.` is made by any system, so the
+     * call below returns that answer and moves nothing. */
+    size_t unused;
+    enum mdk_spelt onto = mdk_path_spelt((const char *)newp + 24, &unused);
+    if (onto == MDK_SPELT_NAME || onto == MDK_SPELT_SLASH)
+      wrong = mdk_err_errno_path(ENOTDIR, oldp);
+  }
   if (wrong) {
     mdk_entry_release(&to);
     mdk_entry_release(&from);

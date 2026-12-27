@@ -395,7 +395,8 @@ directory, is the operating system's error and no refusal: the call is not
 made and returns that error, and `fileExists` and `pathEntryExists` answer
 `False`. So is a path that leads more than 127 directories below its
 element's (`ENAMETOOLONG`), and a path of 4096 bytes or more, however short
-the place it names. The whole domain confines nothing.
+the place it names: it is judged by that place first, so one that leads out
+is refused. The whole domain confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so

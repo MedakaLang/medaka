@@ -340,7 +340,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings slash_entry system_answers long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings slash_entry system_answers late_answers long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -816,6 +816,24 @@ above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" inter
 # the case runs on Linux.
 if [ "$(uname -s)" = Linux ]; then
   confine_case spellings . "$(cat "$CONFINE/spellings.expected")" interp
+  # Answers the system gives late.  A path longer than the system reads is
+  # judged by the place it names before its length is answered for.  A
+  # source of a move that ends in `/` and is a link to a directory is ENOTDIR
+  # after the system's answers for the destination; one that leads to a file
+  # is ENOTDIR when the source is looked at.  canonicalizePath answers for
+  # the names of a path too long to read before its length.
+  confine_case late_answers . "plant: Ok
+9000 slashes, to a place inside: Err ENAMETOOLONG, Err ENAMETOOLONG
+9000 slashes, looked for: not there
+9000 slashes, to a place outside: Err ENOTCAPABLE, Err ENOTCAPABLE
+a link and a slash, onto a directory by itself: Err EBUSY
+a link and a slash, into an absent directory: Err ENOENT
+a link and a slash, to a path of 4096 bytes: Err ENAMETOOLONG
+a link and a slash, to a name: Err ENOTDIR
+a file and a slash, onto a directory by itself: Err ENOTDIR
+canonical, 4096 bytes to an absent name: Err ENOENT
+canonical, 4097 bytes through a file: Err ENOTDIR
+canonical, 4097 bytes to a directory: Err ENAMETOOLONG" interp
 fi
 # A link at a name a stem admits is an entry the pattern admits and is never
 # followed, so other.txt, which the link leads to, is neither read nor written.
