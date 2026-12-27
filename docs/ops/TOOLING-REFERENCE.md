@@ -297,8 +297,9 @@ end
   names, in the row's order, each after `=`. Fields are tab-separated. A
   control byte or a backslash is written `\xHH`. A text longer than 4096 bytes
   is cut, and its field begins `+`.
-- `refused` follows a call that a granted authority refused, or that was given
-  a name holding a NUL.
+- `refused` follows a call that was not made: a granted authority refused it,
+  it was given a name holding a NUL, or it is a file call whose path the
+  system failed to walk.
 - `begin` and `end` bracket a program run by the VM or the tree evaluator. Under `medaka run` the
   lines outside them are the compiler's own calls.
 

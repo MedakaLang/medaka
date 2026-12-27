@@ -1,0 +1,56 @@
+-- A pattern with a stem admits the names in its directory that begin with the
+-- stem, and what lies beneath such a name when it is a directory. A link at
+-- such a name is not followed, because what it leads to has another name,
+-- which the stem need not admit; the link itself is still an entry the pattern
+-- admits. A `..` that leaves the admitted name is refused by the path's text.
+-- A name longer than a name may be is the system's error, and in a rename the
+-- first path's error comes before the second path's refusal.
+-- An OS error prints as `Err (host)`: each engine words it its own way.
+-- run.sh builds the tree: data/ is an empty directory.
+import string.{contains, repeat}
+
+build : Unit -> <FileWrite "data/*", FileLink> List (Result String Unit)
+build () = [
+  makeDir "data/app-1",
+  makeDir "data/app-1/sub",
+  writeFile "data/app-1/log.txt" "one",
+  writeFile "data/other.txt" "other",
+  createSymlink "app-1" "data/app-current",
+  createSymlink "other.txt" "data/app-alias",
+]
+
+readApp : String -> <FileRead "data/app-*"> Result String String
+readApp name = readFile ("data/app-" ++ name)
+
+isLinkApp : String -> <FileRead "data/app-*"> Result String Bool
+isLinkApp name = isSymlink ("data/app-" ++ name)
+
+writeApp : String -> <FileWrite "data/app-*"> Result String Unit
+writeApp name = writeFile ("data/app-" ++ name) "w"
+
+moveApp : String -> String -> <FileWrite "data/app-*"> Result String Unit
+moveApp from to = rename ("data/app-" ++ from) ("data/app-" ++ to)
+
+removeApp : String -> <FileWrite "data/app-*"> Result String Unit
+removeApp name = removeFile ("data/app-" ++ name)
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if contains "the granted authority" e then "Err \{e}" else "Err (host)"
+
+main =
+  println "build: \{map said (build ())}"
+  println "beneath a name: \{said (readApp "1/log.txt")}"
+  println "absent name: \{said (readApp "2")}"
+  println "through a link: \{said (readApp "current/log.txt")}"
+  println "a link to a file: \{said (readApp "alias")}"
+  println "the link itself: \{said (isLinkApp "current")}"
+  println "leaves the name: \{said (readApp "1/../other.txt")}"
+  println "leaves and returns: \{said (readApp "1/../app-1/log.txt")}"
+  println "stays beneath: \{said (readApp "1/sub/../log.txt")}"
+  println "new name: \{said (writeApp "new.txt")}"
+  println "write at a link: \{said (writeApp "alias")}"
+  println "remove the link: \{said (removeApp "alias")}"
+  println "a name too long, before a refusal: \{said (moveApp (repeat 252 "a") "1/../../q")}"
+  println "other.txt holds: \{resultOr "?" (readFile "data/other.txt")}"

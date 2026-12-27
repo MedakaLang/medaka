@@ -2,7 +2,6 @@ addrCell : List (String, Ref (Value e)) -> Int -> String -> Ref (Value e)
 afterPrelude : List (String, List String) -> List (String, List String)
 anyTypedImpl : List (Value e) -> Bool
 appSpine : Expr -> List Expr -> (Expr, List Expr)
-appendComponent : String -> String -> String
 appendOutput : String -> <e> Value e
 appendVal : Value e -> Value e -> Value e
 apply : Value e -> Value e -> <e> Value e
@@ -21,6 +20,7 @@ applyVariantUpdates : List (String, Value e) -> List String -> List (Value e) ->
 arrayToListG : Array a -> List a
 arrayToListGo : Array a -> Int -> Int -> List a
 asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
+authorities : Bool -> List String -> <FileRead | e> List Authority
 awaitsArgs : Value e -> Bool
 begins : Option String -> String -> Bool
 bindNames : List (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
@@ -70,8 +70,9 @@ compareValueLists : List (Value e) -> List (Value e) -> Ordering
 composeBwd : Value e -> Value e -> Value e
 composeFwd : Value e -> Value e -> Value e
 concatList : List (List a) -> List a
-confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm) -> <FileRead | e> Option String
-confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Option String
+confineCanonical : Bool -> Bool -> List String -> String -> <FileRead | e> Option String
+confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
+confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
 confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
@@ -151,7 +152,8 @@ fallthroughToNone : Value e -> Option (Value e)
 ffiExternNamesRef : Ref (List String)
 fieldListEq : List (String, Value e) -> List (String, Value e) -> Bool
 fieldOr : List (String, Value e) -> String -> Value e
-fileBounds : Ref (List (Bool, List String, List ElementForm))
+fileBounds : Ref (List (Bool, List String, List ElementForm, List Held))
+fileErrorKind : String -> Int
 filterByTag : List (Value e) -> Value e -> List (Value e)
 filterByTagT : List (Value e) -> Option String -> List (Value e)
 findCell : List (String, Ref (Value e)) -> String -> Ref (Value e)
@@ -519,7 +521,6 @@ pWriteFile : Value e -> Value e -> <FileWrite | e> Value e
 pWriteFileBytes : Value e -> Value e -> <FileWrite | e> Value e
 pWriteFileMode : Value e -> Value e -> Value e -> <FileWrite | e> Value e
 pastText : Int -> String
-pathComponents : String -> List String
 pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
@@ -553,8 +554,10 @@ receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
 recordCreateVals : String -> List String -> List (String, Value e) -> List (Value e)
 recordCreateValue : String -> List (String, Value e) -> Value e
 reexport : ModExports (Value e) -> List (String, ModExports (Value e)) -> UsePath -> List (String, Ref (Value e))
+refusal : Option String -> Confined
+refusalText : String -> List String -> Said -> String
 refuseSaturated : Value e -> <e> Value e
-refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+refusedCopy : Value <IO> -> Value <IO> -> <IO> Value <IO>
 refusingLast : List Pat -> List Pat
 refusingRest : Value e -> Option (Value e)
 renderValue : (Bool -> String) -> Value e -> String
@@ -600,9 +603,10 @@ sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
 stampDefiningFile : EvalEnv (Value e) -> <e> Unit
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value e
-streamAnswer : Option String -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamAnswer : Confined -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamIsOpen : Value <IO> -> Bool
+streamNamed : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamPaths : HashMap Int (Option String)
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
 stringHashState : Array Int -> U64
@@ -644,4 +648,5 @@ variantReceiver : Loc -> String -> Value e -> Value e
 variantUpdateMiss : Loc -> String -> a
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
 withSubjectFull : List SiblingPair -> String -> ModExports (Value e) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))
+workingDir : Unit -> <FileRead | e> Option String
 zipFieldOrder : List String -> List (Value e) -> List (String, Value e)

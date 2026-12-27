@@ -6,7 +6,7 @@ import string.{contains, trim}
 
 said : Result String String -> String
 said (Ok s) = "Ok \{s}"
-said (Err e) = if contains "cannot be resolved" e then "refused" else "Err \{e}"
+said (Err e) = if contains "is outside the granted authority" e then "refused" else "Err \{e}"
 
 under : String -> <FileRead "cfg/*"> Result String String
 under s = readFile ("cfg/" ++ s)

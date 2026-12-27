@@ -1,11 +1,13 @@
 -- A link whose text looks like an open descriptor's (`pipe:[4026]`) is an
 -- ordinary link: one that leads outside the bound to a name not there yet, by
--- its last component or through a directory so named, admits nothing.
+-- its last component or through a directory so named, admits nothing.  A link
+-- that stays inside the bound and has no target cannot be resolved, and
+-- nothing is made where it points.
 import string.{contains}
 
 said : Result String a -> String
 said (Ok _) = "Ok"
-said (Err e) = if contains "cannot be resolved" e then "refused" else e
+said (Err e) = if contains "is outside the granted authority" e then "refused" else e
 
 through : String -> String -> <FileWrite "cfg/*", FileLink> Result String Unit
 through text name = do
@@ -16,3 +18,4 @@ main =
   println (said (through "../new:[0]" "last"))
   println (said (makeDir "cfg/a:["))
   println (said (through "a:[/../../new" "middle"))
+  println (said (through "absent" "hanging"))

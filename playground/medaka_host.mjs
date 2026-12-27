@@ -481,11 +481,13 @@ const byteStringBytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 // ── vfs ──────────────────────────────────────────────────────────────────────
 // The file source behind the `fs` slice: readFile(path) -> bytes (throws an Error
 // whose message is the guest's Err text), exists(path) -> bool, writeFile(path, bytes),
-// and for confinement realpath(path) -> the canonical path (throws when it has none)
-// and lexists(path) -> whether an entry is present, a dangling symlink included.
-// Those two take and return byte strings (one char per byte, Node's `latin1`), since
-// confinement compares paths as bytes and a name need not be UTF-8; every other
-// primitive takes the guest's path as text.
+// and for confinement realpath(path) -> the canonical path (throws when it has none),
+// lexists(path) -> whether an entry is present, a dangling symlink included,
+// lstatKind(path) -> 'link' | 'dir' | 'other' for the entry itself, and
+// readlinkBytes(path) -> the text a link holds; the last two throw an Error whose
+// `code` is the errno name.  Those four take and return byte strings (one char per
+// byte, Node's `latin1`), since confinement compares paths as bytes and a name need
+// not be UTF-8; every other primitive takes the guest's path as text.
 // Four more primitives serve the directory and metadata externs: stat(path) -> { size,
 // isDir, isFile, mtime (seconds), mode (permission bits) } (follows links, throws when
 // the path is absent), readdir(path) -> the entry names (throws on a missing path or a
@@ -562,6 +564,19 @@ export class MemoryVfs {
     return byteString(enc('/' + key));
   }
   lexists(b) { return this.exists(dec(byteStringBytes(b))); }
+  lstatKind(b) {
+    const p = dec(byteStringBytes(b));
+    const { key, error } = this.resolve(p);
+    if (!error && this.dirs.has(key)) return 'dir';
+    if (!error && this.files.has(key)) return 'other';
+    const code = error && error.startsWith('ENOTDIR') ? 'ENOTDIR' : 'ENOENT';
+    throw Object.assign(new Error(`${code}: lstat '${p}'`), { code });
+  }
+  // Nothing here is a link.
+  readlinkBytes(b) {
+    this.lstatKind(b);
+    throw Object.assign(new Error('EINVAL: invalid argument, readlink'), { code: 'EINVAL' });
+  }
   writeFile(p, bytes, mode) {
     const { key, error } = this.resolve(p);
     if (error) throw new Error(`${error}, open '${p}'`);
@@ -747,12 +762,22 @@ export class MemoryVfs {
 }
 
 // ── confinement (EFFECTS-SEMANTICS §7) ──────────────────────────────────────
-// The port of runtime/medaka_rt.c's mdk_canon_path, mdk_element_admits,
-// mdk_confine and mdk_confine_bounds, over a vfs's `realpath` (mdk_realpath: throws
-// when a path does not resolve, or its canonical name reaches another file) and `lexists` (lstat(2) succeeds).  Every path here
-// is a byte string, so two names that are not UTF-8 stay as distinct as their bytes,
-// and lengths count bytes against Linux's PATH_MAX, as the C buffers do.
+// The port of runtime/medaka_rt.c's mdk_judge and what it calls
+// (docs/design/HOST-AUTHORITY-DESIGN.md section 14): a path is judged against an
+// element by its text, then walked beneath the element's directory one name at a
+// time.  This host holds no descriptor, so it only judges, and the call is then made
+// by name: a "place" is the canonical directory the walk started in with the names
+// walked, joined by `/`.  A path under /dev or /proc is judged by its canonical form
+// instead (mdk_confine_canonical: mdk_canon_path, mdk_confine), over the vfs's
+// `realpath` (mdk_realpath: throws when a path does not resolve, or its canonical
+// name reaches another file) and `lexists` (lstat(2) succeeds).  Every path here is a
+// byte string, so two names that are not UTF-8 stay as distinct as their bytes, and
+// lengths count bytes against Linux's PATH_MAX, as the C buffers do.
 const PATH_MAX = 4096;
+const NAME_MAX = 255;
+// MDK_WALK_LINKS and MDK_WALK_DEPTH.
+const WALK_LINKS = 40;
+const WALK_DEPTH = 128;
 
 // The components of `p`, split on `/`, with empty and `.` components dropped.
 const pathComponents = (p) => p.split('/').filter((c) => c !== '' && c !== '.');
@@ -817,27 +842,99 @@ export function canonPath(vfs, p, entry) {
   return out;
 }
 
-// One grant element as the file system reads it, its links followed
-// (mdk_element_resolve).  `kind` is 0 for `*` alone, 1 for a pattern `<dir>/<stem>*`
-// and 2 for an exact element.  A pattern's `followed` is the text an admitted path
-// begins with, the canonical `<dir>` followed by `/<stem>`, and `named` is `<dir>`
-// itself when the stem is empty, which the pattern also admits.  An exact element's
-// `followed` is its canonical form and `named` that form taken as an entry's, resolved
-// only when `entry` asks for it.  A part that does not resolve is null.
-function resolveElement(vfs, elem, entry) {
-  const none = { kind: 2, followed: null, named: null };
-  if (elem.length >= PATH_MAX) return none;
-  if (elem.endsWith('*')) {
-    const e = elem.slice(0, -1);
-    if (e === '') return { kind: 0, followed: null, named: null };
-    const slash = e.lastIndexOf('/');
-    const dir = slash < 0 ? '.' : slash === 0 ? '/' : e.slice(0, slash);
-    const stem = slash < 0 ? e : e.slice(slash + 1);
-    const want = canonPath(vfs, dir, false);
-    if (want === null) return { kind: 1, followed: null, named: null };
-    return { kind: 1, followed: pathAppend(want, stem), named: stem === '' ? want : null };
+// The kind, `text` and `stem` of an element, with nothing read (mdk_element_parse).
+// `kind` is 0 for `*` alone, 1 for a pattern `<dir>/<stem>*` and 2 for an exact
+// element; `text` is a pattern's directory or an exact element, empty when it is too
+// long to be a path.
+function parseElement(elem) {
+  if (elem.length >= PATH_MAX) return { kind: 2, text: '', stem: '' };
+  if (!elem.endsWith('*')) return { kind: 2, text: elem, stem: '' };
+  const e = elem.slice(0, -1);
+  if (e === '') return { kind: 0, text: '', stem: '' };
+  const slash = e.lastIndexOf('/');
+  const stem = e.slice(slash + 1);
+  // No name begins with a stem longer than a name can be.
+  if (stem.length > NAME_MAX) return { kind: 2, text: '', stem: '' };
+  return { kind: 1, text: slash < 0 ? '.' : slash === 0 ? '/' : e.slice(0, slash), stem };
+}
+
+// The working directory's canonical path, or null where it has none or is too long.
+function workingDirectory(vfs) {
+  const cwd = tryRealpath(vfs, '.');
+  return cwd === null || cwd.length >= PATH_MAX ? null : cwd;
+}
+
+// `p` as an absolute path by its text alone (mdk_path_text): over `cwd` when
+// relative, with `.` and empty names dropped.  A `..` removes the name before it only
+// while that name is one of `cwd`'s own, and at the root it is dropped; any other
+// `..` stays.  Null when the result does not fit PATH_MAX.
+function pathText(cwd, p) {
+  const base = p.startsWith('/') ? '' : cwd;
+  if (base.length + p.length + 2 > 2 * PATH_MAX + 2) return null;
+  const names = [];
+  let own = 0;
+  for (const [text, fromCwd] of [[base, true], [p, false]]) {
+    for (const name of text.split('/')) {
+      if (name === '') continue;
+      if (name === '..' && names.length <= own) {
+        names.pop();
+        own = names.length;
+      } else if (name !== '.') {
+        names.push(name);
+        if (fromCwd) own = names.length;
+      }
+    }
   }
-  return { kind: 2, followed: canonPath(vfs, elem, false), named: entry ? canonPath(vfs, elem, true) : null };
+  let length = 0;
+  for (const name of names) {
+    if (length + name.length + 2 > PATH_MAX) return null;
+    length += name.length + 1;
+  }
+  return '/' + names.join('/');
+}
+
+// What follows the directory `root` in `text`, both from pathText; null when `text`
+// is neither `root` nor beneath it (mdk_text_beneath).
+function textBeneath(text, root) {
+  if (root.length === 1) return text.slice(1);
+  if (!text.startsWith(root)) return null;
+  if (text.length === root.length) return '';
+  return text[root.length] === '/' ? text.slice(root.length + 1) : null;
+}
+
+// Whether the path, as written, ends in `/` or in the name `.`
+// (mdk_text_names_directory).
+const textNamesDirectory = (p) => p.endsWith('/') || p === '.' || p.endsWith('/.');
+
+// Whether the absolute text `t` lies under /proc, or is one of the names /dev has
+// for the process's own descriptors (mdk_text_special).
+const textSpecial = (t) => /^\/(proc|dev\/(fd|stdin|stdout|stderr))(\/|$)/.test(t);
+
+// One grant element as the file system reads it, its links followed
+// (mdk_element_resolve, and the further fields mdk_fix_elements keeps).  A pattern's
+// `followed` is the text an admitted path begins with, the canonical `<dir>` followed
+// by `/<stem>`, and `named` is `<dir>` itself when the stem is empty, which the
+// pattern also admits.  An exact element's `followed` is its canonical form and
+// `named` that form taken as an entry's, resolved only when `entry` asks for it.
+// `written` is the element's text made absolute over `cwd`, and `dir` a pattern's
+// canonical directory.  A part that does not resolve is null.
+function resolveElement(vfs, elem, entry, cwd) {
+  const { kind, text, stem } = parseElement(elem);
+  const form = { kind, stem, followed: null, named: null, written: null, dir: null };
+  if (kind === 0) return form;
+  if (text !== '' && (cwd !== null || text.startsWith('/'))) form.written = pathText(cwd, text);
+  if (elem.length >= PATH_MAX) return form;
+  if (kind === 1) {
+    const dir = canonPath(vfs, text, false);
+    if (dir === null) return form;
+    form.dir = dir;
+    if (stem === '') form.named = dir;
+    form.followed = pathAppend(dir, stem);
+    return form;
+  }
+  form.followed = canonPath(vfs, text, false);
+  if (entry) form.named = canonPath(vfs, text, true);
+  return form;
 }
 
 // Whether a resolved element admits the canonical path `canon`.  With `entry`,
@@ -853,25 +950,352 @@ function formAdmits(form, canon, entry) {
 }
 
 // The forms of every element of `grant`, taken now.
-const resolveGrant = (vfs, grant, entry) => grant.map((g) => resolveElement(vfs, byteString(enc(g)), entry));
+const resolveGrant = (vfs, grant, entry) => {
+  const cwd = workingDirectory(vfs);
+  return grant.map((g) => resolveElement(vfs, byteString(enc(g)), entry, cwd));
+};
 
-// null when `forms`, the resolved elements of `grant`, admit `path`, else the refusal
-// text.  `path` and the grant are the guest's text, which is UTF-8, so its byte
-// strings are exactly the bytes native compares.
+// The refusal text for `path` under the elements of `grant` (mdk_refusal):
+// `resolved` is false for a path that has no real one.
+const fileRefusal = (path, grant, resolved) => (resolved
+  ? `${path} is outside the granted authority [${quotedElements(grant)}]`
+  : `${path} cannot be resolved to a real path, so the granted authority [${quotedElements(grant)}] cannot admit it`);
+
+// null when `forms`, the resolved elements of `grant`, admit `path` by its canonical
+// form, else the refusal text.  `path` and the grant are the guest's text, which is
+// UTF-8, so its byte strings are exactly the bytes native compares.
 function confineForms(vfs, path, grant, forms, entry) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
   if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
-  const quoted = quotedElements(grant);
-  return canon === null
-    ? `${path} cannot be resolved to a real path, so the granted authority [${quoted}] cannot admit it`
-    : `${path} is outside the granted authority [${quoted}]`;
+  return fileRefusal(path, grant, canon !== null);
 }
 
-// null when `grant` (`[]` = the whole domain) admits `path`, else the refusal text.
-// The grant is the one made at the call, and its elements are resolved now.
+// ── the walk ────────────────────────────────────────────────────────────────
+// A step answers { walk: 'OK', dir, name } (the place: `name` in `dir`, or `dir`
+// itself when `name` is empty), { walk: 'OUTSIDE' }, { walk: 'DANGLING' },
+// { walk: 'CANONICAL' } or { walk: 'FAILED', code }.
+const OUTSIDE = { walk: 'OUTSIDE' };
+const DANGLING = { walk: 'DANGLING' };
+const CANONICAL = { walk: 'CANONICAL' };
+const failedWalk = (code) => ({ walk: 'FAILED', code });
+const placeAt = (dir, name) => ({ walk: 'OK', dir, name });
+const joinName = (dir, name) => (dir === '/' ? '/' + name : `${dir}/${name}`);
+const placeText = ({ dir, name }) => (name === '' ? dir : joinName(dir, name));
+
+// The entry at `p`, not followed: { kind } or { code }.
+function lookUp(vfs, p) {
+  try { return { kind: vfs.lstatKind(p) }; } catch (e) { return { code: errnoCode(e && e.code) || 'EIO' }; }
+}
+
+// Whether every name on the absolute path `canon` is a directory that is no link
+// (mdk_open_plain_dir).
+function openPlainDir(vfs, canon) {
+  if (!canon.startsWith('/')) return failedWalk('EINVAL');
+  let at = '/';
+  for (const name of canon.split('/')) {
+    if (name === '' || name === '.') continue;
+    if (name === '..') return failedWalk('EINVAL');
+    if (name.length > NAME_MAX) return failedWalk('ENAMETOOLONG');
+    at = joinName(at, name);
+    const { kind, code } = lookUp(vfs, at);
+    if (code) return failedWalk(code);
+    if (kind === 'link') return OUTSIDE;
+    if (kind !== 'dir') return failedWalk('ENOTDIR');
+  }
+  return placeAt(at, '');
+}
+
+// Walks `rest`, a relative path, beneath the directory `root` (mdk_walk_beneath).
+function walkBeneath(vfs, root, rest, entry) {
+  if (rest.length >= PATH_MAX) return failedWalk('ENAMETOOLONG');
+  const stack = [root];
+  let pending = rest, at = 0, links = 0, tailFromLink = false, asDir = false;
+  for (;;) {
+    while (pending[at] === '/') at++;
+    if (at >= pending.length) break;
+    let end = pending.indexOf('/', at);
+    if (end < 0) end = pending.length;
+    // A name is the last when only `/` and `.` follow it.
+    let after = end;
+    while (pending[after] === '/' || (pending[after] === '.' && after > end
+      && (after + 1 === pending.length || pending[after + 1] === '/'))) after++;
+    const last = after >= pending.length;
+    const name = pending.slice(at, end);
+    if (name.length > NAME_MAX) return failedWalk('ENAMETOOLONG');
+    at = end < pending.length ? end + 1 : end;
+    if (name === '.') continue;
+    if (name === '..') {
+      if (stack.length === 1) return OUTSIDE;
+      stack.pop();
+      continue;
+    }
+    const dir = stack[stack.length - 1];
+    if (last && entry && !asDir) return placeAt(dir, name);
+    const here = joinName(dir, name);
+    const { kind, code } = lookUp(vfs, here);
+    if (code) {
+      if (code !== 'ENOENT' || !last) return failedWalk(code);
+      return tailFromLink ? DANGLING : placeAt(dir, name);
+    }
+    if (kind === 'link') {
+      if (++links > WALK_LINKS) return failedWalk('ELOOP');
+      let target;
+      try {
+        target = vfs.readlinkBytes(here);
+      } catch (e) {
+        const why = errnoCode(e && e.code) || 'EIO';
+        return failedWalk(why === 'EINVAL' ? 'EAGAIN' : why);
+      }
+      if (target === '') return failedWalk('ENOENT');
+      if (target.startsWith('/')) return OUTSIDE;
+      if (last && textNamesDirectory(target)) asDir = true;
+      const left = pending.slice(at);
+      if (target.length + 1 + left.length >= PATH_MAX + 1) return failedWalk('ENAMETOOLONG');
+      // The target takes the link's place, before what is left of the path.
+      pending = `${target}/${left}`;
+      at = 0;
+      if (last) tailFromLink = true;
+      continue;
+    }
+    if (last) return placeAt(dir, name);
+    if (kind !== 'dir') return failedWalk('ENOTDIR');
+    if (stack.length >= WALK_DEPTH) return failedWalk('ENAMETOOLONG');
+    stack.push(here);
+  }
+  return placeAt(stack[stack.length - 1], '');
+}
+
+// Whether the path `written`, its links followed, is the file at `canon`
+// (mdk_leads_to).
+const leadsTo = (vfs, written, canon) => tryRealpath(vfs, written) === canon;
+
+// The place the absolute path `canon` names (mdk_place_named).
+function placeNamed(vfs, canon) {
+  const slash = canon.lastIndexOf('/');
+  const name = canon.slice(slash + 1);
+  if (name.length > NAME_MAX) return failedWalk('ENAMETOOLONG');
+  const held = openPlainDir(vfs, slash === 0 ? '/' : canon.slice(0, slash));
+  return held.walk === 'OK' ? placeAt(held.dir, name) : held;
+}
+
+// Where `text` is under the exact element `e` (mdk_exact_place).
+function exactPlace(vfs, e, text, entry) {
+  const byWritten = e.written !== null && text === e.written;
+  const byNamed = e.named !== null && text === e.named;
+  const byFollowed = e.followed !== null && text === e.followed;
+  if (!byWritten && !byNamed && !byFollowed) return OUTSIDE;
+  const canon = entry && (byWritten || byNamed) ? e.named : e.followed;
+  if (canon === null) return DANGLING;
+  if (textSpecial(canon)) return CANONICAL;
+  const placed = placeNamed(vfs, canon);
+  if (placed.walk !== 'OK') return placed;
+  const byOwnText = text === canon;
+  if (entry && byOwnText) return placed;
+  const there = placed.name === '' ? { kind: 'dir' } : lookUp(vfs, placeText(placed));
+  const present = there.kind !== undefined;
+  // A name that could not be looked at is not known to be absent, and may be a
+  // link: the call, which is made by its name, is not made.
+  if (!present && there.code !== 'ENOENT') return failedWalk(there.code);
+  // What the element led to is no link, so a link at its place was put there since
+  // the element was fixed.
+  if (!entry && present && there.kind === 'link') return OUTSIDE;
+  if (byOwnText) return placed;
+  // The path is the element by another text than the place's own.  That text must
+  // still lead there.
+  const slash = text.lastIndexOf('/');
+  const above = slash === 0 ? '/' : text.slice(0, slash);
+  const sameEntry = () => text.slice(slash + 1) === placed.name && leadsTo(vfs, above, placed.dir);
+  if (entry) return sameEntry() ? placed : OUTSIDE;
+  if (present) return leadsTo(vfs, text, placeText(placed)) ? placed : OUTSIDE;
+  if (there.code === 'ENOENT') return sameEntry() ? placed : DANGLING;
+  return OUTSIDE;
+}
+
+// Where `text` is under the pattern `e`, whose directory is `root` in the text
+// (mdk_pattern_place_from).
+function patternPlaceFrom(vfs, e, root, text, entry) {
+  const rest = textBeneath(text, root);
+  if (rest === null) return OUTSIDE;
+  const stemmed = e.stem !== '';
+  if (rest === '' ? stemmed : !rest.startsWith(e.stem)) return OUTSIDE;
+  // A path that climbs above its element's directory by its text, or out of the name
+  // a stem admits, is outside, with nothing looked up.
+  let depth = 0;
+  const floor = stemmed ? 1 : 0;
+  for (const name of rest.split('/')) {
+    if (name === '') continue;
+    if (name === '..') {
+      if (--depth < floor) return OUTSIDE;
+    } else depth++;
+  }
+  if (textSpecial(e.dir)) return CANONICAL;
+  const byOtherText = root !== e.dir;
+  const held = rest === '' && entry ? null : openPlainDir(vfs, e.dir);
+  // The pattern's own directory as an entry, or where no directory is, is its name
+  // in the directory that holds it.  The written text names that entry when a link
+  // led to the directory above it, and not when its own last name is the link.
+  if (rest === '' && (entry
+    || (held.walk === 'FAILED' && (held.code === 'ENOENT' || held.code === 'ENOTDIR')))) {
+    const placed = placeNamed(vfs, e.dir);
+    if (placed.walk !== 'OK' || !byOtherText) return placed;
+    const slash = root.lastIndexOf('/');
+    const above = slash === 0 ? '/' : root.slice(0, slash);
+    return root.slice(slash + 1) === placed.name && leadsTo(vfs, above, placed.dir) ? placed : OUTSIDE;
+  }
+  if (held.walk !== 'OK') return held;
+  // A path that matches by the element's written text is admitted only while that
+  // text still leads there.
+  if (byOtherText && !leadsTo(vfs, root, held.dir)) return OUTSIDE;
+  if (!stemmed) return walkBeneath(vfs, held.dir, rest, entry);
+  const slash = rest.indexOf('/');
+  if (slash < 0) {
+    // Under a stem the first name is the last here, and is no link.
+    const result = walkBeneath(vfs, held.dir, rest, true);
+    if (result.walk !== 'OK' || entry) return result;
+    const there = lookUp(vfs, placeText(result));
+    if (there.kind === 'link') return OUTSIDE;
+    // A name that could not be looked at may be a link.
+    return there.kind === undefined && there.code !== 'ENOENT' ? failedWalk(there.code) : result;
+  }
+  // Under a stem the first name is entered with no link followed, and the rest is
+  // held to it.
+  const first = rest.slice(0, slash);
+  if (first.length > NAME_MAX) return failedWalk('ENAMETOOLONG');
+  const inner = joinName(held.dir, first);
+  const { kind, code } = lookUp(vfs, inner);
+  if (code) return code === 'ELOOP' ? OUTSIDE : failedWalk(code);
+  if (kind === 'link') return OUTSIDE;
+  if (kind !== 'dir') return failedWalk('ENOTDIR');
+  return walkBeneath(vfs, inner, rest.slice(slash + 1), entry);
+}
+
+// Where the path `text` (from pathText) is under the element `e`, which is no `*`
+// alone (mdk_element_place).  `asDir` says the path as written named a directory.
+function elementPlace(vfs, e, text, entry, asDir) {
+  const onEntry = entry && !asDir;
+  if (e.kind === 2) return exactPlace(vfs, e, text, onEntry);
+  if (e.dir === null) return OUTSIDE;
+  let result = OUTSIDE;
+  if (e.written !== null) result = patternPlaceFrom(vfs, e, e.written, text, onEntry);
+  if (result.walk === 'OUTSIDE' && e.written !== e.dir) {
+    result = patternPlaceFrom(vfs, e, e.dir, text, onEntry);
+  }
+  return result;
+}
+
+// What one authority says of a path (mdk_said_take): the best its elements say, a
+// place before a failure of the system, that before a link with no target, and that
+// before a refusal.  `forms` yields the elements one at a time.
+function authoritySaid(vfs, forms, text, entry, asDir) {
+  let best = OUTSIDE;
+  for (const form of forms) {
+    const said = elementPlace(vfs, form, text, entry, asDir);
+    if (said.walk === 'OK' || said.walk === 'CANONICAL') return said;
+    if (said.walk === 'FAILED' && best.walk !== 'FAILED') best = said;
+    if (said.walk === 'DANGLING' && best.walk === 'OUTSIDE') best = said;
+  }
+  return best;
+}
+
+// What the grant made at the call says (mdk_grant_said), its elements read now; null
+// when it names no place.  An exact element that is the path's own text checks
+// nothing.
+function grantSaid(vfs, grant, cwd, path, text, entry, asDir) {
+  const elements = grant.map((g) => byteString(enc(g)));
+  const namesNoPlace = elements.some((elem) => {
+    const form = parseElement(elem);
+    return form.kind === 0
+      || (form.kind === 2 && form.text !== '' && (cwd !== null || form.text.startsWith('/'))
+        && textNamesDirectory(form.text) === textNamesDirectory(path)
+        && pathText(cwd, form.text) === text);
+  });
+  if (namesNoPlace) return null;
+  function* forms() {
+    for (const elem of elements) yield resolveElement(vfs, elem, true, cwd);
+  }
+  return authoritySaid(vfs, forms(), text, entry, asDir);
+}
+
+// What a bound, as fixed, says (mdk_bound_said); null when it names no place.
+const boundSaid = (vfs, bound, text, entry, asDir) => (bound.fixed.some((f) => f.kind === 0)
+  ? null : authoritySaid(vfs, bound.fixed, text, entry, asDir));
+
+// The refusal text of a call no grant was pushed for.
+const noGrant = (path) => `${path} is outside the granted authority: no grant was given`;
+
+// The check by canonical form (mdk_confine_canonical): the call's grant, then each
+// of `bounds`, innermost first.
+function confineCanonical(vfs, path, grant, bounds, entry) {
+  let refused = grant.length === 0 ? null
+    : confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry);
+  for (let i = 0; refused === null && i < bounds.length; i++) {
+    const b = bounds[i];
+    refused = b.grant === null ? noGrant(path) : confineForms(vfs, path, b.grant, b.fixed, entry);
+  }
+  return refused;
+}
+
+// Judges a file call (mdk_judge): the grant made at the call first (`[]` = the whole
+// domain, null = none was pushed), then `bounds`, the bounds of the call's kind from
+// the innermost out ({ grant, fixed }).  The first to refuse is the one the refusal
+// names, and each authority that names a place must name the same one.  Null when the
+// call may be made, { refused } or { failed }, an errno name.
+function judge(vfs, path, grant, bounds, entry) {
+  if (grant === null) return { refused: noGrant(path) };
+  if (grant.length === 0 && bounds.length === 0) return null;
+  const p = byteString(enc(path));
+  const cwd = workingDirectory(vfs);
+  const first = grant.length > 0 ? grant : bounds[0].grant;
+  const text = p === '' || (cwd === null && !p.startsWith('/')) ? null : pathText(cwd, p);
+  if (text === null) {
+    return { refused: first === null ? noGrant(path) : fileRefusal(path, first, false) };
+  }
+  const canonically = () => {
+    const refused = confineCanonical(vfs, path, grant, bounds, entry);
+    return refused === null ? null : { refused };
+  };
+  if (textSpecial(text)) return canonically();
+  const asDir = textNamesDirectory(p);
+  const authorities = grant.length > 0 ? [null, ...bounds] : bounds;
+  let held = null, failed = null;
+  for (const bound of authorities) {
+    if (bound !== null && bound.grant === null) return { refused: noGrant(path) };
+    const said = bound === null
+      ? grantSaid(vfs, grant, cwd, p, text, entry, asDir)
+      : boundSaid(vfs, bound, text, entry, asDir);
+    if (said === null) continue;
+    if (said.walk === 'CANONICAL') return canonically();
+    if (said.walk === 'FAILED') {
+      failed ??= said.code;
+      continue;
+    }
+    if (said.walk === 'OK') {
+      const place = placeText(said);
+      if (held === null) held = place;
+      if (held === place) continue;
+    }
+    return { refused: fileRefusal(path, bound === null ? grant : bound.grant, said.walk !== 'DANGLING') };
+  }
+  return failed === null ? null : { failed };
+}
+
+// The Err text of a call whose walk the system failed.
+const ERRNO_TEXT = {
+  ENOENT: 'no such file or directory',
+  ENOTDIR: 'not a directory',
+  EACCES: 'permission denied',
+  ENAMETOOLONG: 'name too long',
+  ELOOP: 'too many symbolic links encountered',
+};
+const walkErrText = (code, path) => `${code}: ${ERRNO_TEXT[code] || 'file system error'}, open '${path}'`;
+
+// null when `grant` (`[]` = the whole domain) admits `path`, else the refusal or
+// failure text.  The grant is the one made at the call, and its elements are
+// resolved now.
 export function confine(vfs, path, grant, entry) {
-  if (grant.length === 0) return null;
-  return confineForms(vfs, path, grant, resolveGrant(vfs, grant, entry), entry);
+  const judged = judge(vfs, path, grant, [], entry);
+  if (judged === null) return null;
+  return judged.refused ?? walkErrText(judged.failed, path);
 }
 
 // An errno name for a failure's `code`, or null: Node's ERR_* codes are not errno names.
@@ -1081,28 +1505,14 @@ export function createHost(profile, opts = {}) {
   // A grant is taken by the operation it was pushed for, so an operation that finds
   // none refuses rather than inherit a previous call's.
   const takeGrant = () => { const g = host.grant; host.grant = null; host.grantFirst = null; return g; };
-  // A missing grant (null) refuses every path.
-  const confineUnder = (grant, path, entry) => grant === null
-    ? `${path} is outside the granted authority: no grant was given`
-    : confine(host.vfs, path, grant, entry);
   // A bound names the files its elements name when it is entered, and keeps naming
   // them: a program that may write a name one of its bounds is spelled through could
   // otherwise put a link there and move the bound, as could the host.
   const enteredForms = (grant) => resolveGrant(host.vfs, grant, true);
-  // The refusal text for `path` under `grant`, or null: the grant, then each active
-  // bound of the operation's mode, innermost first (mdk_confine_bounds).
-  const refusalUnder = (grant, path, entry, write) => {
-    let refused = confineUnder(grant, path, entry);
-    for (let i = host.bounds.length - 1; refused === null && i >= 0; i--) {
-      const b = host.bounds[i];
-      if (b.active && b.kind === write) {
-        refused = b.grant === null
-          ? confineUnder(null, path, entry)
-          : confineForms(host.vfs, path, b.grant, b.fixed, entry);
-      }
-    }
-    return refused;
-  };
+  // `path` judged under `grant` and each active bound of the operation's mode,
+  // innermost first (mdk_judge).
+  const judgeUnder = (grant, path, entry, write) => judge(host.vfs, path, grant,
+    host.bounds.filter((b) => b.active && b.kind === write).reverse(), entry);
   // The refusal text for `url` under `grant` and each active `Net` bound, innermost
   // first, or null.
   const urlRefusal = (grant, url) => {
@@ -1120,7 +1530,7 @@ export function createHost(profile, opts = {}) {
   // Whether the grant or an active `Net` bound leaves some URL out.
   const urlsBounded = (grant) => !wholeGrant(grant)
     || host.bounds.some((b) => b.active && b.kind === NET_BOUND && !wholeGrant(b.grant));
-  const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
+  const judged = (path, entry, write) => judgeUnder(takeGrant(), path, entry, write);
   // A path holding a NUL is refused before any grant is judged or the file system is
   // touched, as native does (native's system calls stop at the NUL, so the grant and the
   // call would otherwise see different names).  The operation's grants are still taken.
@@ -1134,6 +1544,11 @@ export function createHost(profile, opts = {}) {
   // A refusal an `Err`-returning extern reports; fileExists keeps the raw text, which
   // the guest panics with.
   const refuseErr = (msg) => refuse(`ENOTCAPABLE: ${msg}`);
+  // The Err of a call that was not admitted.  A walk the system failed is not made
+  // by name (mdk_place_take): the name could reach what the walk did not.
+  const deny = (verdict, path) => (verdict.refused !== undefined
+    ? refuseErr(verdict.refused)
+    : refuse(walkErrText(verdict.failed, path)));
   // The write channel's bytes to the path on the path channel, in write mode.
   // `mode`, when given, is the permission bits the file is left at (writeFileMode).
   const commitWrite = (append, mode) => {
@@ -1141,8 +1556,8 @@ export function createHost(profile, opts = {}) {
     host.writeBuf = [];
     const p = takePath();
     if (nulRefused(p)) return refuseNul();
-    const refused = refusal(p, false, 1);
-    if (refused !== null) return refuseErr(refused);
+    const verdict = judged(p, false, 1);
+    if (verdict !== null) return deny(verdict, p);
     try {
       if (append) host.vfs.appendFile(p, bytes); else host.vfs.writeFile(p, bytes, mode);
       return 1;
@@ -1153,8 +1568,8 @@ export function createHost(profile, opts = {}) {
   const takeStat = () => {
     const p = takePath();
     if (nulRefused(p)) return refuseNul();
-    const refused = refusal(p, false, 0);
-    if (refused !== null) return refuseErr(refused);
+    const verdict = judged(p, false, 0);
+    if (verdict !== null) return deny(verdict, p);
     try { host.stat = host.vfs.stat(p); return 1; } catch (e) { return fail(e); }
   };
   const argBytes = (i) => {
@@ -1165,8 +1580,13 @@ export function createHost(profile, opts = {}) {
     const p = takePath();
     if (nulRefused(p)) return 0;
     const inspectEntry = entry && p !== "." && !p.endsWith("/") && !p.endsWith("/.");
-    const refused = refusal(p, inspectEntry, 0);
-    if (refused !== null) { refuse(refused); return 2; }
+    const verdict = judged(p, inspectEntry, 0);
+    // A walk the system failed finds nothing present.
+    if (verdict !== null) {
+      if (verdict.refused === undefined) return 0;
+      refuse(verdict.refused);
+      return 2;
+    }
     return Number(entry ? host.vfs.lexists(byteString(enc(p))) : host.vfs.exists(p));
   };
   const real = {
@@ -1249,8 +1669,8 @@ export function createHost(profile, opts = {}) {
     mdk_read_file: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, false, 0);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, false, 0);
+      if (verdict !== null) return deny(verdict, p);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_file_exists: () => pathPresent(false),
@@ -1261,8 +1681,8 @@ export function createHost(profile, opts = {}) {
     mdk_canonicalize_path: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, false, 0);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, false, 0);
+      if (verdict !== null) return deny(verdict, p);
       try {
         host.resultBuf = enc(dec(byteStringBytes(host.vfs.realpath(byteString(enc(p))))));
         return 1;
@@ -1286,8 +1706,12 @@ export function createHost(profile, opts = {}) {
       const src = dec(bytes.slice(0, srcLen)), dst = dec(bytes.slice(srcLen));
       if (nulRefused(src, dst)) return refuseNul();
       const gs = host.grantFirst, gd = takeGrant();
-      const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      // The source is judged and answered before the destination, as native's two
+      // MDK_CONFINE lines are.
+      const vs = judgeUnder(gs, src, true, 1);
+      if (vs !== null) return deny(vs, src);
+      const vd = judgeUnder(gd, dst, true, 1);
+      if (vd !== null) return deny(vd, dst);
       // A link is not moved: that changes what a name resolves to, which native keeps
       // to `renameLink` and its `FileLink` label.  This host has no `renameLink`.
       try {
@@ -1302,8 +1726,8 @@ export function createHost(profile, opts = {}) {
     mdk_list_dir: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, false, 0);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, false, 0);
+      if (verdict !== null) return deny(verdict, p);
       let names;
       try { names = host.vfs.readdir(p).filter((n) => n !== '.' && n !== '..'); } catch (e) { return fail(e); }
       const parts = names.map(enc).sort(compareBytes);
@@ -1327,16 +1751,16 @@ export function createHost(profile, opts = {}) {
     mdk_is_symlink: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 0);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 0);
+      if (verdict !== null) return deny(verdict, p);
       try { return host.vfs.isSymlink(p) ? 2 : 1; } catch (e) { return fail(e); }
     },
     // setFileMode: the permission bits of the entry itself, confined in entry mode.
     mdk_set_file_mode: (m) => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       const bits = m >>> 0;
       if (bits > 0o7777) { host.resultBuf = enc('EINVAL: Invalid argument'); return 0; }
       try { host.vfs.chmod(p, bits); return 1; } catch (e) { return fail(e); }
@@ -1357,8 +1781,8 @@ export function createHost(profile, opts = {}) {
     mdk_read_link: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 0);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 0);
+      if (verdict !== null) return deny(verdict, p);
       try { host.resultBuf = enc(host.vfs.readlink(p)); return 1; } catch (e) { return fail(e); }
     },
     // createSymlink: the target's bytes, `targetLen` of them, then the path's arrive on the
@@ -1367,8 +1791,8 @@ export function createHost(profile, opts = {}) {
       const bytes = host.pathBuf; host.pathBuf = [];
       const target = dec(bytes.slice(0, targetLen)), p = dec(bytes.slice(targetLen));
       if (nulRefused(target, p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { host.vfs.symlink(target, p); return 1; } catch (e) { return fail(e); }
     },
     // setModifiedTime: the modification time (and the access time) of the path, which a
@@ -1377,8 +1801,8 @@ export function createHost(profile, opts = {}) {
     mdk_set_modified_time: (seconds) => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, false, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, false, 1);
+      if (verdict !== null) return deny(verdict, p);
       if (!Number.isFinite(seconds) || seconds < 0 || seconds >= 9.0e18) {
         host.resultBuf = enc('EINVAL: modification time must be a finite, non-negative number of seconds');
         return 0;
@@ -1391,30 +1815,30 @@ export function createHost(profile, opts = {}) {
     mdk_create_private_entry: (directory) => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
       catch (e) { return fail(e); }
     },
     mdk_make_dir: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { host.vfs.mkdir(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_file: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { host.vfs.unlink(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_dir: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, true, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, true, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { host.vfs.rmdir(p); return 1; } catch (e) { return fail(e); }
     },
     // fsync: a regular file or a directory, confined as a write that follows its last
@@ -1422,8 +1846,8 @@ export function createHost(profile, opts = {}) {
     mdk_fsync: () => {
       const p = takePath();
       if (nulRefused(p)) return refuseNul();
-      const refused = refusal(p, false, 1);
-      if (refused !== null) return refuseErr(refused);
+      const verdict = judged(p, false, 1);
+      if (verdict !== null) return deny(verdict, p);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
     },
     // No variable's name holds a NUL, and the embedder's lookup would stop at one and
