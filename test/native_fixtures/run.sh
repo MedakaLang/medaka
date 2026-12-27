@@ -340,7 +340,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings slash_entry long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' spellings slash_entry system_answers long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -751,6 +751,29 @@ a link to a directory inside: Err EEXIST, Err ENOTDIR
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
 an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"], Err ENOTCAPABLE: cfg/ld/ $outside [\"cfg/ld/\"]
 an exact element that is the name: Err EEXIST, Err ENOTDIR" interp
+# Answers the system gives without following a name, or before it looks one
+# up.  A link the system cannot follow is answered for as the entry it is
+# when a `/` follows it; a link with an empty target is made by no path; the
+# source of a move is answered for before a destination whose directory is
+# none; and a path of 4096 bytes is read by no call, and is refused first
+# where it leads out.
+confine_case system_answers . "plant: Ok, Ok, Ok
+a link to itself: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
+a link into a missing directory: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
+a link through a file: Err EEXIST, Err ENOTDIR, Err ENOTDIR, Err EEXIST
+an empty target, in a file: Err ENOENT
+an empty target, at a name: Err ENOENT
+an absent source, into a file: Err ENOENT
+a link, into a file: Err ENOTCAPABLE
+a directory, into a file: Err ENOTDIR
+a path of 4095 bytes: Ok, Ok
+a path of 4096 bytes: Err ENAMETOOLONG, Err ENAMETOOLONG
+a longer path that leads out: Err ENOTCAPABLE, Err ENOTCAPABLE" interp
+# A stream opened for writing by a path that names a directory by its
+# spelling: the fixture prints the answers under a bound and with none, and
+# they are the system's.  The wasm host has no streams.
+confine_case stream_spelt . 'under a bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT"]
+with no bound: ["EISDIR", "ENOTDIR", "ENOTDIR", "ENOTDIR", "EISDIR", "EISDIR", "EISDIR", "ENOENT"]' interp
 # `rename` moves no link, and `renameLink`, which performs `FileLink`, moves
 # nothing else.  The wasm host has no `renameLink`, so only the first runs there.
 confine_case rename_link . "rename a link: Err ENOTCAPABLE: cfg/link is a symbolic link, which rename does not move; renameLink moves one

@@ -494,6 +494,9 @@ These are open, and each is the thing to search the tracker for.
     link put there in between is moved without `FileLink`, inside the bound.
   - A directory or file that someone else moves once it is held takes the
     call with it: the call lands on what was judged, wherever that now is.
+    No answer names a place outside the bound. A call that would report one
+    (`canonicalizePath`, opening a stream) is refused, and the refusal names
+    the path the program wrote.
   - A path under `/proc`, or one of the names `/dev` has for the program's
     own open files, is checked by where it leads and then opened by its
     path. On Linux the call judges what it opened and is refused if that is

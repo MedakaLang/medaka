@@ -553,9 +553,20 @@ test "array allocation rejects invalid sizes and allocator failure before writin
 -- after the runtime looked at it and before the system opens it; the file
 -- outside is not read, written or listed. In the group after that the name
 -- stays, or no authority is in force. A `filtered-` case runs with the system
--- call that walks a path without links refused.
+-- call that walks a path without links refused. In a `moved-` case the file
+-- is renamed out of the grant just after the runtime opened it: a read reads
+-- it, and the refusal of a call that judges the file by where it is names the
+-- path the program wrote, and not where the file went.
 heldObjectCases : List (String, String)
 heldObjectCases = [
+  ("moved-read", "readFile: Ok inside\n"),
+  ("moved-canonical", "canonicalizePath: Err ENOTCAPABLE\n\{namesWritten}"),
+  ("moved-stream", "openReader: Err ENOTCAPABLE\n\{namesWritten}"),
+  (
+    "bound-moved-canonical",
+    "canonicalizePath: Err ENOTCAPABLE\n\{namesWritten}",
+  ),
+  ("bound-moved-stream", "openReader: Err ENOTCAPABLE\n\{namesWritten}"),
   ("late-dir", "readFile: Ok inside\n"),
   ("early-dir", "readFile: Err EAGAIN\n"),
   ("replaced", "readFile: Ok inside\n"),
@@ -603,6 +614,9 @@ heldObjectCases = [
   ("filtered-steady-stream", "openReader: Ok\n"),
   ("filtered-open-steady-stream", "openReader: Ok\n"),
 ]
+
+namesWritten : String
+namesWritten = "names the path as written: yes\nnames where the file went: no\n"
 
 -- The probe at `<dir>/probe` run for [name] on a fresh layout `<dir>/<name>`.
 heldObjectCase : String -> String -> <Exec> Result String (Int, String, String)

@@ -1,0 +1,54 @@
+-- Answers the system gives without following a name, or before it looks one
+-- up, which a call held to a place gives too.
+-- A call on an entry whose path ends in `/` is answered for the entry itself
+-- where the entry is a link the system cannot follow: one to itself, one into
+-- a missing directory, one through a file.
+-- A link with an empty target is made by no path, whatever is at the path.
+-- An absent source of a move is answered for before a destination whose
+-- directory is none, and so is a source that is a link.
+-- A path of 4096 bytes is read by no call, however short the place it names;
+-- one that leads out is refused first.
+-- run.sh builds the tree; the links are planted here.
+import fs.{errCode}
+import string.{repeat}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{errCode e}"
+
+plant : String -> String -> <FileWrite "cfg/*", FileLink> String
+plant target name = said (createSymlink target "cfg/\{name}")
+
+entry : String -> <FileWrite "cfg/*", FileLink> String
+entry rest =
+  let made = said (makeDir "cfg/\{rest}")
+  let unmade = said (removeDir "cfg/\{rest}")
+  let removed = said (removeFile "cfg/\{rest}")
+  let linked = said (createSymlink "t" "cfg/\{rest}")
+  "\{made}, \{unmade}, \{removed}, \{linked}"
+
+emptyTarget : String -> <FileWrite "cfg/*", FileLink> String
+emptyTarget rest = said (createSymlink "" "cfg/\{rest}")
+
+moved : String -> String -> <FileWrite "cfg/*"> String
+moved from to = said (rename "cfg/\{from}" "cfg/\{to}")
+
+long : String -> <FileWrite "cfg/*"> String
+long name =
+  let path = "cfg/\{repeat 2044 "./"}\{name}"
+  "\{said (makeDir path)}, \{said (removeDir path)}"
+
+main =
+  println
+    "plant: \{plant "self" "self"}, \{plant "nodir/x" "gone"}, \{plant "a.txt/x" "thru"}"
+  println "a link to itself: \{entry "self/"}"
+  println "a link into a missing directory: \{entry "gone/"}"
+  println "a link through a file: \{entry "thru/"}"
+  println "an empty target, in a file: \{emptyTarget "a.txt/."}"
+  println "an empty target, at a name: \{emptyTarget "fresh"}"
+  println "an absent source, into a file: \{moved "absent" "a.txt/."}"
+  println "a link, into a file: \{moved "out" "a.txt/."}"
+  println "a directory, into a file: \{moved "sub" "a.txt/."}"
+  println "a path of 4095 bytes: \{long "new"}"
+  println "a path of 4096 bytes: \{long "next"}"
+  println "a longer path that leads out: \{long "../outdir/sub/n"}"

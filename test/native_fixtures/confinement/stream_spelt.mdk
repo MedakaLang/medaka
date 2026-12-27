@@ -1,0 +1,43 @@
+-- A stream opened for writing by a path that names a directory by its
+-- spelling gets the system's answer for the spelling: EISDIR where a name and
+-- `/` end the path, whatever is there, and what the lookup says where the
+-- last name is `.`, with or without a `/` after it. A bound changes none of
+-- these answers, so the two lines are the same.
+-- run.sh builds the tree: cfg/a.txt is a file and cfg/sub a directory.
+import file.{closeWriter, openWriter}
+import io_error.{IoError(..)}
+
+tried : (path : String) -> <FileWrite path> String
+tried path = match openWriter path
+  Err e => e.code
+  Ok w => match closeWriter w
+    Ok _ => "Ok"
+    Err e => e.code
+
+under : Unit -> <FileWrite "cfg/*"> List String
+under () = [
+  tried "cfg/a.txt/",
+  tried "cfg/a.txt/.",
+  tried "cfg/a.txt/./",
+  tried "cfg/a.txt/.//",
+  tried "cfg/sub/",
+  tried "cfg/sub/./",
+  tried "cfg/absent/",
+  tried "cfg/absent/./",
+]
+
+plain : Unit -> <FileWrite "*"> List String
+plain () = [
+  tried "cfg/a.txt/",
+  tried "cfg/a.txt/.",
+  tried "cfg/a.txt/./",
+  tried "cfg/a.txt/.//",
+  tried "cfg/sub/",
+  tried "cfg/sub/./",
+  tried "cfg/absent/",
+  tried "cfg/absent/./",
+]
+
+main =
+  println "under a bound: \{debug (under ())}"
+  println "with no bound: \{debug (plain ())}"

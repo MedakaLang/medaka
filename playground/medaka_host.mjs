@@ -1308,14 +1308,15 @@ const endsInName = (path) => spelt(path).name === true;
 // Judges a call that makes, removes or moves an entry (mdk_entry_take).  A path that
 // ends in a name is judged as an entry.  One that ends in `/` after a name is judged
 // twice: as written, by what it leads to, which is where a system that follows a link
-// before a `/` acts; and, when that names a place, as the entry the path without its
-// `/` names, which is what Linux acts on.  Any other names a directory by itself and
-// is judged by what it leads to.
+// before a `/` acts; and, when that names a place or the system cannot follow the
+// link, as the entry the path without its `/` names, which is what Linux acts on.
+// Any other names a directory by itself and is judged by what it leads to.
 function judgeEntry(vfs, path, grant, bounds) {
   const s = spelt(path);
   const first = judgeHow(vfs, path, grant, bounds, s.dots !== true);
-  if (typeof first !== 'string') return first;
-  if (first !== 'PLACED' || s.stem === undefined) return null;
+  const unfollowed = typeof first !== 'string' && first.failed !== undefined && s.stem !== undefined;
+  if (typeof first !== 'string' && !unfollowed) return first;
+  if (s.stem === undefined || (first !== 'PLACED' && !unfollowed)) return null;
   const second = judgeHow(vfs, s.stem, grant, bounds, true, path);
   return typeof second === 'string' ? null : second;
 }

@@ -283,7 +283,11 @@ first by its text and then by a walk of the file system:
   the directory that holds it, under the same rule: one that leads out of the
   element's directory is outside the element, even when another element
   admits where it leads. A link whose target is an absolute path is outside
-  every element, wherever it leads. At most 40 links are followed. Under a
+  every element, wherever it leads. At most 40 links are followed beneath
+  the element's directory. A link in the element's own spelling was followed
+  when the authority was taken and is not among them in a built binary and
+  under `medaka run`; the tree evaluator and the wasm host make the call by
+  path, where the system counts it. Under a
   stem, the component the stem admits is never a link that is followed. What
   the walk reaches is a *place*: a name in a directory, or a directory itself.
 - An extern that acts on an entry rather than on what it names (`removeFile`,
@@ -295,7 +299,10 @@ first by its text and then by a walk of the file system:
   which is what the call is made on. So `removeDir "cfg/link/"` is refused
   when `cfg/link` leads outside the bound, and is the system's `ENOTDIR` when
   it leads inside, since the entry is a link and no directory; and
-  `removeFile` of such a path removes nothing. A path that ends in `.` or
+  `removeFile` of such a path removes nothing. A link the system cannot
+  follow (one to itself, one into a missing directory, one through a file)
+  leads nowhere, and the entry alone is judged: the answer is the system's
+  for the entry. A path that ends in `.` or
   `..` names a directory by itself, and such an extern makes, removes and
   moves no such entry, as the system does not.
 - `setFileMode`, `isSymlink`, `readLink` and `pathEntryExists` act on the
@@ -305,7 +312,8 @@ first by its text and then by a walk of the file system:
 - Any other extern follows a link at the last component as it follows one on
   the way. A path that ends in `/` or `.` names a directory to it: what the
   path leads to must be one, and a write to such a path makes no file. A link
-  at the last component whose target is absent names no place.
+  at the last component whose target is absent, in a directory that is
+  there, names no place.
 - An exact element admits the path whose text is its own. To an extern that
   acts on an entry it admits the entry it names: `removeFile "latest"` under
   the grant `"latest"` removes a link of that name, and never what the link
@@ -379,11 +387,15 @@ canonical form,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. A
 link whose target is absent and would lie outside the element is outside it:
-the target is not looked at. A component that is absent on the way, or is no
+the target is not looked at. `<path>` is the path as the program wrote it,
+also when the file it named was moved elsewhere while the call held it: a
+refusal never names a place outside the authority. A component that is
+absent on the way, in the path or in a link's target, or is no
 directory, is the operating system's error and no refusal: the call is not
 made and returns that error, and `fileExists` and `pathEntryExists` answer
 `False`. So is a path that leads more than 127 directories below its
-element's (`ENAMETOOLONG`). The whole domain confines nothing.
+element's (`ENAMETOOLONG`), and a path of 4096 bytes or more, however short
+the place it names. The whole domain confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
