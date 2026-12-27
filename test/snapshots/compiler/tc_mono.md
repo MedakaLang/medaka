@@ -1,5 +1,5 @@
 # META
-source_lines=2632
+source_lines=2649
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -2387,6 +2387,23 @@ monoVecSameGiven (a :: arest) (b :: brest) =
   monoSameGiven a b && monoVecSameGiven arest brest
 monoVecSameGiven _ _ = False
 
+-- Whether two argument vectors are the same types where `monoSameGiven` compares
+-- them, with every row, qualifier and index left out of the comparison.
+export
+monoVecSameTypes : List Mono -> List Mono -> Bool
+monoVecSameTypes [] [] = True
+monoVecSameTypes (a :: arest) (b :: brest) =
+  monoSameTypes a b && monoVecSameTypes arest brest
+monoVecSameTypes _ _ = False
+
+monoSameTypes : Mono -> Mono -> Bool
+monoSameTypes a b = match (peelQual a, peelQual b)
+  (TApp a1 b1, TApp a2 b2) => monoSameTypes a1 a2 && monoSameTypes b1 b2
+  (TFun a1 _ b1, TFun a2 _ b2) => monoSameTypes a1 a2 && monoSameTypes b1 b2
+  (TEff _, TEff _) => True
+  -- a variable or a head, which holds no row: the given comparison's answer
+  (x, y) => monoSameGiven x y
+
 -- the tyvar ids in a (normalized) mono — single var for a bare constraint arg
 export
 monoTyvarIds : Mono -> List Int
@@ -3257,6 +3274,12 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVecSameGiven" ((PList) (PList)) (EVar "True"))
 (DFunDef false "monoVecSameGiven" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameGiven") (EVar "arest")) (EVar "brest"))))
 (DFunDef false "monoVecSameGiven" (PWild PWild) (EVar "False"))
+(DTypeSig true "monoVecSameTypes" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
+(DFunDef false "monoVecSameTypes" ((PList) (PList)) (EVar "True"))
+(DFunDef false "monoVecSameTypes" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameTypes") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "monoVecSameTypes" (PWild PWild) (EVar "False"))
+(DTypeSig false "monoSameTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "monoSameTypes" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "monoSameTypes") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TFun" (PVar "a1") PWild (PVar "b1")) (PCon "TFun" (PVar "a2") PWild (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "monoSameTypes") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TEff" PWild) (PCon "TEff" PWild)) () (EVar "True")) (arm (PTuple (PVar "x") (PVar "y")) () (EApp (EApp (EVar "monoSameGiven") (EVar "x")) (EVar "y")))))
 (DTypeSig true "monoTyvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoTyvarIds" () (EVar "monoUnboundIds"))
 (DTypeSig true "peelArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
@@ -3933,6 +3956,12 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVecSameGiven" ((PList) (PList)) (EVar "True"))
 (DFunDef false "monoVecSameGiven" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameGiven") (EVar "arest")) (EVar "brest"))))
 (DFunDef false "monoVecSameGiven" (PWild PWild) (EVar "False"))
+(DTypeSig true "monoVecSameTypes" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
+(DFunDef false "monoVecSameTypes" ((PList) (PList)) (EVar "True"))
+(DFunDef false "monoVecSameTypes" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "monoVecSameTypes") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "monoVecSameTypes" (PWild PWild) (EVar "False"))
+(DTypeSig false "monoSameTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "monoSameTypes" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "monoSameTypes") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TFun" (PVar "a1") PWild (PVar "b1")) (PCon "TFun" (PVar "a2") PWild (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "monoSameTypes") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "monoSameTypes") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TEff" PWild) (PCon "TEff" PWild)) () (EVar "True")) (arm (PTuple (PVar "x") (PVar "y")) () (EApp (EApp (EVar "monoSameGiven") (EVar "x")) (EVar "y")))))
 (DTypeSig true "monoTyvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoTyvarIds" () (EVar "monoUnboundIds"))
 (DTypeSig true "peelArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))

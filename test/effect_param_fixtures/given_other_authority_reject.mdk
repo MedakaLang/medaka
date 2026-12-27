@@ -26,4 +26,30 @@ fixedAuthority : Ry (Cell (String @FileRead "cfg/*")) =>
   Int
 fixedAuthority q = ry q
 
+-- The same for a row. The report names the constraint that has the goal's types.
+viaRow : Ry (Cell (Unit -> <Stdout> Int)) => Cell (Unit -> Int) -> Int
+viaRow f = ry f
+
+-- A constraint at other types is no such constraint.
+otherType : Ry (Cell Int) => Cell Bool -> Int
+otherType q = ry q
+
+-- A goal met in return position is reported the same way.
+interface Mk a where
+  mk : Unit -> a
+
+returned : Mk (Cell (String @FileRead "cfg/*")) =>
+  Unit ->
+  Cell (String @FileRead "cfg/a")
+returned u = mk u
+
+-- A literal where no number is wanted stays a mismatch of types.
+pick : a -> a -> a
+pick x _ = x
+
+literal : Num (Cell (Unit -> <Stdout> Int)) =>
+  Cell (Unit -> Int) ->
+  Cell (Unit -> Int)
+literal c = pick c 1
+
 main = println "unreached"

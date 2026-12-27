@@ -418,7 +418,23 @@ test "A constraint at another authority than its goal's is another predicate" = 
       "the constraint is passed over for the instance, and is no evidence at a fixed authority",
       expectCheckReject (fixture "given_other_authority_reject.mdk") [
         "given_other_authority_reject.mdk:21:15: no impl of Rx for String",
+        "help: the constraints in scope give `Rx (R (String @FileRead \"cfg/*\"))`, which does not answer `Rx (R (String @FileRead \"cfg/a\"))`: the two differ in an effect row or an authority, and a constraint answers a goal only at its own; state the constraint at the goal's type",
         "given_other_authority_reject.mdk:27:19: no impl of Ry for Cell String",
+        "help: the constraints in scope give `Ry (Cell (String @FileRead \"cfg/*\"))`, which does not answer `Ry (Cell (String @FileRead \"cfg/a\"))`",
+        "given_other_authority_reject.mdk:31:11: no impl of Ry for Cell (Unit -> Int)",
+        "help: the constraints in scope give `Ry (Cell (Unit -> <Stdout> Int))`, which does not answer `Ry (Cell (Unit -> Int))`",
+        "given_other_authority_reject.mdk:35:14: no impl of Ry for Cell Bool",
+        "help: write `impl Ry (Cell a)`",
+        "given_other_authority_reject.mdk:44:13: no impl of Mk for Cell String",
+        "help: the constraints in scope give `Mk (Cell (String @FileRead \"cfg/*\"))`, which does not answer `Mk (Cell (String @FileRead \"cfg/a\"))`",
+        "given_other_authority_reject.mdk:53:19: type mismatch: Int literal vs Cell (Unit -> Int)",
+      ],
+    ),
+    (
+      "a constraint at another type of the same name is not named",
+      expectCheckReject (fixture "given_same_name_modules/main.mdk") [
+        "main.mdk:12:16: no impl of Ry for Cell T",
+        "help: write `impl Ry (Cell a)`",
       ],
     ),
   ]

@@ -685,6 +685,18 @@ instanceQualifiersDifferMsg iface heads goals =
     _ => "use it at `\{head}`, where an annotation forgets its authority"
   "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so \{remedy}, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
 
+-- The help of a goal with no instance where a constraint in scope, [stated], written
+-- or reached through a superinterface, has the types of [goals], the goal or one it
+-- was posed for.
+export
+constraintElsewhereHelp : String -> List Mono -> List Mono -> String
+constraintElsewhereHelp iface stated goals =
+  let ctx = Ref noTypeNames
+  let cnt = Ref 0
+  let held = joinWith " " (ppEach ctx cnt 3 stated)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "the constraints in scope give `\{iface} \{held}`, which does not answer `\{iface} \{goal}`: the two differ in an effect row or an authority, and a constraint answers a goal only at its own; state the constraint at the goal's type"
+
 export
 elselessIfHelp : String
 elselessIfHelp =

@@ -138,6 +138,7 @@ monoIsTyvarId : Mono -> Int -> Bool
 monoMintedBefore : Int -> Int -> Mono -> Bool
 monoRootIdSet : List Mono -> Map String Unit
 monoSameGiven : Mono -> Mono -> Bool
+monoSameTypes : Mono -> Mono -> Bool
 monoScheme : Mono -> Scheme
 monoSize : Mono -> Int
 monoSizes : List Mono -> Int
@@ -147,6 +148,7 @@ monoTyvarIds : Mono -> List Int
 monoUnboundIds : Mono -> List Int
 monoVarCells : Mono -> List (Ref Tyvar)
 monoVecSameGiven : List Mono -> List Mono -> Bool
+monoVecSameTypes : List Mono -> List Mono -> Bool
 monoVectorClosed : List Mono -> Bool
 newEffvarId : GraphCtx -> Unit -> Int
 nthFunDomain : Int -> Mono -> Option Mono

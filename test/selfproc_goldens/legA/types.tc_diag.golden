@@ -27,6 +27,7 @@ pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc 
 pushNamingIface : ModuleCtx -> DiagCode -> Option Loc -> WrittenIface -> String -> Unit
 pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
 pushNoImplErrorAs : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> List Mono -> Unit
+pushNoImplErrorHelp : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> String -> Unit
 pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit

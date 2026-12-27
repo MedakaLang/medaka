@@ -238,6 +238,11 @@ reqWalkSeed iface args =
     requiresNonShrinkingFuel
     (newWalkMemo ())
 
+-- The goals [walk] is under, innermost first.
+export
+reqWalkGoals : ReqWalk -> List (IfaceRef, List Mono)
+reqWalkGoals (ReqWalk path _ _) = map ((iface, args, _) => (iface, args)) path
+
 -- A walk with no goal on it yet: the first goal entered is its seed.
 export
 reqWalkStart : Unit -> ReqWalk

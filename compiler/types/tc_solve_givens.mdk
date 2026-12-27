@@ -34,6 +34,7 @@ import types.tc_mono.{
   monoTyvarIds,
   monoUnboundIds,
   monoVecSameGiven,
+  monoVecSameTypes,
   oblArgKey,
   typeArgKey,
 }
@@ -54,7 +55,7 @@ import types.repr.{IfaceRef(..), Mono(..), normalize}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.ordmap.{omHasKey}
 import support.util.{anyList, dedupBy, filterList, listLen}
-import list.{drop, indexed, takeWhile}
+import list.{drop, findMap, indexed, takeWhile}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -508,6 +509,26 @@ publishMethodPredGivens mctx mty inst scope =
     scope
     0
     (methodLevelPredicateSlots mctx mty inst.mbiSigVars inst.mbiNamedVars)
+
+-- The vector of a given on [scope]'s chain that has the types of [iface args] and does
+-- not answer it: it states them at another row or authority.  `slotHasTypes` reads a
+-- type by its name, so two types of one name are told apart here.
+export
+givenAtOtherIndex : GraphCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (List Mono)
+givenAtOtherIndex gctx iface args scope =
+  findMap
+    (g =>
+      if slotHasTypes iface args g.geSlot
+        && monoVecSameTypes (predicateSlotKnownArgs g.geSlot.psArgs) args
+        && not (givenAnswers iface args g.geSlot) then
+        Some (predicateSlotKnownArgs g.geSlot.psArgs)
+      else
+        None)
+    (givensOfIface gctx iface scope)
 
 export
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool

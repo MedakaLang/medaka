@@ -6,6 +6,7 @@ contextVarsAt : ModuleCtx -> ScopeId -> List Int
 contextVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 evidenceContextsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List StatedContext
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
+givenAtOtherIndex : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mono)
 givenEntryRoute : GraphCtx -> GivenEntry -> (String -> Route) -> Route
 givenEvidence : GivenEntry -> SolverEvidence
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
