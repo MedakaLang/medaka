@@ -214,3 +214,23 @@ test "naming the operands again makes the command take them" =
       aliases = [("-n", "--dry-run")],
     })
     (outcomeOf (withOperands "<directory>" flagsOnly) ["src"])
+
+test "the value after a bundle that ends in a flag taking one is not a request for help" =
+  let grep = script "grep" [switch ["-i"] "i", value ["-C"] "N" "context"]
+  expectEqual
+    [Some (Some "--help"), Some (Some "-h"), Some None]
+    (map
+      (argv => match outcomeOf grep argv
+        Parsed a => Some (flagValue "-C" a)
+        _ => None)
+      [["-iC", "--help"], ["-iiC", "-h"], ["-i"]])
+
+test "help is still asked for after a bundle that holds its value or takes none" =
+  let grep = script "grep" [switch ["-i"] "i", value ["-C"] "N" "context"]
+  expectEqual
+    [HelpAsked, HelpAsked, HelpAsked]
+    (map (outcomeOf grep) [
+      ["-iC3", "--help"],
+      ["-ii", "-h"],
+      ["-iC", "--", "--help"],
+    ])

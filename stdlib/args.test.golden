@@ -57,15 +57,15 @@ running doctests in stdlib/args.mdk
   ok   stdlib/args.mdk:578: map (a => flagValue "--anything" a) (parse (withUnknown CollectUnknown (spec "codemod" [])) ["--anything", "v"])
   ok   stdlib/args.mdk:766: outcomeOf (script "census" [switch ["--all"] "a"]) ["x", "--help"]
   ok   stdlib/args.mdk:768: outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
-  ok   stdlib/args.mdk:809: scriptUsageExitCode
-  ok   stdlib/args.mdk:855: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
-  ok   stdlib/args.mdk:867: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
-  ok   stdlib/args.mdk:881: map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
-  ok   stdlib/args.mdk:901: map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "4"])
-  ok   stdlib/args.mdk:903: map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) [])
-  ok   stdlib/args.mdk:914: map (a => flagFloat "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
-  ok   stdlib/args.mdk:923: map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
-  ok   stdlib/args.mdk:925: map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+  ok   stdlib/args.mdk:818: scriptUsageExitCode
+  ok   stdlib/args.mdk:864: map (a => flag "--write" a) (parse (spec "fmt" [switch ["--write", "-w"] "w"]) [])
+  ok   stdlib/args.mdk:876: map (a => flagValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+  ok   stdlib/args.mdk:890: map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
+  ok   stdlib/args.mdk:910: map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "4"])
+  ok   stdlib/args.mdk:912: map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) [])
+  ok   stdlib/args.mdk:923: map (a => flagFloat "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
+  ok   stdlib/args.mdk:932: map (a => flagValues "--out" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
+  ok   stdlib/args.mdk:934: map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 
 stdlib/args.mdk: 67/67 passed
 Testing "Eq Args discriminates every field" [eval] ... OK (100 tests passed)
