@@ -887,6 +887,14 @@ refusedBuiltin terms profile file paths analysis name alike route =
             targetNotProvidedCode
             msg
             (deliberateLoc terms paths analysis route))
+      else if engineRefusal terms column name then
+        withHelp
+          (Some engineHelp)
+          (mkDiag
+            SevError
+            targetNotProvidedCode
+            "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and \{why}\{alikeNote alike}\{nearestFrameNote analysis route}"
+            (deliberateLoc terms paths analysis route))
       else
         mkDiag
           SevError
@@ -894,6 +902,26 @@ refusedBuiltin terms profile file paths analysis name alike route =
           "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and the target `\{profileName profile}` does not provide it (\{gapKindName kind}: \{why}): \{gapCause kind}\{gapAdvice profile kind name}"
           (namingBindingLoc paths analysis route))
     (lackedOn profile name)
+
+-- A run that asked for the tree evaluator and reaches a built-in the VM alone
+-- binds (`vmBound`).  The program is right and the default engine runs it, so
+-- the refusal names the engine and points at the program's own frame, as a
+-- deliberate one does.
+engineRefusal : RunTerms -> Backend -> String -> Bool
+engineRefusal (RunTerms { asker = TestVerb }) _ _ = False
+engineRefusal _ EvalBackend name = contains name vmBound
+engineRefusal _ _ _ = False
+
+engineHelp : String
+engineHelp = "run it on the default engine: leave `--engine eval` out"
+
+-- What a refusal located at the nearest frame says when no frame of the
+-- program is on the route.
+nearestFrameNote : TargetInputs -> List (String, String) -> String
+nearestFrameNote analysis route = match lastUserStep analysis route
+  Some _ => ""
+  None =>
+    "; no frame of your code is on the route, so this is located at the nearest frame"
 
 -- The interpreter's refusal of a built-in the native column runs: chosen, not
 -- a gap, so it is worded as a refusal with the build command to take instead.
@@ -915,19 +943,13 @@ deliberateMessage (RunTerms { asker = TestVerb }) _ _ analysis name why alike ro
   testRefusal name why alike (map snd route) (testPolicyLines analysis)
 deliberateMessage terms profile file analysis name why alike route =
   let chain = map snd route
-  let located = match lastUserStep analysis route
-    Some _ => ""
-    None =>
-      "; no frame of your code is on the route, so this is located at the nearest frame"
+  let located = nearestFrameNote analysis route
   let (reason, help) =
     if not (contains name policyHeld) then
       (why, buildHelp profile file ++ unheldByPolicy terms)
     else match terms.policy
       None => (why, "\{policyHelp file}, or \{buildHelp profile file}")
-      Some _ => (
-        "the tree evaluator starts no subprocess",
-        "run it on the default engine: leave `--engine eval` out",
-      )
+      Some _ => ("the tree evaluator starts no subprocess", engineHelp)
   (
     "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}",
     help,
