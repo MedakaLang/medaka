@@ -1,5 +1,5 @@
 # META
-source_lines=3202
+source_lines=3231
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -1340,23 +1340,36 @@ withBuildScratch build = match makeTempDir ()
     res
 
 -- The build verb's root set: the plain P0-13 roots with nothing extra appended.
+-- Under `MEDAKA_BUILD_BUILDER=1` a program of a development tree's own project
+-- is emitted by the tree's builder, as a test's probe is (`builderOf`), and
+-- whole by this compiler's own emitter when the builder does not build it.
 runBuildNativeIn : BuildPaths ->
   String ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
 runBuildNativeIn paths tmpDir options frontGate =
-  runBuildNativeRootsGo
-    paths
-    tmpDir
-    { defaultBuildOptions |
-      boKeepIr = options.boKeepIr,
-      boQuietEmit = options.boQuietEmit,
-      boStamp = options.boStamp,
-      boConfine = options.boConfine,
-    }
-    frontGate
-    None
+  let asked = { defaultBuildOptions |
+    boKeepIr = options.boKeepIr,
+    boQuietEmit = options.boQuietEmit,
+    boStamp = options.boStamp,
+    boConfine = options.boConfine,
+  }
+  let builder =
+    if envOr builderBuildEnv "" == "1" then
+      builderOf paths asked (Some paths.bpInput)
+    else
+      None
+  match builder
+    None => runBuildNativeRootsGo paths tmpDir asked frontGate None
+    Some probe =>
+      match runBuildNativeRootsGo paths tmpDir asked frontGate (Some probe)
+        Ok report => Ok report
+        Err report =>
+          let why = optionOr "" (head (lines report.status))
+          ePutStrLn
+            "medaka build: the builder did not build \{paths.bpInput} (\{why}); this compiler's own emitter builds it"
+          runBuildNativeRootsGo paths tmpDir asked frontGate None
 
 -- Probe the C compiler before the link, so a missing/misconfigured `cc`
 -- (respects CC — never hardcodes "clang") is diagnosed as such instead of
@@ -1445,15 +1458,32 @@ builderEnvFile = "probe.env"
 builderProbeEnv : String
 builderProbeEnv = "MEDAKA_TEST_BUILDER"
 
--- The builder a probe built under [options] is emitted by, when there is one:
--- the build is a probe's, nothing in the environment chose an emitter or a way
--- to split the program, the tree holds a builder and the environment of its
--- last emission, and the test's project names its trap sites from the tree's
+-- `MEDAKA_BUILD_BUILDER=1` has `medaka build` hand a program to the builder
+-- where a probe would be handed to it.  A build says so itself: its program
+-- may be the thing under test, and then the tree's own emitter is what the
+-- test is of.  `test/build_oracles.sh` sets it for the oracles, which are
+-- programs over the compiler's own modules that a gate runs and does not
+-- compare the machine code of.
+builderBuildEnv : String
+builderBuildEnv = "MEDAKA_BUILD_BUILDER"
+
+-- The builder a probe built under [options] is emitted by, when there is one.
+builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
+builderProbe paths options = builderOf paths options (probeTarget options)
+
+-- The builder the program that stands for the file [target] is emitted by,
+-- when there is one: nothing in the environment chose an emitter or a way to
+-- split the program, the tree holds a builder and the environment of its last
+-- emission, and the file's project names its trap sites from the tree's
 -- root, as the build names the compiler's.  Under any other root a module's
 -- unit would be another than the build's, kept under a name only this path
--- gives.
-builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
-builderProbe paths options =
+-- gives.  A program built to hold itself reads the same units: the profile is
+-- in the entry's unit alone (`tools.emit_units.KeyConfig`).
+builderOf : BuildPaths ->
+  BuildOptions ->
+  Option String ->
+  <IO> Option BuilderProbe
+builderOf paths options target =
   let root = paths.bpRoot
   let dir = joinPath (joinPath root ".medaka") "builder"
   let emitter = joinPath dir "medaka_emitter"
@@ -1463,12 +1493,11 @@ builderProbe paths options =
       || envOr builderProbeEnv "" == "0"
       || envOr "MEDAKA_NO_OBJ_CACHE" "" /= ""
       || preludeObjOf () /= ""
-      || options.boConfine
       || options.boKeepIr
   if chosen || not (fileExists emitter) then
     None
   else do
-    real <- probeTarget options
+    real <- target
     project <- findProjectRoot (entryDirOf (joinPath root "stdlib") real)
     base <- match manifestSiteRoot project
       Ok (Some rel) => Some (canonicalOrSelf (joinPath project rel))
@@ -3458,7 +3487,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))
 (DFunDef false "withBuildScratch" ((PVar "build")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EVar "build") (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))
 (DTypeSig false "runBuildNativeIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuildNativeIn" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boKeepIr" (EFieldAccess (EVar "options") "boKeepIr")) (fa "boQuietEmit" (EFieldAccess (EVar "options") "boQuietEmit")) (fa "boStamp" (EFieldAccess (EVar "options") "boStamp")) (fa "boConfine" (EFieldAccess (EVar "options") "boConfine"))))) (EVar "frontGate")) (EVar "None")))
+(DFunDef false "runBuildNativeIn" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "asked") (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boKeepIr" (EFieldAccess (EVar "options") "boKeepIr")) (fa "boQuietEmit" (EFieldAccess (EVar "options") "boQuietEmit")) (fa "boStamp" (EFieldAccess (EVar "options") "boStamp")) (fa "boConfine" (EFieldAccess (EVar "options") "boConfine"))))) (DoLet false false (PVar "builder") (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderBuildEnv")) (ELit (LString ""))) (ELit (LString "1"))) (EApp (EApp (EApp (EVar "builderOf") (EVar "paths")) (EVar "asked")) (EApp (EVar "Some") (EFieldAccess (EVar "paths") "bpInput"))) (EVar "None"))) (DoExpr (EMatch (EVar "builder") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" (PVar "report")) () (EBlock (DoLet false false (PVar "why") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EApp (EVar "lines") (EFieldAccess (EVar "report") "status"))))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka build: the builder did not build ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpInput"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "); this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EVar "None")))))))))))
 (DTypeSig false "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -3470,8 +3499,12 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "builderEnvFile" () (ELit (LString "probe.env")))
 (DTypeSig false "builderProbeEnv" (TyCon "String"))
 (DFunDef false "builderProbeEnv" () (ELit (LString "MEDAKA_TEST_BUILDER")))
+(DTypeSig false "builderBuildEnv" (TyCon "String"))
+(DFunDef false "builderBuildEnv" () (ELit (LString "MEDAKA_BUILD_BUILDER")))
 (DTypeSig false "builderProbe" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "BuilderProbe"))))))
-(DFunDef false "builderProbe" ((PVar "paths") (PVar "options")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".medaka")))) (ELit (LString "builder")))) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "chosen") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderProbeEnv")) (ELit (LString ""))) (ELit (LString "0")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "/=" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString "")))) (EFieldAccess (EVar "options") "boConfine")) (EFieldAccess (EVar "options") "boKeepIr"))) (DoExpr (EIf (EBinOp "||" (EVar "chosen") (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "emitter")))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeTarget") (EVar "options"))) (ELam ((PVar "real")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EApp (EApp (EVar "entryDirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "real")))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "manifestSiteRoot") (EVar "project")) (arm (PCon "Ok" (PCon "Some" (PVar "rel"))) () (EApp (EVar "Some") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "project")) (EVar "rel"))))) (arm PWild () (EVar "None")))) (ELam ((PVar "base")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builderEnvFile"))))) (ELam ((PVar "text")) (ELet false (PVar "set") (EApp (EApp (EVar "filter") (EVar "isBuilderSetting")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\n"))) (EVar "text"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "base") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "set")))) (EApp (EVar "Some") (ERecordCreate "BuilderProbe" ((fa "bbEmitter" (EVar "emitter")) (fa "bbEnv" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (EVar "targetProfileEnv") (ELit (LString "-u")) (EVar "preludeCompilerEnv") (ELit (LString "MEDAKA_STRICT="))) (EVar "set")) (EListLit (ELit (LString "MEDAKA_UNIT_JOBS=1")))))))) (EVar "None")))))))))))))))
+(DFunDef false "builderProbe" ((PVar "paths") (PVar "options")) (EApp (EApp (EApp (EVar "builderOf") (EVar "paths")) (EVar "options")) (EApp (EVar "probeTarget") (EVar "options"))))
+(DTypeSig false "builderOf" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "BuilderProbe")))))))
+(DFunDef false "builderOf" ((PVar "paths") (PVar "options") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".medaka")))) (ELit (LString "builder")))) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "chosen") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderProbeEnv")) (ELit (LString ""))) (ELit (LString "0")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "/=" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString "")))) (EFieldAccess (EVar "options") "boKeepIr"))) (DoExpr (EIf (EBinOp "||" (EVar "chosen") (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "emitter")))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EVar "target")) (ELam ((PVar "real")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EApp (EApp (EVar "entryDirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "real")))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "manifestSiteRoot") (EVar "project")) (arm (PCon "Ok" (PCon "Some" (PVar "rel"))) () (EApp (EVar "Some") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "project")) (EVar "rel"))))) (arm PWild () (EVar "None")))) (ELam ((PVar "base")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builderEnvFile"))))) (ELam ((PVar "text")) (ELet false (PVar "set") (EApp (EApp (EVar "filter") (EVar "isBuilderSetting")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\n"))) (EVar "text"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "base") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "set")))) (EApp (EVar "Some") (ERecordCreate "BuilderProbe" ((fa "bbEmitter" (EVar "emitter")) (fa "bbEnv" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (EVar "targetProfileEnv") (ELit (LString "-u")) (EVar "preludeCompilerEnv") (ELit (LString "MEDAKA_STRICT="))) (EVar "set")) (EListLit (ELit (LString "MEDAKA_UNIT_JOBS=1")))))))) (EVar "None")))))))))))))))
 (DTypeSig false "probeTarget" (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "probeTarget" ((PVar "options")) (EMatch (ETuple (EFieldAccess (EVar "options") "boRealTarget") (EFieldAccess (EVar "options") "boStandIns")) (arm (PTuple (PCon "Some" (PVar "real")) PWild) () (EApp (EVar "Some") (EVar "real"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rowsFile"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EVar "rowsFile")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "standInRows") (EVar "text")))) (ELam ((PVar "rows")) (EMatch (EApp (EVar "omKeys") (EVar "rows")) (arm (PCons (PVar "copy") PWild) () (EApp (EApp (EVar "omLookup") (EVar "copy")) (EVar "rows"))) (arm (PList) () (EVar "None")))))))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
 (DTypeSig false "isBuilderSetting" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3883,7 +3916,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))
 (DFunDef false "withBuildScratch" ((PVar "build")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EVar "build") (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))
 (DTypeSig false "runBuildNativeIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuildNativeIn" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boKeepIr" (EFieldAccess (EVar "options") "boKeepIr")) (fa "boQuietEmit" (EFieldAccess (EVar "options") "boQuietEmit")) (fa "boStamp" (EFieldAccess (EVar "options") "boStamp")) (fa "boConfine" (EFieldAccess (EVar "options") "boConfine"))))) (EVar "frontGate")) (EVar "None")))
+(DFunDef false "runBuildNativeIn" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "asked") (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boKeepIr" (EFieldAccess (EVar "options") "boKeepIr")) (fa "boQuietEmit" (EFieldAccess (EVar "options") "boQuietEmit")) (fa "boStamp" (EFieldAccess (EVar "options") "boStamp")) (fa "boConfine" (EFieldAccess (EVar "options") "boConfine"))))) (DoLet false false (PVar "builder") (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderBuildEnv")) (ELit (LString ""))) (ELit (LString "1"))) (EApp (EApp (EApp (EVar "builderOf") (EVar "paths")) (EVar "asked")) (EApp (EVar "Some") (EFieldAccess (EVar "paths") "bpInput"))) (EVar "None"))) (DoExpr (EMatch (EVar "builder") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" (PVar "report")) () (EBlock (DoLet false false (PVar "why") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EApp (EVar "lines") (EFieldAccess (EVar "report") "status"))))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka build: the builder did not build ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpInput"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "); this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "asked")) (EVar "frontGate")) (EVar "None")))))))))))
 (DTypeSig false "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -3895,8 +3928,12 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "builderEnvFile" () (ELit (LString "probe.env")))
 (DTypeSig false "builderProbeEnv" (TyCon "String"))
 (DFunDef false "builderProbeEnv" () (ELit (LString "MEDAKA_TEST_BUILDER")))
+(DTypeSig false "builderBuildEnv" (TyCon "String"))
+(DFunDef false "builderBuildEnv" () (ELit (LString "MEDAKA_BUILD_BUILDER")))
 (DTypeSig false "builderProbe" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "BuilderProbe"))))))
-(DFunDef false "builderProbe" ((PVar "paths") (PVar "options")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".medaka")))) (ELit (LString "builder")))) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "chosen") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderProbeEnv")) (ELit (LString ""))) (ELit (LString "0")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "/=" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString "")))) (EFieldAccess (EVar "options") "boConfine")) (EFieldAccess (EVar "options") "boKeepIr"))) (DoExpr (EIf (EBinOp "||" (EVar "chosen") (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "emitter")))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeTarget") (EVar "options"))) (ELam ((PVar "real")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EApp (EApp (EVar "entryDirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "real")))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "manifestSiteRoot") (EVar "project")) (arm (PCon "Ok" (PCon "Some" (PVar "rel"))) () (EApp (EVar "Some") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "project")) (EVar "rel"))))) (arm PWild () (EVar "None")))) (ELam ((PVar "base")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builderEnvFile"))))) (ELam ((PVar "text")) (ELet false (PVar "set") (EApp (EApp (EMethodRef "filter") (EVar "isBuilderSetting")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\n"))) (EVar "text"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "base") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "set")))) (EApp (EVar "Some") (ERecordCreate "BuilderProbe" ((fa "bbEmitter" (EVar "emitter")) (fa "bbEnv" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (EVar "targetProfileEnv") (ELit (LString "-u")) (EVar "preludeCompilerEnv") (ELit (LString "MEDAKA_STRICT="))) (EVar "set")) (EListLit (ELit (LString "MEDAKA_UNIT_JOBS=1")))))))) (EVar "None")))))))))))))))
+(DFunDef false "builderProbe" ((PVar "paths") (PVar "options")) (EApp (EApp (EApp (EVar "builderOf") (EVar "paths")) (EVar "options")) (EApp (EVar "probeTarget") (EVar "options"))))
+(DTypeSig false "builderOf" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "BuilderProbe")))))))
+(DFunDef false "builderOf" ((PVar "paths") (PVar "options") (PVar "target")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".medaka")))) (ELit (LString "builder")))) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka_emitter")))) (DoLet false false (PVar "chosen") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (ELit (LString ""))) (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "builderProbeEnv")) (ELit (LString ""))) (ELit (LString "0")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "/=" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString "")))) (EFieldAccess (EVar "options") "boKeepIr"))) (DoExpr (EIf (EBinOp "||" (EVar "chosen") (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "emitter")))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EVar "target")) (ELam ((PVar "real")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EApp (EApp (EVar "entryDirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (EVar "real")))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "manifestSiteRoot") (EVar "project")) (arm (PCon "Ok" (PCon "Some" (PVar "rel"))) () (EApp (EVar "Some") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "project")) (EVar "rel"))))) (arm PWild () (EVar "None")))) (ELam ((PVar "base")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builderEnvFile"))))) (ELam ((PVar "text")) (ELet false (PVar "set") (EApp (EApp (EMethodRef "filter") (EVar "isBuilderSetting")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\n"))) (EVar "text"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "base") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "set")))) (EApp (EVar "Some") (ERecordCreate "BuilderProbe" ((fa "bbEmitter" (EVar "emitter")) (fa "bbEnv" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (EVar "targetProfileEnv") (ELit (LString "-u")) (EVar "preludeCompilerEnv") (ELit (LString "MEDAKA_STRICT="))) (EVar "set")) (EListLit (ELit (LString "MEDAKA_UNIT_JOBS=1")))))))) (EVar "None")))))))))))))))
 (DTypeSig false "probeTarget" (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "probeTarget" ((PVar "options")) (EMatch (ETuple (EFieldAccess (EVar "options") "boRealTarget") (EFieldAccess (EVar "options") "boStandIns")) (arm (PTuple (PCon "Some" (PVar "real")) PWild) () (EApp (EVar "Some") (EVar "real"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rowsFile"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EVar "rowsFile")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "standInRows") (EVar "text")))) (ELam ((PVar "rows")) (EMatch (EApp (EVar "omKeys") (EVar "rows")) (arm (PCons (PVar "copy") PWild) () (EApp (EApp (EVar "omLookup") (EVar "copy")) (EVar "rows"))) (arm (PList) () (EVar "None")))))))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None"))))
 (DTypeSig false "isBuilderSetting" (TyFun (TyCon "String") (TyCon "Bool")))

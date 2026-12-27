@@ -43,8 +43,9 @@ A unit hands on what another unit can name, and no more (§2.4).
 With `MEDAKA_UNIT_STORE` set, a unit is stored under a key and not lowered again while
 the key is the same. The key is made in two steps.
 
-The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration, the
-module's id and source, the
+The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration
+(`configText`: what a unit's IR depends on, and so not whether the program is baked
+with a profile, §7.4), the module's id and source, the
 ids the program gives its types and file, and the **interface digest** of every other
 unit it sees (`restDigest`): the prelude's, then the others' by module id (`visibleTo`),
 which is also the order the unit is lowered against them in. That order is a function
@@ -456,6 +457,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 | `MEDAKA_TEST_BUILDER=0` | `medaka test` builds every probe whole, by the tree's own emitter (§7.3). |
+| `MEDAKA_BUILD_BUILDER=1` | `medaka build` hands a program of the tree's own project to the tree's builder, as units over the build's store (§7.4). `test/build_oracles.sh` sets it outside CI; `ORACLE_FROM_UNITS=0` has that script build every oracle whole. |
 | `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
 ## 6. The default
@@ -705,6 +707,48 @@ with `MEDAKA_UNIT_HEADS=0`: `ir/core_ir_lower_test` 28.4 G to 23.5 G,
 `backend/llvm_emit_test` 28.3 G to 23.7 G, `types/tc_infer_test` 41.4 G to 35.4 G,
 `support/util_test` 10.4 G to 9.7 G
 (`archive/perf/2026-12-27-emit-heads-first.rRQ0ic/REPORT.md`).
+
+### 7.4 An oracle is emitted by the builder
+
+An oracle (`test/build_oracles.sh`, `compiler/entries/*.mdk`) is a program over the
+compiler's own modules: a stage of the compiler behind a `main` that prints what the
+stage made. Built whole it costs what a whole emission of the compiler costs, and a
+gate needs it built again after every edit. So in a development tree the script asks
+`medaka build` to hand the oracle to the builder (`MEDAKA_BUILD_BUILDER=1`,
+`driver.build_cmd.builderOf`), under the rules of §7.3: the same builder, the same
+environment (`probe.env`), the same store, the same fallback to the tree's own emitter
+when the builder does not build the program, and no builder at all in a tree that
+edits the code generator or the runtime, or in CI.
+
+- **Why the build must ask.** A program `medaka build` makes may be the thing under
+  test (the self-compile fixpoint, a codegen fixture), and then the tree's own emitter
+  is what the test is of. An oracle is run for what it prints, and no gate compares its
+  machine code. So the verb takes the builder only under the variable, and the oracle
+  script is what sets it.
+- **The profile.** `medaka build` bakes the profile of `main` into the program unless
+  `--no-confine` is given, and an oracle is built without that flag in CI. The profile
+  is in the entry's unit alone, and the store keeps no entry, so the request is no part
+  of a unit's key: it is in the key of the program's record, which holds the entry's IR
+  (`emit_units.KeyConfig`). A program built to hold itself therefore reads the units
+  the tree's build left, and an oracle is the same program by either path.
+- **Who checks the oracle's source.** The builder's front end, as it checks the
+  compiler's own source in a one-stage build. The tree's own verdict on that source is
+  `make check-self` and `test/typecheck_compiler_source.sh`, which run the tree's
+  typechecker.
+- **Objects.** An oracle is compiled at `-O0` (`ORACLE_OPT`), so its units' objects are
+  others than the build's, kept in the same store (`driver.unit_objects`). The first
+  oracle a builder emits compiles every unit once; after that, the units edited since.
+
+Measured 2026-12-27 on the shared box, a build after the first, by
+`FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>`:
+`check_all_main` 28.5 s and 27.7 CPU-s whole to 9.8 s and 8.6 CPU-s;
+`oracle_multicall`, which a `--for` build makes, 123.5 s and 121.6 CPU-s to 14.3 s and
+14.1 CPU-s. The first build with a new builder took 48 s and 56 s. The oracle runs as
+fast (15.3 G to 15.5 G instructions over one input) and prints the same
+(`archive/perf/2026-12-27-oracles-from-units.G13R3Z/REPORT.md`).
+
+The choice was made under decision-triage, settled by the first question as §7.3 was:
+the units an oracle links are the ones the build already made of the same modules.
 
 ## 8. What a unit may not decide for its program
 
