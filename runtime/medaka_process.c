@@ -998,6 +998,21 @@ long long mdk_process_test_begin(int gate, int ready) {
   test_gate = test_ready = -1;
   return (long long)p;
 }
+/* A launch of `/bin/sleep 30` in `cwd`, its child held at the gate as
+   mdk_process_test_begin holds one: the parent has opened `cwd` by then, and
+   the child has not entered it. */
+long long mdk_process_test_begin_in(int gate, int ready, const char *cwd) {
+  char *argv[] = {"/bin/sleep", "30", NULL};
+  char *env[] = {NULL};
+  MdkSpawnSpec spec = {"/bin/sleep", (char *)cwd, argv, env, {1, 1, 1}, 0, NULL};
+  MdkProcessError error = {0};
+  test_gate = gate; test_ready = ready;
+  pthread_mutex_lock(&process_lock);
+  MdkProcess *p = process_begin(&spec, &error);
+  pthread_mutex_unlock(&process_lock);
+  test_gate = test_ready = -1;
+  return (long long)p;
+}
 int mdk_process_test_abort(long long word) {
   MdkProcessError error = {0};
   pthread_mutex_lock(&process_lock);

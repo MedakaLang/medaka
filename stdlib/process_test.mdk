@@ -854,6 +854,25 @@ test "a launch enters the directory at its path and follows no link put there si
     ),
   ]
 
+-- A program's text cannot hold a byte that is not UTF-8, so the shell makes
+-- the directory `x\377/d` and the link `via` to it, and removes them, which
+-- `withTempDir` cannot.
+test "workDirAt refuses a path that resolves to one that is not valid UTF-8" =
+  let odd = "\"$(printf 'x\\377')\""
+  let shellIn base steps =
+    let opts = { sh steps | arguments = ["-c", "cd \"$0\" && \{steps}", base] }
+    match run "/bin/sh" opts
+      Ok done => if done.outcome == Ended (Exited 0) then "" else done.err
+      Err e => display e
+  expectEqual
+    "Err InvalidData, Ok \"BASE/x\u{fffd}\""
+    (inTree "x\u{fffd}" (base =>
+      let made = shellIn base "mkdir -p \{odd}/d && ln -s \{odd}/d via"
+      let said =
+        "\{debug (asked "\{base}/via")}, \{debug (asked "\{base}/x\u{fffd}")}"
+      let cleared = shellIn base "rm via && rmdir \{odd}/d \{odd}"
+      "\{made}\{cleared}\{said}"))
+
 -- How many descriptors this process has open.
 openDescriptors : Unit -> <FileRead> Int
 openDescriptors _ = match listDir "/proc/self/fd"

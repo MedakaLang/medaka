@@ -146,7 +146,9 @@ The directory at `dir`, an absolute path, for a child to start in.
 directory. The row names `dir`, so a policy bounds the directories a
 program may start children in as it bounds the files it reads. Links on
 `dir` are resolved here, under that row, and `workDirPath` gives the
-resolved path.
+resolved path. A resolved path that is not valid UTF-8 cannot be kept as
+text, and is an `Err` of kind `io_error.InvalidData`; so is one that holds
+U+FFFD, unless `dir` is that path itself.
 
 ### `workDirPath`
 

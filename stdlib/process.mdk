@@ -105,7 +105,9 @@ ownDir _ = match currentDir ()
    directory. The row names `dir`, so a policy bounds the directories a
    program may start children in as it bounds the files it reads. Links on
    `dir` are resolved here, under that row, and `workDirPath` gives the
-   resolved path. -}
+   resolved path. A resolved path that is not valid UTF-8 cannot be kept as
+   text, and is an `Err` of kind `io_error.InvalidData`; so is one that holds
+   U+FFFD, unless `dir` is that path itself. -}
 export
 workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
 workDirAt dir =
@@ -117,7 +119,15 @@ workDirAt dir =
         "a working directory is an absolute path")
   else match statFile dir
     Ok (_, True, _, _) => match canonicalizePath dir
-      Ok resolved => Ok (WorkDir resolved)
+      Ok resolved =>
+        if resolved /= dir && isSome (stringIndexOf "\u{fffd}" resolved) then
+          Err
+            (IoError.newAt
+              dir
+              IoError.InvalidData
+              "the path it resolves to is not valid UTF-8")
+        else
+          Ok (WorkDir resolved)
       Err host => Err (IoError.fromHostTextAt dir host)
     Ok _ => Err (IoError.newAt dir IoError.NotADirectory "not a directory")
     Err host => Err (IoError.fromHostTextAt dir host)
