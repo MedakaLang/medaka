@@ -3,7 +3,7 @@
 
 import fs.{createSymlink, removeFile, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
-import list.{sort}
+import list.{reverse, sort}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectNotEqual, expectOk, expectSatisfies, expectTextContainsAll, fail,
@@ -11,6 +11,7 @@ import test.{
 }
 import string.{contains, endsWith, unlines}
 import support.path.{baseOf}
+import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
 import tools.change_check_test.{toolchain}
 import tools.mcp.{
@@ -18,7 +19,7 @@ import tools.mcp.{
 }
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
-  checkWithDependents, importersAmong, sourcesIn
+  checkWithDependents, importersAmong, reachedLines, sourcesIn
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
@@ -287,7 +288,17 @@ test "a repository of its own that differs is a change to every file under it" =
             "git names the directory alone, and its files are the change",
             expectEqual
               (Ok ({ change ["\{dir}/dep/util.mdk"] [] [] |
-                chManifests = ["\{dir}/medaka.toml"],
+                chManifests = ["\{dir}/dep/medaka.toml", "\{dir}/medaka.toml"],
+                chReached = [
+                  (
+                    "\{dir}/medaka.toml",
+                    "it writes a path named above or the directory of a changed manifest",
+                  ),
+                  (
+                    "\{dir}/dep/medaka.toml",
+                    "it is in a git repository of its own that differs",
+                  ),
+                ],
                 chRepos = ["\{dir}/dep"],
                 chNames = ["dep"],
                 chImporters = ["\{dir}/main.mdk"],
@@ -1912,3 +1923,16 @@ test "a link that stands for another directory of a package is a change to the p
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"
+
+test "the manifests taken as changed are named by reason, twenty of them at most" =
+  let why =
+    "util has the name of a dependency, and the commit HEAD does not hold it"
+  let manifest n = "p\{intToString n}/medaka.toml"
+  let many = map (n => (manifest n, "it reaches a change")) (reverse [10..=34])
+  let named = joinWith ", " (map manifest [10..=29])
+  expectEqual
+    [
+      "Taken as a changed manifest, since it reaches a change: \{named} and 5 more.",
+      "Taken as a changed manifest, since \{why}: a/medaka.toml, b/medaka.toml.",
+    ]
+    (reachedLines (("b/medaka.toml", why) :: many ++ [("a/medaka.toml", why)]))
