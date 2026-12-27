@@ -1612,6 +1612,39 @@ test "storing a definition without parameters runs its body" =
     ),
   ]
 
+test "storing an imported constrained binding runs the methods it may read" =
+  let lib =
+    """
+      export interface Def a where
+        def : a
+        size : a -> Int
+
+      export
+      both : Def a => (a, a)
+      both = (def, def)
+      """
+  let entry def size =
+    """
+      import lib.{Def, both}
+
+      data T = N | T (T, T)
+
+      impl Def T where
+        def = \{def}
+        size _ = \{size}
+
+      total : T
+      total = T both
+
+      count : T -> Int
+      count _ = 0
+      """
+  let cycles def size = cyclesOf [("lib", lib), ("m", entry def size)] ["both"]
+  expectAll [
+    expectEqual ["total: total -> impl Def T -> total"] (cycles "total" "0"),
+    expectEqual [] (cycles "N" "count total"),
+  ]
+
 test "a default an impl defines for itself is no part of the impl" =
   let withImpl body =
     """

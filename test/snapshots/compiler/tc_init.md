@@ -1,5 +1,5 @@
 # META
-source_lines=1935
+source_lines=1936
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -344,8 +344,9 @@ runReaders reads reach =
   reachSet storedBy (map fst direct)
 
 -- The definitions of one row of `irRuns` by `runKey`, each with the mentions [admit] lets
--- through.  A dictionary handed to an imported binding names no method, and the binding may
--- read any that has no parameter, so "" stands for them all where nothing is named "".
+-- through.  A dictionary handed to an imported binding names no method, and an interface
+-- does not say whether the binding has parameters: it may read any method without one when
+-- it is stored, so "" stands for them all where nothing is named "".
 runsOfNode : (String -> InitMention -> Bool) ->
   (String, OrdMap (List InitMention)) ->
   List (String, List InitMention)
