@@ -1,0 +1,100 @@
+-- Tests of which application a cursor is in (`tools/signature_site.mdk`).  In a source
+-- `¦` is the cursor; the answer is what is applied and the number of its argument.
+
+import string.{splitOnce}
+import test.{Expectation, expectEach, expectEqual}
+import tools.signature_site.{CallSite(..), callSiteAt}
+
+at : String -> (String, Option (String, Int)) -> (String, Expectation)
+at before (marked, want) =
+  let (left, right) = optionOr (marked, "") (splitOnce "¦" marked)
+  let src = "\{before}\{left}\{right}\n"
+  let site = callSiteAt src (stringLength before + stringLength left)
+  let shown = map (c => (stringSlice c.caFrom c.caTo src, c.caArgument)) site
+  (marked, expectEqual want shown)
+
+f : Int -> Option (String, Int)
+f n = Some ("f", n)
+
+test "the argument a cursor is at" =
+  expectEach
+    (map (at "") [
+      ("a = f ¦", f 0),
+      ("a = f x¦", f 0),
+      ("a = f x ¦", f 1),
+      ("a = f ¦x y", f 0),
+      ("a = f x ¦y", f 1),
+      ("a = f¦ x", None),
+      ("a = ¦f x", None),
+      ("a = f (¦", f 0),
+      ("a = f (x¦", f 0),
+      ("a = f (x) ¦", f 1),
+      ("a = f (g x) (¦)", f 1),
+      ("a = f (g ¦", Some ("g", 0)),
+      ("a = f [x, ¦]", f 0),
+      ("a = f [g 1, y] ¦", f 1),
+      ("a = f 1 \"b\" 'c' _ ¦", f 4),
+      ("a = f -1 ¦", f 1),
+      ("a = f !r ¦", f 1),
+      ("a = f r.x xs[0] ¦", f 2),
+      ("a = f r.x xs[g ¦]", Some ("g", 0)),
+      ("a = M.f x ¦", Some ("M.f", 1)),
+      ("a = r.f x ¦", Some ("r.f", 1)),
+      ("a = (g h) x ¦", Some ("(g h)", 1)),
+      ("a = Disk ¦", Some ("Disk", 0)),
+      ("a = f Rec { x = 1 } ¦", f 1),
+      ("a = f Rec { x = g ¦ }", Some ("g", 0)),
+      ("a = f Rec { x = ¦ }", f 0),
+      ("a = f \"b \\{g ¦}\"", Some ("g", 0)),
+      ("a = f \"b \\{x} c¦\" y", f 0),
+      ("a = f \"b \\{x} c\" ¦", f 1),
+      ("a = x |> f y ¦", f 1),
+      ("a = f x + ¦", None),
+      ("a = f x + g y ¦", Some ("g", 1)),
+      ("a = f x (y => g y ¦)", Some ("g", 1)),
+      ("a = f x (y => ¦)", f 1),
+      ("a = if f x ¦", f 1),
+      ("a = [f x ¦, 1]", f 1),
+      ("a = 1 ¦", None),
+      ("a = f x -- y ¦", None),
+      ("a = {- f ¦ -} 1", None),
+      ("-- f x ¦", None),
+      ("", None),
+    ])
+
+test "what is written as a definition, a pattern or a type is no call" =
+  expectEach
+    (map (at "") [
+      ("f x ¦ = 1", None),
+      ("f (Some ¦) = 1", None),
+      ("a = f (x ¦ y => 1)", None),
+      ("a =\n  let g x ¦ = 1\n  g", None),
+      ("a = match b\n  Some ¦ => 1", None),
+      ("f : Option ¦", None),
+      ("data A = A Int ¦", None),
+      ("a = 1\n  where\n    g x ¦ = 1", None),
+      ("f x\n  | g x ¦ = 1", Some ("g", 1)),
+      ("a = match b\n  c if g x ¦ => 1", Some ("g", 1)),
+    ])
+
+test "an application goes on in the lines that are further in" =
+  expectEach
+    (map (at "") [
+      ("a = f\n  x\n  ¦", f 1),
+      ("a =\n  f\n    x\n    (g y)\n    ¦", f 2),
+      ("a =\n  f x\n  ¦", None),
+      ("a =\n  f x\n  g y ¦", Some ("g", 1)),
+      ("a = match f x\n  Some y => g y ¦", Some ("g", 1)),
+      ("a = match f x\n  Some y => y\n  None => g ¦", Some ("g", 0)),
+      ("a =\n  f x (y =>\n    g y ¦", Some ("g", 1)),
+      ("a =\n  f x (y =>\n    z\n    ¦", f 1),
+      ("a =\n  f x (y =>\n    z) ¦", f 2),
+    ])
+
+test "columns are characters, whatever is before them" =
+  expectEach
+    (map (at "-- é😀\r\na = \"é😀\\t\"\r\n") [
+      ("b = f \"😀\" ¦", f 1),
+      ("b = f x\t¦", f 1),
+      ("b = f x ¦\r", f 1),
+    ])

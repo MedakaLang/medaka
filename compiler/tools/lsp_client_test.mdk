@@ -1,0 +1,50 @@
+import json.{Json(..), jArray, jObject}
+import tools.lsp_client.{actionFor, clientOf, plainClient, workspaceEdit}
+import test.{expectAll, expectEqual}
+
+edits : Json
+edits = jArray [jObject [("newText", JString "x")]]
+
+document : Json
+document = jObject [
+  (
+    "textDocument",
+    jObject [("uri", JString "file:///a.mdk"), ("version", JInt 3)],
+  ),
+  ("edits", edits),
+]
+
+test "edits name their document's version only to a client that reads it" =
+  let versioned =
+    clientOf
+      (jObject [
+        (
+          "capabilities",
+          jObject [
+            (
+              "workspace",
+              jObject [
+                (
+                  "workspaceEdit",
+                  jObject [("documentChanges", JBool True)],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ])
+  let withVersions = jObject [("documentChanges", jArray [document])]
+  let byUri = jObject [("changes", jObject [("file:///a.mdk", edits)])]
+  let action edit = jObject [
+    ("title", JString "Fix"),
+    ("edit", edit),
+    ("isPreferred", JBool True),
+  ]
+  expectAll [
+    expectEqual withVersions (workspaceEdit versioned [document]),
+    expectEqual byUri (workspaceEdit plainClient [document]),
+    expectEqual
+      (action withVersions)
+      (actionFor versioned (action withVersions)),
+    expectEqual (action byUri) (actionFor plainClient (action withVersions)),
+  ]
