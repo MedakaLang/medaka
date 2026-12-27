@@ -1,5 +1,5 @@
 # META
-source_lines=605
+source_lines=613
 stages=DESUGAR,MARK
 # SOURCE
 {- | Manipulation of `/`-separated paths as text.
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 
    An extension includes its leading dot: `extname "a.txt"` is `".txt"`.
    A name that starts with a dot and has no other dot, such as `.bashrc`,
-   has no extension. -}
+   has no extension, and neither has `..`. -}
 
 -- This module is the public-API sibling of the compiler-private
 -- `compiler/support/path.mdk` (a minimal internal helper used by the
@@ -74,11 +74,13 @@ basename path = match lastIndexOf "/" path
 {- | The extension of the last component, with its dot.
 
    `""` when there is none, including for a name that starts with its only
-   dot.
+   dot and for the parent directory `..`.
 
    > extname "a/b/c.txt"
    ".txt"
    > extname ".bashrc"
+   ""
+   > extname "a/.."
    "" -}
 export
 extname : String -> String
@@ -86,7 +88,8 @@ extname path =
   let b = basename path
   match lastIndexOf "." b
     None => ""
-    Some j => if j == 0 then "" else stringSlice j (stringLength b) b
+    Some j =>
+      if j == 0 || b == ".." then "" else stringSlice j (stringLength b) b
 
 -- > extname "README"
 -- ""
@@ -271,8 +274,8 @@ filterEmpty (s :: rest) =
 
    A class matches one character: `[abc]` one of those listed, `[a-z]` one
    in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
-   the `[`, or after its `!` or `^`, is listed rather than closing the
-   class, and a `[` that no `]` closes is matched as written. There are no
+   the `[`, or after its `!` or `^`, is listed, or starts a range, rather than
+   closing the class, and a `[` that no `]` closes is matched as written. There are no
    braces or escapes.
 
    The cost is at most the product of the lengths of the pattern and the path,
@@ -341,6 +344,8 @@ filterEmpty (s :: rest) =
    > matchGlob "[^a-c]x" "dx"
    True
    > matchGlob "[]a]" "]"
+   True
+   > matchGlob "[]-a]" "^"
    True
    > matchGlob "a[" "a["
    True -}
@@ -431,8 +436,11 @@ classAfter ('!' :: ps) = classMembers True ps
 classAfter ('^' :: ps) = classMembers True ps
 classAfter ps = classMembers False ps
 
--- A `]` first is a member; any later one closes the class.
+-- A `]` first is a member, or the start of a range; any later one closes the
+-- class.
 classMembers : Bool -> List Char -> Option (GlobPiece, List Char)
+classMembers negated (']' :: '-' :: hi :: ps)
+  | hi /= ']' = classRanges negated [(']', hi)] ps
 classMembers negated (']' :: ps) = classRanges negated [(']', ']')] ps
 classMembers negated ps = classRanges negated [] ps
 
@@ -616,7 +624,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig true "basename" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "basename" ((PVar "path")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "None") () (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")))))
 (DTypeSig true "extname" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "extname" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "."))) (EVar "b")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp "==" (EVar "j") (ELit (LInt 0))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "j")) (EApp (EVar "stringLength") (EVar "b"))) (EVar "b"))))))))
+(DFunDef false "extname" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "."))) (EVar "b")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp "||" (EBinOp "==" (EVar "j") (ELit (LInt 0))) (EBinOp "==" (EVar "b") (ELit (LString "..")))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "j")) (EApp (EVar "stringLength") (EVar "b"))) (EVar "b"))))))))
 (DTypeSig true "stem" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stem" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "b") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "b"))))))
 (DTypeSig true "hasExtension" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -689,6 +697,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "classAfter" ((PCons (PLit (LChar "^")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
 (DFunDef false "classAfter" ((PVar "ps")) (EApp (EApp (EVar "classMembers") (EVar "False")) (EVar "ps")))
 (DTypeSig false "classMembers" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char")))))))
+(DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PCons (PLit (LChar "-")) (PCons (PVar "hi") (PVar "ps"))))) (EIf (EBinOp "/=" (EVar "hi") (ELit (LChar "]"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (EVar "hi")))) (EVar "ps")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PVar "ps"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (ELit (LChar "]"))))) (EVar "ps")))
 (DFunDef false "classMembers" ((PVar "negated") (PVar "ps")) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit)) (EVar "ps")))
 (DTypeSig false "classRanges" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char"))) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))))
@@ -740,7 +749,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DTypeSig true "basename" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "basename" ((PVar "path")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "None") () (EVar "path")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")))))
 (DTypeSig true "extname" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "extname" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "."))) (EVar "b")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp "==" (EVar "j") (ELit (LInt 0))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "j")) (EApp (EVar "stringLength") (EVar "b"))) (EVar "b"))))))))
+(DFunDef false "extname" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "."))) (EVar "b")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp "||" (EBinOp "==" (EVar "j") (ELit (LInt 0))) (EBinOp "==" (EVar "b") (ELit (LString "..")))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "j")) (EApp (EVar "stringLength") (EVar "b"))) (EVar "b"))))))))
 (DTypeSig true "stem" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stem" ((PVar "path")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "basename") (EVar "path"))) (DoLet false false (PVar "e") (EApp (EVar "extname") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "e") (ELit (LString ""))) (EVar "b") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "b")) (EApp (EVar "stringLength") (EVar "e")))) (EVar "b"))))))
 (DTypeSig true "hasExtension" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -813,6 +822,7 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "classAfter" ((PCons (PLit (LChar "^")) (PVar "ps"))) (EApp (EApp (EVar "classMembers") (EVar "True")) (EVar "ps")))
 (DFunDef false "classAfter" ((PVar "ps")) (EApp (EApp (EVar "classMembers") (EVar "False")) (EVar "ps")))
 (DTypeSig false "classMembers" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char")))))))
+(DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PCons (PLit (LChar "-")) (PCons (PVar "hi") (PVar "ps"))))) (EIf (EBinOp "/=" (EVar "hi") (ELit (LChar "]"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (EVar "hi")))) (EVar "ps")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "classMembers" ((PVar "negated") (PCons (PLit (LChar "]")) (PVar "ps"))) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit (ETuple (ELit (LChar "]")) (ELit (LChar "]"))))) (EVar "ps")))
 (DFunDef false "classMembers" ((PVar "negated") (PVar "ps")) (EApp (EApp (EApp (EVar "classRanges") (EVar "negated")) (EListLit)) (EVar "ps")))
 (DTypeSig false "classRanges" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Char") (TyCon "Char"))) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "Option") (TyTuple (TyCon "GlobPiece") (TyApp (TyCon "List") (TyCon "Char"))))))))
