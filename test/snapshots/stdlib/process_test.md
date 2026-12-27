@@ -1,9 +1,10 @@
 # META
-source_lines=914
+source_lines=1032
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
 import io_error
+import fs.{createSymlink, makeDirAll, rename, withTempDir}
 import list.{reverse}
 import process.{
   OutputStream(..),
@@ -43,7 +44,7 @@ import process.{
   workDirAt,
   workDirPath,
 }
-import string.{contains, repeat, trim}
+import string.{contains, repeat, replaceAll, trim}
 import int as Int
 import test.{
   Expectation(..),
@@ -787,6 +788,123 @@ test "workDirAt refuses what is not an absolute directory" = expectEach [
   ("a relative path", expectEqual (Err IoError.InvalidInput) (asked "usr")),
 ]
 
+-- What `body` says of a directory `sub` made in a temporary directory, with
+-- that directory's resolved path, which `body` is given, written `BASE`.
+inTree : String -> (String -> <IO> String) -> <IO> String
+inTree sub body =
+  match withTempDir "medaka-workdir-" (made => match canonicalizePath made
+    Err e => "canonicalizePath: \{e}"
+    Ok base => match makeDirAll "\{base}/\{sub}"
+      Err e => "makeDirAll: \{display e}"
+      Ok () => replaceAll base "BASE" (body base))
+    Ok said => said
+    Err e => "withTempDir: \{display e}"
+
+-- A launch of `/bin/pwd` in the directory `a/b` of a temporary directory,
+-- after `change` has acted on that tree: what the child printed, or the step
+-- that failed and the host's code.
+launchedAfter : (String -> <FileRead, FileWrite, FileLink> Result IoError.IoError Unit) ->
+  <IO> String
+launchedAfter change = inTree "a/b" (base => match workDirAt "\{base}/a/b"
+  Err e => "workDirAt: \{display e}"
+  Ok here => match change base
+    Err e => "change: \{display e}"
+    Ok () => match run "/bin/pwd" { runOptions | workDir = here }
+      Ok done => trim done.out
+      Err (SpawnFailed step e) => "\{debug step} \{e.code}"
+      Err e => display e)
+
+test "workDirAt answers a path through a link with the directory it leads to" =
+  expectEqual
+    "BASE/real"
+    (inTree "real" (base => match createSymlink "real" "\{base}/via"
+      Err e => display e
+      Ok () => match workDirAt "\{base}/via"
+        Err e => display e
+        Ok here => workDirPath here))
+
+test "a launch enters the directory at its path and follows no link put there since" = expectEach
+  [
+    ("nothing changed", expectEqual "BASE/a/b" (launchedAfter (_ => Ok ()))),
+    (
+      "the directory itself replaced by a link",
+      expectEqual
+        "Chdir ELOOP"
+        (launchedAfter (at => do
+          () <- rename "\{at}/a/b" "\{at}/a/moved"
+          createSymlink "/usr" "\{at}/a/b")),
+    ),
+    (
+      "a directory above it replaced by a link",
+      expectEqual
+        "Chdir ELOOP"
+        (launchedAfter (at => do
+          () <- rename "\{at}/a" "\{at}/moved"
+          createSymlink "moved" "\{at}/a")),
+    ),
+    (
+      "another directory moved to the path",
+      expectEqual
+        "BASE/a/b"
+        (launchedAfter (at => do
+          () <- rename "\{at}/a" "\{at}/moved"
+          makeDirAll "\{at}/a/b")),
+    ),
+    (
+      "the directory gone",
+      expectEqual
+        "Chdir ENOENT"
+        (launchedAfter (at => rename "\{at}/a" "\{at}/moved")),
+    ),
+  ]
+
+-- A program's text cannot hold a byte that is not UTF-8, so the shell makes
+-- the directory `x\377/d` and the link `via` to it, and removes them, which
+-- `withTempDir` cannot.
+test "workDirAt refuses a path that resolves to one that is not valid UTF-8" =
+  let odd = "\"$(printf 'x\\377')\""
+  let shellIn base steps =
+    let opts = { sh steps | arguments = ["-c", "cd \"$0\" && \{steps}", base] }
+    match run "/bin/sh" opts
+      Ok done => if done.outcome == Ended (Exited 0) then "" else done.err
+      Err e => display e
+  expectEqual
+    "Err InvalidData, Ok \"BASE/x\u{fffd}\""
+    (inTree "x\u{fffd}" (base =>
+      let made = shellIn base "mkdir -p \{odd}/d && ln -s \{odd}/d via"
+      let said =
+        "\{debug (asked "\{base}/via")}, \{debug (asked "\{base}/x\u{fffd}")}"
+      let cleared = shellIn base "rm via && rmdir \{odd}/d \{odd}"
+      "\{made}\{cleared}\{said}"))
+
+-- How many descriptors this process has open.
+openDescriptors : Unit -> <FileRead> Int
+openDescriptors _ = match listDir "/proc/self/fd"
+  Ok names => length names
+  Err _ => -1
+
+test "a launch leaves no descriptor of its working directory open" =
+  let before = openDescriptors ()
+  let entered =
+    map
+      (_ => match run "/bin/pwd" { runOptions | workDir = WorkDir "/usr" }
+        Ok done => trim done.out
+        Err e => display e)
+      [1..=20]
+  let refused =
+    map
+      (_ => match run "/bin/pwd" { runOptions |
+        workDir = WorkDir "/medaka-no-such-dir",
+      }
+        Err (SpawnFailed step e) => "\{debug step} \{e.code}"
+        _ => "ran")
+      [1..=20]
+  expectAll [
+    expectEqual (map (_ => "/usr") [1..=20]) entered,
+    expectEqual (map (_ => "Chdir ENOENT") [1..=20]) refused,
+    expectEqual before (openDescriptors ()),
+  ]
+
 test "ownDir is the directory the program is in" = match currentDir ()
   Err e => fail "currentDir failed: \{e}"
   Ok dir => expectEqual dir (workDirPath (ownDir ()))
@@ -921,9 +1039,10 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
+(DUse false (UseGroup ("fs") ((mem "createSymlink" false) (mem "makeDirAll" false) (mem "rename" false) (mem "withTempDir" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false) (mem "WorkDir" true) (mem "rootDir" false) (mem "ownDir" false) (mem "workDirAt" false) (mem "workDirPath" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "replaceAll" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -1022,6 +1141,16 @@ test "a variable that only looks like one is passed on" =
 (DFunDef false "asked" ((PVar "dir")) (EMatch (EApp (EVar "workDirAt") (EVar "dir")) (arm (PCon "Ok" (PVar "d")) () (EApp (EVar "Ok") (EApp (EVar "workDirPath") (EVar "d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "kind")))))
 (DTest false "workDirAt answers a directory that exists with its path" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "/usr")))) (EApp (EVar "asked") (ELit (LString "/usr")))))
 (DTest false "workDirAt refuses what is not an absolute directory" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a missing path")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.NotFound"))) (EApp (EVar "asked") (ELit (LString "/medaka-no-such-dir"))))) (ETuple (ELit (LString "a file")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.NotADirectory"))) (EApp (EVar "asked") (ELit (LString "/bin/sh"))))) (ETuple (ELit (LString "a relative path")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.InvalidInput"))) (EApp (EVar "asked") (ELit (LString "usr"))))))))
+(DTypeSig false "inTree" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "inTree" ((PVar "sub") (PVar "body")) (EMatch (EApp (EApp (EVar "withTempDir") (ELit (LString "medaka-workdir-"))) (ELam ((PVar "made")) (EMatch (EApp (EVar "canonicalizePath") (EVar "made")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "canonicalizePath: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "base")) () (EMatch (EApp (EVar "makeDirAll") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "sub"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "makeDirAll: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EApp (EVar "replaceAll") (EVar "base")) (ELit (LString "BASE"))) (EApp (EVar "body") (EVar "base"))))))))) (arm (PCon "Ok" (PVar "said")) () (EVar "said")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "withTempDir: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString ""))))))
+(DTypeSig false "launchedAfter" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite" "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError.IoError")) (TyCon "Unit")))) (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "launchedAfter" ((PVar "change")) (EApp (EApp (EVar "inTree") (ELit (LString "a/b"))) (ELam ((PVar "base")) (EMatch (EApp (EVar "workDirAt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/a/b")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "workDirAt: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "here")) () (EMatch (EApp (EVar "change") (EVar "base")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "change: ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here"))))) (arm (PCon "Ok" (PVar "done")) () (EApp (EVar "trim") (EFieldAccess (EVar "done") "out"))) (arm (PCon "Err" (PCon "SpawnFailed" (PVar "step") (PVar "e"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "step")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e")))))))))))
+(DTest false "workDirAt answers a path through a link with the directory it leads to" (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/real"))) (EApp (EApp (EVar "inTree") (ELit (LString "real"))) (ELam ((PVar "base")) (EMatch (EApp (EApp (EVar "createSymlink") (ELit (LString "real"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "workDirAt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e"))) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "workDirPath") (EVar "here"))))))))))
+(DTest false "a launch enters the directory at its path and follows no link put there since" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "nothing changed")) (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/a/b"))) (EApp (EVar "launchedAfter") (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))) (ETuple (ELit (LString "the directory itself replaced by a link")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ELOOP"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "createSymlink") (ELit (LString "/usr"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))))))))))) (ETuple (ELit (LString "a directory above it replaced by a link")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ELOOP"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "createSymlink") (ELit (LString "moved"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))))))))))) (ETuple (ELit (LString "another directory moved to the path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/a/b"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDirAll") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))))))))))) (ETuple (ELit (LString "the directory gone")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ENOENT"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved")))))))))))
+(DTest false "workDirAt refuses a path that resolves to one that is not valid UTF-8" (EBlock (DoLet false false (PVar "odd") (ELit (LString "\"$(printf 'x\\377')\""))) (DoLet false true (PVar "shellIn") (ELam ((PVar "base")) (ELam ((PVar "steps")) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "sh") (EVar "steps")) ((fa "arguments" (EListLit (ELit (LString "-c")) (EBinOp "++" (EBinOp "++" (ELit (LString "cd \"$0\" && ")) (EApp (EVar "$core.display") (EVar "steps"))) (ELit (LString ""))) (EVar "base")))))) (DoExpr (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Ok" (PVar "done")) () (EIf (EBinOp "==" (EFieldAccess (EVar "done") "outcome") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (EFieldAccess (EVar "done") "err"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e"))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "Err InvalidData, Ok \"BASE/x�\""))) (EApp (EApp (EVar "inTree") (ELit (LString "x�"))) (ELam ((PVar "base")) (EBlock (DoLet false false (PVar "made") (EApp (EApp (EVar "shellIn") (EVar "base")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mkdir -p ")) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d && ln -s "))) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d via"))))) (DoLet false false (PVar "said") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "asked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via"))))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "asked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/x�"))))))) (ELit (LString "")))) (DoLet false false (PVar "cleared") (EApp (EApp (EVar "shellIn") (EVar "base")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "rm via && rmdir ")) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d "))) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "made"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "cleared"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))))))))))
+(DTypeSig false "openDescriptors" (TyFun (TyCon "Unit") (TyEffect ("FileRead") None (TyCon "Int"))))
+(DFunDef false "openDescriptors" (PWild) (EMatch (EApp (EVar "listDir") (ELit (LString "/proc/self/fd"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EVar "length") (EVar "names"))) (arm (PCon "Err" PWild) () (EUnOp "-" (ELit (LInt 1))))))
+(DTest false "a launch leaves no descriptor of its working directory open" (EBlock (DoLet false false (PVar "before") (EApp (EVar "openDescriptors") (ELit LUnit))) (DoLet false false (PVar "entered") (EApp (EApp (EVar "map") (ELam (PWild) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EApp (EVar "WorkDir") (ELit (LString "/usr"))))))) (arm (PCon "Ok" (PVar "done")) () (EApp (EVar "trim") (EFieldAccess (EVar "done") "out"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e")))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "map") (ELam (PWild) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EApp (EVar "WorkDir") (ELit (LString "/medaka-no-such-dir"))))))) (arm (PCon "Err" (PCon "SpawnFailed" (PVar "step") (PVar "e"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "step")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString "")))) (arm PWild () (ELit (LString "ran")))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (ELit (LString "/usr")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (EVar "entered")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (ELit (LString "Chdir ENOENT")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "openDescriptors") (ELit LUnit))))))))
 (DTest false "ownDir is the directory the program is in" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "workDirPath") (EApp (EVar "ownDir") (ELit LUnit)))))))
 (DTest false "run replaces bytes that are not UTF-8 and runBytes keeps them" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 97))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "�a"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EVar "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))))))))
 (DTest false "input bytes that are not UTF-8 reach the child as they are" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 0)) (ELit (LInt 97))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EVar "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EVar "raw"))))))))))
@@ -1050,9 +1179,10 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
+(DUse false (UseGroup ("fs") ((mem "createSymlink" false) (mem "makeDirAll" false) (mem "rename" false) (mem "withTempDir" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false) (mem "WorkDir" true) (mem "rootDir" false) (mem "ownDir" false) (mem "workDirAt" false) (mem "workDirPath" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "replaceAll" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
@@ -1151,6 +1281,16 @@ test "a variable that only looks like one is passed on" =
 (DFunDef false "asked" ((PVar "dir")) (EMatch (EApp (EVar "workDirAt") (EVar "dir")) (arm (PCon "Ok" (PVar "d")) () (EApp (EVar "Ok") (EApp (EVar "workDirPath") (EVar "d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "kind")))))
 (DTest false "workDirAt answers a directory that exists with its path" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "/usr")))) (EApp (EVar "asked") (ELit (LString "/usr")))))
 (DTest false "workDirAt refuses what is not an absolute directory" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a missing path")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.NotFound"))) (EApp (EVar "asked") (ELit (LString "/medaka-no-such-dir"))))) (ETuple (ELit (LString "a file")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.NotADirectory"))) (EApp (EVar "asked") (ELit (LString "/bin/sh"))))) (ETuple (ELit (LString "a relative path")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EVar "IoError.InvalidInput"))) (EApp (EVar "asked") (ELit (LString "usr"))))))))
+(DTypeSig false "inTree" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))) (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "inTree" ((PVar "sub") (PVar "body")) (EMatch (EApp (EApp (EVar "withTempDir") (ELit (LString "medaka-workdir-"))) (ELam ((PVar "made")) (EMatch (EApp (EVar "canonicalizePath") (EVar "made")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "canonicalizePath: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "base")) () (EMatch (EApp (EVar "makeDirAll") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EMethodRef "sub"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "makeDirAll: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EApp (EApp (EVar "replaceAll") (EVar "base")) (ELit (LString "BASE"))) (EApp (EVar "body") (EVar "base"))))))))) (arm (PCon "Ok" (PVar "said")) () (EVar "said")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "withTempDir: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString ""))))))
+(DTypeSig false "launchedAfter" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite" "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError.IoError")) (TyCon "Unit")))) (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "launchedAfter" ((PVar "change")) (EApp (EApp (EVar "inTree") (ELit (LString "a/b"))) (ELam ((PVar "base")) (EMatch (EApp (EVar "workDirAt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/a/b")))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "workDirAt: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "here")) () (EMatch (EApp (EVar "change") (EVar "base")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (ELit (LString "change: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here"))))) (arm (PCon "Ok" (PVar "done")) () (EApp (EVar "trim") (EFieldAccess (EVar "done") "out"))) (arm (PCon "Err" (PCon "SpawnFailed" (PVar "step") (PVar "e"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "step")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e")))))))))))
+(DTest false "workDirAt answers a path through a link with the directory it leads to" (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/real"))) (EApp (EApp (EVar "inTree") (ELit (LString "real"))) (ELam ((PVar "base")) (EMatch (EApp (EApp (EVar "createSymlink") (ELit (LString "real"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via")))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e"))) (arm (PCon "Ok" (PLit LUnit)) () (EMatch (EApp (EVar "workDirAt") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via")))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e"))) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "workDirPath") (EVar "here"))))))))))
+(DTest false "a launch enters the directory at its path and follows no link put there since" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "nothing changed")) (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/a/b"))) (EApp (EVar "launchedAfter") (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))) (ETuple (ELit (LString "the directory itself replaced by a link")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ELOOP"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "createSymlink") (ELit (LString "/usr"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))))))))))) (ETuple (ELit (LString "a directory above it replaced by a link")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ELOOP"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "createSymlink") (ELit (LString "moved"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))))))))))) (ETuple (ELit (LString "another directory moved to the path")) (EApp (EApp (EVar "expectEqual") (ELit (LString "BASE/a/b"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDirAll") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a/b")))))))))))) (ETuple (ELit (LString "the directory gone")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Chdir ENOENT"))) (EApp (EVar "launchedAfter") (ELam ((PVar "at")) (EApp (EApp (EVar "rename") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/a")))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString "/moved")))))))))))
+(DTest false "workDirAt refuses a path that resolves to one that is not valid UTF-8" (EBlock (DoLet false false (PVar "odd") (ELit (LString "\"$(printf 'x\\377')\""))) (DoLet false true (PVar "shellIn") (ELam ((PVar "base")) (ELam ((PVar "steps")) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "sh") (EVar "steps")) ((fa "arguments" (EListLit (ELit (LString "-c")) (EBinOp "++" (EBinOp "++" (ELit (LString "cd \"$0\" && ")) (EApp (EVar "$core.display") (EVar "steps"))) (ELit (LString ""))) (EVar "base")))))) (DoExpr (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Ok" (PVar "done")) () (EIf (EBinOp "==" (EFieldAccess (EVar "done") "outcome") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (EFieldAccess (EVar "done") "err"))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e"))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "Err InvalidData, Ok \"BASE/x�\""))) (EApp (EApp (EVar "inTree") (ELit (LString "x�"))) (ELam ((PVar "base")) (EBlock (DoLet false false (PVar "made") (EApp (EApp (EVar "shellIn") (EVar "base")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mkdir -p ")) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d && ln -s "))) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d via"))))) (DoLet false false (PVar "said") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "asked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/via"))))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "asked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "/x�"))))))) (ELit (LString "")))) (DoLet false false (PVar "cleared") (EApp (EApp (EVar "shellIn") (EVar "base")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "rm via && rmdir ")) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString "/d "))) (EApp (EVar "$core.display") (EVar "odd"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "made"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "cleared"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))))))))))
+(DTypeSig false "openDescriptors" (TyFun (TyCon "Unit") (TyEffect ("FileRead") None (TyCon "Int"))))
+(DFunDef false "openDescriptors" (PWild) (EMatch (EApp (EVar "listDir") (ELit (LString "/proc/self/fd"))) (arm (PCon "Ok" (PVar "names")) () (EApp (EMethodRef "length") (EVar "names"))) (arm (PCon "Err" PWild) () (EUnOp "-" (ELit (LInt 1))))))
+(DTest false "a launch leaves no descriptor of its working directory open" (EBlock (DoLet false false (PVar "before") (EApp (EVar "openDescriptors") (ELit LUnit))) (DoLet false false (PVar "entered") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EApp (EVar "WorkDir") (ELit (LString "/usr"))))))) (arm (PCon "Ok" (PVar "done")) () (EApp (EVar "trim") (EFieldAccess (EVar "done") "out"))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e")))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (DoLet false false (PVar "refused") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/pwd"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EApp (EVar "WorkDir") (ELit (LString "/medaka-no-such-dir"))))))) (arm (PCon "Err" (PCon "SpawnFailed" (PVar "step") (PVar "e"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "step")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "code"))) (ELit (LString "")))) (arm PWild () (ELit (LString "ran")))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit (LString "/usr")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (EVar "entered")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit (LString "Chdir ENOENT")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true))) (EVar "refused")) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "openDescriptors") (ELit LUnit))))))))
 (DTest false "ownDir is the directory the program is in" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "workDirPath") (EApp (EVar "ownDir") (ELit LUnit)))))))
 (DTest false "run replaces bytes that are not UTF-8 and runBytes keeps them" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 97))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "�a"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EMethodRef "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))))))))
 (DTest false "input bytes that are not UTF-8 reach the child as they are" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 0)) (ELit (LInt 97))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EMethodRef "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EVar "raw"))))))))))
