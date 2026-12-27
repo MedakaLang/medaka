@@ -176,11 +176,12 @@ import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
 import frontend.ast.{
-  constraintTakesSlot, Arm(..), Constraint(..), Decl(..), DoStmt(..), Expr(..),
-  FieldAssign(..), FunClause(..), Guard(..), GuardArm(..), Ident(..),
-  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..), Loc(..),
-  MethodDefault(..), NameRef(..), Ns(..), Pat(..), Require(..), Section(..),
-  Super(..), Ty(..), firstTyLoc, identModule, letBindName, stripLocE
+  constraintTakesSlot, Arm(..), BinderId(..), Constraint(..), Decl(..),
+  DoStmt(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
+  Ident(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
+  Loc(..), MethodDefault(..), NameRef(..), Ns(..), Pat(..), Require(..),
+  Section(..), Super(..), Ty(..), firstTyLoc, identModule, letBindName,
+  stripLocE
 }
 import types.repr.{
   Tyvar(..),
@@ -371,19 +372,26 @@ takesEvidence _ = True
 -- side that performs is no value, whatever its form (DICT-SEMANTICS 4.1 G3).  A
 -- reference to a method or a name declared with a forcing row is the case
 -- (`mk : <Stdout> a`); a lambda's body records nothing where the lambda stands.
+-- A binding whose form is a value's and whose type has variables to quantify is
+-- noted, so that a clash at a use of it can say why it keeps one type.
 export
 localIsValue : TcEnv ->
   GoalMarks ->
   String ->
+  BinderId ->
   Mono ->
   List EffRow ->
   List Expr ->
   Bool
-localIsValue env marks name t evaluated bodies =
-  let abstracts =
-    _ => isLocalAbsName name && abstractsOverOwn env.teDyn.dcModule marks t
-  not (anyList rowMayPerform evaluated)
-    && isNone (valueObstacle env marks abstracts t bodies)
+localIsValue env marks name bid t evaluated bodies =
+  let mctx = env.teDyn.dcModule
+  let abstracts = _ => isLocalAbsName name && abstractsOverOwn mctx marks t
+  let isValueForm = isNone (valueObstacle env marks abstracts t bodies)
+  let performs = anyList rowMayPerform evaluated
+  if isValueForm && performs && not (quantifiesNothing mctx t) then
+    mctx.mcCells.performingLocals :=
+      (bid, localSourceName name) :: !mctx.mcCells.performingLocals
+  isValueForm && not performs
 
 -- Whether what recorded [row] may perform: the row holds an atom, or a tail
 -- nothing has solved to the empty row.  Asked once the binding's effect scope
@@ -1225,12 +1233,12 @@ judgeLetBind : TcEnv ->
   GoalMarks ->
   (EffRow, (LetBind, (String, Scheme))) ->
   (LetBind, Mono, Bool)
-judgeLetBind env marks (evaluated, (bind@(LetBind name clauses _ _), (_, sch))) =
+judgeLetBind env marks (evaluated, (bind@(LetBind name clauses _ bid), (_, sch))) =
   let mono = schemeMono sch
   (
     bind,
     mono,
-    localIsValue env marks name mono [evaluated] (zeroParamBodies clauses),
+    localIsValue env marks name bid mono [evaluated] (zeroParamBodies clauses),
   )
 
 -- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's

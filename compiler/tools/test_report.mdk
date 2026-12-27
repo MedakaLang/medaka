@@ -19,7 +19,7 @@
 --   <file>: total P/T passed
 
 import tools.doctest.{
-  Example, ExResult(..), withoutPrinted, RunResult, Engine, engineName,
+  Example, ExResult(..), NotRun, withoutPrinted, RunResult, Engine, engineName,
   doctestFailSuffix, printDoctestDetails, runDetails, runPassed, runFailed,
   runErrors
 }
@@ -48,6 +48,7 @@ public export data GradedReport = GradedReport {
   props : List GradedProp,
   propLines : List (String, Int),
   tests : List GradedTest,
+  notRun : List NotRun,
 }
 
 -- The `line` field of one property's row, given each property's line.
@@ -70,6 +71,7 @@ gradedRows outcome =
       props = [],
       propLines = [],
       tests = [],
+      notRun = [],
     }
     outcome
 

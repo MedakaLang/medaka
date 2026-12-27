@@ -167,18 +167,20 @@ indexTypeError mctx (TcDiag _ _ at msg help _ _) =
       (addSite (reportSite mctx at) (sitesOf mctx key))
       mctx.mcCells.typeErrorSitesRef.value
 
--- Runs [k], which elaborates declarations of earlier modules in the record of
--- [mctx], and takes back out of this module's errors each one an earlier
--- module of the drive said: a module that was checked said it in its own
--- check, and one served from a store was replayed with the errors of the
--- check that stored it.  The same error recorded here would be said twice,
--- the second time under this module's file at a line of the other's.  An
--- error no earlier module said stays.  Every cell `recordTypeError` and
--- `recordOncePerBinding` write is put back before the errors that stay are
--- recorded again, which is the pairing a rollback of the channel owes.
+-- Runs [k], which elaborates again what a declaration of this module or an
+-- earlier one writes, in the record of [mctx], and takes back out of this
+-- module's errors each one the drive has said: a module that was checked said
+-- it in its own check, and one served from a store was replayed with the errors
+-- of the check that stored it.  The same error recorded here would be said
+-- twice, the second time under this module's file at a line of the other's, or
+-- where the text gives the error no place, at the use that led here; so an
+-- error is the same whatever its place.  One not said yet stays.  Every cell
+-- `recordTypeError` and `recordOncePerBinding` write is put back before the
+-- errors that stay are recorded again, which is the pairing a rollback of the
+-- channel owes.
 export
-leavingEarlierErrors : ModuleCtx -> (Unit -> a) -> a
-leavingEarlierErrors mctx k =
+leavingSaidErrors : ModuleCtx -> (Unit -> a) -> a
+leavingSaidErrors mctx k =
   let cells = mctx.mcCells
   let w = cells.typeErrors
   let items = w.items.value
@@ -201,18 +203,9 @@ leavingEarlierErrors mctx k =
       cells.typeErrorMsgSetRef := msgs
       cells.typeErrorSitesRef := sites
       cells.typeErrorKeySetRef := keys
-      let here = cells.currentModuleRef.value
-      let saidEarlier d =
-        any
-          ((mid, e) =>
-            mid /= here
-              && tcCode e == tcCode d
-              && tcMsg e == tcMsg d
-              && locKey (tcLoc e) == locKey (tcLoc d))
-          stickyDiags
-      each
-        (recordTypeError mctx)
-        (filter (d => not (saidEarlier d)) (reverse added))
+      let isSaid d =
+        any ((_, e) => tcCode e == tcCode d && tcMsg e == tcMsg d) stickyDiags
+      each (recordTypeError mctx) (filter (d => not (isSaid d)) (reverse added))
       result
 
 -- Where the text [key] (`helpedKey`) was reported.

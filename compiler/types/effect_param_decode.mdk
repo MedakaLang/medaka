@@ -5,7 +5,7 @@ import types.effect_domain.{
 }
 import types.effect_rows.{
   EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
-  effLabelOrigin, hostLabels, originPhrase
+  effLabelOrigin, hostLabels, originPhraseIn
 }
 import support.util.{
   sortUniqS, filterList, contains, escStr, initList, joinWith, lookupAssoc
@@ -139,21 +139,21 @@ export
 effectParamFault : String -> String -> String
 effectParamFault name why = "invalid effect parameter on <\{name}>: \{why}"
 
--- `effectParamFault` at a use of [label], which says whose the label is when the
+-- `effectParamFault` at a use of [label] in the module [here], `""` in none.  It says
+-- whose the label is when the language has one of that spelling too.
+export
+effectParamMsg : String -> EffLabel -> String -> String
+effectParamMsg here label why =
+  effectParamFault (effLabelName label) why ++ hostNamesakeClause here label
+
+-- Whose [label] is, to end a report about the module [here] that names it, when the
 -- language has one of that spelling too.
 export
-effectParamMsg : EffLabel -> String -> String
-effectParamMsg label why =
-  effectParamFault (effLabelName label) why ++ hostNamesakeClause label
-
--- Whose [label] is, to end a report that names it, when the language has one of
--- that spelling too.
-export
-hostNamesakeClause : EffLabel -> String
-hostNamesakeClause label =
+hostNamesakeClause : String -> EffLabel -> String
+hostNamesakeClause here label =
   let name = effLabelName label
   if standsForHostLabel label then
-    "; this `\{name}` comes from \{originPhrase (effLabelOrigin label)} and is not the language's own `\{name}`"
+    "; this `\{name}` comes from \{originPhraseIn here (effLabelOrigin label)} and is not the language's own `\{name}`"
   else
     ""
 
@@ -231,7 +231,7 @@ decodeWrittenParam domains label p =
   let top = dtopIn domains label
   match effectParamProblems label top p
     [] => Ok (writtenParam top p)
-    m :: _ => Err (effectParamMsg label m)
+    m :: _ => Err (effectParamMsg "" label m)
 
 -- An FFI parameter names a LIBRARY, not a host or path.  `<FFI "libcurl">`
 -- read as a prefix is what the author meant, and `prefixConcrete` strips a
@@ -250,12 +250,12 @@ prefixLiteralProblems l pat =
     [prefixPatternErrMsg "pattern"]
 
 export
-authorityAtomicLabelMsg : EffLabel -> String
-authorityAtomicLabelMsg label =
+authorityAtomicLabelMsg : String -> EffLabel -> String
+authorityAtomicLabelMsg here label =
   let name = effLabelName label
   let end =
     if standsForHostLabel label then
-      hostNamesakeClause label
+      hostNamesakeClause here label
     else
       "; declare it `effect \{name} Prefix`"
   "`Authority \{name}` needs a domain, but `\{name}` is an atomic label and declares none\{end}"

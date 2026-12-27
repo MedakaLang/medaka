@@ -749,6 +749,26 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   err = '';
   try { v.stat('nowhere'); } catch (e) { err = e.message; }
   eq('stat of a missing path', err.startsWith('ENOENT'), true);
+  // Every call names the errno native does for a path under a file, for a name past
+  // NAME_MAX and for a missing one.
+  const none = new Uint8Array(0);
+  const calls = {
+    readFile: (p) => v.readFile(p), realpath: (p) => v.realpath(p), writeFile: (p) => v.writeFile(p, none),
+    appendFile: (p) => v.appendFile(p, none), stat: (p) => v.stat(p), readdir: (p) => v.readdir(p),
+    renameFrom: (p) => v.rename(p, 'to'), renameTo: (p) => v.rename('e/x.txt', p), unlink: (p) => v.unlink(p),
+    isSymlink: (p) => v.isSymlink(p), readlink: (p) => v.readlink(p), symlink: (p) => v.symlink('t', p),
+    utimes: (p) => v.utimes(p, 1), chmod: (p) => v.chmod(p, 0o600), fsync: (p) => v.fsync(p),
+    mkdir: (p) => v.mkdir(p), createPrivateEntry: (p) => v.createPrivateEntry(p, false), rmdir: (p) => v.rmdir(p),
+  };
+  for (const [p, want] of [['e/x.txt/sub', 'ENOTDIR'], ['é'.repeat(128), 'ENAMETOOLONG'], ['nowhere/x', 'ENOENT']])
+    for (const [name, call] of Object.entries(calls)) {
+      let got = 'ok';
+      try { call(p); } catch (e) { got = e.message.split(':')[0]; }
+      eq(`${name} of ${want}`, got, want);
+    }
+  v.writeFile('é'.repeat(127), none);
+  eq('a name of 254 bytes', v.exists('é'.repeat(127)), true);
+  v.unlink('é'.repeat(127));
   v.appendFile('e/moved.txt', new Uint8Array([9]));
   eq('append keeps the mode', v.stat('e/moved.txt').mode, 0o600);
   eq('append grows the file', v.stat('e/moved.txt').size, 2);

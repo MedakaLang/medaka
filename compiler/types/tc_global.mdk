@@ -2631,6 +2631,7 @@ instantiateSigVars sigVars subst = SigVars {
         _ => None)
       sigVars.svAuths,
   svKinds = sigVars.svKinds,
+  svAlias = None,
 }
 
 -- A default body has no instance head: the head-disjointness and head-row alias

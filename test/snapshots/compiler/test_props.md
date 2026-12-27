@@ -1,5 +1,5 @@
 # META
-source_lines=504
+source_lines=542
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -9,9 +9,10 @@ stages=DESUGAR,MARK
 -- The interpreter's rows come from the worker child (`tools/test_worker.mdk`),
 -- which plans with the functions here.
 
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
+import list.{findMap, zipWith}
 import tools.target_parse.{TestTarget}
-import types.publish.{TcDiag(..), eachReport}
+import types.publish.{TcDiag(..), eachReport, tcLoc}
 import tools.doctest.{Engine(..), engineName}
 import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
@@ -27,6 +28,7 @@ import tools.prop_runner.{
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{EvalWorkerRows(..)}
 import tools.test_pins.{TargetPins}
+import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{filterList, reverseL, anyList}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -38,15 +40,28 @@ import tools.test_trees.{
 
 -- What came of elaborating the bridges custom `Arbitrary` parameters need, a
 -- second graph elaboration beside the program's own: the graph with the accepted
--- [helpers] in its last module, the message for each route word whose bridge
--- the typechecker rejected, and a [fault] when a bridge changed a diagnostic
+-- [helpers] in its last module, why the typechecker rejected the bridge of each
+-- route word it rejected, and a [fault] when a bridge changed a diagnostic
 -- outside its own source, which leaves no helper in use.
 public export data HelperValidation = HelperValidation {
   trees : ProgramTrees,
   helpers : List PropHelper,
-  rejected : OrdMap String,
+  rejected : OrdMap BridgeRefusal,
   fault : Option String,
 }
+
+-- Why no bridge for a carrier typechecks, in the words of the property.
+public export data BridgeRefusal = BridgeRefusal PlanErrorReason String
+
+-- A bridge names bindings the program does not have, so its report is repeated only
+-- where the report is of a goal, whose text is made of the carrier's types.  The
+-- instance's own methods are checked at their declaration, so what a bridge can
+-- still break is a bound the carrier is written at.
+bridgeRefusal : TcDiag -> BridgeRefusal
+bridgeRefusal (TcDiag code _ _ message _ _ _) = match code
+  TNoImpl | TAmbiguousInstance => BridgeRefusal PEUnusableArbitrary message
+  TAuthority => BridgeRefusal PEBounded ""
+  _ => BridgeRefusal PEUnusableArbitrary ""
 
 -- [requests] planned against the program's root module, under the `prop-plan`
 -- row.
@@ -237,9 +252,9 @@ helperFileIndex ((PropHelper word _ _) :: rest) i acc =
 
 helperDiagFailures : OrdMap String ->
   List (String, TcDiag) ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   Bool ->
-  (OrdMap String, Bool)
+  (OrdMap BridgeRefusal, Bool)
 helperDiagFailures files diags bad unexpected =
   placedHelperFailures
     files
@@ -249,43 +264,54 @@ helperDiagFailures files diags bad unexpected =
 
 placedHelperFailures : OrdMap String ->
   List (String, TcDiag) ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   Bool ->
-  (OrdMap String, Bool)
+  (OrdMap BridgeRefusal, Bool)
 placedHelperFailures _ [] bad unexpected = (bad, unexpected)
-placedHelperFailures files ((_, TcDiag _ _ loc message _ _ _) :: rest) bad unexpected =
-  match loc
-    Some (Loc file _ _ _ _) => match omLookup file files
-      Some word =>
-        placedHelperFailures files rest (omInsert word message bad) unexpected
-      None => placedHelperFailures files rest bad True
+placedHelperFailures files ((_, diag) :: rest) bad unexpected = match tcLoc diag
+  Some (Loc file _ _ _ _) => match omLookup file files
+    Some word =>
+      placedHelperFailures
+        files
+        rest
+        (omInsert word (bridgeRefusal diag) bad)
+        unexpected
     None => placedHelperFailures files rest bad True
+  None => placedHelperFailures files rest bad True
 
-mergeHelperFailures : OrdMap String -> OrdMap String -> OrdMap String
+mergeHelperFailures : OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal
 mergeHelperFailures prior next = mergeHelperFailureKeys (omKeys next) prior next
 
 mergeHelperFailureKeys : List String ->
-  OrdMap String ->
-  OrdMap String ->
-  OrdMap String
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal ->
+  OrdMap BridgeRefusal
 mergeHelperFailureKeys [] acc _ = acc
 mergeHelperFailureKeys (word :: rest) acc next = match omLookup word next
   None => mergeHelperFailureKeys rest acc next
-  Some message => mergeHelperFailureKeys rest (omInsert word message acc) next
+  Some refusal => mergeHelperFailureKeys rest (omInsert word refusal acc) next
 
-filterHelperPlans : PlanEnv -> OrdMap String -> List GenPlan -> List GenPlan
+filterHelperPlans : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List GenPlan ->
+  List GenPlan
 filterHelperPlans env rejected =
   filterList (planHasNoRejectedCarrier env rejected)
 
-planHasNoRejectedCarrier : PlanEnv -> OrdMap String -> GenPlan -> Bool
+planHasNoRejectedCarrier : PlanEnv -> OrdMap BridgeRefusal -> GenPlan -> Bool
 planHasNoRejectedCarrier env rejected plan =
   not (anyList (customRejected rejected) (customPlansReachable env [plan]))
 
-plansHaveNoRejectedCarrier : PlanEnv -> OrdMap String -> List GenPlan -> Bool
+plansHaveNoRejectedCarrier : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List GenPlan ->
+  Bool
 plansHaveNoRejectedCarrier env rejected plans =
   not (anyList (customRejected rejected) (customPlansReachable env plans))
 
-customRejected : OrdMap String -> CustomPlan -> Bool
+customRejected : OrdMap BridgeRefusal -> CustomPlan -> Bool
 customRejected rejected (CustomPlan _ _ word) = omHasKey word rejected
 
 -- One compiled engine's properties over the graph [validation] elaborated.  A
@@ -377,20 +403,20 @@ preparedPlanError engine err (PropRequest name seed cases) =
 
 rejectPreparedHelpers : PlanEnv ->
   String ->
-  OrdMap String ->
+  OrdMap BridgeRefusal ->
   List PreparedPropRequest ->
   List PreparedPropRequest
 rejectPreparedHelpers env engine rejected requests = go requests
   where
     go [] = []
     go ((row@(PreparedResult _)) :: rest) = row :: go rest
-    go ((row@(PreparedRun request _ plans)) :: rest) =
+    go ((row@(PreparedRun request decl plans)) :: rest) =
       let next = go rest
       if plansHaveNoRejectedCarrier env rejected plans then
         row :: next
       else
         PreparedResult
-            (helperCapabilityResult env engine request rejected plans)
+            (helperCapabilityResult env engine request decl rejected plans)
           :: next
 
 rejectPreparedProtocolCustom : PlanEnv ->
@@ -424,16 +450,14 @@ helperProtocolResult engine message (PropRequest name seed cases) =
 helperCapabilityResult : PlanEnv ->
   String ->
   PropRequest ->
-  OrdMap String ->
+  Decl ->
+  OrdMap BridgeRefusal ->
   List GenPlan ->
   PropResult
-helperCapabilityResult env engine (PropRequest name seed cases) rejected plans =
-  match firstRejectedCarrier rejected (customPlansReachable env plans)
-    Some (CustomPlan _ carrier word) =>
-      let detail =
-        optionOr "typed helper could not be elaborated" (omLookup word rejected)
-      let err =
-        PlanError name "$property-helper" carrier PEUnusableArbitrary detail
+helperCapabilityResult env engine (PropRequest name seed cases) decl rejected plans =
+  match firstRejectedParam env rejected (propParamNames decl) plans
+    Some (param, carrier, BridgeRefusal reason detail) =>
+      let err = PlanError name param carrier reason detail
       PropResult
         engine
         name
@@ -452,11 +476,25 @@ helperCapabilityResult env engine (PropRequest name seed cases) rejected plans =
         seed
         cases
 
-firstRejectedCarrier : OrdMap String -> List CustomPlan -> Option CustomPlan
-firstRejectedCarrier _ [] = None
-firstRejectedCarrier rejected ((custom@(CustomPlan _ _ word)) :: rest)
-  | omHasKey word rejected = Some custom
-  | otherwise = firstRejectedCarrier rejected rest
+propParamNames : Decl -> List String
+propParamNames (DProp _ _ params _ _) = map ((PropParam n _ _ _) => n) params
+propParamNames _ = []
+
+-- The first of the parameters [names] whose plan needs a bridge that was rejected,
+-- with the carrier of that bridge.
+firstRejectedParam : PlanEnv ->
+  OrdMap BridgeRefusal ->
+  List String ->
+  List GenPlan ->
+  Option (String, Ty, BridgeRefusal)
+firstRejectedParam env rejected names plans =
+  let refusalOf (CustomPlan _ carrier word) =
+    map (refusal => (carrier, refusal)) (omLookup word rejected)
+  let refused name plan =
+    customPlansReachable env [plan]
+      |> findMap refusalOf
+      |> map ((carrier, refusal) => (name, carrier, refusal))
+  findMap identity (zipWith refused names plans)
 
 nativeProtocolResult : String -> PropRequest -> PropResult
 nativeProtocolResult engine (PropRequest name seed cases) =
@@ -508,9 +546,10 @@ rootPlanModuleId [(moduleId, _)] _ = moduleId
 rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false) (mem "tcLoc" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
@@ -520,13 +559,17 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("tools" "prop_helpers") ((mem "PropHelpers" true) (mem "propHelpersForPlans" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRows" true))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "reverseL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
-(DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "BridgeRefusal" () ((variant "BridgeRefusal" (ConPos (TyCon "PlanErrorReason") (TyCon "String")))) ())
+(DTypeSig false "bridgeRefusal" (TyFun (TyCon "TcDiag") (TyCon "BridgeRefusal")))
+(DFunDef false "bridgeRefusal" ((PCon "TcDiag" (PVar "code") PWild PWild (PVar "message") PWild PWild PWild)) (EMatch (EVar "code") (arm (POr (PCon "TNoImpl") (PCon "TAmbiguousInstance")) () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEUnusableArbitrary")) (EVar "message"))) (arm (PCon "TAuthority") () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEBounded")) (ELit (LString "")))) (arm PWild () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEUnusableArbitrary")) (ELit (LString ""))))))
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
 (DTypeSig true "propsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
@@ -562,23 +605,23 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "helperFileIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
-(DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyCon "Bool")))))))
 (DFunDef false "helperDiagFailures" ((PVar "files") (PVar "diags") (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "mid") (EVar "r")))) (EApp (EVar "eachReport") (EVar "d"))))) (EVar "diags"))) (EVar "bad")) (EVar "unexpected")))
-(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyCon "Bool")))))))
 (DFunDef false "placedHelperFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
-(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
-(DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PVar "diag")) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EApp (EVar "tcLoc") (EVar "diag")) (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EApp (EVar "bridgeRefusal") (EVar "diag"))) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
+(DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")))))
 (DFunDef false "mergeHelperFailures" ((PVar "prior") (PVar "next")) (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EApp (EVar "omKeys") (EVar "next"))) (EVar "prior")) (EVar "next")))
-(DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal"))))))
 (DFunDef false "mergeHelperFailureKeys" ((PList) (PVar "acc") PWild) (EVar "acc"))
-(DFunDef false "mergeHelperFailureKeys" ((PCons (PVar "word") (PVar "rest")) (PVar "acc") (PVar "next")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EVar "acc")) (EVar "next"))) (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "acc"))) (EVar "next")))))
-(DTypeSig false "filterHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan"))))))
+(DFunDef false "mergeHelperFailureKeys" ((PCons (PVar "word") (PVar "rest")) (PVar "acc") (PVar "next")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EVar "acc")) (EVar "next"))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "refusal")) (EVar "acc"))) (EVar "next")))))
+(DTypeSig false "filterHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan"))))))
 (DFunDef false "filterHelperPlans" ((PVar "env") (PVar "rejected")) (EApp (EVar "filterList") (EApp (EApp (EVar "planHasNoRejectedCarrier") (EVar "env")) (EVar "rejected"))))
-(DTypeSig false "planHasNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "GenPlan") (TyCon "Bool")))))
+(DTypeSig false "planHasNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "GenPlan") (TyCon "Bool")))))
 (DFunDef false "planHasNoRejectedCarrier" ((PVar "env") (PVar "rejected") (PVar "plan")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "customRejected") (EVar "rejected"))) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EListLit (EVar "plan"))))))
-(DTypeSig false "plansHaveNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "Bool")))))
+(DTypeSig false "plansHaveNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "Bool")))))
 (DFunDef false "plansHaveNoRejectedCarrier" ((PVar "env") (PVar "rejected") (PVar "plans")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "customRejected") (EVar "rejected"))) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans")))))
-(DTypeSig false "customRejected" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CustomPlan") (TyCon "Bool"))))
+(DTypeSig false "customRejected" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "CustomPlan") (TyCon "Bool"))))
 (DFunDef false "customRejected" ((PVar "rejected") (PCon "CustomPlan" PWild PWild (PVar "word"))) (EApp (EApp (EVar "omHasKey") (EVar "word")) (EVar "rejected")))
 (DTypeSig false "bridgedPropRows" (TyFun (TyCon "Engine") (TyFun (TyCon "NativePropLeaf") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "HelperValidation") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "bridgedPropRows" ((PVar "engine") (PVar "leaf") (PVar "target") (PVar "requests") (PVar "validation")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (EVar "label")) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "planned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "label")) (EVar "leaf")) (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "env")) (EVar "label")) (EVar "validation")) (EVar "planned"))) (EVar "target")) (EApp (EVar "planModules") (EFieldAccess (EVar "validation") "trees"))))))))
@@ -602,17 +645,19 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "mergeNativePreparedRows" ((PVar "engine") (PCons (PCon "PreparedRun" PWild PWild PWild) (PVar "rest")) (PCons (PVar "native") (PVar "nativeRest"))) (EBinOp "::" (EVar "native") (EApp (EApp (EApp (EVar "mergeNativePreparedRows") (EVar "engine")) (EVar "rest")) (EVar "nativeRest"))))
 (DTypeSig true "preparedPlanError" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyCon "PropRequest") (TyCon "PreparedPropRequest")))))
 (DFunDef false "preparedPlanError" ((PVar "engine") (PVar "err") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))
-(DTypeSig false "rejectPreparedHelpers" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
-(DFunDef false "rejectPreparedHelpers" ((PVar "env") (PVar "engine") (PVar "rejected") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") PWild (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "plansHaveNoRejectedCarrier") (EVar "env")) (EVar "rejected")) (EVar "plans")) (EBinOp "::" (EVar "row") (EVar "next")) (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EVar "helperCapabilityResult") (EVar "env")) (EVar "engine")) (EVar "request")) (EVar "rejected")) (EVar "plans"))) (EVar "next")))))))) (EApp (EVar "go") (EVar "requests"))))
+(DTypeSig false "rejectPreparedHelpers" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
+(DFunDef false "rejectPreparedHelpers" ((PVar "env") (PVar "engine") (PVar "rejected") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") (PVar "decl") (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "plansHaveNoRejectedCarrier") (EVar "env")) (EVar "rejected")) (EVar "plans")) (EBinOp "::" (EVar "row") (EVar "next")) (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "helperCapabilityResult") (EVar "env")) (EVar "engine")) (EVar "request")) (EVar "decl")) (EVar "rejected")) (EVar "plans"))) (EVar "next")))))))) (EApp (EVar "go") (EVar "requests"))))
 (DTypeSig false "rejectPreparedProtocolCustom" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
 (DFunDef false "rejectPreparedProtocolCustom" ((PVar "env") (PVar "engine") (PVar "message") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") PWild (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans")) (arm (PList) () (EBinOp "::" (EVar "row") (EVar "next"))) (arm PWild () (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "helperProtocolResult") (EVar "engine")) (EVar "message")) (EVar "request"))) (EVar "next"))))))))) (EApp (EVar "go") (EVar "requests"))))
 (DTypeSig true "helperProtocolResult" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult")))))
 (DFunDef false "helperProtocolResult" ((PVar "engine") (PVar "message") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EVar "seed")) (EVar "cases")))
-(DTypeSig false "helperCapabilityResult" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "PropResult")))))))
-(DFunDef false "helperCapabilityResult" ((PVar "env") (PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "rejected") (PVar "plans")) (EMatch (EApp (EApp (EVar "firstRejectedCarrier") (EVar "rejected")) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans"))) (arm (PCon "Some" (PCon "CustomPlan" PWild (PVar "carrier") (PVar "word"))) () (EBlock (DoLet false false (PVar "detail") (EApp (EApp (EVar "optionOr") (ELit (LString "typed helper could not be elaborated"))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "rejected")))) (DoLet false false (PVar "err") (EApp (EApp (EApp (EApp (EApp (EVar "PlanError") (EVar "name")) (ELit (LString "$property-helper"))) (EVar "carrier")) (EVar "PEUnusableArbitrary")) (EVar "detail"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property helper rejection lost its carrier"))) (EVar "seed")) (EVar "cases")))))
-(DTypeSig false "firstRejectedCarrier" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "CustomPlan")))))
-(DFunDef false "firstRejectedCarrier" (PWild (PList)) (EVar "None"))
-(DFunDef false "firstRejectedCarrier" ((PVar "rejected") (PCons (PAs "custom" (PCon "CustomPlan" PWild PWild (PVar "word"))) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "word")) (EVar "rejected")) (EApp (EVar "Some") (EVar "custom")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstRejectedCarrier") (EVar "rejected")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "helperCapabilityResult" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Decl") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "PropResult"))))))))
+(DFunDef false "helperCapabilityResult" ((PVar "env") (PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "decl") (PVar "rejected") (PVar "plans")) (EMatch (EApp (EApp (EApp (EApp (EVar "firstRejectedParam") (EVar "env")) (EVar "rejected")) (EApp (EVar "propParamNames") (EVar "decl"))) (EVar "plans")) (arm (PCon "Some" (PTuple (PVar "param") (PVar "carrier") (PCon "BridgeRefusal" (PVar "reason") (PVar "detail")))) () (EBlock (DoLet false false (PVar "err") (EApp (EApp (EApp (EApp (EApp (EVar "PlanError") (EVar "name")) (EVar "param")) (EVar "carrier")) (EVar "reason")) (EVar "detail"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property helper rejection lost its carrier"))) (EVar "seed")) (EVar "cases")))))
+(DTypeSig false "propParamNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "propParamNames" ((PCon "DProp" PWild PWild (PVar "params") PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "PropParam" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "params")))
+(DFunDef false "propParamNames" (PWild) (EListLit))
+(DTypeSig false "firstRejectedParam" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Ty") (TyCon "BridgeRefusal"))))))))
+(DFunDef false "firstRejectedParam" ((PVar "env") (PVar "rejected") (PVar "names") (PVar "plans")) (EBlock (DoLet false true (PVar "refusalOf") (ELam ((PCon "CustomPlan" PWild (PVar "carrier") (PVar "word"))) (EApp (EApp (EVar "map") (ELam ((PVar "refusal")) (ETuple (EVar "carrier") (EVar "refusal")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "rejected"))))) (DoLet false true (PVar "refused") (ELam ((PVar "name")) (ELam ((PVar "plan")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EListLit (EVar "plan"))) (EApp (EVar "findMap") (EVar "refusalOf"))) (EApp (EVar "map") (ELam ((PTuple (PVar "carrier") (PVar "refusal"))) (ETuple (EVar "name") (EVar "carrier") (EVar "refusal")))))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "identity")) (EApp (EApp (EApp (EVar "zipWith") (EVar "refused")) (EVar "names")) (EVar "plans"))))))
 (DTypeSig false "nativeProtocolResult" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult"))))
 (DFunDef false "nativeProtocolResult" ((PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " property runner returned no selected result")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "unexpectedNativeProtocolResult" (TyFun (TyCon "String") (TyCon "PropResult")))
@@ -631,9 +676,10 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "rootPlanModuleId" ((PCons PWild (PVar "rest")) (PVar "fallback")) (EApp (EApp (EVar "rootPlanModuleId") (EVar "rest")) (EVar "fallback")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false) (mem "tcLoc" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
@@ -643,13 +689,17 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("tools" "prop_helpers") ((mem "PropHelpers" true) (mem "propHelpersForPlans" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRows" true))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "reverseL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
-(DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "BridgeRefusal" () ((variant "BridgeRefusal" (ConPos (TyCon "PlanErrorReason") (TyCon "String")))) ())
+(DTypeSig false "bridgeRefusal" (TyFun (TyCon "TcDiag") (TyCon "BridgeRefusal")))
+(DFunDef false "bridgeRefusal" ((PCon "TcDiag" (PVar "code") PWild PWild (PVar "message") PWild PWild PWild)) (EMatch (EVar "code") (arm (POr (PCon "TNoImpl") (PCon "TAmbiguousInstance")) () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEUnusableArbitrary")) (EVar "message"))) (arm (PCon "TAuthority") () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEBounded")) (ELit (LString "")))) (arm PWild () (EApp (EApp (EVar "BridgeRefusal") (EVar "PEUnusableArbitrary")) (ELit (LString ""))))))
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
 (DTypeSig true "propsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
@@ -685,23 +735,23 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "helperFileIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
-(DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyCon "Bool")))))))
 (DFunDef false "helperDiagFailures" ((PVar "files") (PVar "diags") (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "mid") (EVar "r")))) (EApp (EVar "eachReport") (EVar "d"))))) (EVar "diags"))) (EVar "bad")) (EVar "unexpected")))
-(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyCon "Bool")))))))
 (DFunDef false "placedHelperFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
-(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
-(DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PVar "diag")) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EApp (EVar "tcLoc") (EVar "diag")) (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EApp (EVar "bridgeRefusal") (EVar "diag"))) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
+(DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")))))
 (DFunDef false "mergeHelperFailures" ((PVar "prior") (PVar "next")) (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EApp (EVar "omKeys") (EVar "next"))) (EVar "prior")) (EVar "next")))
-(DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal"))))))
 (DFunDef false "mergeHelperFailureKeys" ((PList) (PVar "acc") PWild) (EVar "acc"))
-(DFunDef false "mergeHelperFailureKeys" ((PCons (PVar "word") (PVar "rest")) (PVar "acc") (PVar "next")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EVar "acc")) (EVar "next"))) (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "acc"))) (EVar "next")))))
-(DTypeSig false "filterHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan"))))))
+(DFunDef false "mergeHelperFailureKeys" ((PCons (PVar "word") (PVar "rest")) (PVar "acc") (PVar "next")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EVar "acc")) (EVar "next"))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "refusal")) (EVar "acc"))) (EVar "next")))))
+(DTypeSig false "filterHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan"))))))
 (DFunDef false "filterHelperPlans" ((PVar "env") (PVar "rejected")) (EApp (EVar "filterList") (EApp (EApp (EVar "planHasNoRejectedCarrier") (EVar "env")) (EVar "rejected"))))
-(DTypeSig false "planHasNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "GenPlan") (TyCon "Bool")))))
+(DTypeSig false "planHasNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "GenPlan") (TyCon "Bool")))))
 (DFunDef false "planHasNoRejectedCarrier" ((PVar "env") (PVar "rejected") (PVar "plan")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "customRejected") (EVar "rejected"))) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EListLit (EVar "plan"))))))
-(DTypeSig false "plansHaveNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "Bool")))))
+(DTypeSig false "plansHaveNoRejectedCarrier" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "Bool")))))
 (DFunDef false "plansHaveNoRejectedCarrier" ((PVar "env") (PVar "rejected") (PVar "plans")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "customRejected") (EVar "rejected"))) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans")))))
-(DTypeSig false "customRejected" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CustomPlan") (TyCon "Bool"))))
+(DTypeSig false "customRejected" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyCon "CustomPlan") (TyCon "Bool"))))
 (DFunDef false "customRejected" ((PVar "rejected") (PCon "CustomPlan" PWild PWild (PVar "word"))) (EApp (EApp (EVar "omHasKey") (EVar "word")) (EVar "rejected")))
 (DTypeSig false "bridgedPropRows" (TyFun (TyCon "Engine") (TyFun (TyCon "NativePropLeaf") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "HelperValidation") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "bridgedPropRows" ((PVar "engine") (PVar "leaf") (PVar "target") (PVar "requests") (PVar "validation")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (EVar "label")) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "planned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "label")) (EVar "leaf")) (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "env")) (EVar "label")) (EVar "validation")) (EVar "planned"))) (EVar "target")) (EApp (EVar "planModules") (EFieldAccess (EVar "validation") "trees"))))))))
@@ -725,17 +775,19 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "mergeNativePreparedRows" ((PVar "engine") (PCons (PCon "PreparedRun" PWild PWild PWild) (PVar "rest")) (PCons (PVar "native") (PVar "nativeRest"))) (EBinOp "::" (EVar "native") (EApp (EApp (EApp (EVar "mergeNativePreparedRows") (EVar "engine")) (EVar "rest")) (EVar "nativeRest"))))
 (DTypeSig true "preparedPlanError" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyCon "PropRequest") (TyCon "PreparedPropRequest")))))
 (DFunDef false "preparedPlanError" ((PVar "engine") (PVar "err") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))
-(DTypeSig false "rejectPreparedHelpers" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
-(DFunDef false "rejectPreparedHelpers" ((PVar "env") (PVar "engine") (PVar "rejected") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") PWild (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "plansHaveNoRejectedCarrier") (EVar "env")) (EVar "rejected")) (EVar "plans")) (EBinOp "::" (EVar "row") (EVar "next")) (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EVar "helperCapabilityResult") (EVar "env")) (EVar "engine")) (EVar "request")) (EVar "rejected")) (EVar "plans"))) (EVar "next")))))))) (EApp (EVar "go") (EVar "requests"))))
+(DTypeSig false "rejectPreparedHelpers" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
+(DFunDef false "rejectPreparedHelpers" ((PVar "env") (PVar "engine") (PVar "rejected") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") (PVar "decl") (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "plansHaveNoRejectedCarrier") (EVar "env")) (EVar "rejected")) (EVar "plans")) (EBinOp "::" (EVar "row") (EVar "next")) (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "helperCapabilityResult") (EVar "env")) (EVar "engine")) (EVar "request")) (EVar "decl")) (EVar "rejected")) (EVar "plans"))) (EVar "next")))))))) (EApp (EVar "go") (EVar "requests"))))
 (DTypeSig false "rejectPreparedProtocolCustom" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
 (DFunDef false "rejectPreparedProtocolCustom" ((PVar "env") (PVar "engine") (PVar "message") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "row" (PCon "PreparedResult" PWild)) (PVar "rest"))) (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PAs "row" (PCon "PreparedRun" (PVar "request") PWild (PVar "plans"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans")) (arm (PList) () (EBinOp "::" (EVar "row") (EVar "next"))) (arm PWild () (EBinOp "::" (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "helperProtocolResult") (EVar "engine")) (EVar "message")) (EVar "request"))) (EVar "next"))))))))) (EApp (EVar "go") (EVar "requests"))))
 (DTypeSig true "helperProtocolResult" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult")))))
 (DFunDef false "helperProtocolResult" ((PVar "engine") (PVar "message") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EVar "seed")) (EVar "cases")))
-(DTypeSig false "helperCapabilityResult" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "PropResult")))))))
-(DFunDef false "helperCapabilityResult" ((PVar "env") (PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "rejected") (PVar "plans")) (EMatch (EApp (EApp (EVar "firstRejectedCarrier") (EVar "rejected")) (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EVar "plans"))) (arm (PCon "Some" (PCon "CustomPlan" PWild (PVar "carrier") (PVar "word"))) () (EBlock (DoLet false false (PVar "detail") (EApp (EApp (EVar "optionOr") (ELit (LString "typed helper could not be elaborated"))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "rejected")))) (DoLet false false (PVar "err") (EApp (EApp (EApp (EApp (EApp (EVar "PlanError") (EVar "name")) (ELit (LString "$property-helper"))) (EVar "carrier")) (EVar "PEUnusableArbitrary")) (EVar "detail"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property helper rejection lost its carrier"))) (EVar "seed")) (EVar "cases")))))
-(DTypeSig false "firstRejectedCarrier" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "CustomPlan")))))
-(DFunDef false "firstRejectedCarrier" (PWild (PList)) (EVar "None"))
-(DFunDef false "firstRejectedCarrier" ((PVar "rejected") (PCons (PAs "custom" (PCon "CustomPlan" PWild PWild (PVar "word"))) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "word")) (EVar "rejected")) (EApp (EVar "Some") (EVar "custom")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstRejectedCarrier") (EVar "rejected")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "helperCapabilityResult" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Decl") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "PropResult"))))))))
+(DFunDef false "helperCapabilityResult" ((PVar "env") (PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "decl") (PVar "rejected") (PVar "plans")) (EMatch (EApp (EApp (EApp (EApp (EVar "firstRejectedParam") (EVar "env")) (EVar "rejected")) (EApp (EVar "propParamNames") (EVar "decl"))) (EVar "plans")) (arm (PCon "Some" (PTuple (PVar "param") (PVar "carrier") (PCon "BridgeRefusal" (PVar "reason") (PVar "detail")))) () (EBlock (DoLet false false (PVar "err") (EApp (EApp (EApp (EApp (EApp (EVar "PlanError") (EVar "name")) (EVar "param")) (EVar "carrier")) (EVar "reason")) (EVar "detail"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property helper rejection lost its carrier"))) (EVar "seed")) (EVar "cases")))))
+(DTypeSig false "propParamNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "propParamNames" ((PCon "DProp" PWild PWild (PVar "params") PWild PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "PropParam" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "params")))
+(DFunDef false "propParamNames" (PWild) (EListLit))
+(DTypeSig false "firstRejectedParam" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "BridgeRefusal")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Ty") (TyCon "BridgeRefusal"))))))))
+(DFunDef false "firstRejectedParam" ((PVar "env") (PVar "rejected") (PVar "names") (PVar "plans")) (EBlock (DoLet false true (PVar "refusalOf") (ELam ((PCon "CustomPlan" PWild (PVar "carrier") (PVar "word"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "refusal")) (ETuple (EVar "carrier") (EVar "refusal")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "rejected"))))) (DoLet false true (PVar "refused") (ELam ((PVar "name")) (ELam ((PVar "plan")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "customPlansReachable") (EVar "env")) (EListLit (EVar "plan"))) (EApp (EVar "findMap") (EVar "refusalOf"))) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "carrier") (PVar "refusal"))) (ETuple (EVar "name") (EVar "carrier") (EVar "refusal")))))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "identity")) (EApp (EApp (EApp (EVar "zipWith") (EVar "refused")) (EVar "names")) (EVar "plans"))))))
 (DTypeSig false "nativeProtocolResult" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult"))))
 (DFunDef false "nativeProtocolResult" ((PVar "engine") (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " property runner returned no selected result")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "unexpectedNativeProtocolResult" (TyFun (TyCon "String") (TyCon "PropResult")))

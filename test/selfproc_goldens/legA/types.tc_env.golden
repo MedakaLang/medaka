@@ -213,6 +213,7 @@ importerMethodRows : GraphCtx -> String -> String -> List (String, Ident)
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
 isHeadArg : Ty -> Bool
+isPlainType : Ty -> Bool
 joinedKinds : List (String, Kind) -> List (String, Kind)
 keyEntryIdx : KeyEntry -> Int
 keyEntryIface : KeyEntry -> String
@@ -299,6 +300,7 @@ openHeadArgs : HeadJudge -> List (Option Kind) -> String -> Ty -> List Ty -> (Ty
 openHeadTy : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
 openHeadTys : HeadJudge -> List (Option Kind) -> String -> List Ty -> (List Ty, Bool)
 openMalformedHead : ModuleCtx -> ImplRow -> List Ty
+openTypeHead : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
 openedHead : ModuleCtx -> IfaceRef -> List Ty -> Option (List Ty)
 ordOfIndex : String -> Map String Int -> Int
 ordinaryEnvBinding : Scheme -> EnvBinding
@@ -323,6 +325,7 @@ reexportedMethodNames : List (String, List String) -> Map String (List (String, 
 reexportedMethodsOf : List (String, List String) -> Map String (List (String, List String)) -> UsePath -> List String
 refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> Bool
 removeAllS : List String -> List String -> List String
+requiredHeads : ImplRow -> List (IfaceRef, List Ty)
 requiredMethodNames : List IfaceMethod -> List String
 sameCeRowKinds : List CeRow -> List CeRow -> Bool
 sameIfaceDecl : IfaceRef -> IfaceRef -> Bool
@@ -339,6 +342,7 @@ tabNameIndexOnto : List (TabKey, a) -> Map String (List (TabKey, a)) -> Map Stri
 tabNameLookup : Map String (List (TabKey, a)) -> TabKey -> Option a
 takesConstructor : Kind -> Bool
 takesPosition : Ty -> Bool
+takesTerm : Kind -> Bool
 tyHoldsAlias : Map String (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey

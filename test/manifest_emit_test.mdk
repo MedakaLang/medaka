@@ -446,7 +446,7 @@ test "manifest_emit: a policy narrower than the manifest refuses the program" = 
       "the module's label has no key, and the bare one does not cover it",
       refusedUnder sharedLabelProgram (filter (row =>
         not (S.startsWith "\"prog." row))) [
-        "performs <FileRead \"cfg/x\">",
+        "performs <prog.FileRead \"cfg/x\">",
         "with `\"prog.FileRead\" = \"cfg/x\"`\n",
       ],
     ),
@@ -544,7 +544,7 @@ test "manifest_emit: a module named like the stdlib's is keyed by its name" = wi
         (spawnBoth ["manifest", entry]),
       run grants [],
       run "\"fs.Store\" = true\n" [
-        "performs <Store \"r\"> via `main → others`",
+        "performs <other.Store \"r\"> via `main → others`",
         "`\"other.Store\" = \"r\"`"
       ],
     ])
@@ -570,7 +570,8 @@ test "manifest_emit: a file no import can name is keyed by its path in the proje
           (spawnBoth ["manifest", entry]),
         run grants [],
         run "\"prog.x.Store\" = [\"in\", \"out\"]\n" [
-          "performs <Store \"out\">", "`\"./prog.x.mdk.Store\" = \"out\"`"
+          "performs <./prog.x.mdk.Store \"out\">",
+          "`\"./prog.x.mdk.Store\" = \"out\"`"
         ],
       ])
 
@@ -593,7 +594,9 @@ test "manifest_emit: a dependency's label is keyed by the dependency's name" =
     "app/main.mdk"
     (_ run => expectAll [
       run "\"dep.x.Store\" = \"t\"\n\"x.Store\" = \"o\"\n" [],
-      run "\"x.Store\" = true\n" ["performs <Store \"t\"> via `main → theirs`"],
+      run "\"x.Store\" = true\n" [
+        "performs <dep.x.Store \"t\"> via `main → theirs`",
+      ],
     ])
 
 -- A project `app` whose dependency `dep` declares the C libraries `m` and `z`,
@@ -1074,6 +1077,22 @@ test "manifest --tests: a refusal names the test a written function stands for" 
         "--tests reads the file's tests and --fn one function; give one of them",
     ])
 
+test "manifest --tests: a type error in the file is reported once, on the file's own line" =
+  let source =
+    "import test.{Expectation, expectEqual}\n\nf : Int -> Int\nf n = n + 1\n\ntest \"one\" = expectEqual 1 (f \"s\")\n"
+  withEntryFile
+    [("bad.mdk", source)]
+    "bad.mdk"
+    (entry =>
+      match boundedInTree 90 (medakaBin ()) ["manifest", "--tests", entry]
+        Err e => fail e
+        Ok (1, "", err) =>
+          let heads = filter (S.startsWith "error: ") (lines err)
+          expectEqual
+            ["error: bad.mdk:6:30: type mismatch: Int vs String"]
+            (map (S.replaceAll (S.replaceAll "bad.mdk" "" entry) "") heads)
+        Ok (code, out, _) => fail "exit \{code}: \{out}")
+
 -- Properties whose parameter is written at a bound: on its own type, under
 -- a list, and in a field of the constructor a draw would fill.  Each body
 -- holds only for a value within the bound.
@@ -1126,6 +1145,48 @@ test "medaka test: a property's parameter written at a bound is not generated" =
               "Testing \"plain\" [vm] ... OK (5 tests passed)",
             ]
             (out ++ err),
+        ])
+
+-- An `Arbitrary` whose context the parameter's type does not meet, and one whose
+-- field is written at a bound: each is found only by checking the binding the runner
+-- writes for the parameter.
+contextProps : String
+contextProps =
+  """
+data NoArb = NoArb deriving (Eq, Debug)
+data Box a = Box a deriving (Eq, Debug)
+
+impl Arbitrary (Box a) requires Arbitrary a where
+  arbitrary u = Box (arbitrary u)
+  shrink _ = []
+
+prop "missing" (n : Int) (b : Box NoArb) = b == b && n == n
+
+prop "bounded" (c : Box (String @FileRead "cfg/*")) = c == c
+"""
+
+test "medaka test: a parameter whose `Arbitrary` cannot be used is named as the property writes it" =
+  withEntryFile
+    [("context.mdk", contextProps)]
+    "context.mdk"
+    (entry => match boundedInTree 240 (medakaBin ()) [
+      "test",
+      "--engines",
+      "vm",
+      entry,
+    ]
+      Err e => fail e
+      Ok (code, out, err) =>
+        let said = out ++ err
+        expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll
+            [
+              "property 'missing', parameter 'b' cannot be generated: Arbitrary instance cannot be selected for this carrier (no impl of Arbitrary for NoArb)",
+              "property 'bounded', parameter 'c' cannot be generated: a generated value is within no bound",
+            ]
+            said,
+          expectEqual [] (filter (S.contains "$") (lines said)),
         ])
 
 -- `medaka test --policy` on the vm engine with the capabilities [grants]

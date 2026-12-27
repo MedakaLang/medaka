@@ -101,8 +101,8 @@ const vfs = {
   // chmod(2) on the entry itself, never a link's target
   chmod: (p, mode) => {
     if (fs.lstatSync(p).isSymbolicLink()) {
-      const e = new Error(`EOPNOTSUPP: operation not supported on socket, chmod '${p}'`);
-      e.code = 'EOPNOTSUPP';
+      const e = new Error(`ENOTSUP: operation not supported, chmod '${p}'`);
+      e.code = 'ENOTSUP';
       throw e;
     }
     fs.chmodSync(p, mode);

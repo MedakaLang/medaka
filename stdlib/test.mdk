@@ -85,7 +85,8 @@ expectSatisfies what p x =
    When the two renderings are long, the message starts at the first
    character where they differ, counted in the renderings (a string's opening
    quote is its first character), with a little of each around it, and then
-   gives both in full on lines of their own.
+   gives both in full on lines of their own. Two values that differ and have
+   one rendering, as two NaNs do, get a message that says so.
 
    > expectEqual 42 42
    Pass "42" "42"
@@ -98,12 +99,16 @@ expectEqual expected actual =
   let a = debug actual
   if eq expected actual then Pass e a else Fail (equalFailure e a) e a
 
--- The message for two renderings that differ: the one line `expected e but
--- got a` while that is short enough to read, else one that starts where they
--- first differ, followed by both in full while they are short enough to
+-- > expectationMessage (expectEqual (0.0 / 0.0) (0.0 / 0.0))
+-- "the two values are not equal, but both print as nan"
+
+-- The message for two values that differ, from their renderings: the one line
+-- `expected e but got a` while that is short enough to read, else one that starts
+-- where they first differ, followed by both in full while they are short enough to
 -- scan, as pytest truncates a long comparison.
 equalFailure : String -> String -> String
 equalFailure e a
+  | e == a = "the two values are not equal, but both print as \{oneInFull e}"
   | stringLength e + stringLength a <= 160 = "expected \{e} but got \{a}"
   | otherwise =
     let k = firstDifference e a
@@ -128,6 +133,11 @@ inFull e a =
     "expected: \{e}\ngot: \{a}"
   else
     "the printed forms are \{n} and \{m} characters long, too long to print whole"
+
+oneInFull : String -> String
+oneInFull e
+  | stringLength e <= inFullLimit = e
+  | otherwise = "the same \{stringLength e} characters, too long to print whole"
 
 -- The index of the first character where [e] and [a] differ, or the length of
 -- the shorter when it is a prefix of the other.

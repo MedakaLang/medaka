@@ -3312,7 +3312,12 @@ printTestsManifest target profile =
         Ok toml =>
           putStr toml
           remarkManifest target toml
-        Err refusal => dieMsg (testsRefusal tests refusal)
+        Err refusal =>
+          -- What is wrong with the file itself is reported on its own text: in
+          -- [tests] it stands a second time, below the file's last line.
+          match analyzeEntries "manifest" target profile [] (_ => tsrc)
+            Err own => dieMsg own
+            Ok _ => dieMsg (testsRefusal tests refusal)
 
 -- `medaka manifest` loads and analyzes the target exactly as `medaka check`
 -- does (`analyzeTarget`), refusing on anything `check` would refuse — an

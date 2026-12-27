@@ -1028,6 +1028,7 @@ freshModuleCells seed mid = ModuleCells {
   ambiguityVarsRef = Ref Map.empty,
   errorsDetected = Ref 0,
   explainedSpans = Ref [],
+  performingLocals = Ref [],
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
   markingRef = Ref None,
@@ -1141,7 +1142,12 @@ carryModuleCtx gctx m =
 
 export
 emptySigVars : SigVars
-emptySigVars = SigVars { svRows = [], svAuths = [], svKinds = [] }
+emptySigVars = SigVars {
+  svRows = [],
+  svAuths = [],
+  svKinds = [],
+  svAlias = None,
+}
 
 freshLocalAbsState : Unit -> LocalAbsState
 freshLocalAbsState _ = LocalAbsState {

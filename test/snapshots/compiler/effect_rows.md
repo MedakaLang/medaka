@@ -1,5 +1,5 @@
 # META
-source_lines=560
+source_lines=594
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -44,6 +44,14 @@ originPhrase (OriginModule "__user__") = "this program"
 originPhrase (OriginModule m) = "module `\{m}`"
 originPhrase OriginBuiltin = "the language itself"
 originPhrase OriginUnresolved = "an unknown module"
+
+-- `originPhrase` for a report about the module [here], whose own declarations are of
+-- the program the reader has open whatever name the driver gave it.
+export
+originPhraseIn : String -> TyConOrigin -> String
+originPhraseIn here (OriginModule m)
+  | m == here = "this program"
+originPhraseIn _ origin = originPhrase origin
 
 export
 labelKey : EffLabel -> String
@@ -135,11 +143,36 @@ renderAtom a = renderAtomWith authvarDefaultName a
 -- and renders ` {}`, the empty set: a label must never vanish from a row.
 export
 renderAtomWith : (Ref Authvar -> String) -> Atom -> String
-renderAtomWith name a = match authNorm (atomAuth a)
-  AJoin [] => atomLabel a ++ renderAuthorityWith name (AJoin [])
-  AJoin ms =>
-    joinWith ", " (map (m => atomLabel a ++ renderAuthorityWith name m) ms)
-  q => atomLabel a ++ renderAuthorityWith name q
+renderAtomWith name a = labelledAtom name (atomLabel a) a
+
+-- [a] with its label written [label].
+labelledAtom : (Ref Authvar -> String) -> String -> Atom -> String
+labelledAtom name label a = match authNorm (atomAuth a)
+  AJoin [] => label ++ renderAuthorityWith name (AJoin [])
+  AJoin ms => joinWith ", " (map (m => label ++ renderAuthorityWith name m) ms)
+  q => label ++ renderAuthorityWith name q
+
+-- Each atom of the normal row [atoms] with its text.  Two labels of one spelling
+-- stand side by side in a normal row, and each that a module declares is written with
+-- its module there.
+atomTexts : (Ref Authvar -> String) -> List Atom -> List (Atom, String)
+atomTexts name atoms = go "" atoms
+  where
+    go _ [] = []
+    go before (a :: rest) =
+      let spelling = atomLabel a
+      let after = match rest
+        next :: _ => atomLabel next
+        [] => ""
+      let isShared = spelling == before || spelling == after
+      let label = if isShared then moduleLabel (atomLabelOf a) else spelling
+      (a, labelledAtom name label a) :: go spelling rest
+
+-- A label with the module that declares it, as a manifest's key names it.
+moduleLabel : EffLabel -> String
+moduleLabel (EffLabel n (OriginModule "__user__")) = "this program's \{n}"
+moduleLabel (EffLabel n (OriginModule m)) = "\{m}.\{n}"
+moduleLabel (EffLabel n _) = n
 
 export
 renderAtoms : List Atom -> String
@@ -188,7 +221,7 @@ hostLabels = [
 export
 renderAtomsListed : List Atom -> String
 renderAtomsListed atoms =
-  joinWith ", " (map (renderAtomWith authvarDefaultName) (atomsNorm atoms))
+  joinWith ", " (map snd (atomTexts authvarDefaultName (atomsNorm atoms)))
 
 -- A row that holds every host label over its whole domain prints them as the
 -- shorthand that writes them, `IO`, in the place a label of that name would
@@ -198,17 +231,18 @@ export
 renderAtomsWith : (Ref Authvar -> String) -> List Atom -> String
 renderAtomsWith name atoms =
   let normal = atomsNorm atoms
+  let texts = atomTexts name normal
   let every = listLen hostLabels
   if listLen normal >= every
     && listLen (filterList wholeHostAtom normal) == every then
-    let rest = filterList (a => not (wholeHostAtom a)) normal
+    let rest = filterList (t => not (wholeHostAtom (fst t))) texts
     joinWith
       ", "
-      (map (renderAtomWith name) (filterList (a => atomKey a < "IO") rest)
+      (map snd (filterList (t => atomKey (fst t) < "IO") rest)
         ++ ["IO"]
-        ++ map (renderAtomWith name) (filterList (a => atomKey a >= "IO") rest))
+        ++ map snd (filterList (t => atomKey (fst t) >= "IO") rest))
   else
-    joinWith ", " (map (renderAtomWith name) normal)
+    joinWith ", " (map snd texts)
 
 wholeHostAtom : Atom -> Bool
 wholeHostAtom atom = match atomLabelOf atom
@@ -584,6 +618,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "originPhrase" ((PCon "OriginModule" (PVar "m"))) (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "originPhrase" ((PCon "OriginBuiltin")) (ELit (LString "the language itself")))
 (DFunDef false "originPhrase" ((PCon "OriginUnresolved")) (ELit (LString "an unknown module")))
+(DTypeSig true "originPhraseIn" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "String"))))
+(DFunDef false "originPhraseIn" ((PVar "here") (PCon "OriginModule" (PVar "m"))) (EIf (EBinOp "==" (EVar "m") (EVar "here")) (ELit (LString "this program")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "originPhraseIn" (PWild (PVar "origin")) (EApp (EVar "originPhrase") (EVar "origin")))
 (DTypeSig true "labelKey" (TyFun (TyCon "EffLabel") (TyCon "String")))
 (DFunDef false "labelKey" ((PCon "EffLabel" (PVar "n") (PVar "o"))) (EMatch (EVar "o") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (arm PWild () (EVar "n"))))
 (DTypeSig true "builtinLabel" (TyFun (TyCon "String") (TyCon "EffLabel")))
@@ -613,7 +650,15 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "renderAtom" (TyFun (TyCon "Atom") (TyCon "String")))
 (DFunDef false "renderAtom" ((PVar "a")) (EApp (EApp (EVar "renderAtomWith") (EVar "authvarDefaultName")) (EVar "a")))
 (DTypeSig true "renderAtomWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Atom") (TyCon "String"))))
-(DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
+(DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EApp (EApp (EApp (EVar "labelledAtom") (EVar "name")) (EApp (EVar "atomLabel") (EVar "a"))) (EVar "a")))
+(DTypeSig false "labelledAtom" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Atom") (TyCon "String")))))
+(DFunDef false "labelledAtom" ((PVar "name") (PVar "label") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
+(DTypeSig false "atomTexts" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyTuple (TyCon "Atom") (TyCon "String"))))))
+(DFunDef false "atomTexts" ((PVar "name") (PVar "atoms")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "before") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "spelling") (EApp (EVar "atomLabel") (EVar "a"))) (DoLet false false (PVar "after") (EMatch (EVar "rest") (arm (PCons (PVar "next") PWild) () (EApp (EVar "atomLabel") (EVar "next"))) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "isShared") (EBinOp "||" (EBinOp "==" (EVar "spelling") (EVar "before")) (EBinOp "==" (EVar "spelling") (EVar "after")))) (DoLet false false (PVar "label") (EIf (EVar "isShared") (EApp (EVar "moduleLabel") (EApp (EVar "atomLabelOf") (EVar "a"))) (EVar "spelling"))) (DoExpr (EBinOp "::" (ETuple (EVar "a") (EApp (EApp (EApp (EVar "labelledAtom") (EVar "name")) (EVar "label")) (EVar "a"))) (EApp (EApp (EVar "go") (EVar "spelling")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "atoms"))))
+(DTypeSig false "moduleLabel" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") (PCon "OriginModule" (PLit (LString "__user__"))))) (EBinOp "++" (EBinOp "++" (ELit (LString "this program's ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") (PCon "OriginModule" (PVar "m")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") PWild)) (EVar "n"))
 (DTypeSig true "renderAtoms" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtoms" ((PVar "atoms")) (EApp (EApp (EVar "renderAtomsWith") (EVar "authvarDefaultName")) (EVar "atoms")))
 (DTypeSig true "atomsAsWritten" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -628,9 +673,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "renderAtomsListed" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
-(DFunDef false "renderAtomsListed" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EApp (EVar "renderAtomWith") (EVar "authvarDefaultName"))) (EApp (EVar "atomsNorm") (EVar "atoms")))))
+(DFunDef false "renderAtomsListed" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "atomTexts") (EVar "authvarDefaultName")) (EApp (EVar "atomsNorm") (EVar "atoms"))))))
 (DTypeSig true "renderAtomsWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
-(DFunDef false "renderAtomsWith" ((PVar "name") (PVar "atoms")) (EBlock (DoLet false false (PVar "normal") (EApp (EVar "atomsNorm") (EVar "atoms"))) (DoLet false false (PVar "every") (EApp (EVar "listLen") (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "normal")) (EVar "every")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "wholeHostAtom")) (EVar "normal"))) (EVar "every"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "wholeHostAtom") (EVar "a"))))) (EVar "normal"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "atomKey") (EVar "a")) (ELit (LString "IO"))))) (EVar "rest"))) (EListLit (ELit (LString "IO")))) (EApp (EApp (EVar "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp ">=" (EApp (EVar "atomKey") (EVar "a")) (ELit (LString "IO"))))) (EVar "rest"))))))) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EVar "normal")))))))
+(DFunDef false "renderAtomsWith" ((PVar "name") (PVar "atoms")) (EBlock (DoLet false false (PVar "normal") (EApp (EVar "atomsNorm") (EVar "atoms"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "atomTexts") (EVar "name")) (EVar "normal"))) (DoLet false false (PVar "every") (EApp (EVar "listLen") (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "normal")) (EVar "every")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "wholeHostAtom")) (EVar "normal"))) (EVar "every"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "wholeHostAtom") (EApp (EVar "fst") (EVar "t")))))) (EVar "texts"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp "<" (EApp (EVar "atomKey") (EApp (EVar "fst") (EVar "t"))) (ELit (LString "IO"))))) (EVar "rest"))) (EListLit (ELit (LString "IO")))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp ">=" (EApp (EVar "atomKey") (EApp (EVar "fst") (EVar "t"))) (ELit (LString "IO"))))) (EVar "rest"))))))) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "texts")))))))
 (DTypeSig false "wholeHostAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))
 (DFunDef false "wholeHostAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "label")))) (EVar "hostLabels")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "atomInsert" (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
@@ -772,6 +817,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "originPhrase" ((PCon "OriginModule" (PVar "m"))) (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "originPhrase" ((PCon "OriginBuiltin")) (ELit (LString "the language itself")))
 (DFunDef false "originPhrase" ((PCon "OriginUnresolved")) (ELit (LString "an unknown module")))
+(DTypeSig true "originPhraseIn" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "String"))))
+(DFunDef false "originPhraseIn" ((PVar "here") (PCon "OriginModule" (PVar "m"))) (EIf (EBinOp "==" (EVar "m") (EVar "here")) (ELit (LString "this program")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "originPhraseIn" (PWild (PVar "origin")) (EApp (EVar "originPhrase") (EVar "origin")))
 (DTypeSig true "labelKey" (TyFun (TyCon "EffLabel") (TyCon "String")))
 (DFunDef false "labelKey" ((PCon "EffLabel" (PVar "n") (PVar "o"))) (EMatch (EVar "o") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (arm PWild () (EVar "n"))))
 (DTypeSig true "builtinLabel" (TyFun (TyCon "String") (TyCon "EffLabel")))
@@ -801,7 +849,15 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "renderAtom" (TyFun (TyCon "Atom") (TyCon "String")))
 (DFunDef false "renderAtom" ((PVar "a")) (EApp (EApp (EVar "renderAtomWith") (EVar "authvarDefaultName")) (EVar "a")))
 (DTypeSig true "renderAtomWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Atom") (TyCon "String"))))
-(DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
+(DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EApp (EApp (EApp (EVar "labelledAtom") (EVar "name")) (EApp (EVar "atomLabel") (EVar "a"))) (EVar "a")))
+(DTypeSig false "labelledAtom" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Atom") (TyCon "String")))))
+(DFunDef false "labelledAtom" ((PVar "name") (PVar "label") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EVar "label") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
+(DTypeSig false "atomTexts" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyTuple (TyCon "Atom") (TyCon "String"))))))
+(DFunDef false "atomTexts" ((PVar "name") (PVar "atoms")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "before") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "spelling") (EApp (EVar "atomLabel") (EVar "a"))) (DoLet false false (PVar "after") (EMatch (EVar "rest") (arm (PCons (PVar "next") PWild) () (EApp (EVar "atomLabel") (EVar "next"))) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "isShared") (EBinOp "||" (EBinOp "==" (EVar "spelling") (EVar "before")) (EBinOp "==" (EVar "spelling") (EVar "after")))) (DoLet false false (PVar "label") (EIf (EVar "isShared") (EApp (EVar "moduleLabel") (EApp (EVar "atomLabelOf") (EVar "a"))) (EVar "spelling"))) (DoExpr (EBinOp "::" (ETuple (EVar "a") (EApp (EApp (EApp (EVar "labelledAtom") (EVar "name")) (EVar "label")) (EVar "a"))) (EApp (EApp (EVar "go") (EVar "spelling")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LString ""))) (EVar "atoms"))))
+(DTypeSig false "moduleLabel" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") (PCon "OriginModule" (PLit (LString "__user__"))))) (EBinOp "++" (EBinOp "++" (ELit (LString "this program's ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") (PCon "OriginModule" (PVar "m")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
+(DFunDef false "moduleLabel" ((PCon "EffLabel" (PVar "n") PWild)) (EVar "n"))
 (DTypeSig true "renderAtoms" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtoms" ((PVar "atoms")) (EApp (EApp (EVar "renderAtomsWith") (EVar "authvarDefaultName")) (EVar "atoms")))
 (DTypeSig true "atomsAsWritten" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -816,9 +872,9 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "renderAtomsListed" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
-(DFunDef false "renderAtomsListed" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderAtomWith") (EVar "authvarDefaultName"))) (EApp (EVar "atomsNorm") (EVar "atoms")))))
+(DFunDef false "renderAtomsListed" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "atomTexts") (EVar "authvarDefaultName")) (EApp (EVar "atomsNorm") (EVar "atoms"))))))
 (DTypeSig true "renderAtomsWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
-(DFunDef false "renderAtomsWith" ((PVar "name") (PVar "atoms")) (EBlock (DoLet false false (PVar "normal") (EApp (EVar "atomsNorm") (EVar "atoms"))) (DoLet false false (PVar "every") (EApp (EVar "listLen") (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "normal")) (EVar "every")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "wholeHostAtom")) (EVar "normal"))) (EVar "every"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "wholeHostAtom") (EVar "a"))))) (EVar "normal"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "<" (EApp (EVar "atomKey") (EVar "a")) (ELit (LString "IO"))))) (EVar "rest"))) (EListLit (ELit (LString "IO")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp ">=" (EApp (EVar "atomKey") (EVar "a")) (ELit (LString "IO"))))) (EVar "rest"))))))) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderAtomWith") (EVar "name"))) (EVar "normal")))))))
+(DFunDef false "renderAtomsWith" ((PVar "name") (PVar "atoms")) (EBlock (DoLet false false (PVar "normal") (EApp (EVar "atomsNorm") (EVar "atoms"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "atomTexts") (EVar "name")) (EVar "normal"))) (DoLet false false (PVar "every") (EApp (EVar "listLen") (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "normal")) (EVar "every")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "wholeHostAtom")) (EVar "normal"))) (EVar "every"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "wholeHostAtom") (EApp (EVar "fst") (EVar "t")))))) (EVar "texts"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp "<" (EApp (EVar "atomKey") (EApp (EVar "fst") (EVar "t"))) (ELit (LString "IO"))))) (EVar "rest"))) (EListLit (ELit (LString "IO")))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp ">=" (EApp (EVar "atomKey") (EApp (EVar "fst") (EVar "t"))) (ELit (LString "IO"))))) (EVar "rest"))))))) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "texts")))))))
 (DTypeSig false "wholeHostAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))
 (DFunDef false "wholeHostAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "label")))) (EVar "hostLabels")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "atomInsert" (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))

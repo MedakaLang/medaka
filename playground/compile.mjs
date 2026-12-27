@@ -107,8 +107,9 @@ function buildVfs(source, stdlib) {
   return vfsMap;
 }
 
-// The extra modules buildVfs registered, named to the guest so an unbound
-// name's "did you forget to import" hint can name only modules that are here.
+// The extra modules buildVfs registered, named to the guest: they are the standard
+// library's, so they alone may name an internal primitive, and an unbound name's
+// "did you forget to import" hint names only modules that are here.
 function shippedModulesArg(stdlib) {
   const ids = stdlib.extra ? Object.keys(stdlib.extra) : [];
   return ids.length ? ['--stdlib-modules=' + ids.join(',')] : [];

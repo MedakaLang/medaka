@@ -153,7 +153,9 @@ import tools.target_parse.{TestTarget(..), singleRootId}
 import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
-import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
+import tools.test_json.{
+  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName
+}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{
   GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
@@ -2075,7 +2077,8 @@ testReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 testReportJson path requested outcome =
-  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
+  let GradedReport { doctests, props, propLines, tests, notRun } =
+    gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
@@ -2089,6 +2092,9 @@ testReportJson path requested outcome =
         ("doctests", doctestsJson (primaryDoctestRun doctests)),
         ("properties", jArray (map (propJson propLines) props)),
         ("tests", jArray (map testRowJson tests)),
+      ]
+      ++ cliNotRunField notRun
+      ++ [
         (
           "summary",
           jObject [

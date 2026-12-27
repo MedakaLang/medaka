@@ -703,7 +703,48 @@ runJudges dir =
         ])
         "__MEDAKA_ANALYZE__",
       declaredRowRefused dir,
+      internalExternRefused dir,
     ]
+
+-- The playground refuses an internal primitive in a program, on its single-file route
+-- and on the one that loads imports, and takes it in the library modules it is told of.
+internalExternRefused : String -> <IO, Exec, FileWrite> Expectation
+internalExternRefused dir =
+  let analyzed name source = do
+    _ <- writeFile "\{dir}/\{name}.mdk" source
+    (_, out, _) <- boundedVerbSeconds
+      180
+      "env"
+      (strictArgs (dir ++ "/playground_main") [
+        "analyze",
+        underRoot "stdlib/runtime.mdk",
+        underRoot "stdlib/core.mdk",
+        "\{dir}/\{name}.mdk",
+        dir,
+        underRoot "stdlib",
+      ])
+    Ok out
+  let answers name source marks = (
+    name,
+    match analyzed name source
+      Err e => fail e
+      Ok out => expectTextContainsAll marks out,
+  )
+  let refusal =
+    "`arrayGetUnsafe` is an internal-only primitive and cannot be used outside the standard library"
+  expectEach [
+    answers "internal-alone" "main = println (arrayGetUnsafe 0 [|1|])\n" [
+      "__MEDAKA_DIAGNOSTICS__", "R-INTERNAL-EXTERN", refusal
+    ],
+    answers
+      "internal-importing"
+      "import array.{sortBy}\n\nmain = println (arrayGetUnsafe 0 (sortBy compare [|1|]))\n"
+      ["__MEDAKA_DIAGNOSTICS__", "R-INTERNAL-EXTERN", refusal],
+    answers
+      "library-alone"
+      "import array.{sortBy}\n\nmain = println (sortBy compare [|2, 1|])\n"
+      ["__MEDAKA_ANALYZE__"],
+  ]
 
 -- The playground's target refusal names the row `main` declares, as `medaka check
 -- --target` does, and not the narrower one its body performs.

@@ -1,33 +1,46 @@
 -- type_spelling: how a diagnostic or a signature writes the name of a type.  Two modules
 -- may each declare a `Config`, and a program its own `Option`; the name is printed bare
 -- where the reader takes it for the type it is, and with its module (`core.Option`)
--- where not.
+-- where not.  An effect label that shares its spelling with another of the same row is
+-- told apart by `renderAtoms` (compiler/types/effect_rows.mdk).
 
 import frontend.ast.{
-  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, sameTyConHead
+  Ident(..), NameRef(..), Ty(..), TyConOrigin(..), identOriginOf, sameTyConHead
 }
 import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
+import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), effrowNorm}
 import list.{drop, take}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
 import support.util.{anyList, filterList, listLen}
 
--- Does the bare name mean, where a type is printed, another declaration than the one
--- at this origin?
-export type TypeScope = String -> TyConOrigin -> Bool
+-- The place a type is printed for.
+export data TypeScope = TypeScope {
+  -- Does the bare name mean another declaration there than the one at this origin?
+  meansAnother : String -> TyConOrigin -> Bool,
+  -- The module the printed file is, where it was checked as a file of no module.
+  fileModule : Option String,
+}
 
 -- A place whose names are not known: every bare name means what it is printed for.
 export
 anyScope : TypeScope
-anyScope _ _ = False
+anyScope = TypeScope { meansAnother = _ _ => False, fileModule = None }
+
+-- [scope] for the types of the file that is the module [mid].
+export
+scopeOfFile : String -> TypeScope -> TypeScope
+scopeOfFile mid scope = { scope | fileModule = Some mid }
 
 -- The names of a module, given what each bare type name means in it.
 export
 typeScopeOf : (String -> Option NameRef) -> TypeScope
-typeScopeOf meaning n o = match (meaning n, identOriginOf o)
-  (Some (Global (Ident _ meant _)), Some origin) => meant /= origin
-  _ => False
+typeScopeOf meaning =
+  let another n o = match (meaning n, identOriginOf o)
+    (Some (Global (Ident _ meant _)), Some origin) => meant /= origin
+    _ => False
+  { anyScope | meansAnother = another }
 
 -- [ts], the types of one message or one signature, with the names a reader would take
 -- for another type qualified by their module: a name [scope] gives another meaning, and
@@ -56,7 +69,7 @@ writtenHeads (TyRow _ _ _ | TyAuth _ _ | TyVar _) = []
 mistakenNames : TypeScope -> OrdMap (List TyConOrigin) -> List String
 mistakenNames scope origins =
   let mistaken n = match omLookup n origins
-    Some [o] => scope n o
+    Some [o] => scope.meansAnother n o
     Some (_ :: _ :: _) => True
     _ => False
   filterList mistaken (omKeys origins)
@@ -96,8 +109,31 @@ export
 qualifyScheme : TypeScope -> List VecObl -> Scheme -> (List VecObl, Scheme)
 qualifyScheme scope cons (s@(Forall tvs evs avs residual force t)) =
   match qualifyTypes scope (t :: flatMap (o => o.voArgs) cons)
-    body :: args => (withArgs cons args, Forall tvs evs avs residual force body)
+    body :: args => match scope.fileModule
+      None => (withArgs cons args, Forall tvs evs avs residual force body)
+      Some mid => (
+        withArgs cons (map (inFileOf mid) args),
+        Forall tvs evs avs residual (rowInFileOf mid force) (inFileOf mid body),
+      )
     [] => (cons, s)
+
+-- [t] with the labels of the file itself given to the module [mid] the file is.
+inFileOf : String -> Mono -> Mono
+inFileOf mid t = match normalize t
+  TApp f x => TApp (inFileOf mid f) (inFileOf mid x)
+  TFun d row r => TFun (inFileOf mid d) (rowInFileOf mid row) (inFileOf mid r)
+  TQual inner q => TQual (inFileOf mid inner) q
+  TEff row => TEff (rowInFileOf mid row)
+  TVar _ | TCon _ _ | TRigid _ | TAuth _ => t
+
+rowInFileOf : String -> EffRow -> EffRow
+rowInFileOf mid row =
+  let placed atom = match atom
+    Atom (EffLabel name (OriginModule "__user__")) q =>
+      Atom (EffLabel name (OriginModule mid)) q
+    _ => atom
+  let (EffRow atoms tail) = effrowNorm row
+  EffRow (map placed atoms) tail
 
 -- [cons] with their arguments replaced, in order, by [args].
 withArgs : List VecObl -> List Mono -> List VecObl
