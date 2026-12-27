@@ -103,11 +103,12 @@ program's own current directory (`ownDir`), and a directory named under
 entered, so a path given to it freely would say, under `Exec` alone,
 whether that path exists and is a directory.
 
-A `WorkDir` holds the directory's path with every link resolved, as it
-was when the value was made. A launch enters the directory at that path
-and follows no link on it: where a name on the path has become a link
-since, the launch fails at `Chdir` and starts nothing. A directory moved
-into that same path in between is the one entered.
+A `WorkDir` from `workDirAt` holds the directory's path with every link
+resolved, as it was when the value was made. A launch enters the directory
+at that path and follows no link on it: where a name on the path has become
+a link since, the launch fails at `Chdir` and starts nothing. A directory
+moved into that same path in between is the one entered. A `WorkDir` from
+`ownDir` is this program's own directory itself, whatever its path.
 
 Instances: `Eq`, `Debug`
 
@@ -132,6 +133,14 @@ ownDir : Unit -> <Env> WorkDir
 
 This program's own current directory, or the root when it cannot be
 read, for instance because it has been removed.
+
+A launch enters the directory this program is in, and reads no path to
+find it: where that directory has been removed since, the child starts in
+the removed directory. `workDirPath` gives the path as text, in which a
+byte that is not valid UTF-8 reads as U+FFFD.
+
+The value equals another answer of `ownDir` for the same path, and no
+`rootDir` or answer of `workDirAt`, which are paths.
 
 ### `workDirAt`
 

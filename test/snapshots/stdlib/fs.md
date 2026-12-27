@@ -1,5 +1,5 @@
 # META
-source_lines=1558
+source_lines=1582
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
@@ -173,12 +173,13 @@ removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
 
    A source that is a symbolic link is refused, with an `Err` of kind
    `io_error.NotCapable`: moving a link changes what a name resolves to, and
-   `renameLink` does that. A failure is about the source path. -}
+   `renameLink` does that. A failure is about the source path, and a
+   destination that the granted authority refuses is about the destination. -}
 export
 rename : (src : String) ->
   (dst : String) ->
   <FileWrite src, FileWrite dst> Result IoError Unit
-rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
+rename src dst = mapErr (moveError src dst) (Host.renameRaw src dst)
 
 {- | Moves or renames a symbolic link, replacing a file that is already at
    the destination.
@@ -186,12 +187,33 @@ rename src dst = mapErr (fromHostTextAt src) (Host.renameRaw src dst)
    The text the link holds is not read or changed, so a relative target is
    read against the link's new directory. A source that is not a link is an
    `Err` of kind `io_error.InvalidInput`. A failure is about the source
-   path. -}
+   path, and a destination that the granted authority refuses is about the
+   destination. -}
 export
 renameLink : (src : String) ->
   (dst : String) ->
   <FileWrite src, FileWrite dst, FileLink> Result IoError Unit
-renameLink src dst = mapErr (fromHostTextAt src) (Host.renameLinkRaw src dst)
+renameLink src dst = mapErr (moveError src dst) (Host.renameLinkRaw src dst)
+
+-- A failed move of `src` to `dst` is about `src`, and a refusal of `dst` about `dst`.
+moveError : String -> String -> String -> IoError
+moveError src dst e =
+  if refuses dst (fromHostText e).message then
+    fromHostTextAt dst e
+  else
+    fromHostTextAt src e
+
+-- Whether the host's message is the refusal of `path` by the granted authority,
+-- in one of the wordings an engine gives it.
+refuses : String -> String -> Bool
+refuses path message =
+  any
+    (said => startsWith "\{path} \{said}" message)
+    [
+      "is outside the granted authority",
+      "cannot be resolved to a real path",
+      "resolves through a name that is not UTF-8",
+    ]
 
 {- | The absolute path with `.`, `..` and symbolic links resolved.
 
@@ -284,13 +306,15 @@ stat p =
     (mapErr (fromHostTextAt p) (statFile p))
 
 {- | Whether a path is a directory, or `Err` when the path cannot be
-   examined, for instance because it does not exist. -}
+   examined, for instance because it does not exist: `fileExists` asks
+   that. -}
 export
 isDir : (path : String) -> <FileRead path> Result IoError Bool
 isDir p = map (st => st.isDir) (stat p)
 
 {- | Whether a path is a regular file, or `Err` when the path cannot be
-   examined, for instance because it does not exist. -}
+   examined, for instance because it does not exist: `fileExists` asks
+   that. -}
 export
 isFile : (path : String) -> <FileRead path> Result IoError Bool
 isFile p = map (st => st.isFile) (stat p)
@@ -437,9 +461,9 @@ copyFile src dst = mapErr (copyError src dst) (copyFileRaw src dst)
 copyError : String -> String -> String -> IoError
 copyError src dst e =
   let read = fromHostText e
-  if startsWith "\{src}: " read.message then
+  if startsWith "\{src}: " read.message || refuses src read.message then
     fromHostTextAt src e
-  else if startsWith "\{dst}: " read.message then
+  else if startsWith "\{dst}: " read.message || refuses dst read.message then
     fromHostTextAt dst e
   else
     read
@@ -1592,9 +1616,13 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "removeDir" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))
 (DTypeSig true "rename" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
+(DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "moveError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig true "renameLink" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
+(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "moveError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig false "moveError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "moveError" ((PVar "src") (PVar "dst") (PVar "e")) (EIf (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EApp (EVar "fromHostText") (EVar "e")) "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e"))))
+(DTypeSig false "refuses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EApp (EApp (EVar "any") (ELam ((PVar "said")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))) (EVar "message")))) (EListLit (ELit (LString "is outside the granted authority")) (ELit (LString "cannot be resolved to a real path")) (ELit (LString "resolves through a name that is not UTF-8")))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
@@ -1643,7 +1671,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
-(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
+(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "refuses") (EVar "src")) (EFieldAccess (EVar "read") "message"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EVar "read") "message"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited"))))))))
 (DTypeSig true "editFiles" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
@@ -1840,9 +1868,13 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "removeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "removeDir" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))
 (DTypeSig true "rename" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
+(DFunDef false "rename" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "moveError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "Host.renameRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig true "renameLink" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "src")) (atom "FileWrite" (name "dst")) "FileLink") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "src"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
+(DFunDef false "renameLink" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "moveError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "Host.renameLinkRaw") (EVar "src")) (EVar "dst"))))
+(DTypeSig false "moveError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
+(DFunDef false "moveError" ((PVar "src") (PVar "dst") (PVar "e")) (EIf (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EApp (EVar "fromHostText") (EVar "e")) "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e"))))
+(DTypeSig false "refuses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "refuses" ((PVar "path") (PVar "message")) (EApp (EApp (EDictApp "any") (ELam ((PVar "said")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))) (EVar "message")))) (EListLit (ELit (LString "is outside the granted authority")) (ELit (LString "cannot be resolved to a real path")) (ELit (LString "resolves through a name that is not UTF-8")))))
 (DTypeSig true "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "canonicalizePath" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.canonicalizePathRaw") (EVar "path"))))
 (DTypeSig true "readLink" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
@@ -1891,7 +1923,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
-(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
+(DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "refuses") (EVar "src")) (EFieldAccess (EVar "read") "message"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "refuses") (EVar "dst")) (EFieldAccess (EVar "read") "message"))) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited"))))))))
 (DTypeSig true "editFiles" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))

@@ -8,7 +8,7 @@
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{reverse, sortBy, zip}
+import list.{last, reverse, sortBy, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -152,6 +152,11 @@ splitOnChar sep s = split (charToStr sep) s
 export
 joinDot : List String -> String
 joinDot xs = joinWith "." xs
+
+-- A name without the alias or module it is spelled through.
+export
+lastSegment : String -> String
+lastSegment n = optionOr n (last (split "." n))
 
 -- canonical for #242/#243: order-preserving dedup keeping the FIRST occurrence
 -- (NOT sorted), generalized over a String key projection.  Uses the shared
@@ -343,6 +348,15 @@ minI : Int -> Int -> Int
 -- Intentional: see maxI above.
 -- lint-disable-next-line rule-if-max-min
 minI a b = if a <= b then a else b
+
+-- The help of a field that the record [owner] lacks: the nearest of its [fields] when
+-- there is one, and else all of them.
+export
+fieldsHelp : String -> Option String -> List String -> String
+fieldsHelp _ (Some sug) _ = "did you mean `\{sug}`?"
+fieldsHelp owner None [field] = "`\{owner}` has one field, `\{field}`"
+fieldsHelp owner None fields =
+  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") fields)}"
 
 -- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
 -- left out or replaced, or two neighbours in the other order.

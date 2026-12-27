@@ -1030,12 +1030,12 @@ letBindLoc (LetBind name clauses _ _) = (name, clausesSpanLoc clauses)
 
 -- A local value has no purity violation: its effects are its enclosing body's.
 reportLocalCycle : ModuleCtx -> OrdMap (Option Loc) -> InitViolation -> Unit
-reportLocalCycle mctx locs (CyclicValue name path _) =
+reportLocalCycle mctx locs (CyclicValue name path others _) =
   pushTypeErrorAt
     mctx
     TNonrecValueLet
     (optionOr None (omLookup name locs))
-    (localCyclicValueMsg name path)
+    (localCyclicValueMsg name path others)
 reportLocalCycle _ _ (ImpureValue _ _ _) = ()
 
 -- The span of the first clause's right-hand side, unwrapped nodes included.

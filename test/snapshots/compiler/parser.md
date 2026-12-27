@@ -1,5 +1,5 @@
 # META
-source_lines=6348
+source_lines=6345
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -8,7 +8,9 @@ import frontend.parse_hints.{
   rawStringEndedEarly, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
   isBracketCloseTok
 }
-import frontend.parse_foreign.{foreignSyntax, recordNeedsCtorMsg}
+import frontend.parse_foreign.{
+  foreignSyntax, recordNeedsCtorMsg, unitTypeMsg, unnamedDefinitionMsg
+}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
   ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
@@ -3385,8 +3387,7 @@ parseTyParenAt s t _ = parseTyParenBody s t
 -- path.
 parseTyParenBody : Int -> Token -> Parser Ty
 parseTyParenBody s TComma = parseTupleCtorTail s 0
-parseTyParenBody _ TRParen =
-  failP "`()` is a value, not a type; its type is written `Unit`"
+parseTyParenBody _ TRParen = failP unitTypeMsg
 -- `(e | e2)` in an Effect-kinded type-ARGUMENT slot is a bare row whose tail
 -- is a join (#821), the parenthesised spelling of `<e | e2>`: `f (e | e2) b`.
 -- Only a `|` right after the ident selects it, so `(e)` and `(e, f)` keep
@@ -3531,10 +3532,6 @@ parseDecl = defer
     TAt => parseAttrib
     TLParen => fatalP (GenericParse unnamedDefinitionMsg)
     _ => parseFunOrSig False
-
-unnamedDefinitionMsg : String
-unnamedDefinitionMsg =
-  "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern"
 
 -- `default` prefixes an interface (marks its default methods).  `default impl`
 -- has been removed — afterDefaultFor surfaces a located hint for it.
@@ -6354,7 +6351,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "rawStringEndedEarly" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "foreignSyntax" false) (mem "recordNeedsCtorMsg" false))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "foreignSyntax" false) (mem "recordNeedsCtorMsg" false) (mem "unitTypeMsg" false) (mem "unnamedDefinitionMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
@@ -7411,7 +7408,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseTyParenAt" ((PVar "s") (PVar "t") PWild) (EApp (EApp (EVar "parseTyParenBody") (EVar "s")) (EVar "t")))
 (DTypeSig false "parseTyParenBody" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
 (DFunDef false "parseTyParenBody" ((PVar "s") (PCon "TComma")) (EApp (EApp (EVar "parseTupleCtorTail") (EVar "s")) (ELit (LInt 0))))
-(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (ELit (LString "`()` is a value, not a type; its type is written `Unit`"))))
+(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (EVar "unitTypeMsg")))
 (DFunDef false "parseTyParenBody" (PWild (PCon "TIdent" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EVar "parseTyParenIdent") (EVar "t2")))))
 (DFunDef false "parseTyParenBody" (PWild PWild) (EVar "parseTyParenTuple"))
 (DTypeSig false "parseTyParenIdent" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))
@@ -7446,8 +7443,6 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "tupleCtorTyName" (PWild) (ELit (LString "__tuple0__")))
 (DTypeSig false "parseDecl" (TyApp (TyCon "Parser") (TyCon "Decl")))
 (DFunDef false "parseDecl" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PCon "TImport") () (EApp (EVar "parseImport") (EVar "False"))) (arm (PCon "TExport") () (EVar "afterExport")) (arm (PCon "TPublic") () (EVar "afterPublic")) (arm (PCon "TData") () (EApp (EVar "parseData") (EVar "VisPrivate"))) (arm (PCon "TExtern") () (EApp (EVar "parseExtern") (EVar "False"))) (arm (PCon "TProp") () (EApp (EVar "parseProp") (EVar "False"))) (arm (PCon "TTest") () (EApp (EVar "parseTest") (EVar "False"))) (arm (PCon "TBench") () (EApp (EVar "parseBench") (EVar "False"))) (arm (PCon "TEffect") () (EApp (EVar "parseEffect") (EVar "False"))) (arm (PCon "TInterface") () (EApp (EApp (EVar "parseInterface") (EVar "False")) (EVar "False"))) (arm (PCon "TImpl") () (EApp (EVar "parseImpl") (EVar "False"))) (arm (PCon "TDefault") () (EApp (EVar "afterDefault") (EVar "False"))) (arm (PCon "TType") () (EApp (EVar "parseTypeAlias") (EVar "False"))) (arm (PCon "TNewtype") () (EApp (EVar "parseNewtype") (EVar "False"))) (arm (PCon "TLet") () (EApp (EVar "parseLetGroupDecl") (EVar "False"))) (arm (PCon "TAt") () (EVar "parseAttrib")) (arm (PCon "TLParen") () (EApp (EVar "fatalP") (EApp (EVar "GenericParse") (EVar "unnamedDefinitionMsg")))) (arm PWild () (EApp (EVar "parseFunOrSig") (EVar "False")))))))
-(DTypeSig false "unnamedDefinitionMsg" (TyCon "String"))
-(DFunDef false "unnamedDefinitionMsg" () (ELit (LString "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern")))
 (DTypeSig false "afterDefault" (TyFun (TyCon "Bool") (TyApp (TyCon "Parser") (TyCon "Decl"))))
 (DFunDef false "afterDefault" ((PVar "pub")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDefault"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "afterDefaultFor") (EVar "pub")) (EVar "t")))))))))
 (DTypeSig false "afterDefaultFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))
@@ -8154,7 +8149,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "rawStringEndedEarly" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "foreignSyntax" false) (mem "recordNeedsCtorMsg" false))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "foreignSyntax" false) (mem "recordNeedsCtorMsg" false) (mem "unitTypeMsg" false) (mem "unnamedDefinitionMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
@@ -9211,7 +9206,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseTyParenAt" ((PVar "s") (PVar "t") PWild) (EApp (EApp (EVar "parseTyParenBody") (EVar "s")) (EVar "t")))
 (DTypeSig false "parseTyParenBody" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
 (DFunDef false "parseTyParenBody" ((PVar "s") (PCon "TComma")) (EApp (EApp (EVar "parseTupleCtorTail") (EVar "s")) (ELit (LInt 0))))
-(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (ELit (LString "`()` is a value, not a type; its type is written `Unit`"))))
+(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (EVar "unitTypeMsg")))
 (DFunDef false "parseTyParenBody" (PWild (PCon "TIdent" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EVar "parseTyParenIdent") (EVar "t2")))))
 (DFunDef false "parseTyParenBody" (PWild PWild) (EVar "parseTyParenTuple"))
 (DTypeSig false "parseTyParenIdent" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))
@@ -9246,8 +9241,6 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "tupleCtorTyName" (PWild) (ELit (LString "__tuple0__")))
 (DTypeSig false "parseDecl" (TyApp (TyCon "Parser") (TyCon "Decl")))
 (DFunDef false "parseDecl" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PCon "TImport") () (EApp (EVar "parseImport") (EVar "False"))) (arm (PCon "TExport") () (EVar "afterExport")) (arm (PCon "TPublic") () (EVar "afterPublic")) (arm (PCon "TData") () (EApp (EVar "parseData") (EVar "VisPrivate"))) (arm (PCon "TExtern") () (EApp (EVar "parseExtern") (EVar "False"))) (arm (PCon "TProp") () (EApp (EVar "parseProp") (EVar "False"))) (arm (PCon "TTest") () (EApp (EVar "parseTest") (EVar "False"))) (arm (PCon "TBench") () (EApp (EVar "parseBench") (EVar "False"))) (arm (PCon "TEffect") () (EApp (EVar "parseEffect") (EVar "False"))) (arm (PCon "TInterface") () (EApp (EApp (EVar "parseInterface") (EVar "False")) (EVar "False"))) (arm (PCon "TImpl") () (EApp (EVar "parseImpl") (EVar "False"))) (arm (PCon "TDefault") () (EApp (EVar "afterDefault") (EVar "False"))) (arm (PCon "TType") () (EApp (EVar "parseTypeAlias") (EVar "False"))) (arm (PCon "TNewtype") () (EApp (EVar "parseNewtype") (EVar "False"))) (arm (PCon "TLet") () (EApp (EVar "parseLetGroupDecl") (EVar "False"))) (arm (PCon "TAt") () (EVar "parseAttrib")) (arm (PCon "TLParen") () (EApp (EVar "fatalP") (EApp (EVar "GenericParse") (EVar "unnamedDefinitionMsg")))) (arm PWild () (EApp (EVar "parseFunOrSig") (EVar "False")))))))
-(DTypeSig false "unnamedDefinitionMsg" (TyCon "String"))
-(DFunDef false "unnamedDefinitionMsg" () (ELit (LString "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern")))
 (DTypeSig false "afterDefault" (TyFun (TyCon "Bool") (TyApp (TyCon "Parser") (TyCon "Decl"))))
 (DFunDef false "afterDefault" ((PVar "pub")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDefault"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "afterDefaultFor") (EVar "pub")) (EVar "t")))))))))
 (DTypeSig false "afterDefaultFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))

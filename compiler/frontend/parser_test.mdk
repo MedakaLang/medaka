@@ -40,6 +40,7 @@ import frontend.parse_engine as E
 import frontend.parse_result as R
 import support.util.{joinWith}
 import frontend.parse_diagnostic.{renderParseDiagnostic}
+import frontend.parse_foreign.{unitTypeMsg}
 import list.{replicate}
 import string as S
 import tools.fmt.{formatParsed, formatSource, formattedParseFault}
@@ -1498,14 +1499,12 @@ interface Shape a where
 
 test "`()` where a type goes names `Unit`" = expectAll [
   expectEqual
-    "error: `()` is a value, not a type; its type is written `Unit`"
+    "error: \{unitTypeMsg}"
     (parseStatus """
       pwd : () -> String
       pwd () = "/"
       """),
-  expectEqual
-    "error: `()` is a value, not a type; its type is written `Unit`"
-    (parseStatus """
+  expectEqual "error: \{unitTypeMsg}" (parseStatus """
       f : Int -> ()
       f _ = ()
       """),

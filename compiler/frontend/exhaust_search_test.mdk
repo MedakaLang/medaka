@@ -1,0 +1,176 @@
+-- `frontend.exhaust_search` beside the direct recursion of `frontend.exhaust`: the two
+-- answer alike on small matrices, and the search is quick where the recursion is not.
+import frontend.ast.{Lit(..), Pat(..), TyConOrigin(..)}
+import frontend.exhaust.{
+  Oracle(..), builtinOracle, renderWitness, tupleCtorName, useful, usefulWitness
+}
+import frontend.exhaust_search.{newSearch, searchSpent, searchUseful}
+import list.{replicate, take}
+import support.ordmap.{omEmpty, omFromPairs}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, labelFail}
+
+-- `K` has three constructors, `A`, `B Bool K` and `C (Int, K)`.
+arities : List (String, Int)
+arities = [("A", 0), ("B", 2), ("C", 1), ("True", 0), ("False", 0)]
+
+siblings : List (String, List String)
+siblings = [
+  ("A", ["A", "B", "C"]),
+  ("B", ["A", "B", "C"]),
+  ("C", ["A", "B", "C"]),
+  ("True", ["True", "False"]),
+  ("False", ["True", "False"]),
+]
+
+directOracle : Oracle
+directOracle = { builtinOracle () |
+  ctorArity = omFromPairs arities omEmpty,
+  ctorSiblings = omFromPairs siblings omEmpty,
+}
+
+-- An oracle whose queries the search answers from the first.
+searchOracle : Unit -> Oracle
+searchOracle _ =
+  let arityOf name = optionOr 2 (lookup name arities)
+  let siblingsOf name = match lookup name siblings
+    Some names => Some names
+    None => Some [name]
+  { directOracle |
+    search = Ref (Some (newSearch arityOf siblingsOf 1000000)),
+  }
+
+lookup : String -> List (String, a) -> Option a
+lookup _ [] = None
+lookup name ((key, x) :: rest) =
+  if key == name then Some x else lookup name rest
+
+con : String -> List Pat -> Pat
+con name args = PCon name OriginUnresolved args
+
+data Sort = SortK | SortBool | SortInt
+
+-- A random pattern for a value of the sort, by the seed [n], and the next seed.
+patternOf : Int -> Sort -> Int -> (Pat, Int)
+patternOf depth sort n0
+  | depth <= 0 || roll n0 5 < 2 = (PWild, next n0)
+  | roll n0 5 == 2 =
+    let (p, n1) = patternOf (depth - 1) sort (next n0)
+    let (q, n2) = patternOf (depth - 1) sort n1
+    (POr [p, q], n2)
+  | otherwise =
+    let n = next n0
+    match sort
+      SortBool => (con (if roll n 2 == 0 then "True" else "False") [], next n)
+      SortInt => (
+        if roll n 5 == 0 then
+          PRng (LInt 0) (LInt 3) True
+        else
+          PLit (LInt (roll n 3)),
+        next n,
+      )
+      SortK => match roll n 3
+        0 => (con "A" [], next n)
+        1 =>
+          let (p, n1) = patternOf (depth - 1) SortBool (next n)
+          let (q, n2) = patternOf (depth - 1) SortK n1
+          (con "B" [p, q], n2)
+        _ =>
+          let (p, n1) = patternOf (depth - 1) SortInt (next n)
+          let (q, n2) = patternOf (depth - 1) SortK n1
+          (con "C" [con (tupleCtorName 2) [p, q]], n2)
+
+next : Int -> Int
+next n = (n * 1103515245 + 12345) % 2147483648
+
+roll : Int -> Int -> Int
+roll n sides = n / 4096 % sides
+
+rowOf : List Sort -> Int -> (List Pat, Int)
+rowOf [] n = ([], n)
+rowOf (sort :: rest) n =
+  let (p, n1) = patternOf 4 sort n
+  let (ps, n2) = rowOf rest n1
+  (p :: ps, n2)
+
+rowsOf : Int -> List Sort -> Int -> (List (List Pat), Int)
+rowsOf 0 _ n = ([], n)
+rowsOf k sorts n =
+  let (row, n1) = rowOf sorts n
+  let (rows, n2) = rowsOf (k - 1) sorts n1
+  (row :: rows, n2)
+
+sorts : List Sort
+sorts = [SortK, SortBool, SortK, SortInt]
+
+-- What the queries of the oracle [oracle] say of a random matrix: a random query's and
+-- the all-wildcard query's usefulness, and the witness.
+verdict : Oracle -> Int -> (Bool, Bool, Option String)
+verdict oracle seed =
+  let (rows, n1) = rowsOf (3 + seed % 14) sorts (next (seed * 7919))
+  let (query, _) = rowOf sorts n1
+  (
+    useful oracle None rows query,
+    useful oracle None rows (replicate 4 PWild),
+    map
+      (ws => renderWitness (con (tupleCtorName 4) ws))
+      (usefulWitness oracle None rows 4),
+  )
+
+test "the search and the direct recursion say the same of 3,000 random matrices" =
+  let seeds = [1..=3000]
+  let answers = map (verdict directOracle) seeds
+  let complete = filter ((_, open, _) => not open) answers
+  let covered = filter ((some, _, _) => not some) answers
+  expectAll [
+    expectEqual answers (map (s => verdict (searchOracle ()) s) seeds),
+    labelFail "some are complete" (expectTrue (length complete > 100)),
+    labelFail "some queries are covered" (expectTrue (length covered > 300)),
+  ]
+
+-- Every pair of neighbours of [n] columns with two constructors, then the rows of one
+-- constructor each: complete, and the direct recursion takes 3^n steps.
+chain : Int -> List (List Pat)
+chain n =
+  let one name = con name (replicate (arityOf name) PWild)
+  let names = ["A", "B", "C"]
+  let at i a b =
+    map
+      (k => if k == i then one a else if k == i + 1 then one b else PWild)
+      [0..n]
+  let unequal = flatMap (a => map (b => (a, b)) (filter (/= a) names)) names
+  flatMap (i => map ((a, b) => at i a b) unequal) [0..n - 1]
+    ++ map (a => replicate n (one a)) names
+  where
+    arityOf name = optionOr 0 (lookup name arities)
+
+test "a complete match over a chain of thirty columns is proved so, and its gap is named" =
+  let rows = chain 30
+  let fresh _ = { directOracle | search = Ref None }
+  let gap = "(\{joinAll 30 "C _"})"
+  expectAll [
+    expectFalse (useful (fresh ()) None rows (replicate 30 PWild)),
+    expectEqual
+      (Some gap)
+      (map
+        (ws => renderWitness (con (tupleCtorName 30) ws))
+        (usefulWitness (fresh ()) None (take (length rows - 1) rows) 30)),
+  ]
+
+joinAll : Int -> String -> String
+joinAll 1 s = s
+joinAll n s = "\{s}, \{joinAll (n - 1) s}"
+
+test "a search whose budget is spent claims nothing is covered" =
+  let small _ =
+    newSearch
+      (name => optionOr 0 (lookup name arities))
+      (name => lookup name siblings)
+      200
+  let search = small ()
+  let answer = searchUseful search (chain 12) (replicate 12 PWild)
+  let oracle = { directOracle | search = Ref (Some (small ())) }
+  expectAll [
+    expectTrue answer,
+    expectTrue (searchSpent search),
+    expectEqual None (map (_ => ()) (usefulWitness oracle None (chain 12) 12)),
+  ]

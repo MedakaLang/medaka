@@ -76,12 +76,16 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    entered, so a path given to it freely would say, under `Exec` alone,
    whether that path exists and is a directory.
 
-   A `WorkDir` holds the directory's path with every link resolved, as it
-   was when the value was made. A launch enters the directory at that path
-   and follows no link on it: where a name on the path has become a link
-   since, the launch fails at `Chdir` and starts nothing. A directory moved
-   into that same path in between is the one entered. -}
-export data WorkDir = WorkDir String deriving (Eq, Debug)
+   A `WorkDir` from `workDirAt` holds the directory's path with every link
+   resolved, as it was when the value was made. A launch enters the directory
+   at that path and follows no link on it: where a name on the path has become
+   a link since, the launch fails at `Chdir` and starts nothing. A directory
+   moved into that same path in between is the one entered. A `WorkDir` from
+   `ownDir` is this program's own directory itself, whatever its path. -}
+-- Neither constructor is a failure: one holds a resolved path, the other the
+-- path this program's own directory reads as.
+-- lint-disable-next-line rule-clone-type
+export data WorkDir = WorkDir String | OwnDir String deriving (Eq, Debug)
 
 {- | The root directory, which every child can start in.
 
@@ -92,11 +96,19 @@ rootDir : WorkDir
 rootDir = WorkDir "/"
 
 {- | This program's own current directory, or the root when it cannot be
-   read, for instance because it has been removed. -}
+   read, for instance because it has been removed.
+
+   A launch enters the directory this program is in, and reads no path to
+   find it: where that directory has been removed since, the child starts in
+   the removed directory. `workDirPath` gives the path as text, in which a
+   byte that is not valid UTF-8 reads as U+FFFD.
+
+   The value equals another answer of `ownDir` for the same path, and no
+   `rootDir` or answer of `workDirAt`, which are paths. -}
 export
 ownDir : Unit -> <Env> WorkDir
 ownDir _ = match currentDir ()
-  Ok dir => WorkDir dir
+  Ok dir => OwnDir dir
   Err _ => rootDir
 
 {- | The directory at `dir`, an absolute path, for a child to start in.
@@ -125,7 +137,7 @@ workDirAt dir =
             (IoError.newAt
               dir
               IoError.InvalidData
-              "the path it resolves to is not valid UTF-8")
+              "the path it resolves to holds a byte that is not valid UTF-8, or U+FFFD, and is not the path as written")
         else
           Ok (WorkDir resolved)
       Err host => Err (IoError.fromHostTextAt dir host)
@@ -139,6 +151,13 @@ workDirAt dir =
 export
 workDirPath : WorkDir -> String
 workDirPath (WorkDir dir) = dir
+workDirPath (OwnDir dir) = dir
+
+-- What a launch is handed for its directory: a resolved path, or `.` for this
+-- program's own directory, which the launch opens as the directory it is.
+launchDir : WorkDir -> String
+launchDir (WorkDir dir) = dir
+launchDir (OwnDir _) = "."
 
 {- | How to start a child.
 
@@ -507,7 +526,7 @@ submit program opts =
     (processSubmitRaw
       program
       opts.arguments
-      (workDirPath opts.workDir)
+      (launchDir opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
@@ -546,7 +565,7 @@ launch reading program opts =
     (processStartRaw
       program
       opts.arguments
-      (workDirPath opts.workDir)
+      (launchDir opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)

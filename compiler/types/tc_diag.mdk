@@ -281,11 +281,26 @@ pushTypeErrorAt mctx code loc msg =
 -- still keeps one report per binding.
 export
 recordOncePerBinding : ModuleCtx -> TcDiag -> Unit
-recordOncePerBinding mctx (d@(TcDiag code _ at msg help _ _)) =
+recordOncePerBinding mctx (d@(TcDiag _ _ _ msg _ _ _)) =
+  recordOncePerBindingAs mctx msg d
+
+-- The same for a [d] whose text may say more than [msg], which alone identifies it.
+-- Of a text that says more and one that does not, the first is the report kept.
+export
+recordOncePerBindingAs : ModuleCtx -> String -> TcDiag -> Unit
+recordOncePerBindingAs mctx msg (d@(TcDiag code _ at _ help _ _)) =
   let key =
     "\{code}\t\{mctx.mcCells.currentFn.value}\t\{locKey at}\t\{helpedKey msg help}"
   if isSome at && omHasKey key mctx.mcCells.typeErrorKeySetRef.value then
-    noteTypeErrorDetected mctx ()
+    if tcMsg d == msg then
+      noteTypeErrorDetected mctx ()
+    else
+      let plain = tcMsg (writtenDiag (TcDiag code 1 at msg help None TcAlone))
+      let site = locKey at
+      replaceReport
+        mctx
+        (e => tcCode e == code && tcMsg e == plain && locKey (tcLoc e) == site)
+        (writtenDiag d)
   else
     mctx.mcCells.typeErrorKeySetRef :=
       omInsert key () mctx.mcCells.typeErrorKeySetRef.value
@@ -384,18 +399,17 @@ pushAmbiguityAt mctx goal loc msg =
         if namesGoal && not named then
           mctx.mcCells.ambiguitySitesRef :=
             omInsert site True mctx.mcCells.ambiguitySitesRef.value
-          replaceAmbiguityAt
+          replaceReport
             mctx
-            site
+            (e => tcCode e == TAmbiguousInstance && locKey (tcLoc e) == site)
             (writtenDiag (TcDiag code 1 at msg None None behind))
         else
           noteTypeErrorDetected mctx ()
 
--- Puts [d] in place of the `T-AMBIGUOUS-INSTANCE` recorded at [site], in the
--- module's channel and the sticky one.
-replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
-replaceAmbiguityAt mctx site d =
-  let same e = tcCode e == tcCode d && locKey (tcLoc e) == site
+-- Puts [d] in place of each recorded diagnostic that [same] picks, in the module's
+-- channel and the sticky one.
+replaceReport : ModuleCtx -> (TcDiag -> Bool) -> TcDiag -> Unit
+replaceReport mctx same d =
   let swap e = if same e then d else e
   noteTypeErrorDetected mctx ()
   noteTypeError (_ => tracedError mctx d)

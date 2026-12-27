@@ -3058,7 +3058,8 @@ checkPolicyOf target (given, text) asked entry =
   let fn = entry.enFn
   match analyzeTarget "check-policy" target entry
     Err diags if diags == "no '\{fn}' entry found" =>
-      dieMsg ("rejected. " ++ diags)
+      dieMsg
+        "rejected. \{diags}; `--fn <name>` names the function to check, `transform` by default"
     -- A target `check` refuses has no row to judge: the refusal names what
     -- failed and carries `check`'s own diagnostics.
     Err diags =>

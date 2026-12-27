@@ -30,6 +30,7 @@ import types.publish.{
 }
 import types.registry.{SpellingPop, spMap}
 import types.repr.{Mono, Scheme, IfaceRef, VecObl}
+import types.stored_reads.{StoredRow, addStored, emptyStored, storedRowsOf}
 import types.tc_types.{
   emptyMethodRowUniverse, qualTableOf, qualRows, qualEmpty, GraphCtx(..),
   CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
@@ -61,6 +62,7 @@ public export data PreludeInterface = PreludeInterface {
   piStandaloneNames : OrdMap Unit,
   piInvocationView : PublishedInvocationView,
   piInitOrder : List String,
+  piStoredReads : List StoredRow,
 }
 
 -- The four `GraphRun` values a cache hit restores.
@@ -154,6 +156,7 @@ freezeInterface cross run externs core standalone invocation = PreludeInterface 
   piStandaloneNames = standalone,
   piInvocationView = publishInvocationView invocation,
   piInitOrder = preludeOrderOf cross,
+  piStoredReads = storedRowsOf "core" cross.storedReadsRef.value,
 }
 
 -- The prelude's initialisation order, which core's drain records before any freeze.
@@ -218,6 +221,7 @@ thawInterface _ctx pi =
     coreSchemeObligationsRef = Ref (contextsOf pi.piStandaloneNames pi.piCore),
     crossModuleSchemeOblsQualRef = Ref qualEmpty,
     initOrdersRef = Ref [("core", pi.piInitOrder)],
+    storedReadsRef = Ref (addStored pi.piStoredReads emptyStored),
     foreignSymbolsRef = Ref omEmpty,
   }
   let seed = GraphRunSeed {

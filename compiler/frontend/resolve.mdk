@@ -21,9 +21,9 @@ import support.diag_codes.{DiagCode(..)}
 import string as S
 import char as Char
 import support.foreign_names.{
-  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
-  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, interfaceAliases,
-  libraryRenames
+  exportAliases, preludeAliases, foreignCtorAliases, foreignTypeAliases,
+  foreignValueAliases, haskellCtorAliases, haskellTypeAliases,
+  haskellValueAliases, interfaceAliases, libraryRenames
 }
 import support.stage_count.{stageBump}
 import frontend.ast.{
@@ -112,13 +112,13 @@ import support.ordmap.{
   omSize,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, groupBy, replicate, take, unique, zip}
+import list.{findMap, groupBy, replicate, sort, take, unique, zip}
 import support.opcount.{opBump}
 import frontend.typo_index.{TypoIndex, nearestName, typoIndexOf}
 import support.util.{
-  contains, typoWithin, minI, maxI, listLen, escStr, joinNl, joinWith,
-  lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
-  startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
+  contains, fieldsHelp, typoWithin, minI, maxI, listLen, escStr, joinNl,
+  joinWith, lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy,
+  splitOnChar, startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
 }
 import frontend.ast.{SiblingPair, stripLocE}
 import frontend.visibility.{
@@ -293,8 +293,10 @@ public export data ResError =
   -- interface, which differ where the name is another language's
   | InterfaceAsType String String (Option Loc)
   | UnknownEffect String (Option Loc)
-  | UnknownField String (Option Loc)
-  | FieldNotInRecord String String (Option Loc)
+  -- The field, with what to write instead.
+  | UnknownField String (Option String) (Option Loc)
+  -- The field, the constructor it is written on, and what to write instead.
+  | FieldNotInRecord String String (Option String) (Option Loc)
   -- `C { e | f = v }` where the constructor `C` declares no named field
   | UpdateOfPositionalCtor String (Option Loc)
   -- a record pattern `C { a, b }` of a constructor whose arguments are positional
@@ -316,6 +318,9 @@ public export data ResError =
   -- name, imported module: the module does not export the name, and the
   -- prelude binds it in every module
   | PreludeNameImport String String (Option Loc)
+  -- An import of another language's name for a value of the prelude: the name, the
+  -- prelude's name for it, and the module.
+  | PreludeNameMeant String String String (Option Loc)
   | NoExportedConstructors String String (Option Loc) (Option (String, TypeDeclKind))
   -- type, owning module; trailing option = the type's declaring module and
   -- the kind of declaration it has there (`typeDeclOf`), None when no surface
@@ -336,6 +341,8 @@ public export data ResError =
   -- Ruled a reject, not a warning (#3314) — the fix is `T(..)` to bring the
   -- type's constructors in as a set, or an aliased `Alias.Ctor` reference.
   | AbstractCtorImport String String String (Option Loc)
+  -- A field, the type that has it, and the module that exports the type abstractly.
+  | AbstractFieldUse String String String (Option Loc)
   -- ctor name as written, owning type, owning module: a selective member list
   -- names a constructor of a type the module exports abstractly
   -- (`export data`, no `public`).  The ctor exists but is withheld.
@@ -577,6 +584,8 @@ resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
 resImportHelp (UnboundVariableIsField n owner _) =
   Some
     "`\{n}` is a field of `\{owner}`, and a field is read from its record, as in `x.\{n}`"
+resImportHelp (UnknownField _ help _) = help
+resImportHelp (FieldNotInRecord _ _ help _) = help
 resImportHelp (UnknownType "IO" _ None) =
   Some
     "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`"
@@ -696,8 +705,8 @@ resErrorLoc (UnboundQualifier _ _ e) = resErrorLoc e
 resErrorLoc (Repeated e _) = resErrorLoc e
 resErrorLoc (InterfaceAsType _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
-resErrorLoc (UnknownField _ l) = l
-resErrorLoc (FieldNotInRecord _ _ l) = l
+resErrorLoc (UnknownField _ _ l) = l
+resErrorLoc (FieldNotInRecord _ _ _ l) = l
 resErrorLoc (UpdateOfPositionalCtor _ l) = l
 resErrorLoc (PatternOfPositionalCtor _ _ l) = l
 resErrorLoc (DuplicateDefinition _ _ l) = l
@@ -709,12 +718,14 @@ resErrorLoc (PrivateNameAccess _ _ l _) = l
 resErrorLoc (PrivateNameElsewhere _ _ _ l) = l
 resErrorLoc (UnexportedName _ _ l) = l
 resErrorLoc (PreludeNameImport _ _ l) = l
+resErrorLoc (PreludeNameMeant _ _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
 resErrorLoc (SettledConstructors _ _ _ l) = l
 resErrorLoc (BareCtorImport _ _ _ l) = l
 resErrorLoc (AbstractCtorImport _ _ _ l) = l
+resErrorLoc (AbstractFieldUse _ _ _ l) = l
 resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
 resErrorLoc (AbstractCtorUnbound _ _ l) = l
@@ -1253,8 +1264,21 @@ unknownCtorErrors env n cur = match ctorHomes env n
     emptyScope
     q
     member => [TypeAsQualifier q member True cur]
-  [] => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
+  [] => match withheldCtorOf env n
+    Some (t, m) => [AbstractCtorImport n t m cur]
+    None => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
+
+-- The type and the module of a constructor [n] that a module the file imports
+-- declares and exports abstractly.
+withheldCtorOf : Env -> String -> Option (String, String)
+withheldCtorOf env n =
+  findMap
+    (row => do
+      exp <- env.exportsOf (fst row)
+      t <- lookupAssoc n exp.expAbstractCtors
+      pure (t, fst row))
+    env.importedModuleValues
 
 -- (declaring module, type) for each type with a constructor [n] that a module
 -- the file imports exports.  The import of the module was made for another of
@@ -1415,10 +1439,25 @@ fieldVerdict cur env name owner fname =
   let owners = ownersOf fname env.fieldOwnersIdx
   if anyList (== owner) owners then
     []
-  else if all (o => fst o == fst owner) owners then
-    [UnknownField fname cur]
   else
-    [FieldNotInRecord fname name cur]
+    let help = match fieldsOwnedBy owner env.fieldOwnersIdx
+      [] => None
+      fields => Some (fieldsHelp name (nearestAmong fields fname) fields)
+    if all (o => fst o == fst owner) owners then
+      [UnknownField fname help cur]
+    else
+      [FieldNotInRecord fname name help cur]
+
+-- The fields registered to [owner], sorted. Read on the error path only.
+fieldsOwnedBy : (String, String) ->
+  HM.HashMap String (List (String, String)) ->
+  List String
+fieldsOwnedBy owner idx =
+  sort
+    (filterMap
+      ((field, owners) =>
+        if anyList (== owner) owners then Some field else None)
+      (HM.entries idx))
 
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recFieldSub _ _ (RecPatField _ _ _ None) = []
@@ -1753,8 +1792,9 @@ unexportedBareErrors cur env scope n = match renamedIn env n
       [UnboundVariableIsModule n cur]
     else if isSome (lookupAssoc n foreignKeywordNotes) then
       [UnboundVariable n cur None]
-    else match ownersOf n env.fieldOwnersIdx
-      (owner, "") :: _ => [UnboundVariableIsField n owner cur]
+    else match (ownersOf n env.fieldOwnersIdx, withheldCtorOf env n)
+      ((owner, "") :: _, _) => [UnboundVariableIsField n owner cur]
+      (_, Some (t, m)) => [AbstractCtorImport n t m cur]
       _ => [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
@@ -2952,8 +2992,26 @@ recUpdateField cur env scope (FieldAssign fname v) =
 
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
-  [] => [UnknownField fname cur]
+  [] => match withheldFieldOf env fname
+    Some (t, m) => [AbstractFieldUse fname t m cur]
+    None =>
+      let known = sort (HM.keys env.fieldOwnersIdx)
+      let help =
+        map (sug => "did you mean `\{sug}`?") (nearestAmong known fname)
+      [UnknownField fname help cur]
   _ => []
+
+-- The type and the module of a field [n] that a module the file imports
+-- declares under a type it exports abstractly.
+withheldFieldOf : Env -> String -> Option (String, String)
+withheldFieldOf env n =
+  findMap
+    (row => do
+      exp <- env.exportsOf (fst row)
+      c <- lookupAssoc n (exp.abstractFields ())
+      t <- lookupAssoc c exp.expAbstractCtors
+      pure (t, fst row))
+    env.importedModuleValues
 
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkSection _ _ _ (SecBare _ _) = []
@@ -4058,8 +4116,8 @@ resErrorSexp (UnboundQualifier _ _ e) = resErrorSexp e
 resErrorSexp (Repeated e _) = resErrorSexp e
 resErrorSexp (InterfaceAsType n _ _) = "(UnknownType " ++ escStr n ++ ")"
 resErrorSexp (UnknownEffect n _) = "(UnknownEffect " ++ escStr n ++ ")"
-resErrorSexp (UnknownField n _) = "(UnknownField " ++ escStr n ++ ")"
-resErrorSexp (FieldNotInRecord f r _) =
+resErrorSexp (UnknownField n _ _) = "(UnknownField " ++ escStr n ++ ")"
+resErrorSexp (FieldNotInRecord f r _ _) =
   "(FieldNotInRecord \{escStr f} \{escStr r})"
 resErrorSexp (UpdateOfPositionalCtor c _) =
   "(UpdateOfPositionalCtor \{escStr c})"
@@ -4081,6 +4139,8 @@ resErrorSexp (PrivateNameAccess n m _ _) =
 resErrorSexp (PrivateNameElsewhere n m ms _) =
   "(PrivateNameElsewhere \{escStr n} \{escStr m} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnexportedName n m _) = "(UnexportedName \{escStr n} \{escStr m})"
+resErrorSexp (PreludeNameMeant n _ m _) =
+  "(PreludeNameMeant \{escStr n} \{escStr m})"
 resErrorSexp (PreludeNameImport n m _) =
   "(PreludeNameImport \{escStr n} \{escStr m})"
 resErrorSexp (NoExportedConstructors n m _ _) =
@@ -4093,6 +4153,8 @@ resErrorSexp (SettledConstructors n m d _) =
   "(SettledConstructors \{escStr n} \{escStr m} \{escStr d})"
 resErrorSexp (BareCtorImport n t _ _) =
   "(BareCtorImport \{escStr n} \{escStr t})"
+resErrorSexp (AbstractFieldUse n t m _) =
+  "(AbstractFieldUse \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (AbstractCtorImport n t m _) =
   "(AbstractCtorImport \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (TypeOnlyCtor n t m _) =
@@ -4380,8 +4442,8 @@ ppResError (UnknownEffect n _) =
     "unknown effect `\{n}`: the `Mut` and `Panic` purity labels were removed; delete the annotation"
   else
     "unknown effect `\{n}`"
-ppResError (UnknownField n _) = "unknown field `\{n}`"
-ppResError (FieldNotInRecord f r _) = "no field `\{f}` in `\{r}`"
+ppResError (UnknownField n _ _) = "unknown field `\{n}`"
+ppResError (FieldNotInRecord f r _ _) = "no field `\{f}` in `\{r}`"
 ppResError (UpdateOfPositionalCtor c _) =
   "`\{c}` has no named fields, so `\{c} { … | … }` has nothing to update; to apply `\{c}` to an updated record, put the update in parentheses: `\{c} ({ … | … })`"
 ppResError (PatternOfPositionalCtor c fields _) =
@@ -4408,6 +4470,8 @@ ppResError (PrivateNameAccess n m _ _) = "module `\{m}` has no export `\{n}`"
 ppResError (PrivateNameElsewhere n m _ _) = "module `\{m}` has no export `\{n}`"
 ppResError (UnexportedName n m _) =
   "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
+ppResError (PreludeNameMeant n sug m _) =
+  "module `\{m}` has no export `\{n}`: it is `\{sug}` in Medaka, which is in the prelude and needs no import"
 ppResError (PreludeNameImport n m _) =
   "module `\{m}` has no export `\{n}`: `\{n}` is in the prelude, so every module has it without an import; delete it from this import"
 ppResError (NoExportedConstructors n m _ via) = match via
@@ -4435,6 +4499,8 @@ ppResError (NewtypeCtorUnbound n _) =
 ppResError (AbstractCtorUnbound n m _) =
   "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
 ppResError (CtorTypeNotImported n _ _) = "unknown constructor `\{n}`"
+ppResError (AbstractFieldUse n t m _) =
+  "`\{n}` is a field of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -4629,8 +4695,8 @@ resErrorCode (UnboundQualifier _ _ e) = resErrorCode e
 resErrorCode (Repeated e _) = resErrorCode e
 resErrorCode (InterfaceAsType _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
-resErrorCode (UnknownField _ _) = RUnknownField
-resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord
+resErrorCode (UnknownField _ _ _) = RUnknownField
+resErrorCode (FieldNotInRecord _ _ _ _) = RFieldNotInRecord
 resErrorCode (UpdateOfPositionalCtor _ _) = RFieldNotInRecord
 resErrorCode (PatternOfPositionalCtor _ _ _) = RUnknownField
 resErrorCode (DuplicateDefinition _ _ _) = RDuplicateDef
@@ -4642,12 +4708,14 @@ resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
 resErrorCode (PrivateNameElsewhere _ _ _ _) = RPrivateName
 resErrorCode (UnexportedName _ _ _) = RPrivateName
 resErrorCode (PreludeNameImport _ _ _) = RPrivateName
+resErrorCode (PreludeNameMeant _ _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
 resErrorCode (SettledConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (BareCtorImport _ _ _ _) = RBareCtorImport
 resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
+resErrorCode (AbstractFieldUse _ _ _ _) = RUnknownField
 resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
 resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
@@ -5542,10 +5610,14 @@ resolveModuleG = resolveModuleUnder False
 
 -- A name a module does not export may be one the prelude binds: the import was
 -- written for a name that needs none, and the nearest export of the module is
--- no help then.
+-- no help then.  So may another language's name for one, which no export answers.
 preludeNameImport : PreludeNames -> ResError -> ResError
-preludeNameImport prelude (PrivateNameAccess n m loc _)
+preludeNameImport prelude (e@(PrivateNameAccess n m loc sug))
   | preludeBinds prelude n = PreludeNameImport n m loc
+  | any (row => fst row == n && Some (snd row) == sug) (exportAliases m) = e
+  | otherwise = match lookupAssoc n preludeAliases
+    Some meant if preludeBinds prelude meant => PreludeNameMeant n meant m loc
+    _ => e
 preludeNameImport _ e = e
 
 resolveModuleUnder : Bool ->

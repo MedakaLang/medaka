@@ -32,11 +32,11 @@ import frontend.resolved_check.{
   refFaultMessage,
 }
 import frontend.ast.{
-  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), NameRef(..),
-  Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
-  Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..), UseMember(..),
-  UsePath(..), Variant(..), identModule, identityName, ifaceIdentity, mkIdent,
-  orElseLoc
+  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), EvId,
+  NameRef(..), Route, Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..),
+  Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..),
+  UseMember(..), UsePath(..), Variant(..), identModule, identityName,
+  ifaceIdentity, mkIdent, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -111,15 +111,18 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
+  lookupAssoc,
   orElseOpt,
   reverseL,
   zipL,
   preludeModuleId,
 }
 import types.tc_occurrence.{argDispatchIndicesById}
+import types.stored_reads.{valueOwner}
 import types.tc_init.{
-  InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
-  initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
+  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
+  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
+  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -202,7 +205,8 @@ import types.tc_groups.{
   quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
+  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, ordinalSentinelMsg,
+  topLevelEffectMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
@@ -215,6 +219,7 @@ import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
 import list.{findMap, last, partition, take, updateAt}
+import string.{splitOnce, stripPrefix}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
   leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
@@ -3707,22 +3712,6 @@ initStepOf rules key seed bindings marked mctx envs =
   let cross = mctx.mcGraph.crossRun
   let older = listLen cross.initOrdersRef.value
   cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
-  if bindsValue marked then
-    valueInitStep rules key older seed bindings marked mctx envs
-  else
-    _ => ([], identity)
-
--- `initStepOf` for a module that binds a value, whose order row has [older] rows below it.
-valueInitStep : InitRules ->
-  String ->
-  Int ->
-  ModuleSeed ->
-  ModuleBindings ->
-  List Decl ->
-  ModuleCtx ->
-  DeclEnvs ->
-  InitStep
-valueInitStep rules key older seed bindings marked mctx envs =
   let inputs =
     initInputsAt
       key
@@ -3733,6 +3722,55 @@ valueInitStep rules key older seed bindings marked mctx envs =
       envs
       binopDispatchMethod
       unopMethod
+      (calleeOwnerOf mctx key marked)
+  let defs = storedDefsOf inputs
+  let declarers = inputs.iiMethodIfaces
+  let facts table = storedFactsAt key declarers envs table
+  let store solved =
+    cross.storedReadsRef :=
+      storeRowsOf key solved (facts cross.storedReadsRef.value) defs
+  if bindsValue marked then
+    let decide = valueInitStep rules key older inputs mctx.mcLoc
+    solved =>
+      store solved
+      decide solved (facts cross.storedReadsRef.value)
+  else
+    solved =>
+      store solved
+      ([], identity)
+
+-- The owner the stored row of a constrained callee is under (`stored_reads.valueOwner`),
+-- by the name a call in module [mid] writes: an import's declaration, through a rename,
+-- a re-export or `import m as A`, or the prelude's own binding.
+export
+calleeOwnerOf : ModuleCtx -> String -> List Decl -> String -> Option String
+calleeOwnerOf mctx mid marked =
+  let aliases = aliasImports marked
+  let core = mctx.mcGraph.crossRun.coreSchemeObligationsRef.value
+  let aliased name = do
+    (alias, member) <- splitOnce "." name
+    source <- lookupAssoc alias aliases
+    if source == preludeModuleId then
+      Some (preludeModuleId, member)
+    else
+      lookupAssoc member (importerDefiners mctx.mcGraph mid source)
+  let prelude name =
+    let bare = optionOr name (stripPrefix "$core." name)
+    if omHasKey bare core then Some (preludeModuleId, bare) else None
+  let definition name =
+    orElse (orElse (qualConstraintKey mctx name) (aliased name)) (prelude name)
+  name => map ((definer, n) => valueOwner definer n) (definition name)
+
+-- `initStepOf` for a module that binds a value, whose order row has [older] rows below it.
+valueInitStep : InitRules ->
+  String ->
+  Int ->
+  InitInputs ->
+  Option Loc ->
+  (EvId -> Option (List Route)) ->
+  StoredFacts ->
+  (List TcDiag, List (String, List String) -> List (String, List String))
+valueInitStep rules key older inputs at =
   let graph = initValueGraphOf inputs
   let purity = { inputs |
     iiDecls = [],
@@ -3741,27 +3779,43 @@ valueInitStep rules key older seed bindings marked mctx envs =
     iiCalleeIfaces = omEmpty,
     iiImportedValues = omEmpty,
     iiConstrained = omEmpty,
+    iiCalleeOwner = _ => None,
+    iiMethodOrigin = identity,
   }
-  let at = mctx.mcLoc
   let decide g =
     let (violations, order) = match rules
       CheckRules => initRulesAndOrder purity g
       OrderOnly => ([], initOrder g)
-    (map (initViolationDiag at) violations, placeOrderRow older (key, order))
+    (
+      map (initViolationDiag purity.iiSchemes at) violations,
+      placeOrderRow older (key, order),
+    )
   match narrowablePart graph
     None =>
       let decided = decide graph
-      _ => decided
-    Some part => solved => decide (narrowSolvedSites solved part)
+      _ _ => decided
+    Some part => solved facts => decide (narrowSolvedSites solved facts part)
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
-initViolationDiag : Option Loc -> InitViolation -> TcDiag
-initViolationDiag at violation =
-  let (code, loc, msg) = match violation
-    ImpureValue name row loc =>
-      (TToplevelEffect, loc, topLevelEffectMsg name row)
-    CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
-  TcDiag code 1 (orElseLoc loc at) msg None None TcAlone
+initViolationDiag : OrdMap Scheme -> Option Loc -> InitViolation -> TcDiag
+initViolationDiag _ at (ImpureValue name row loc) =
+  TcDiag
+    TToplevelEffect
+    1
+    (orElseLoc loc at)
+    (topLevelEffectMsg name row)
+    None
+    None
+    TcAlone
+initViolationDiag schemes at (CyclicValue name path others loc) =
+  TcDiag
+    TCyclicValue
+    1
+    (orElseLoc loc at)
+    (cyclicValueMsg name path others)
+    (Some (cyclicValueHelp name (map schemeMono (omLookup name schemes))))
+    None
+    TcAlone
 
 -- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
 placeOrderRow : Int ->

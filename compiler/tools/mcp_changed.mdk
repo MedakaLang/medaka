@@ -27,7 +27,7 @@ import string.{
   stripSuffix, trim
 }
 import support.path.{baseOf, canonicalOrSelf, dirOf}
-import support.util.{gitAsksOnly}
+import support.util.{gitAsksOnly, joinWith}
 import tools.agent_symbols.{
   Coverage(..), Session, Source(..), coverageOf, isCurrent, openSnapshot,
   pathInSnapshot, projectSources, rootOf, secondPaths, snapshotRoot, sourceText
@@ -51,7 +51,9 @@ changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 -- new.  [chManifests] are the manifests (`medaka.toml`) that differ, are new or
 -- are gone: a manifest decides the target and the dependencies of every file of
 -- its project, so a change to one is a change to them all, and with it gone the
--- files it held are another project's or programs of their own.  [chAdded] are
+-- files it held are another project's or programs of their own.  [chReached]
+-- are those among them that do not differ and are judged as if they did, each
+-- with why (`manifestsReaching`).  [chAdded] are
 -- the manifests among them that are new: one takes the files under it out of
 -- the project above.  [chFreed] are the files under the directory of one that
 -- is gone.
@@ -74,6 +76,7 @@ changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 public export data Change = Change {
   chFiles : List String,
   chManifests : List String,
+  chReached : List (String, String),
   chAdded : List String,
   chFreed : List String,
   chGone : List String,
@@ -146,7 +149,8 @@ changedSince dir since =
             && not (any (== path) submodules))
         listed
     -- git lists the files of a repository of its own, and follows no link.
-    inRepos <- traverse sourcesUnder repos
+    let within = flatMap (reposWithin mostNested) repos
+    inRepos <- traverse sourcesUnder within
     let paths =
       unique (sort (listed ++ flatMap snd reaching ++ flatMap identity inRepos))
     let gone = filter (path => importable path && isGone path) paths
@@ -178,7 +182,20 @@ changedSince dir since =
     -- directory reads another package now, or none.  A manifest that was
     -- edited can be another package as well, under another name.
     let edited = map dirAt (filter isManifest paths)
-    naming <- manifestsReaching dir held (unique (sort (packages ++ edited)))
+    -- A submodule that is checked out holds manifests git lists nothing of
+    -- from here.
+    let inside =
+      flatMap manifestsInside (flatMap (reposWithin mostNested) submodules)
+    let from = Since { snHome = above, snRev = since }
+    reaching <- manifestsReaching
+      dir
+      from
+      inside
+      held
+      (unique (sort (packages ++ edited)))
+    -- Every file of a repository of its own that differs is taken as changed,
+    -- and so is every manifest in it.
+    let naming = withThoseIn reaching (flatMap manifestsInside within)
     -- A file of the project above the directory can import through such a
     -- path as well as one under it.
     let project = if isEmpty names then None else projectAbove dir
@@ -190,11 +207,18 @@ changedSince dir since =
       Some (up, below) =>
         path => option path under (stripPrefix "\{up}/\{below}/" path)
       None => identity
-    let counted = unique (sort (filter isManifest paths ++ naming))
+    let differs = filter isManifest paths ++ governing
+    let counted = unique (sort (filter isManifest paths ++ map fst naming))
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
       chManifests =
         counted ++ filter (above => not (any (== above) counted)) governing,
+      chReached =
+        filter
+          (reached =>
+            not (any (== fst reached) differs)
+              && not (editedInPlace from (fst reached)))
+          naming,
       chAdded = fresh,
       chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
       chGone = gone,
@@ -260,6 +284,14 @@ linkMode = "120000"
 
 gitlinkMode : String
 gitlinkMode = "160000"
+
+-- The modes of a commit's entry that is a directory, and of one that is a
+-- file.
+treeMode : String
+treeMode = "040000"
+
+fileModes : List String
+fileModes = ["100644", "100755"]
 
 -- The path of a `git ls-files -s` entry of the mode [mode].
 entryOf : String -> String -> Option String
@@ -542,24 +574,103 @@ manifestsAbove dir = match gitSays dir "--show-cdup"
     go (dirAbove dir) (count (== "..") (split "/" up))
   None => []
 
--- The manifests whose build reads a path that is one of [places] or under
--- one, or is one of [packages].  Two searches give them:
+-- Whether [path] is a directory, with no manifest of its own, that the commit
+-- [since] does not hold: one git does not track, or does not see (an empty
+-- one), or that came since.
+newDirectory : Since -> String -> <IO> Bool
+newDirectory since path =
+  isDirectory path
+    && not (fileExists "\{path}/medaka.toml")
+    && not (heldAs [treeMode, gitlinkMode, linkMode] since path)
+
+-- The entry of the directory [at] that shadows a dependency named [name] and
+-- that the commit [since] does not hold: the directory of that name, or the
+-- module `<name>.mdk`, as the loader looks for them (`shadowedBy`).
+newEntry : Since -> String -> String -> <IO> Option String
+newEntry since at name =
+  let sub = if at == "." then name else "\{at}/\{name}"
+  let file = "\{sub}.mdk"
+  if fileExists file && not (heldAs (linkMode :: fileModes) since file) then
+    Some file
+  else if newDirectory since sub then
+    Some sub
+  else
+    None
+
+-- Whether the commit [since] holds an entry of one of [modes] at [path].  A
+-- link it holds there counts whatever the link stood for.
+heldAs : List String -> Since -> String -> <IO> Bool
+heldAs modes since path = match revisionAt since (dirAt path)
+  None => False
+  Some commit =>
+    let asked = ["ls-tree", "-z", commit, "--", baseOf path]
+    match gitNames (dirAt path) asked
+      Ok (entry :: _) => any (mode => startsWith "\{mode} " entry) modes
+      _ => False
+
+-- The commit a change is counted from: [snRev], in the repository whose top
+-- directory is [snHome].
+data Since = Since { snHome : String, snRev : String }
+
+-- The commit that [since] stands for in the repository the directory [at] is
+-- in: itself in its own repository, and the commit recorded there in a
+-- repository that one records as its own.  A repository no other records is
+-- asked for `HEAD`.  None where that commit records no such repository, or
+-- [at] is in none.
+revisionAt : Since -> String -> <IO> Option String
+revisionAt since at = do
+  top <- gitSays at "--show-toplevel"
+  revisionIn since (canonicalOrSelf top)
+
+revisionIn : Since -> String -> <IO> Option String
+revisionIn since top =
+  if top == since.snHome then
+    Some since.snRev
+  else match gitSays top "--show-superproject-working-tree"
+    Some outer if outer /= "" && canonicalOrSelf outer /= top => do
+      let over = canonicalOrSelf outer
+      let inOuter = optionOr top (stripPrefix "\{over}/" top)
+      commit <- revisionIn since over
+      match gitNames over ["ls-tree", "-z", commit, "--", inOuter]
+        Ok (entry :: _) => recordedCommit entry
+        _ => None
+    _ => Some "HEAD"
+
+-- The commit a `git ls-tree` entry records for a repository of its own.
+recordedCommit : String -> Option String
+recordedCommit entry = match split " " (option entry fst (splitOnce "\t" entry))
+  [mode, _, commit] if mode == gitlinkMode => Some commit
+  _ => None
+
+-- The manifests whose project is judged as if they had changed, each with
+-- why.  A package's name and its own dependencies, and the directories that
+-- have the name of one, are judged in every build that reaches the package,
+-- whether or not a file imports it.  Three searches give them:
 --
---   * a manifest under [dir] that writes such a path in quotes, read from the
---     manifest's directory, as a dependency's directory is written;
---   * a manifest under [dir], or above it inside its git repository, whose
---     dependencies lead to such a path through any number of packages.  The
---     dependencies are read from each package's manifest where it is, as a
---     load reads them, so a package git does not list is still passed
---     through.  A package's name and its own dependencies are judged in
---     every build that reaches it, whether or not a file imports it.
+--   * a manifest under [dir] that writes, in quotes, a path which read from
+--     the manifest's directory is one of [places] or under one, or is one of
+--     [packages], as a dependency's directory is written;
+--   * a manifest asked whose dependencies lead to such a path through any
+--     number of packages;
+--   * a manifest asked whose build has a directory or a module named like a
+--     dependency which the commit [since] does not hold (`newEntry`): in the
+--     package that declares the dependency, or in the manifest's own
+--     directory.
+--
+-- The manifests asked are those under [dir], those of [inside] (the ones in a
+-- repository of its own that git lists nothing of), and those above [dir]
+-- inside its git repository.  The dependencies are read from each package's
+-- manifest where it is, as a load reads them, so a package git does not list
+-- is still passed through.
 manifestsReaching : String ->
+  Since ->
   List String ->
   List String ->
-  <IO> Result String (List String)
-manifestsReaching _ [] [] = Ok []
-manifestsReaching dir places packages =
+  List String ->
+  <IO> Result String (List (String, String))
+manifestsReaching dir since inside places packages =
   let here = canonicalOrSelf "."
+  let quiet = isEmpty places && isEmpty packages
   let under base path = if startsWith "/" path then path else "\{base}/\{path}"
   let from base path = normalize (under base path)
   -- A directory is the same one under each of its spellings, so a path is
@@ -571,10 +682,11 @@ manifestsReaching dir places packages =
   let within = flatMap spellings places
   let exactly = flatMap spellings packages
   let names path =
-    any
-      (spelled =>
-        any (== spelled) exactly || any (mark => isUnder mark spelled) within)
-      (spellings path)
+    not quiet
+      && any
+        (spelled =>
+          any (== spelled) exactly || any (mark => isUnder mark spelled) within)
+        (spellings path)
   -- The dependencies are the ones the loader reads from the manifest.  Any
   -- other quoted text of it is taken as a path as well, which only adds.
   let writes manifest =
@@ -582,15 +694,21 @@ manifestsReaching dir places packages =
     let quoted = match readFile manifest
       Ok text => filter (/= "") (quotedTexts text)
       Err _ => []
-    any (dep => names (snd dep)) (readDeps (dirAt manifest))
-      || any (text => names (under home text)) quoted
+    not quiet
+      && (any (dep => names (snd dep)) (readDeps (dirAt manifest))
+        || any (text => names (under home text)) quoted)
   -- The packages the manifests asked lead to, each read once: its
-  -- dependencies, the packages that depend on it, and whether a spelling it
-  -- is written under is such a path.
+  -- dependencies and their names, the packages that depend on it, whether a
+  -- spelling it is written under is such a path, and the new entry in it
+  -- that has the name of one of its dependencies.
   let resolved = hmNew ()
   let depsOf = hmNew ()
+  let declared = hmNew ()
   let readers = hmNew ()
+  let called = hmNew ()
+  let everyName = Ref []
   let found = Ref []
+  let clashed = Ref []
   let visit package = match hmGet package resolved
     Some real => real
     None =>
@@ -599,7 +717,18 @@ manifestsReaching dir places packages =
       if names package then found := real :: !found
       if isNone (hmGet real depsOf) then
         hmSet real [] depsOf
-        let deps = map (dep => visit (snd dep)) (readDeps package)
+        let lines = readDeps package
+        hmSet real (map fst lines) declared
+        each
+          (name =>
+            if isNone (hmGet name called) then
+              hmSet name () called
+              everyName := name :: !everyName)
+          (map fst lines)
+        match filterMap (newEntry since package) (map fst lines)
+          entry :: _ => clashed := (real, entry) :: !clashed
+          [] => ()
+        let deps = map (dep => visit (snd dep)) lines
         hmSet real deps depsOf
         each
           (dep => hmSet dep (real :: optionOr [] (hmGet dep readers)) readers)
@@ -612,28 +741,125 @@ manifestsReaching dir places packages =
     if isNone (hmGet real leading) then
       hmSet real () leading
       each spread (optionOr [] (hmGet real readers))
+  -- The entry with a dependency's name that a package has or reaches, by one
+  -- walk back from each package that has one.
+  let clashOf = hmNew ()
+  let spreadClash entry real =
+    if isNone (hmGet real clashOf) then
+      hmSet real entry clashOf
+      each (spreadClash entry) (optionOr [] (hmGet real readers))
+  -- The names of the dependencies declared in the build of the package at
+  -- [home], which is walked only for a package that has a candidate.
+  let namesFrom home =
+    let met = hmNew ()
+    let go real =
+      if isSome (hmGet real met) then
+        []
+      else
+        hmSet real () met
+        optionOr [] (hmGet real declared)
+          ++ flatMap go (optionOr [] (hmGet real depsOf))
+    go home
+  let clashText entry =
+    "\{entry} has the name of a dependency, and the commit \{since.snRev} does not hold it"
   map
     (listed =>
       let below =
         map (name => if dir == "." then name else "\{dir}/\{name}") listed
       let written = filter writes below
-      let asked = below ++ manifestsAbove dir
+      let asked = below ++ inside ++ manifestsAbove dir
       let homes = map (manifest => (manifest, visit (dirAt manifest))) asked
       each spread !found
+      each (pair => spreadClash (snd pair) (fst pair)) (reverse !clashed)
       let leads home =
         any
           (dep => isSome (hmGet dep leading))
           (optionOr [] (hmGet home depsOf))
-      written
-        ++ map
-          fst
-          (filter
-            (asked => not (any (== fst asked) written) && leads (snd asked))
-            homes))
-    (gitNames dir [
-      "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-      "medaka.toml", "*/medaka.toml"
-    ])
+      -- An entry of the build's own root shadows a dependency declared
+      -- anywhere in the build, which a root with no dependency has none of.
+      let rootClash manifest home =
+        let fresh =
+          if isEmpty (optionOr [] (hmGet home depsOf)) then
+            []
+          else
+            filterMap
+              (name =>
+                map
+                  (entry => (name, entry))
+                  (newEntry since (dirAt manifest) name))
+              !everyName
+        match fresh
+          [] => None
+          hits =>
+            let reached = namesFrom home
+            map
+              (hit => clashText (snd hit))
+              (head (filter (hit => any (== fst hit) reached) hits))
+      let why entry =
+        let (manifest, home) = entry
+        if any (== manifest) written then
+          Some (
+            manifest,
+            "it writes a path named above or the directory of a changed manifest",
+          )
+        else match hmGet home clashOf
+          Some shadow => Some (manifest, clashText shadow)
+          None =>
+            if leads home then
+              Some (
+                manifest,
+                "its dependencies lead to a path named above or to the package of a changed manifest",
+              )
+            else
+              map (text => (manifest, text)) (rootClash manifest home)
+      filterMap why homes)
+    (gitNames dir listedManifests)
+
+-- [reaching], and each of [manifests] it does not hold, which are those of
+-- the repositories of their own that differ.
+withThoseIn : List (String, String) -> List String -> <IO> List (String, String)
+withThoseIn reaching manifests =
+  let reached = hmNew ()
+  each (entry => hmSet (fst entry) () reached) reaching
+  reaching
+    ++ map
+      (manifest =>
+        (manifest, "it is in a git repository of its own that differs"))
+      (filter (manifest => isNone (hmGet manifest reached)) manifests)
+
+-- The manifests git lists in the repository of its own at [repo].
+manifestsInside : String -> <IO> List String
+manifestsInside repo = match gitNames repo listedManifests
+  Ok found => map (name => "\{repo}/\{name}") found
+  Err _ => []
+
+-- The repository of its own at [repo], and those it records as its own in
+-- turn, [depth] of them deep at most.
+reposWithin : Int -> String -> <IO> List String
+reposWithin depth repo =
+  if depth <= 0 || not (isRepository repo) then
+    []
+  else
+    let nested = match gitNames repo ["ls-files", "-s", "-z"]
+      Ok indexed =>
+        map
+          (name => "\{repo}/\{name}")
+          (filterMap (entryOf gitlinkMode) indexed)
+      Err _ => []
+    repo :: flatMap (reposWithin (depth - 1)) nested
+
+-- How many repositories deep, one inside the next, files and manifests are
+-- looked for.
+mostNested : Int
+mostNested = 8
+
+-- The manifests git lists under the directory it is run in: tracked, or not
+-- tracked and not ignored.
+listedManifests : List String
+listedManifests = [
+  "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+  "medaka.toml", "*/medaka.toml"
+]
 
 -- [path] as the system resolves it, as far as it exists: a directory that is
 -- gone is still under the directory its path led to, with every link before
@@ -662,6 +888,7 @@ changeOf : List String -> List String -> Change
 changeOf files manifests = Change {
   chFiles = files,
   chManifests = manifests,
+  chReached = [],
   chAdded = [],
   chFreed = [],
   chGone = [],
@@ -786,6 +1013,22 @@ nearestAbove since up levels =
       (Ok [], Ok []) => nearestAbove since (dirAbove up) (levels - 1)
       (Ok _, Ok _) => [manifest]
       _ => []
+
+-- Whether the file at [path] differs, now or from the commit [since], in the
+-- repository it is in, which is another one than the working directory's for
+-- a file inside a submodule, and lists a file above the working directory
+-- that the changed names leave out.
+editedInPlace : Since -> String -> <IO> Bool
+editedInPlace since path =
+  let at = dirAt path
+  let now = gitNames at ["status", "--porcelain", "-z", "--", baseOf path]
+  let sinceThen = match revisionAt since at
+    Some commit =>
+      gitNames at ["diff", "--name-only", "-z", commit, "--", baseOf path]
+    None => Err "the commit does not record the repository"
+  match (now, sinceThen)
+    (Ok [], Ok []) => False
+    _ => True
 
 isManifest : String -> Bool
 isManifest path = path == "medaka.toml" || endsWith "/medaka.toml" path
@@ -939,6 +1182,7 @@ checkWithDependents session toolchain limit within dir change =
       ++ map
         (path => "\{path} is a directory now, and was not one.")
         change.chTurned
+      ++ reachedLines change.chReached
   let searched = match change.chSearched
     Some project => "in the project at \{project}"
     None => "under the working directory"
@@ -992,6 +1236,15 @@ checkWithDependents session toolchain limit within dir change =
               standAlone file)
           change.chFreed)
     manifests
+  -- The projects whose manifest is taken as changed, with why.
+  let taken = hmNew ()
+  each
+    (reached =>
+      hmSet
+        (canonicalOrSelf (rootOf stdlibDir (dirAt (fst reached))))
+        (snd reached)
+        taken)
+    change.chReached
   let changedRoots = reverse !order
   let changed = hmNew ()
   each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
@@ -1053,7 +1306,13 @@ checkWithDependents session toolchain limit within dir change =
           (optionOr
             Reading { rdPackages = [], rdFiles = [] }
             (hmGet (canonicalOrSelf root) around))
-          (isSome (hmGet (canonicalOrSelf root) governed))
+          (if isNone (hmGet (canonicalOrSelf root) governed) then
+            InPart
+          else
+            option
+              ManifestDiffers
+              TakenAsChanged
+              (hmGet (canonicalOrSelf root) taken))
           (reverse (optionOr [] (hmGet root roots))))
       (changedRoots ++ reverse !readingRoots)
   let several = length reports > 1
@@ -1117,6 +1376,26 @@ isProject stdlibDir root =
 -- and its files that import one.
 data Reading = Reading { rdPackages : List String, rdFiles : List String }
 
+-- Whether every file of a project is checked, and why: its manifest differs,
+-- or is taken as changed for the reason given.
+data Whole = InPart | ManifestDiffers | TakenAsChanged String
+
+-- A line for each reason a manifest is taken as changed, with the manifests it
+-- holds of in the order of their names, the first `mostReachedNamed` of them.
+export
+reachedLines : List (String, String) -> List String
+reachedLines reached =
+  map
+    (why =>
+      let manifests = sort (map fst (filter (pair => snd pair == why) reached))
+      let more = length manifests - mostReachedNamed
+      let rest = if more > 0 then " and \{intToString more} more" else ""
+      "Taken as a changed manifest, since \{why}: \{joinWith ", " (take mostReachedNamed manifests)}\{rest}.")
+    (unique (sort (map snd reached)))
+
+mostReachedNamed : Int
+mostReachedNamed = 20
+
 data ProjectReport = ProjectReport {
   prRoot : String,
   prFiles : List Json,
@@ -1133,10 +1412,16 @@ projectReport : Session ->
   (Option Int, Unit -> <IO> Bool) ->
   String ->
   Reading ->
-  Bool ->
+  Whole ->
   List String ->
   <IO> ProjectReport
-projectReport session toolchain limit (within, mayStart) root reading manifestChanged files =
+projectReport session toolchain limit (within, mayStart) root reading extent files =
+  let manifestChanged = match extent
+    InPart => False
+    _ => True
+  let asWhole = match extent
+    TakenAsChanged _ => "taken as changed"
+    _ => "whose `medaka.toml` changed"
   let stdlibDir = toolchain.tcStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr root (head files))
   let held = filterMap (pathInSnapshot snap) files
@@ -1201,14 +1486,11 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
     if isEmpty importing || not (isEmpty check.skDependents) then "" else ","
   let ofProject = match (length underManifest, isEmpty held)
     (0, _) => []
-    (1, True) => ["the 1 file of the project, whose `medaka.toml` changed"]
-    (n, True) =>
-      ["the \{intToString n} files of the project, whose `medaka.toml` changed"]
-    (1, False) =>
-      ["the 1 other file of the project, whose `medaka.toml` changed"]
-    (n, False) => [
-      "the \{intToString n} other files of the project, whose `medaka.toml` changed",
-    ]
+    (1, True) => ["the 1 file of the project, \{asWhole}"]
+    (n, True) => ["the \{intToString n} files of the project, \{asWhole}"]
+    (1, False) => ["the 1 other file of the project, \{asWhole}"]
+    (n, False) =>
+      ["the \{intToString n} other files of the project, \{asWhole}"]
   let subject =
     join
       ", "
@@ -1300,7 +1582,10 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
             ("root", JString (snapshotRoot snap)),
             ("files", names held),
           ]
-          ++ (if manifestChanged then [("manifestChanged", JBool True)] else [])
+          ++ (match extent
+            InPart => []
+            ManifestDiffers => [("manifestChanged", JBool True)]
+            TakenAsChanged why => [("takenAsChanged", JString why)])
           ++ (if whole then [] else [("fileLimitReached", JBool True)])
           ++ (if isEmpty importing then
             []

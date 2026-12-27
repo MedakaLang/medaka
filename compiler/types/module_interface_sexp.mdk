@@ -14,7 +14,7 @@
 -- the joins it lists (the join is a section tag, not a key field), one line per
 -- section:
 --   (section (joins (<join> ...)) <interface>)   a join is a list of `atom`
---   (module-interface <field> x20)               `ModuleInterface`, field
+--   (module-interface <field> x21)               `ModuleInterface`, field
 --                                                order, less what is below
 -- The header's digest covers the line after it, the index, and nothing else:
 --   (index <n> <high> (carried <length> <sha256>) (entry <joins> <length> <sha256>) ...)
@@ -81,12 +81,13 @@ import types.interface_frame.{
 import types.interface_sexp.{
   Reader, at, atomSExp, decCtorPop, decDataCtors, decDeclared, decDeclaredQual,
   decDispatch, decFunSlots, decFunSlotsQual, decJoins, decMethodSlots,
-  decMethodSlotsQual, decPairAtoms, decRecordPop, pairAtoms, boolNode,
-  bindingUnder, bindingSExp, cDeclaredPrefixSExp, dataVisSExp, ifaceRefSExp,
-  intNode, listOfSExp, listSExp, methodPredicateSlotSExp, misfit, optionOfSExp,
-  optionSExp, pairOfSExp, pairSExp, predicateSlotSExp, pubSchemeUnder,
-  pubSchemeSExp, recordInfoSExp, refuse, spellingPopSExp, tabKeySExp, tagged,
-  tripleSExp, variantSExp, vecOblUnder, vecOblSExp, withoutPaths
+  decMethodSlotsQual, decPairAtoms, decRecordPop, decStoredRows, pairAtoms,
+  boolNode, bindingUnder, bindingSExp, cDeclaredPrefixSExp, dataVisSExp,
+  ifaceRefSExp, intNode, listOfSExp, listSExp, methodPredicateSlotSExp, misfit,
+  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotSExp,
+  pubSchemeUnder, pubSchemeSExp, recordInfoSExp, refuse, spellingPopSExp,
+  storedRowsSExp, tabKeySExp, tagged, tripleSExp, variantSExp, vecOblUnder,
+  vecOblSExp, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
@@ -140,7 +141,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 18
+moduleFormatVersion = 19
 
 fileTag : String
 fileTag = "medaka-module"
@@ -247,7 +248,7 @@ optionList (Some x) = SList [x]
 -- build error here until it has an arm.  The fields the module header notes as
 -- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky storedReads _view _trees) = tagged
   "module-interface"
   [
     modDiagsNode row,
@@ -276,6 +277,7 @@ interfaceNode (ModuleInterface _key _keyText _serial _content row exports _priva
     listSExp (pairSExp SAtom (listSExp intNode)) topIds,
     listSExp (pairSExp SAtom grantNode) grants,
     listSExp (pairSExp SAtom diagNode) sticky,
+    storedRowsSExp storedReads,
   ]
 
 -- What an importer's check observes of [mi], as text: its interface without
@@ -525,7 +527,7 @@ decBinder path node = refuse path node "expected a binder row of five fields"
 -- it: the serial is the receiver's identity for this interface, never the
 -- writer's.  The three fields a file does not hold are read back empty.
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21]) =
   do
     let p = at path "module-interface"
     row <- decModDiags (p 1) n1
@@ -551,6 +553,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 18) n18
     grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
     sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
+    storedReads <- decStoredRows (p 21) n21
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
@@ -578,10 +581,11 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miTopIds = topIds,
       miMethodGrants = grants,
       miSticky = sticky,
+      miStoredReads = storedReads,
       miInvocationView = PublishedInvocationView [] [] [],
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 20)] node
+decInterface _ path node = misfit path [("module-interface", 21)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do

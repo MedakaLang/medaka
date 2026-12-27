@@ -1164,9 +1164,11 @@ parseBody ChunkedBody input pos headerBytes =
 parseBody UntilCloseBody input pos _ =
   Ok (ParsedBody (slice input pos (B.length input)) [] (B.length input))
 
--- The diagnostic each body mode reports for bytes past its own frame.
+-- The diagnostic each body mode reports for bytes past its own frame. A request
+-- has no body that runs until the connection closes, only a response has.
 trailingMessage : BodyMode -> String
-trailingMessage NoBody = "http: unframed or trailing request bytes"
+trailingMessage (NoBody | UntilCloseBody) =
+  "http: unframed or trailing request bytes"
 trailingMessage (FixedBody _) = "http: bytes after framed fixed-length request"
 trailingMessage ChunkedBody = "http: bytes after framed chunked request"
 
@@ -1229,7 +1231,8 @@ buildHead line headers bodyPos headerBytes = do
   Ok (FrameHead line headers mode keepAlive bodyPos headerBytes)
 
 headBodyPhase : FrameHead -> BodyPhase
-headBodyPhase (FrameHead _ _ NoBody _ bodyPos _) = BodyUntil bodyPos
+headBodyPhase (FrameHead _ _ (NoBody | UntilCloseBody) _ bodyPos _) =
+  BodyUntil bodyPos
 headBodyPhase (FrameHead _ _ (FixedBody size) _ bodyPos _) =
   BodyUntil (bodyPos + size)
 headBodyPhase (FrameHead _ _ ChunkedBody _ bodyPos _) =

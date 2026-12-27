@@ -431,8 +431,8 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
       "test/check_policy_fixtures/missing_entry_plugin.mdk"
       "Cache,Log"
       "transform"
-      "rejected. no 'transform' entry found"
-      "rejected. no 'transform' entry found",
+      "rejected. no 'transform' entry found; `--fn <name>` names the function to check, `transform` by default"
+      "rejected. no 'transform' entry found; `--fn <name>` names the function to check, `transform` by default",
   ),
   (
     "io-join-without-net",

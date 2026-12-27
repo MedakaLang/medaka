@@ -1034,12 +1034,12 @@ letBindLoc (LetBind name clauses _ _) = (name, clausesSpanLoc clauses)
 
 -- A local value has no purity violation: its effects are its enclosing body's.
 reportLocalCycle : ModuleCtx -> OrdMap (Option Loc) -> InitViolation -> Unit
-reportLocalCycle mctx locs (CyclicValue name path _) =
+reportLocalCycle mctx locs (CyclicValue name path others _) =
   pushTypeErrorAt
     mctx
     TNonrecValueLet
     (optionOr None (omLookup name locs))
-    (localCyclicValueMsg name path)
+    (localCyclicValueMsg name path others)
 reportLocalCycle _ _ (ImpureValue _ _ _) = ()
 
 -- The span of the first clause's right-hand side, unwrapped nodes included.
@@ -2847,7 +2847,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "letBindLoc" (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "letBindLoc" ((PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesSpanLoc") (EVar "clauses"))))
 (DTypeSig false "reportLocalCycle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "InitViolation") (TyCon "Unit")))))
-(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path"))))
+(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "others") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path")) (EVar "others"))))
 (DFunDef false "reportLocalCycle" (PWild PWild (PCon "ImpureValue" PWild PWild PWild)) (ELit LUnit))
 (DTypeSig false "clausesSpanLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "clausesSpanLoc" ((PList)) (EVar "None"))
@@ -3401,7 +3401,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "letBindLoc" (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "letBindLoc" ((PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesSpanLoc") (EVar "clauses"))))
 (DTypeSig false "reportLocalCycle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "InitViolation") (TyCon "Unit")))))
-(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path"))))
+(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "others") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path")) (EVar "others"))))
 (DFunDef false "reportLocalCycle" (PWild PWild (PCon "ImpureValue" PWild PWild PWild)) (ELit LUnit))
 (DTypeSig false "clausesSpanLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "clausesSpanLoc" ((PList)) (EVar "None"))

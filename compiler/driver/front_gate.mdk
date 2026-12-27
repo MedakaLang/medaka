@@ -1,5 +1,5 @@
 import support.path.{hostTextAt, dirOf}
-import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.parse_failures.{parseFailureDiags}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
 -- share, and `build`'s front-end gate, which the emitter child runs
 -- when the `build` verb asks for it (`frontGateEnv`).  Nothing here reads the
@@ -13,7 +13,6 @@ import frontend.parser.{
   parseResult,
   parseLocatedResult,
   ParseError,
-  parseErrorDiagnostic,
 }
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
@@ -40,10 +39,9 @@ import driver.diagnostics.{
   relDiagPath,
   hintResErrorPairs,
   mainEntryError,
-  ppDiagOrBare,
+  ppDiagsOrBare,
   ppDiagCliLines,
-  loadErrorDiag,
-  ppDiagCliSrc,
+  loadErrorDiags,
   ppMainEntryError,
   ppResolveErrorsByFile,
   srcLinesArr,
@@ -69,8 +67,7 @@ import tools.target_check.{foldTargetDiags}
 
 export
 ppParseError : String -> String -> ParseError -> String
-ppParseError src file e =
-  ppDiagCliSrc src file (parseDiagnosticToDiag file (parseErrorDiagnostic e))
+ppParseError src file e = ppDiagsOrBare src file (parseFailureDiags file src e)
 
 -- The text of a failed load of [target], whose source is [tsrc].  A file that
 -- does not parse is named by the path the loader reached it by, as a type error
@@ -79,25 +76,21 @@ ppParseError src file e =
 export
 loadFailureText : String -> String -> String -> LoadError -> <IO> String
 loadFailureText stdlibDir tsrc target lerr =
-  let (file, src, d) = loadFailureDiag stdlibDir tsrc target lerr
-  ppDiagOrBare (ppDiagCliSrc src file) d
+  let (file, src, ds) = loadFailureDiags stdlibDir tsrc target lerr
+  ppDiagsOrBare src file ds
 
--- The same failure as the diagnostic a `--json` envelope carries, with the file it
+-- The same failure as the diagnostics a `--json` envelope carries, with the file it
 -- belongs to and that file's source.
 export
-loadFailureDiag : String ->
+loadFailureDiags : String ->
   String ->
   String ->
   LoadError ->
-  <IO> (String, String, Diag)
-loadFailureDiag stdlibDir tsrc target lerr = match (lerr, parseResult tsrc)
-  (LoadParseFailed _ _ _, _) => loadErrorDiag (Some stdlibDir) tsrc target lerr
-  (_, Err e) => (
-    target,
-    tsrc,
-    parseDiagnosticToDiag target (parseErrorDiagnostic e),
-  )
-  _ => loadErrorDiag (Some stdlibDir) tsrc target lerr
+  <IO> (String, String, List Diag)
+loadFailureDiags stdlibDir tsrc target lerr = match (lerr, parseResult tsrc)
+  (LoadParseFailed _ _ _, _) => loadErrorDiags (Some stdlibDir) tsrc target lerr
+  (_, Err e) => (target, tsrc, parseFailureDiags target tsrc e)
+  _ => loadErrorDiags (Some stdlibDir) tsrc target lerr
 
 -- The text of the parse error [e] of [target], for a verb that parses its target
 -- before it loads one: what `loadFailureText` prints for the load.

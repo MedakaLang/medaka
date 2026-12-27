@@ -1548,9 +1548,11 @@ implCompletenessMsgsOfMap ce cur x0 = go x0
         None => []  -- unknown interface (reported elsewhere) → skip
         Some required =>
           let defined = omFromNames (map implMethodName methods) omEmpty
-          map
-            (m => (implIfaceLoc implSource, missingImplMethodMsg iface tys m))
-            (filter (m => not (omHasKey m defined)) required)
+          match filter (m => not (omHasKey m defined)) required
+            [] => []
+            missing => [
+              (implIfaceLoc implSource, missingImplMethodMsg iface tys missing),
+            ]
     go _ = []
 
 -- The row set is `ceRowsOwnedBy` of stage K's `CE`: the reading module's own

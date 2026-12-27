@@ -25,8 +25,9 @@
 
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
+import list.{sort}
 import path.{basename}
-import string.{replaceAll, unlines}
+import string.{lines, replaceAll, unlines}
 import test.{Expectation, expectEach, expectEqual, fail, pass}
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin,
@@ -60,6 +61,8 @@ layOut dir = do
       "other/outside",
       "bin/tools/deep",
     ]
+  -- A file the system starts as no program: it has no interpreter line.
+  writeFileMode "\{dir}/bin/bare" 493 "echo bin/bare\n"
   -- `tobin/tools/deep` is a file under a directory of `PATH` whose path
   -- there begins with `to`, and no name.
   makeSymlink "bin" "\{dir}/tobin"
@@ -128,6 +131,8 @@ expectRunsIn name exec told = withScratchDir (dir =>
       ),
     ])
 
+-- The policy that grants the programs [exec], a list's elements, or every
+-- program when it is `true`.
 policy : String -> String
 policy exec = unlines [
   "[agent.capabilities]",
@@ -135,7 +140,7 @@ policy exec = unlines [
   "Clock = true",
   "FileRead = \"bin/solo\"",
   "FileWrite = \"late/solo\"",
-  "Exec = [\{exec}]",
+  if exec == "true" then "Exec = true" else "Exec = [\{exec}]",
 ]
 
 refused : String -> String -> String
@@ -165,6 +170,8 @@ bounds = unlines [
   "missing path outside: \{refused "./bin/../other/absent" "\"./bin/*\""}",
   "a program named as a directory: exit 127: \"\"",
   "a directory: exit 127: \"\"",
+  "a program named with a final dot: exit 127: \"\"",
+  "a file that is no program: exit 127: \"\"",
   "batch refused: \{refused "./bin/leak" "\"./bin/*\""}; \{refused "./bin/leak" "\"./bin/*\""}",
   "batch: bin/tool a; bin/tool b",
   "planted earlier in PATH: \{refused "solo" "\"solo\""}",
@@ -181,6 +188,20 @@ test "a call and the bounds around it admit the real file that would run" =
     "\"./bin/*\", \"solo\", \"./solo\", \"to*\", \"no-such-*\", \"sh\""
     bounds
     bounds
+
+-- The fixture hands each name to `runCommand` through a parameter under the
+-- whole `Exec`, so no bound is in force and the runtime looks the name up.
+test "a start with no bound hands the first file found to the system as it is" =
+  expectRuns "unbound" "true" unbound unbound
+
+unbound : String
+unbound = unlines [
+  "a name: bin/tool",
+  "a file that is no program, by name: exit 127: \"\": Exec format error",
+  "a file that is no program, by path: exit 127: \"\": Exec format error",
+  "a file with no interpreter, earlier in PATH: exit 127: \"\": No such file or directory",
+  "a path spelled as a directory: exit 127: \"\": Not a directory",
+]
 
 -- A `..` that the path's text leaves in place is refused with nothing looked
 -- up, so the answer does not tell what lies at the names it passes.
@@ -1253,3 +1274,62 @@ test "a read pattern whose directory is not there at the start has no rule, and 
       ),
     ]
     _ => pass
+
+-- Starts `cat here` in the program's own directory, once by `run` and once by
+-- submission, and says what each read.
+inOwnDir : String
+inOwnDir =
+  """
+import process.{
+  LaunchProgress(..), checkStart, ownDir, run, runOptions, spawnOptions, submit
+}
+
+waited ticket n = match checkStart ticket
+  Ok LaunchPending =>
+    if n > 5000000 then "still pending" else waited ticket (n + 1)
+  Ok (LaunchStarted _) => "started"
+  _ => "not started"
+
+main =
+  let own = ownDir ()
+  let ran = match run "/bin/cat" { runOptions | arguments = ["here"], workDir = own }
+    Ok done => done.out
+    Err _ => "run failed\n"
+  print ("run: " ++ ran)
+  match submit "/bin/cat" { spawnOptions | arguments = ["here"], workDir = own }
+    Ok ticket => println ("submit: " ++ waited ticket 0)
+    Err _ => println "submit: refused"
+"""
+
+-- The directory the program is started in has a name that is not UTF-8, and
+-- beside it is a directory named as that name reads when it is made text.
+-- Each holds a file `here`; a child reads the first one's.
+test "a program in a directory whose name is not UTF-8 starts its children there, by run and by submit" = withScratchDir
+  (dir =>
+    let shell =
+      "cd \"$1\" && mkdir \"$(printf 'x\\377')\" \"$(printf 'x\\357\\277\\275')\" && echo right > \"$(printf 'x\\377')/here\" && echo wrong > \"$(printf 'x\\357\\277\\275')/here\" && cd \"$(printf 'x\\377')\" && \"$2\" run --policy \"$1/policy.toml\" \"$1/probe.mdk\"; code=$?; cd \"$1\" && rm -r \"$(printf 'x\\377')\" \"$(printf 'x\\357\\277\\275')\"; exit $code"
+    let ready = do
+      writeFile "\{dir}/probe.mdk" inOwnDir
+      writeFile
+        "\{dir}/policy.toml"
+        "[agent.capabilities]\nStdout = true\nClock = true\nExec = true\nEnv = true\nFileRead = true\n"
+    match ready
+      Err e => fail e
+      Ok _ => match boundedVerbSeconds 120 "sh" [
+        "-c",
+        shell,
+        "sh",
+        dir,
+        medakaBin (),
+      ]
+        Err e => fail e
+        Ok (code, out, err) => expectEach [
+          ("exit", expectEqual 0 code),
+          (
+            "what was read",
+            expectEqual
+              ["right", "run: right", "submit: started"]
+              (sort (filter (/= "") (lines out))),
+          ),
+          ("stderr", expectEqual "" err),
+        ])

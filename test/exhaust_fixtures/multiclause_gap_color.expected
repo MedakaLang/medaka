@@ -1,1 +1,1 @@
-Warning: non-exhaustive clauses of `f`: missing `Blue`; add a `Blue` clause
+Warning: non-exhaustive clauses of `f`: missing `Blue`; add a `f Blue = ...` clause

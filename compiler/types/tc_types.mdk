@@ -130,6 +130,7 @@ import types.capability_manifest.{
   EntryKey(..), ManifestSelector, ManifestRequest, CapabilityManifest
 }
 import types.route_key.{EvIndex}
+import types.stored_reads.{StoredTable}
 
 -- Where an obligation the scoped solver holds was recorded, for its report:
 -- the location, the body it judges when it is about what a whole body performs
@@ -1950,6 +1951,11 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
+  -- What storing a definition without parameters reads of its dictionaries, for the
+  -- initialisation rules of the modules after its own: the prelude's rows from the core
+  -- pass or the prelude interface, then each module's as its initialisation step runs in
+  -- the drain or as its interface is applied.
+  storedReadsRef : Ref StoredTable,
   -- The first extern met for each C symbol, in a checked or a served module: one
   -- symbol is one C function, so a later extern that binds it has to declare the
   -- same signature.

@@ -48,6 +48,8 @@ foreignSyntax toks offs pos kind =
       ]
     else if message == recordNeedsCtorMsg then
       [headRule, bracketRule]
+    else if message == unnamedDefinitionMsg then
+      [headRule, typeRule]
     else
       [headRule]
   findMap (rule => rule site) rules
@@ -58,6 +60,18 @@ export
 recordNeedsCtorMsg : String
 recordNeedsCtorMsg =
   "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
+
+-- `()` where a type goes.
+export
+unitTypeMsg : String
+unitTypeMsg =
+  "`()` is a value, not a type; its type is written `Unit`, and what a function performs goes before its result, as in `main : <Stdout> Unit`"
+
+-- What follows a complete definition on its line and opens with a `(`.
+export
+unnamedDefinitionMsg : String
+unnamedDefinitionMsg =
+  "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern"
 
 -- The diagnosis of a declaration that opens with another language's keyword,
 -- for a lexical error at token [pos] of it.
@@ -303,6 +317,11 @@ typeRule site =
       pos,
       said "a list's type is written `List Int`, and an array's `Array Int`",
     )
+  else if signature && at == TLParen && peekTok toks (pos + 1) == TRParen then
+    Some (
+      pos,
+      said unitTypeMsg,
+    )
   else if signature && at == TPipe then
     Some (
       pos,
@@ -522,6 +541,13 @@ bracketRule : Site -> Option (Int, ParseDiagnosticKind)
 bracketRule site = do
   open <- openBracket site.siteToks site.siteHead site.sitePos
   match peekTok site.siteToks open
+    TLParen if peekTok site.siteToks (skipPublic site.siteToks site.siteHead)
+        == TProp
+      && peekTok site.siteToks site.sitePos == TComma => Some (
+      site.sitePos,
+      said
+        "each parameter of a property has parentheses of its own, as in `prop \"name\" (x : Int) (y : Int) = ...`",
+    )
     TLBrace => braceRule site open
     TLParen => parenRule site open
     TLBracket => listRule site
@@ -593,6 +619,13 @@ parenRule site open =
     && peekTok toks (site.siteHead + 1) == TLParen
     && isNameTok (peekTok toks site.siteHead) then
     Some (pos, parameterType)
+  else if peekTok toks pos == TEqual
+    && isSome (firstInAny toks open pos TFatArrow) then
+    Some (
+      pos,
+      said
+        "`=` defines a name and cannot stand in a lambda's body; to change a variable, make it a `Ref` and write `n := !n + 1`",
+    )
   else if peekTok toks (pos - 1) == TColon
     && (peekTok toks pos == TLBracket
       || peekTok toks pos == TLBracketTight) then
@@ -719,6 +752,12 @@ layoutRule site =
       said
         "a `let` on a line of its own takes no `in`; delete it, and the binding is visible in the lines below",
     )
+  else if at pos == TIn && isLayoutTok (at (pos - 1)) then
+    Some (
+      pos,
+      said
+        "a `let` with its definition on lines of its own takes no `in`; delete it, and indent the body as far as the `let`",
+    )
   else if at pos == TIndent && at (pos - 1) == TLet then
     Some (
       pos - 1,
@@ -727,7 +766,8 @@ layoutRule site =
     )
   else if at (pos - 1) == TWhere
     && not (isLayoutTok (at pos))
-    && not (hasMembers (at site.siteHead)) then
+    && not
+      (hasMembers (at site.siteHead) && site.siteLine == site.siteHead) then
     Some (
       pos,
       said "the definitions of a `where` start on the line below it, indented",
@@ -740,6 +780,22 @@ layoutRule site =
       pos - 2,
       said
         "guards follow the parameters directly: delete this `=`, as in `f x` and then `| x > 0 = ...` below it",
+    )
+  else if at pos == TPipe
+    && isLayoutTok (at (pos - 1))
+    && at (skipPublic toks site.siteHead) == TData then
+    Some (
+      pos,
+      said
+        "the cases of a `data` type that take several lines start on the line below its `=`, each with a `|` before it",
+    )
+  else if at pos == TPipe
+    && at (pos - 1) == TIndent
+    && isSome (firstInAny toks site.siteHead pos TMatch) then
+    Some (
+      pos,
+      said
+        "the arms of a `match` have no `|` before them; delete it, as in `Some x => ...`",
     )
   else
     consPattern site

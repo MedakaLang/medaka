@@ -1,5 +1,5 @@
 # META
-source_lines=2109
+source_lines=1977
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -17,7 +17,7 @@ stages=DESUGAR,MARK
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  PredicateSlot(..),
+  PredicateSlot,
   WholeLabelRead(..),
   BindingRole(..),
   AbsorptionEvent(..),
@@ -25,18 +25,15 @@ import types.tc_types.{
   GrantCallee(..),
   GrantOcc(..),
   MethodGrant(..),
-  DeclaredIndices(..),
   DynCtx,
   GraphCtx,
   GroupCtx,
   PendingEscape(..),
   Kind,
   ModuleCtx,
-  NumBoundaryDisposition,
   ObligationSite,
   OpenEffectScope(..),
   ScopedMember,
-  StatedContext(..),
   TcEnv,
 }
 import types.tc_mono.{
@@ -79,13 +76,12 @@ import types.tc_diag_text.{
   effectInclusionMsg,
   storedFunctionHelp,
   signatureRowHelp,
+  unknownValueClause,
   effectUndeterminedMsg,
   effVarLaunderMsg,
   indexEagerMsg,
   locWithin,
 }
-import types.tc_carried.{goalRoles, goalsReachingOut}
-import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
 import types.tc_state.{mctxAt, wMark, wSnapshot}
 import types.tc_env.{
   appliedKinds,
@@ -116,8 +112,6 @@ import types.tc_unify.{
   wholeLabelCause,
   effectLeakMsg,
   effectSiteKey,
-  enterLevel,
-  exitLevel,
   freshEffvarAt,
   freshVar,
   producedSlotCovariants,
@@ -133,7 +127,7 @@ import types.tc_decls_types.{
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
+  localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
 import types.effect_authority.{
   Authority(..),
@@ -272,7 +266,6 @@ beginEffectSummaryScope mctx _ =
         oesFlows = wSnapshot mctx.mcCells.fileValueFlows,
         oesImplObls = wMark mctx.mcCells.implObls,
         oesObls = wMark mctx.mcCells.obls,
-        oesHeld = wMark mctx.mcCells.heldWrittenGoals,
       }
       :: mctx.mcCells.openEffectScopes.value
   EffectSolver.openSummaryScope
@@ -461,7 +454,6 @@ scopeRolesOf members = ScopeRoles {
   rlBindsMembers = True,
   rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
   rlRigidAfter = None,
-  rlCarriedRows = Map.empty,
 }
 
 -- Each authority with the indices of the members that quantify it, ascending.
@@ -483,16 +475,13 @@ quantifyingMembers members =
 -- its type.  Joins recorded in the scope are decided first when a member
 -- generalizes, since its type must not generalize over an undecided join;
 -- otherwise they belong to the enclosing scope, where later uses of the
--- alternatives can still shape them.  The scope's goals are settled next, with
--- [disposition] for its numeric variables: an instance fixes rows and authorities, which
--- the close solves.  Everything the close reads (roots, quantifiable authorities) is
--- taken after that, and after its goals are placed (`goalRoles`).
+-- alternatives can still shape them.  Everything the close reads (roots,
+-- quantifiable authorities) is taken after that.
 export
 finishValueEffectsKeeping : DynCtx ->
-  (Int -> NumBoundaryDisposition) ->
   List (Bool, Mono) ->
   Map Int (List AuthResidual)
-finishValueEffectsKeeping dyn disposition generalizing =
+finishValueEffectsKeeping dyn generalizing =
   let members =
     map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
   let level = dyn.dcModule.mcCells.currentLevel.value
@@ -501,46 +490,15 @@ finishValueEffectsKeeping dyn disposition generalizing =
   else
     postponePendingJoins dyn.dcModule level
   let monos = map snd members
-  let quantifying = map snd (filterList fst generalizing)
-  settleOpenLocal dyn disposition monos
-  let retained = fold (acc mono => effectRoots mono acc) Map.empty monos
-  let contextual =
-    filterMap
-      ((index, (generalizes, _)) => if generalizes then Some index else None)
-      (indexed generalizing)
-  let roles =
-    goalRoles
-      dyn.dcModule
-      (_ _ goals => goals)
-      quantifying
-      quantifying
-      contextual
-      (scopeRolesOf members)
   finishEffectSummaryScopeKeeping
     dyn.dcModule
     dyn.dcGroup
-    roles
-    retained
+    (scopeRolesOf members)
+    (fold (acc mono => effectRoots mono acc) Map.empty monos)
     (fold
       (acc mono => borrowedEffectCells dyn.dcModule mono acc)
       Map.empty
       monos)
-
--- `settleLocalBoundary` over the goals of a local binding whose effect scope is still
--- open.
-settleOpenLocal : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Unit
-settleOpenLocal dyn disposition members =
-  match dyn.dcModule.mcCells.openEffectScopes.value
-    scope :: _ =>
-      exitLevel dyn.dcModule ()
-      settleLocalBoundary
-        dyn
-        disposition
-        members
-        scope.oesImplObls
-        scope.oesObls
-      enterLevel dyn.dcModule ()
-    [] => ()
 
 -- A local binding carries no signature of its own.
 localRole : Bool -> BindingRole
@@ -718,7 +676,11 @@ reportRowLeak mctx group fn escaping upper =
       let help = signatureRowHelp here fn declared escaping passed
       let cause = wholeLabelCause mctx fn escaping
       let leak = effectLeakMsg mctx upper escaping
-      let both = if cause == "" then help else "\{help}; \{cause}"
+      let both =
+        if cause == "" then
+          help ++ unknownValueClause escaping declared
+        else
+          "\{help}; \{cause}"
       pushTypeErrorHelp mctx TEffectLeak leak both
     None => effectLeakIn mctx fn escaping upper
 
@@ -786,145 +748,51 @@ borrowedEffectCells mctx mono cells =
     cells
     (producedInputTypes (producedSlotCovariants mctx) mono)
 
--- Which rows and authorities of a contract the body may not choose.  A use of a signed
--- binding or of a method chooses them; those of an annotation are chosen where the
--- annotated expression is used (EFFECTS-SEMANTICS §5.1), which can be one place.
--- lint-disable-next-line rule-clone-type
-public export data DeclaredBy = ByDeclaration | ByAnnotation
-
--- What the declaration of a body writes, at the instance the body is checked at.  A caller
--- chooses every variable it names, wherever it names it, so the body may fix none of them
--- (EFFECTS-SEMANTICS §6.9, DICT-SEMANTICS §4), and may assume its context.
-public export data DeclaredContract = DeclaredContract {
-  dclBy : DeclaredBy,
-  -- the scope of the body
-  dclScope : ScopeId,
-  -- the types of the impl head the declaration stands under
-  dclHeads : List Mono,
-  dclType : Mono,
-  -- what evaluating the binding performs
-  dclForce : EffRow,
-  dclContext : List PredicateSlot,
-}
-
--- The declared rows and authorities of [contract], whose context its scope is given.
--- Every body with a declared type is opened through here, whatever kind of declaration
--- writes it.
-export
-declareContract : ModuleCtx -> DeclaredContract -> DeclaredIndices
-declareContract mctx contract =
-  let gives = match contract.dclBy
-    ByDeclaration => True
-    ByAnnotation => False
-  stateContext mctx contract.dclScope StatedContext {
-    scSlots = contract.dclContext,
-    scTypes = contract.dclType :: contract.dclHeads,
-    scGives = gives,
-  }
-  if gives then
-    declaredIndices contract
-  else
-    DeclaredIndices { dxRows = IdMap.empty, dxAuths = IdMap.empty }
-
-declaredIndices : DeclaredContract -> DeclaredIndices
-declaredIndices contract =
-  let named = instantiatedIndices contract
-  DeclaredIndices {
-    dxRows = effectRowRoots contract.dclForce named.dxRows,
-    dxAuths = authRowRoots contract.dclForce named.dxAuths,
-  }
-
--- Those of [contract] that a use instantiates: a variable that only the row a signature
--- leads with names is not one (`sigVarsIn`).
-export
-instantiatedIndices : DeclaredContract -> DeclaredIndices
-instantiatedIndices contract =
-  let types = declaredTypes contract
-  DeclaredIndices {
-    dxRows = fold (acc t => effectRoots t acc) IdMap.empty types,
-    dxAuths = fold (acc t => authRoots t acc) IdMap.empty types,
-  }
-
--- The type, the heads and the arguments of the context of [contract].
-declaredTypes : DeclaredContract -> List Mono
-declaredTypes contract =
-  contract.dclType
-    :: contract.dclHeads
-      ++ flatMap
-        (slot => predicateSlotKnownArgs slot.psArgs)
-        contract.dclContext
-
--- Holds [declared] rigid until `releaseDeclared` is given the result.
-export
-holdDeclared : ModuleCtx -> List DeclaredIndices -> DeclaredIndices
-holdDeclared mctx declared =
-  let saved = DeclaredIndices {
-    dxRows = mctx.mcCells.rigidEffvarsRef.value,
-    dxAuths = mctx.mcCells.rigidAuthvarsRef.value,
-  }
-  mctx.mcCells.rigidEffvarsRef :=
-    fold (acc d => IdMap.union d.dxRows acc) saved.dxRows declared
-  mctx.mcCells.rigidAuthvarsRef :=
-    fold (acc d => IdMap.union d.dxAuths acc) saved.dxAuths declared
-  saved
-
-export
-releaseDeclared : ModuleCtx -> DeclaredIndices -> Unit
-releaseDeclared mctx saved =
-  mctx.mcCells.rigidEffvarsRef := saved.dxRows
-  mctx.mcCells.rigidAuthvarsRef := saved.dxAuths
-
--- The open judgment of one body against its contract: a supplied method, a default one, a
--- test or a property.
+-- A contract's effect variables are universal throughout its body judgment.
+-- The same boundary is used for supplied methods and generic default bodies.
 export data EffectContract = EffectContract {
-  ecSaved : DeclaredIndices,
-  ecDeclared : DeclaredContract,
+  ecRigidRows : Map Int Unit,
+  ecRigidAuths : Map Int Unit,
+  ecForce : EffRow,
+  ecValue : Mono,
 }
 
 export
-beginEffectContract : ModuleCtx -> DeclaredContract -> EffectContract
-beginEffectContract mctx contract =
+beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
+beginEffectContract mctx force value =
+  let saved = mctx.mcCells.rigidEffvarsRef.value
+  let savedAuths = mctx.mcCells.rigidAuthvarsRef.value
   beginEffectSummaryScope mctx ()
-  let declared = declareContract mctx contract
+  mctx.mcCells.rigidEffvarsRef := effectRoots value (effectRowRoots force saved)
+  mctx.mcCells.rigidAuthvarsRef :=
+    authRoots value (authRowRoots force savedAuths)
   EffectContract {
-    ecSaved = holdDeclared mctx [declared],
-    ecDeclared = contract,
+    ecRigidRows = saved,
+    ecRigidAuths = savedAuths,
+    ecForce = force,
+    ecValue = value,
   }
 
--- An authority the body made that the contract does not mention is internal to the
--- body, as one outside a signed binding's type is to its group: nothing outside can
--- bound it, so it takes the empty authority when nothing bounds it below (the element
--- of the `[]` beside a bounded list in an `if`).
--- The body's goals are settled by now, and one it leaves undecided is the module's.
+-- An authority the body made that the contract's type and forced row do not
+-- mention is internal to the body, as one outside a signed binding's type is
+-- to its group: nothing outside can bound it, so it takes the empty authority
+-- when nothing bounds it below (the element of the `[]` beside a bounded list
+-- in an `if`).
 export
 finishEffectContract : DynCtx -> EffectContract -> Unit
 finishEffectContract dyn contract =
   resolvePendingJoins dyn dyn.dcModule.mcCells.currentLevel.value
-  let declared = contract.ecDeclared
-  let typed =
-    fold
-      (acc t => authIdsIn t acc)
-      (authIdsIn (TEff declared.dclForce) Map.empty)
-      (declaredTypes declared)
-  let contractRoles = { valueScopeRoles typed |
-    rlRigidAfter = Some contract.ecSaved.dxAuths,
-  }
-  let roles =
-    goalRoles
-      dyn.dcModule
-      (goalsReachingOut declared.dclHeads)
-      []
-      []
-      []
-      contractRoles
   let _ =
     finishEffectSummaryScopeKeeping
       dyn.dcModule
       dyn.dcGroup
-      roles
+      { valueScopeRoles (authIdsIn contract.ecValue (authIdsIn (TEff contract.ecForce) Map.empty)) |
+        rlRigidAfter = Some contract.ecRigidAuths,
+      }
       Map.empty
       Map.empty
-  releaseDeclared dyn.dcModule contract.ecSaved
+  dyn.dcModule.mcCells.rigidEffvarsRef := contract.ecRigidRows
+  dyn.dcModule.mcCells.rigidAuthvarsRef := contract.ecRigidAuths
 
 -- #784 (Option A): reject an interface method whose signature has a free effect
 -- tail var in RETURN position but in NO ROW-KINDED argument position — it is
@@ -2028,7 +1896,7 @@ memberEffectRoots member roots =
   IdMap.foldWithKey
     (acc id _ => IdMap.insert id () acc)
     inputs
-    member.smDeclared.value.dxRows
+    member.smDeclaredRoots.value
 
 -- a signatured binding's body must not perform a concrete effect its signature
 -- doesn't declare; effect *variables* (polymorphic `<e>`) carry no labels and so
@@ -2114,18 +1982,16 @@ concreteAtom a = not (authHasVars (atomAuth a))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" true) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DeclaredIndices" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "NumBoundaryDisposition" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "StatedContext" true) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" false) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "unknownValueClause" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "expandAliasHeadTy" false) (mem "rowArgNames" false) (mem "rowArgNamesIn" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleLocalBoundary" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
@@ -2158,7 +2024,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (fa "oesHeld" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "heldWrittenGoals"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
+(DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
 (DFunDef false "freshEffectSummary" ((PVar "mctx") PWild) (EApp (EApp (EVar "EffectSolver.newSummary") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))))
 (DTypeSig true "recordEffectBody" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -2181,13 +2047,11 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "dropOpenSites" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
 (DFunDef false "dropOpenSites" ((PVar "mctx")) (EBlock (DoLet false false (PVar "solver") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EVar "EffectSolver.hasSummaryScope") (EVar "solver")) (EApp (EVar "EffectSolver.owesRootRows") (EVar "solver")))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openRowSites")) (EListLit)) (ELit LUnit)))))
 (DTypeSig true "scopeRolesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyCon "ScopeRoles")))
-(DFunDef false "scopeRolesOf" ((PVar "members")) (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EApp (EVar "quantifyingMembers") (EVar "members")))) (fa "rlOutward" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlOutwardRows" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlTyped" (EApp (EVar "Some") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "members")))) (fa "rlBindsMembers" (EVar "True")) (fa "rlMemberAuths" (ELam (PWild) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "Map.empty")))) (EVar "members")))) (fa "rlRigidAfter" (EVar "None")) (fa "rlCarriedRows" (EVar "Map.empty")))))
+(DFunDef false "scopeRolesOf" ((PVar "members")) (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EApp (EVar "quantifyingMembers") (EVar "members")))) (fa "rlOutward" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlOutwardRows" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlTyped" (EApp (EVar "Some") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "members")))) (fa "rlBindsMembers" (EVar "True")) (fa "rlMemberAuths" (ELam (PWild) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "Map.empty")))) (EVar "members")))) (fa "rlRigidAfter" (EVar "None")))))
 (DTypeSig false "quantifyingMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "quantifyingMembers" ((PVar "members")) (EBlock (DoLet false true (PVar "quantified") (ELam ((PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleQuantifies") () (EApp (EVar "IdMap.keys") (EApp (EApp (EVar "qualifierAuthIds") (EVar "mono")) (EVar "Map.empty")))) (arm PWild () (EListLit))))) (DoExpr (EApp (EApp (EApp (EVar "foldRight") (ELam ((PTuple (PVar "index") (PVar "member")) (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (EVar "index") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "m"))))) (EVar "m")))) (EVar "acc")) (EApp (EVar "quantified") (EVar "member"))))) (EVar "Map.empty")) (EApp (EVar "indexed") (EVar "members"))))))
-(DTypeSig true "finishValueEffectsKeeping" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Int") (TyCon "NumBoundaryDisposition")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual")))))))
-(DFunDef false "finishValueEffectsKeeping" ((PVar "dyn") (PVar "disposition") (PVar "generalizing")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "generalizes") (PVar "mono"))) (ETuple (EApp (EVar "localRole") (EVar "generalizes")) (EVar "mono")))) (EVar "generalizing"))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "fst")) (EVar "generalizing")) (EApp (EApp (EVar "settlePendingJoins") (EVar "dyn")) (EVar "level")) (EApp (EApp (EVar "postponePendingJoins") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "level")))) (DoLet false false (PVar "monos") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "members"))) (DoLet false false (PVar "quantifying") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (EVar "fst")) (EVar "generalizing")))) (DoExpr (EApp (EApp (EApp (EVar "settleOpenLocal") (EVar "dyn")) (EVar "disposition")) (EVar "monos"))) (DoLet false false (PVar "retained") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))) (DoLet false false (PVar "contextual") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "index") (PTuple (PVar "generalizes") PWild))) (EIf (EVar "generalizes") (EApp (EVar "Some") (EVar "index")) (EVar "None")))) (EApp (EVar "indexed") (EVar "generalizing")))) (DoLet false false (PVar "roles") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "goalRoles") (EFieldAccess (EVar "dyn") "dcModule")) (ELam (PWild PWild (PVar "goals")) (EVar "goals"))) (EVar "quantifying")) (EVar "quantifying")) (EVar "contextual")) (EApp (EVar "scopeRolesOf") (EVar "members")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EVar "roles")) (EVar "retained")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EApp (EVar "borrowedEffectCells") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))))))
-(DTypeSig false "settleOpenLocal" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Int") (TyCon "NumBoundaryDisposition")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
-(DFunDef false "settleOpenLocal" ((PVar "dyn") (PVar "disposition") (PVar "members")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleLocalBoundary") (EVar "dyn")) (EVar "disposition")) (EVar "members")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls"))) (DoExpr (EApp (EApp (EVar "enterLevel") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))))) (arm (PList) () (ELit LUnit))))
+(DTypeSig true "finishValueEffectsKeeping" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))))
+(DFunDef false "finishValueEffectsKeeping" ((PVar "dyn") (PVar "generalizing")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "generalizes") (PVar "mono"))) (ETuple (EApp (EVar "localRole") (EVar "generalizes")) (EVar "mono")))) (EVar "generalizing"))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "fst")) (EVar "generalizing")) (EApp (EApp (EVar "settlePendingJoins") (EVar "dyn")) (EVar "level")) (EApp (EApp (EVar "postponePendingJoins") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "level")))) (DoLet false false (PVar "monos") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "members"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EApp (EVar "scopeRolesOf") (EVar "members"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EApp (EVar "borrowedEffectCells") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))))))
 (DTypeSig false "localRole" (TyFun (TyCon "Bool") (TyCon "BindingRole")))
 (DFunDef false "localRole" ((PCon "True")) (EVar "RoleQuantifies"))
 (DFunDef false "localRole" ((PCon "False")) (EVar "RoleMonomorphic"))
@@ -2211,7 +2075,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "lessDeferred" ((PList) (PVar "escaping")) (EVar "escaping"))
 (DFunDef false "lessDeferred" ((PVar "deferred") (PVar "escaping")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "seen")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "seen")) (EApp (EVar "atomKey") (EVar "atom"))))) (EVar "deferred"))))) (EVar "escaping")))
 (DTypeSig false "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
-(DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "help") (EApp (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "here")) (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed"))) (DoLet false false (PVar "cause") (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))) (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "effectLeakMsg") (EVar "mctx")) (EVar "upper")) (EVar "escaping"))) (DoLet false false (PVar "both") (EIf (EBinOp "==" (EVar "cause") (ELit (LString ""))) (EVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "cause"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "leak")) (EVar "both"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EVar "fn")) (EVar "escaping")) (EVar "upper")))))
+(DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "help") (EApp (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "here")) (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed"))) (DoLet false false (PVar "cause") (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))) (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "effectLeakMsg") (EVar "mctx")) (EVar "upper")) (EVar "escaping"))) (DoLet false false (PVar "both") (EIf (EBinOp "==" (EVar "cause") (ELit (LString ""))) (EBinOp "++" (EVar "help") (EApp (EApp (EVar "unknownValueClause") (EVar "escaping")) (EVar "declared"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "cause"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "leak")) (EVar "both"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EVar "fn")) (EVar "escaping")) (EVar "upper")))))
 (DTypeSig false "reportRowFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
 (DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "declaredRowNames") (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
 (DTypeSig false "declaredRowNames" (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyCon "TypeNames"))))
@@ -2221,25 +2085,11 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "declaredRowName" (PWild) (EVar "None"))
 (DTypeSig true "borrowedEffectCells" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "borrowedEffectCells" ((PVar "mctx") (PVar "mono") (PVar "cells")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "input")) (EApp (EApp (EVar "effectCells") (EVar "input")) (EVar "acc")))) (EVar "cells")) (EApp (EApp (EVar "producedInputTypes") (EApp (EVar "producedSlotCovariants") (EVar "mctx"))) (EVar "mono"))))
-(DData Public "DeclaredBy" () ((variant "ByDeclaration" (ConPos)) (variant "ByAnnotation" (ConPos))) ())
-(DData Public "DeclaredContract" () ((variant "DeclaredContract" (ConNamed (field "dclBy" (TyCon "DeclaredBy")) (field "dclScope" (TyCon "ScopeId")) (field "dclHeads" (TyApp (TyCon "List") (TyCon "Mono"))) (field "dclType" (TyCon "Mono")) (field "dclForce" (TyCon "EffRow")) (field "dclContext" (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) ())
-(DTypeSig true "declareContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices"))))
-(DFunDef false "declareContract" ((PVar "mctx") (PVar "contract")) (EBlock (DoLet false false (PVar "gives") (EMatch (EFieldAccess (EVar "contract") "dclBy") (arm (PCon "ByDeclaration") () (EVar "True")) (arm (PCon "ByAnnotation") () (EVar "False")))) (DoExpr (EApp (EApp (EApp (EVar "stateContext") (EVar "mctx")) (EFieldAccess (EVar "contract") "dclScope")) (ERecordCreate "StatedContext" ((fa "scSlots" (EFieldAccess (EVar "contract") "dclContext")) (fa "scTypes" (EBinOp "::" (EFieldAccess (EVar "contract") "dclType") (EFieldAccess (EVar "contract") "dclHeads"))) (fa "scGives" (EVar "gives")))))) (DoExpr (EIf (EVar "gives") (EApp (EVar "declaredIndices") (EVar "contract")) (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EVar "IdMap.empty")) (fa "dxAuths" (EVar "IdMap.empty"))))))))
-(DTypeSig false "declaredIndices" (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices")))
-(DFunDef false "declaredIndices" ((PVar "contract")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "instantiatedIndices") (EVar "contract"))) (DoExpr (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EApp (EApp (EVar "effectRowRoots") (EFieldAccess (EVar "contract") "dclForce")) (EFieldAccess (EVar "named") "dxRows"))) (fa "dxAuths" (EApp (EApp (EVar "authRowRoots") (EFieldAccess (EVar "contract") "dclForce")) (EFieldAccess (EVar "named") "dxAuths"))))))))
-(DTypeSig true "instantiatedIndices" (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices")))
-(DFunDef false "instantiatedIndices" ((PVar "contract")) (EBlock (DoLet false false (PVar "types") (EApp (EVar "declaredTypes") (EVar "contract"))) (DoExpr (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "effectRoots") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "types"))) (fa "dxAuths" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authRoots") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "types"))))))))
-(DTypeSig false "declaredTypes" (TyFun (TyCon "DeclaredContract") (TyApp (TyCon "List") (TyCon "Mono"))))
-(DFunDef false "declaredTypes" ((PVar "contract")) (EBinOp "::" (EFieldAccess (EVar "contract") "dclType") (EBinOp "++" (EFieldAccess (EVar "contract") "dclHeads") (EApp (EApp (EVar "flatMap") (ELam ((PVar "slot")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "slot") "psArgs")))) (EFieldAccess (EVar "contract") "dclContext")))))
-(DTypeSig true "holdDeclared" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "DeclaredIndices")) (TyCon "DeclaredIndices"))))
-(DFunDef false "holdDeclared" ((PVar "mctx") (PVar "declared")) (EBlock (DoLet false false (PVar "saved") (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (fa "dxAuths" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "d") "dxRows")) (EVar "acc")))) (EFieldAccess (EVar "saved") "dxRows")) (EVar "declared")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "d") "dxAuths")) (EVar "acc")))) (EFieldAccess (EVar "saved") "dxAuths")) (EVar "declared")))) (DoExpr (EVar "saved"))))
-(DTypeSig true "releaseDeclared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredIndices") (TyCon "Unit"))))
-(DFunDef false "releaseDeclared" ((PVar "mctx") (PVar "saved")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EFieldAccess (EVar "saved") "dxRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EFieldAccess (EVar "saved") "dxAuths")))))
-(DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecSaved" (TyCon "DeclaredIndices")) (field "ecDeclared" (TyCon "DeclaredContract"))))) ())
-(DTypeSig true "beginEffectContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredContract") (TyCon "EffectContract"))))
-(DFunDef false "beginEffectContract" ((PVar "mctx") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "beginEffectSummaryScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "declareContract") (EVar "mctx")) (EVar "contract"))) (DoExpr (ERecordCreate "EffectContract" ((fa "ecSaved" (EApp (EApp (EVar "holdDeclared") (EVar "mctx")) (EListLit (EVar "declared")))) (fa "ecDeclared" (EVar "contract")))))))
+(DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecRigidRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecRigidAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecForce" (TyCon "EffRow")) (field "ecValue" (TyCon "Mono"))))) ())
+(DTypeSig true "beginEffectContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "EffectContract")))))
+(DFunDef false "beginEffectContract" ((PVar "mctx") (PVar "force") (PVar "value")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (DoLet false false (PVar "savedAuths") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (DoExpr (EApp (EApp (EVar "beginEffectSummaryScope") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EApp (EApp (EVar "effectRoots") (EVar "value")) (EApp (EApp (EVar "effectRowRoots") (EVar "force")) (EVar "saved"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EVar "authRoots") (EVar "value")) (EApp (EApp (EVar "authRowRoots") (EVar "force")) (EVar "savedAuths"))))) (DoExpr (ERecordCreate "EffectContract" ((fa "ecRigidRows" (EVar "saved")) (fa "ecRigidAuths" (EVar "savedAuths")) (fa "ecForce" (EVar "force")) (fa "ecValue" (EVar "value")))))))
 (DTypeSig true "finishEffectContract" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffectContract") (TyCon "Unit"))))
-(DFunDef false "finishEffectContract" ((PVar "dyn") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "resolvePendingJoins") (EVar "dyn")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value"))) (DoLet false false (PVar "declared") (EFieldAccess (EVar "contract") "ecDeclared")) (DoLet false false (PVar "typed") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authIdsIn") (EVar "t")) (EVar "acc")))) (EApp (EApp (EVar "authIdsIn") (EApp (EVar "TEff") (EFieldAccess (EVar "declared") "dclForce"))) (EVar "Map.empty"))) (EApp (EVar "declaredTypes") (EVar "declared")))) (DoLet false false (PVar "contractRoles") (ERecordUpdate (EApp (EVar "valueScopeRoles") (EVar "typed")) ((fa "rlRigidAfter" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "contract") "ecSaved") "dxAuths")))))) (DoLet false false (PVar "roles") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "goalRoles") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "goalsReachingOut") (EFieldAccess (EVar "declared") "dclHeads"))) (EListLit)) (EListLit)) (EListLit)) (EVar "contractRoles"))) (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EVar "roles")) (EVar "Map.empty")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "releaseDeclared") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "contract") "ecSaved")))))
+(DFunDef false "finishEffectContract" ((PVar "dyn") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "resolvePendingJoins") (EVar "dyn")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value"))) (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (ERecordUpdate (EApp (EVar "valueScopeRoles") (EApp (EApp (EVar "authIdsIn") (EFieldAccess (EVar "contract") "ecValue")) (EApp (EApp (EVar "authIdsIn") (EApp (EVar "TEff") (EFieldAccess (EVar "contract") "ecForce"))) (EVar "Map.empty")))) ((fa "rlRigidAfter" (EApp (EVar "Some") (EFieldAccess (EVar "contract") "ecRigidAuths")))))) (EVar "Map.empty")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "rigidEffvarsRef")) (EFieldAccess (EVar "contract") "ecRigidRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "rigidAuthvarsRef")) (EFieldAccess (EVar "contract") "ecRigidAuths")))))
 (DTypeSig true "checkUndeterminedRetEffVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkUndeterminedRetEffVars" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkUndeterminedRetEffVars" ((PVar "mctx") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkUndeterminedRetEffVarsDecl") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "checkUndeterminedRetEffVars") (EVar "mctx")) (EVar "rest")))))
@@ -2405,7 +2255,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "effVarOccAtoms" ((PVar "gctx") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "effVarOccAtoms") (EVar "gctx")) (EVar "t")))
 (DFunDef false "effVarOccAtoms" ((PVar "_gctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig true "memberEffectRoots" (TyFun (TyCon "ScopedMember") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
-(DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "member") "smDeclared") "value") "dxRows")))))
+(DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredRoots") "value")))))
 (DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
 (DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "arity")) (EVar "m")) (EVar "effs")) (EVar "body")))))
 (DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))
@@ -2421,18 +2271,16 @@ concreteAtom a = not (authHasVars (atomAuth a))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" true) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DeclaredIndices" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "NumBoundaryDisposition" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "StatedContext" true) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" false) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "unknownValueClause" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "expandAliasHeadTy" false) (mem "rowArgNames" false) (mem "rowArgNamesIn" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleLocalBoundary" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
@@ -2465,7 +2313,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (fa "oesHeld" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "heldWrittenGoals"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
+(DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
 (DFunDef false "freshEffectSummary" ((PVar "mctx") PWild) (EApp (EApp (EVar "EffectSolver.newSummary") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))))
 (DTypeSig true "recordEffectBody" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -2488,13 +2336,11 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "dropOpenSites" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
 (DFunDef false "dropOpenSites" ((PVar "mctx")) (EBlock (DoLet false false (PVar "solver") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (DoExpr (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EVar "EffectSolver.hasSummaryScope") (EVar "solver")) (EApp (EVar "EffectSolver.owesRootRows") (EVar "solver")))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openRowSites")) (EListLit)) (ELit LUnit)))))
 (DTypeSig true "scopeRolesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyCon "ScopeRoles")))
-(DFunDef false "scopeRolesOf" ((PVar "members")) (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EApp (EVar "quantifyingMembers") (EVar "members")))) (fa "rlOutward" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlOutwardRows" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlTyped" (EApp (EVar "Some") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "members")))) (fa "rlBindsMembers" (EVar "True")) (fa "rlMemberAuths" (ELam (PWild) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "Map.empty")))) (EVar "members")))) (fa "rlRigidAfter" (EVar "None")) (fa "rlCarriedRows" (EVar "Map.empty")))))
+(DFunDef false "scopeRolesOf" ((PVar "members")) (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EApp (EVar "quantifyingMembers") (EVar "members")))) (fa "rlOutward" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlOutwardRows" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleMonomorphic") () (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "members"))) (fa "rlTyped" (EApp (EVar "Some") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "members")))) (fa "rlBindsMembers" (EVar "True")) (fa "rlMemberAuths" (ELam (PWild) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "mono"))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EVar "Map.empty")))) (EVar "members")))) (fa "rlRigidAfter" (EVar "None")))))
 (DTypeSig false "quantifyingMembers" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "quantifyingMembers" ((PVar "members")) (EBlock (DoLet false true (PVar "quantified") (ELam ((PTuple (PVar "role") (PVar "mono"))) (EMatch (EVar "role") (arm (PCon "RoleQuantifies") () (EApp (EVar "IdMap.keys") (EApp (EApp (EVar "qualifierAuthIds") (EVar "mono")) (EVar "Map.empty")))) (arm PWild () (EListLit))))) (DoExpr (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PTuple (PVar "index") (PVar "member")) (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (EMethodRef "index") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "m"))))) (EVar "m")))) (EVar "acc")) (EApp (EVar "quantified") (EVar "member"))))) (EVar "Map.empty")) (EApp (EVar "indexed") (EVar "members"))))))
-(DTypeSig true "finishValueEffectsKeeping" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Int") (TyCon "NumBoundaryDisposition")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual")))))))
-(DFunDef false "finishValueEffectsKeeping" ((PVar "dyn") (PVar "disposition") (PVar "generalizing")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "generalizes") (PVar "mono"))) (ETuple (EApp (EVar "localRole") (EVar "generalizes")) (EVar "mono")))) (EVar "generalizing"))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "fst")) (EVar "generalizing")) (EApp (EApp (EVar "settlePendingJoins") (EVar "dyn")) (EVar "level")) (EApp (EApp (EVar "postponePendingJoins") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "level")))) (DoLet false false (PVar "monos") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "members"))) (DoLet false false (PVar "quantifying") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (EVar "fst")) (EVar "generalizing")))) (DoExpr (EApp (EApp (EApp (EVar "settleOpenLocal") (EVar "dyn")) (EVar "disposition")) (EVar "monos"))) (DoLet false false (PVar "retained") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))) (DoLet false false (PVar "contextual") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "index") (PTuple (PVar "generalizes") PWild))) (EIf (EVar "generalizes") (EApp (EVar "Some") (EMethodRef "index")) (EVar "None")))) (EApp (EVar "indexed") (EVar "generalizing")))) (DoLet false false (PVar "roles") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "goalRoles") (EFieldAccess (EVar "dyn") "dcModule")) (ELam (PWild PWild (PVar "goals")) (EVar "goals"))) (EVar "quantifying")) (EVar "quantifying")) (EVar "contextual")) (EApp (EVar "scopeRolesOf") (EVar "members")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EVar "roles")) (EVar "retained")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EApp (EVar "borrowedEffectCells") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))))))
-(DTypeSig false "settleOpenLocal" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Int") (TyCon "NumBoundaryDisposition")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
-(DFunDef false "settleOpenLocal" ((PVar "dyn") (PVar "disposition") (PVar "members")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EBlock (DoExpr (EApp (EApp (EVar "exitLevel") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "settleLocalBoundary") (EVar "dyn")) (EVar "disposition")) (EVar "members")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls"))) (DoExpr (EApp (EApp (EVar "enterLevel") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))))) (arm (PList) () (ELit LUnit))))
+(DTypeSig true "finishValueEffectsKeeping" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "Mono"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))))
+(DFunDef false "finishValueEffectsKeeping" ((PVar "dyn") (PVar "generalizing")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "generalizes") (PVar "mono"))) (ETuple (EApp (EVar "localRole") (EVar "generalizes")) (EVar "mono")))) (EVar "generalizing"))) (DoLet false false (PVar "level") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "fst")) (EVar "generalizing")) (EApp (EApp (EVar "settlePendingJoins") (EVar "dyn")) (EVar "level")) (EApp (EApp (EVar "postponePendingJoins") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "level")))) (DoLet false false (PVar "monos") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "members"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EApp (EVar "scopeRolesOf") (EVar "members"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "mono")) (EApp (EApp (EApp (EVar "borrowedEffectCells") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "mono")) (EVar "acc")))) (EVar "Map.empty")) (EVar "monos"))))))
 (DTypeSig false "localRole" (TyFun (TyCon "Bool") (TyCon "BindingRole")))
 (DFunDef false "localRole" ((PCon "True")) (EVar "RoleQuantifies"))
 (DFunDef false "localRole" ((PCon "False")) (EVar "RoleMonomorphic"))
@@ -2518,7 +2364,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "lessDeferred" ((PList) (PVar "escaping")) (EVar "escaping"))
 (DFunDef false "lessDeferred" ((PVar "deferred") (PVar "escaping")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "seen")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "seen")) (EApp (EVar "atomKey") (EVar "atom"))))) (EVar "deferred"))))) (EVar "escaping")))
 (DTypeSig false "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
-(DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "help") (EApp (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "here")) (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed"))) (DoLet false false (PVar "cause") (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))) (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "effectLeakMsg") (EVar "mctx")) (EVar "upper")) (EVar "escaping"))) (DoLet false false (PVar "both") (EIf (EBinOp "==" (EVar "cause") (ELit (LString ""))) (EVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "cause"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "leak")) (EVar "both"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EVar "fn")) (EVar "escaping")) (EVar "upper")))))
+(DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "help") (EApp (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "here")) (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed"))) (DoLet false false (PVar "cause") (EApp (EApp (EApp (EVar "wholeLabelCause") (EVar "mctx")) (EVar "fn")) (EVar "escaping"))) (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "effectLeakMsg") (EVar "mctx")) (EVar "upper")) (EVar "escaping"))) (DoLet false false (PVar "both") (EIf (EBinOp "==" (EVar "cause") (ELit (LString ""))) (EBinOp "++" (EVar "help") (EApp (EApp (EVar "unknownValueClause") (EVar "escaping")) (EVar "declared"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "cause"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "leak")) (EVar "both"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "effectLeakIn") (EVar "mctx")) (EVar "fn")) (EVar "escaping")) (EVar "upper")))))
 (DTypeSig false "reportRowFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
 (DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "declaredRowNames") (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
 (DTypeSig false "declaredRowNames" (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyCon "TypeNames"))))
@@ -2528,25 +2374,11 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "declaredRowName" (PWild) (EVar "None"))
 (DTypeSig true "borrowedEffectCells" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "borrowedEffectCells" ((PVar "mctx") (PVar "mono") (PVar "cells")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "input")) (EApp (EApp (EVar "effectCells") (EVar "input")) (EVar "acc")))) (EVar "cells")) (EApp (EApp (EVar "producedInputTypes") (EApp (EVar "producedSlotCovariants") (EVar "mctx"))) (EVar "mono"))))
-(DData Public "DeclaredBy" () ((variant "ByDeclaration" (ConPos)) (variant "ByAnnotation" (ConPos))) ())
-(DData Public "DeclaredContract" () ((variant "DeclaredContract" (ConNamed (field "dclBy" (TyCon "DeclaredBy")) (field "dclScope" (TyCon "ScopeId")) (field "dclHeads" (TyApp (TyCon "List") (TyCon "Mono"))) (field "dclType" (TyCon "Mono")) (field "dclForce" (TyCon "EffRow")) (field "dclContext" (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) ())
-(DTypeSig true "declareContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices"))))
-(DFunDef false "declareContract" ((PVar "mctx") (PVar "contract")) (EBlock (DoLet false false (PVar "gives") (EMatch (EFieldAccess (EVar "contract") "dclBy") (arm (PCon "ByDeclaration") () (EVar "True")) (arm (PCon "ByAnnotation") () (EVar "False")))) (DoExpr (EApp (EApp (EApp (EVar "stateContext") (EVar "mctx")) (EFieldAccess (EVar "contract") "dclScope")) (ERecordCreate "StatedContext" ((fa "scSlots" (EFieldAccess (EVar "contract") "dclContext")) (fa "scTypes" (EBinOp "::" (EFieldAccess (EVar "contract") "dclType") (EFieldAccess (EVar "contract") "dclHeads"))) (fa "scGives" (EVar "gives")))))) (DoExpr (EIf (EVar "gives") (EApp (EVar "declaredIndices") (EVar "contract")) (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EVar "IdMap.empty")) (fa "dxAuths" (EVar "IdMap.empty"))))))))
-(DTypeSig false "declaredIndices" (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices")))
-(DFunDef false "declaredIndices" ((PVar "contract")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "instantiatedIndices") (EVar "contract"))) (DoExpr (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EApp (EApp (EVar "effectRowRoots") (EFieldAccess (EVar "contract") "dclForce")) (EFieldAccess (EVar "named") "dxRows"))) (fa "dxAuths" (EApp (EApp (EVar "authRowRoots") (EFieldAccess (EVar "contract") "dclForce")) (EFieldAccess (EVar "named") "dxAuths"))))))))
-(DTypeSig true "instantiatedIndices" (TyFun (TyCon "DeclaredContract") (TyCon "DeclaredIndices")))
-(DFunDef false "instantiatedIndices" ((PVar "contract")) (EBlock (DoLet false false (PVar "types") (EApp (EVar "declaredTypes") (EVar "contract"))) (DoExpr (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "effectRoots") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "types"))) (fa "dxAuths" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authRoots") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "types"))))))))
-(DTypeSig false "declaredTypes" (TyFun (TyCon "DeclaredContract") (TyApp (TyCon "List") (TyCon "Mono"))))
-(DFunDef false "declaredTypes" ((PVar "contract")) (EBinOp "::" (EFieldAccess (EVar "contract") "dclType") (EBinOp "++" (EFieldAccess (EVar "contract") "dclHeads") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "slot")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "slot") "psArgs")))) (EFieldAccess (EVar "contract") "dclContext")))))
-(DTypeSig true "holdDeclared" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "DeclaredIndices")) (TyCon "DeclaredIndices"))))
-(DFunDef false "holdDeclared" ((PVar "mctx") (PVar "declared")) (EBlock (DoLet false false (PVar "saved") (ERecordCreate "DeclaredIndices" ((fa "dxRows" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (fa "dxAuths" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "d") "dxRows")) (EVar "acc")))) (EFieldAccess (EVar "saved") "dxRows")) (EVar "declared")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "d") "dxAuths")) (EVar "acc")))) (EFieldAccess (EVar "saved") "dxAuths")) (EVar "declared")))) (DoExpr (EVar "saved"))))
-(DTypeSig true "releaseDeclared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredIndices") (TyCon "Unit"))))
-(DFunDef false "releaseDeclared" ((PVar "mctx") (PVar "saved")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EFieldAccess (EVar "saved") "dxRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EFieldAccess (EVar "saved") "dxAuths")))))
-(DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecSaved" (TyCon "DeclaredIndices")) (field "ecDeclared" (TyCon "DeclaredContract"))))) ())
-(DTypeSig true "beginEffectContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclaredContract") (TyCon "EffectContract"))))
-(DFunDef false "beginEffectContract" ((PVar "mctx") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "beginEffectSummaryScope") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "declareContract") (EVar "mctx")) (EVar "contract"))) (DoExpr (ERecordCreate "EffectContract" ((fa "ecSaved" (EApp (EApp (EVar "holdDeclared") (EVar "mctx")) (EListLit (EVar "declared")))) (fa "ecDeclared" (EVar "contract")))))))
+(DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecRigidRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecRigidAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecForce" (TyCon "EffRow")) (field "ecValue" (TyCon "Mono"))))) ())
+(DTypeSig true "beginEffectContract" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "EffectContract")))))
+(DFunDef false "beginEffectContract" ((PVar "mctx") (PVar "force") (PVar "value")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (DoLet false false (PVar "savedAuths") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (DoExpr (EApp (EApp (EVar "beginEffectSummaryScope") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef")) (EApp (EApp (EVar "effectRoots") (EVar "value")) (EApp (EApp (EVar "effectRowRoots") (EVar "force")) (EVar "saved"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EVar "authRoots") (EVar "value")) (EApp (EApp (EVar "authRowRoots") (EVar "force")) (EVar "savedAuths"))))) (DoExpr (ERecordCreate "EffectContract" ((fa "ecRigidRows" (EVar "saved")) (fa "ecRigidAuths" (EVar "savedAuths")) (fa "ecForce" (EVar "force")) (fa "ecValue" (EVar "value")))))))
 (DTypeSig true "finishEffectContract" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffectContract") (TyCon "Unit"))))
-(DFunDef false "finishEffectContract" ((PVar "dyn") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "resolvePendingJoins") (EVar "dyn")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value"))) (DoLet false false (PVar "declared") (EFieldAccess (EVar "contract") "ecDeclared")) (DoLet false false (PVar "typed") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authIdsIn") (EVar "t")) (EVar "acc")))) (EApp (EApp (EVar "authIdsIn") (EApp (EVar "TEff") (EFieldAccess (EVar "declared") "dclForce"))) (EVar "Map.empty"))) (EApp (EVar "declaredTypes") (EVar "declared")))) (DoLet false false (PVar "contractRoles") (ERecordUpdate (EApp (EVar "valueScopeRoles") (EVar "typed")) ((fa "rlRigidAfter" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "contract") "ecSaved") "dxAuths")))))) (DoLet false false (PVar "roles") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "goalRoles") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "goalsReachingOut") (EFieldAccess (EVar "declared") "dclHeads"))) (EListLit)) (EListLit)) (EListLit)) (EVar "contractRoles"))) (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (EVar "roles")) (EVar "Map.empty")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "releaseDeclared") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "contract") "ecSaved")))))
+(DFunDef false "finishEffectContract" ((PVar "dyn") (PVar "contract")) (EBlock (DoExpr (EApp (EApp (EVar "resolvePendingJoins") (EVar "dyn")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value"))) (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcGroup")) (ERecordUpdate (EApp (EVar "valueScopeRoles") (EApp (EApp (EVar "authIdsIn") (EFieldAccess (EVar "contract") "ecValue")) (EApp (EApp (EVar "authIdsIn") (EApp (EVar "TEff") (EFieldAccess (EVar "contract") "ecForce"))) (EVar "Map.empty")))) ((fa "rlRigidAfter" (EApp (EVar "Some") (EFieldAccess (EVar "contract") "ecRigidAuths")))))) (EVar "Map.empty")) (EVar "Map.empty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "rigidEffvarsRef")) (EFieldAccess (EVar "contract") "ecRigidRows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "rigidAuthvarsRef")) (EFieldAccess (EVar "contract") "ecRigidAuths")))))
 (DTypeSig true "checkUndeterminedRetEffVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkUndeterminedRetEffVars" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkUndeterminedRetEffVars" ((PVar "mctx") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkUndeterminedRetEffVarsDecl") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "checkUndeterminedRetEffVars") (EVar "mctx")) (EVar "rest")))))
@@ -2712,7 +2544,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "effVarOccAtoms" ((PVar "gctx") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "effVarOccAtoms") (EVar "gctx")) (EVar "t")))
 (DFunDef false "effVarOccAtoms" ((PVar "_gctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig true "memberEffectRoots" (TyFun (TyCon "ScopedMember") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
-(DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "member") "smDeclared") "value") "dxRows")))))
+(DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredRoots") "value")))))
 (DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
 (DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "arity")) (EVar "m")) (EVar "effs")) (EVar "body")))))
 (DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))

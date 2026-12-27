@@ -48,6 +48,7 @@ import support.util.{allList, filterList, joinWith, preludeModuleId, reverseL}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
+import types.stored_reads.{emptyStored}
 
 export
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
@@ -743,6 +744,7 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref qualEmpty,
   initOrdersRef = Ref [],
+  storedReadsRef = Ref emptyStored,
   foreignSymbolsRef = Ref omEmpty,
 }
 

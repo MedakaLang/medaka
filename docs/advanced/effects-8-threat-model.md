@@ -25,8 +25,9 @@ Within that there are four statements, and they are not equally strong.
    the path beneath the directory the bound names, and refuses one that leaves
    it by a `..` or a symbolic link. A row that also writes `IO` has no such limit, because
    `IO` is shorthand for every host label, both file labels included, over every
-   file. The run-time check is firmest on Linux, where a call judges the file
-   it holds; on macOS, and under the tree evaluator, a name is checked and
+   file. The run-time check is firmest in a built binary and under
+   `medaka run`, on Linux and macOS, where a call acts on a name in a
+   directory it holds; under the tree evaluator, a name is checked and
    then used. The exceptions are listed under
    [Known holes](#known-holes).
 3. **Which programs start.** An `Exec` parameter is checked by the compiler, and
@@ -324,7 +325,8 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   enters the directory at that path with no link followed: a link put on the
   path since fails the launch, so a program that can replace the directory
   with a link learns nothing of the link's target from it. A real directory
-  moved to that same path in between is the one entered. Granting
+  moved to that same path in between is the one entered. A child started in
+  the program's own directory enters that directory itself, by no path. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
@@ -368,7 +370,7 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   Linux's path-length limit on every platform. In a browser the file system
   is the host's own and has no symbolic links. Under node it is the real one:
   the host checks a path and then makes the call by that path, so a bound
-  has the gap there that it has on macOS ("Known holes").
+  has the gap there that it has under the tree evaluator ("Known holes").
 - **A panic.** A program that panics writes one message to standard error and
   exits, with or without the `Stderr` label.
 - **What has no label at all.** Writing to a `Ref`, ending the process with
@@ -513,8 +515,12 @@ These are open, and each is the thing to search the tracker for.
     file they could not have copied there. Under `run --policy` and in a
     built binary the kernel holds a start to the manifest either way.
 
-  The runtime's tests run this on Linux. macOS is built from the same rule,
-  by the calls its system has, and is not yet run by a test there. Where a
+  The runtime's tests run this on Linux. On macOS a test moves names under
+  reads, under a call that asks what a file is and under removals; the
+  other calls follow the same rule and are not run under a moving name
+  there. On macOS a path of 1024 bytes or more is read by no call, and
+  under `medaka run` a stream opened on `/dev/stdin` under a bound is
+  refused when a pipe is on it. Where a
   file system ignores
   case, a path is matched to a bound by its text, so it has to spell the
   bound's directory as the bound does or as the file system stores it, and

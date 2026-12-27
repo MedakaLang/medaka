@@ -3304,3 +3304,215 @@ test "a flag of run after the file is noted, and the program still gets it" =
     ("a flag `run` has not", ran (_ => []) ["--polite", "--help"] silent),
     ("before the file", ran (dir => ["--policy", "\{dir}/p.toml"]) ["x"] silent),
   ]
+
+-- ── what a newcomer to the language writes ─────────────────────────────────
+
+test "each declaration that does not parse is one error, and the good ones none" = expectEach
+  [
+    (
+      "the errors after one the lexer cannot read past",
+      advises
+        [
+          (
+            "main.mdk",
+            "f = \\x -> x\n\ng x = case x of\n  1 -> 2\n\nh = 3\n\nk xs = [x | x <- xs]\n",
+          ),
+        ]
+        [
+          "error: main.mdk:1:4: Medaka has no `\\x -> e` lambdas; write `x => e`",
+          "error: main.mdk:3:6: Medaka has no `case ... of`; write `match e` with indented `pattern => body` arms",
+          "error: main.mdk:8:10: Medaka has no list comprehensions; write `map (x => …) xs`, `filter` for a condition, and `flatMap` for a second generator",
+        ]
+        []
+        [
+          (
+            "main.mdk",
+            "f = x => x\n\ng x = match x\n  1 => 2\n  _ => x\n\nh = 3\n\nk xs = map (x => x) xs\n",
+          ),
+        ],
+    ),
+    (
+      "a text of several lines after the first error is not read as code",
+      advises
+        [
+          (
+            "main.mdk",
+            "f = 1 $ \"\"\"\nclass A\n\"\"\"\n\nmain = println 1\n",
+          ),
+        ]
+        ["error: main.mdk:1:6: Medaka has no `$`; write `f (g x)`"]
+        []
+        [("main.mdk", "main = println 1\n")],
+    ),
+  ]
+
+test "what this language writes in another way is named, and writing it so is accepted" = expectEach
+  [
+    advice
+      "main : IO ()\nmain = println 1\n"
+      "1:10: `()` is a value, not a type; its type is written `Unit`, and what a function performs goes before its result, as in `main : <Stdout> Unit`"
+      []
+      "main : <Stdout> Unit\nmain = println 1\n",
+    advice
+      "prop \"p\" (x : Int, y : Int) = x + y == y + x\n"
+      "1:17: each parameter of a property has parentheses of its own, as in `prop \"name\" (x : Int) (y : Int) = ...`"
+      []
+      "prop \"p\" (x : Int) (y : Int) = x + y == y + x\n",
+    advice
+      "f : Option Int -> Int\nf x = x ?? 0\n"
+      "2:8: Medaka has no `??`; write `optionOr default x`"
+      []
+      "f : Option Int -> Int\nf x = optionOr 0 x\n",
+    advice
+      "f xs =\n  let n = Ref 0\n  each (x => n = !n + x) xs\n  !n\n"
+      "3:15: `=` defines a name and cannot stand in a lambda's body; to change a variable, make it a `Ref` and write `n := !n + 1`"
+      []
+      "f xs =\n  let n = Ref 0\n  each (x => n := !n + x) xs\n  !n\n",
+    advice
+      "f n =\n  let g i =\n    i + 1\n  in g n\n"
+      "4:2: a `let` with its definition on lines of its own takes no `in`; delete it, and indent the body as far as the `let`"
+      []
+      "f n =\n  let g i =\n    i + 1\n  g n\n",
+    advice
+      "interface C a where\n  c : a -> Int\n\nimpl C Int where\n  c x = go x\n    where go y = y\n"
+      "6:10: the definitions of a `where` start on the line below it, indented"
+      []
+      "interface C a where\n  c : a -> Int\n\nimpl C Int where\n  c x = go x\n    where\n      go y = y\n",
+    advice
+      "import list.{foldl}\n\nf = foldl (a b => a + b) 0 [1]\n"
+      "1:13: module `list` has no export `foldl`: it is `fold` in Medaka, which is in the prelude and needs no import"
+      []
+      "f = fold (a b => a + b) 0 [1]\n",
+    advice
+      "f : Int -> Option Int\nf x = foldM (a b => Some (a + b)) 0 [x]\n"
+      "2:6: unbound variable `foldM`"
+      ["did you mean `foldThen`? (Haskell's `foldM` is `foldThen` in Medaka)"]
+      "f : Int -> Option Int\nf x = foldThen (a b => Some (a + b)) 0 [x]\n",
+    advice
+      "f : Option Int -> Int\nf x = match x\n  Ok n => n\n  _ => 0\n"
+      "3:2: type mismatch: Result a b vs Option Int"
+      [
+        "one side is an `Option`, `Some x` or `None`, and the other a `Result`, `Ok x` or `Err e`; `okOr e` makes a `Result` of an `Option`, and `toOption` an `Option` of a `Result`",
+      ]
+      "f : Option Int -> Int\nf x = match x\n  Some n => n\n  _ => 0\n",
+    advice
+      "import string\nimport char.{toUpperAscii}\n\nf : String -> String\nf s = map toUpperAscii s\n"
+      "5:23: `map` expects a container such as `List` here but got `String`"
+      [
+        "a `String` is not a container: `string.chars` gives the list of its characters, and `string.fromChars` makes a string of such a list",
+      ]
+      "import string\nimport char.{toUpperAscii}\n\nf : String -> String\nf s = String.fromChars (map toUpperAscii (String.chars s))\n",
+    advice
+      "import list.{sort}\n\nf : List Int -> List Int\nf = sort . map (+ 1)\n"
+      "4:4: no field `map` in `List a -> List a`: a function has no fields; to compose functions write `f << g` or `g >> f`, and to use a name a module exports, import it (`import m.{map}`) or qualify it through an alias (`import m as M`, then `M.map`)"
+      []
+      "import list.{sort}\n\nf : List Int -> List Int\nf = sort << map (+ 1)\n",
+    advice
+      "data P = { name : String }\n\nf : P -> Int\nf p = p.size\n"
+      "4:6: no field `size` in `P`"
+      ["`P` has one field, `name`"]
+      "data P = { name : String }\n\nf : P -> String\nf p = p.name\n",
+    advice
+      "data P = { name : String, age : Int }\n\nf : P -> P\nf p = { p | nam = \"x\" }\n"
+      "4:6: unknown field `nam`"
+      ["did you mean `name`?"]
+      "data P = { name : String, age : Int }\n\nf : P -> P\nf p = { p | name = \"x\" }\n",
+    advice
+      "data P = { name : String, age : Int }\n\nf = P { name = \"x\", size = 3 }\n"
+      "3:4: unknown field `size`"
+      ["`P` has the fields `age`, `name`"]
+      "data P = { name : String, age : Int }\n\nf = P { name = \"x\", age = 3 }\n",
+    advice
+      "data V = V Int deriving (Eq)\n\nimpl Num V where\n  add (V a) (V b) = V (a + b)\n  sub (V a) (V b) = V (a - b)\n  mul (V a) (V b) = V (a * b)\n  div (V a) (V b) = V (a / b)\n  rem (V a) (V b) = V (a % b)\n  negate (V a) = V (negate a)\n"
+      "3:5: `impl Num V` is missing the methods `abs`, `signum`, `fromInt`; define them in the impl"
+      []
+      "data V = V Int deriving (Eq)\n\nimpl Num V where\n  add (V a) (V b) = V (a + b)\n  sub (V a) (V b) = V (a - b)\n  mul (V a) (V b) = V (a * b)\n  div (V a) (V b) = V (a / b)\n  rem (V a) (V b) = V (a % b)\n  negate (V a) = V (negate a)\n  abs (V a) = V (abs a)\n  signum (V a) = V (signum a)\n  fromInt n = V n\n",
+  ]
+
+test "a bound lost on a named path is answered with the type that keeps it" = expectEach
+  [
+    advice
+      "store = \"todo.json\"\n\nload : Unit -> <FileRead \"todo.json\"> Result String String\nload () = readFile store\n\nmain = println (debug (load ()))\n"
+      "4:19: performs <FileRead> where only <FileRead \"todo.json\"> is allowed"
+      [
+        "`load`'s signature declares <FileRead \"todo.json\">, and a signature names every effect its body performs; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it, as in `name : String @(FileRead \"todo.json\")`",
+      ]
+      "store : String @(FileRead \"todo.json\")\nstore = \"todo.json\"\n\nload : Unit -> <FileRead \"todo.json\"> Result String String\nload () = readFile store\n\nmain = println (debug (load ()))\n",
+  ]
+
+test "a type exported abstractly is one error, for its constructors and its fields" =
+  let lib vis =
+    "\{vis} data E = Bad Int | Worse Int\n\n\{vis} data R = { size : Int }\n\nexport r : R\nr = R { size = 1 }\n"
+  let main =
+    "import lib.*\n\nf = Bad 1\ng = Worse 2\nh : R -> R\nh x = { x | size = 2 }\n"
+  advises
+    [("lib.mdk", lib "export"), ("main.mdk", main)]
+    [
+      "error: main.mdk:3:4: `Bad` is a constructor of `E`, which module `lib` exports abstractly; declare `E` a `public export data` in `lib`, and again on line 4",
+      "error: main.mdk:6:6: `size` is a field of `R`, which module `lib` exports abstractly; declare `R` a `public export data` in `lib`",
+    ]
+    []
+    [("lib.mdk", lib "public export"), ("main.mdk", main)]
+
+test "a grammar that refers to itself is one error, answered with `recursive`" =
+  advises
+    [
+      (
+        "main.mdk",
+        "import parser.*\n\ncount : Parser Int\ncount = choice [leaf, items]\n\nleaf : Parser Int\nleaf = deferMap (_ => 1) (char 'x')\n\nitems : Parser Int\nitems = deferMap sum (many count)\n",
+      ),
+    ]
+    [
+      "error: main.mdk:4:0: top-level value `count` evaluates itself while it is initialised, through `count -> items -> count`, and so does `items`; a top-level value is initialised once, in dependency order, so it cannot depend on itself",
+    ]
+    [
+      "a grammar that refers to itself is built with `recursive` of `parser`: write `count = recursive grammar`, and `grammar count = ...` with the rules that refer to `count` in its `where`",
+    ]
+    [
+      (
+        "main.mdk",
+        "import parser.*\n\ncount : Parser Int\ncount = recursive grammar\n\ngrammar : Parser Int -> Parser Int\ngrammar count = choice [leaf, items]\n  where\n    leaf = deferMap (_ => 1) (char 'x')\n    items = deferMap sum (many count)\n",
+      ),
+    ]
+
+test "a `defer` block names itself, and what runs an effect in it" =
+  advises
+    [
+      (
+        "main.mdk",
+        "import async.{Async, liftIO, runMain, yield}\n\nmain : <Stdout> Unit\nmain = runMain defer\n  println \"a\"\n  yield\n",
+      ),
+    ]
+    [
+      "error: main.mdk:5:2: this `defer` block needs a `DeferredThenable` value here, such as `Async`, but got `Unit`",
+    ]
+    [
+      "in an `Async` block, `liftIO (() => …)` of `async` makes a statement of an action that returns `Unit`; in any `defer` block it can be written `let _ = …`",
+    ]
+    [
+      (
+        "main.mdk",
+        "import async.{Async, liftIO, runMain, yield}\n\nmain : <Stdout> Unit\nmain = runMain defer\n  liftIO (() => println \"a\")\n  yield\n",
+      ),
+    ]
+
+test "an argument in the place of another is one mismatch, not one for each reader of it" =
+  advises
+    [
+      (
+        "main.mdk",
+        "port : String -> Option Int\nport s = if s == \"\" then None else Some 1\n\nf : String -> Option Int\nf s = Some (+ 1)\n  |> ap (port s)\n",
+      ),
+    ]
+    [
+      "error: main.mdk:6:8: type mismatch: a -> b vs Int; the argument is `Option Int` where `ap` takes `Option (a -> b)`",
+    ]
+    [
+      "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters",
+    ]
+    [
+      (
+        "main.mdk",
+        "port : String -> Option Int\nport s = if s == \"\" then None else Some 1\n\nf : String -> Option Int\nf s = ap (Some (+ 1)) (port s)\n",
+      ),
+    ]

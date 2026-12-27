@@ -620,7 +620,6 @@ tyVarFor : String -> Token -> Token -> ParserE <> Ty
 typeNameWanted : String
 unaryFor : Token -> ParserE <> Expr
 unexpectedLeftoverMsg : String -> Array Token -> Array Int -> Int -> Int -> String
-unnamedDefinitionMsg : String
 unplaced : Loc
 unrecordSoleStmt : List DoStmt -> ParserE <> Unit
 updateAssigns : Expr -> List PathAssign -> ParserE <> (List FieldAssign)

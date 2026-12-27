@@ -1,3 +1,4 @@
+abstractFieldsUnder : ExportView -> List Decl -> List (String, String)
 addProvenance : Map String (List String) -> String -> String -> Map String (List String)
 aliasImportSites : List Decl -> List AliasSite
 aliasMethodLoc : Loc -> Loc
