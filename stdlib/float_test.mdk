@@ -1,6 +1,6 @@
 -- Tests for the `float` module.
 
-import float.{toFixed, toSignificant}
+import float.{toFixed, toSignificant, toString}
 import string.{repeat}
 import test.{expectEqual}
 
@@ -118,3 +118,22 @@ test "toSignificant prints NaN and the infinities as floatToString does" =
       toSignificant 6 (1.0 / 0.0),
       toSignificant 6 (-1.0 / 0.0),
     ]
+
+-- # toString
+
+-- The nearest decimal of sixteen digits to each of these powers of two reads
+-- back as the double below it, and the next one up reads back as the power.
+test "toString gives a power of two its shortest text" =
+  expectEqual
+    [
+      "5.758609657015292e+163",
+      "-5.758609657015292e+163",
+      "7.120236347223045e-307",
+      "5.351097043477547e-197",
+    ]
+    (map toString [
+      5.758609657015292e+163,
+      -5.758609657015292e+163,
+      7.120236347223045e-307,
+      5.351097043477547e-197,
+    ])

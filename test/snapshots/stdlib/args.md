@@ -1,5 +1,5 @@
 # META
-source_lines=990
+source_lines=999
 stages=DESUGAR,MARK
 # SOURCE
 {- | A command-line argument parser.
@@ -798,12 +798,21 @@ asksHelp sp argv = go argv
     afterValue [] = []
     afterValue (_ :: more) = more
 
--- Whether the token is a declared flag, written without `=`, whose value is
--- the token after it.
+-- Whether the token is a declared flag, written without `=`, or single letters
+-- that end in one, whose value is the token after it.
 takesNextValue : ArgSpec -> String -> Bool
 takesNextValue sp tok = match findFlag tok sp.flags
   Some f => f.arity /= Switch
-  None => False
+  None =>
+    isBundle sp tok
+      && lastLetterTakesValue (stringSlice 1 (stringLength tok) tok)
+  where
+    lastLetterTakesValue letters =
+      let more = stringSlice 1 (stringLength letters) letters
+      match findFlag ("-" ++ stringSlice 0 1 letters) sp.flags
+        Some f if f.arity == Switch => more /= "" && lastLetterTakesValue more
+        Some _ => more == ""
+        None => False
 
 isHelpToken : String -> Bool
 isHelpToken tok = tok == "--help" || tok == "-h"
@@ -1156,7 +1165,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "asksHelp" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "asksHelp" ((PVar "sp") (PVar "argv")) (ELetGroup ((lgb "declared" (clause () (EApp (EVar "rosterOf") (EVar "sp")))) (lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PLit (LString "--")) PWild)) (EVar "False")) (clause ((PCons (PVar "tok") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isHelpToken") (EVar "tok")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "tok")) (EVar "declared")))) (EVar "True") (EIf (EBinOp "&&" (EApp (EVar "isRaw") (EFieldAccess (EVar "sp") "trailing")) (EApp (EVar "not") (EApp (EApp (EVar "isFlagToken") (EVar "sp")) (EVar "tok")))) (EVar "False") (EIf (EApp (EApp (EVar "takesNextValue") (EVar "sp")) (EVar "tok")) (EApp (EVar "go") (EApp (EVar "afterValue") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "afterValue" (clause ((PList)) (EListLit)) (clause ((PCons PWild (PVar "more"))) (EVar "more")))) (EApp (EVar "go") (EVar "argv"))))
 (DTypeSig false "takesNextValue" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "takesNextValue" ((PVar "sp") (PVar "tok")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "tok")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EBinOp "/=" (EFieldAccess (EVar "f") "arity") (EVar "Switch"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "takesNextValue" ((PVar "sp") (PVar "tok")) (ELetGroup ((lgb "lastLetterTakesValue" (clause ((PVar "letters")) (EBlock (DoLet false false (PVar "more") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "letters"))) (EVar "letters"))) (DoExpr (EMatch (EApp (EApp (EVar "findFlag") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) ((GBool (EBinOp "==" (EFieldAccess (EVar "f") "arity") (EVar "Switch")))) (EBinOp "&&" (EBinOp "/=" (EVar "more") (ELit (LString ""))) (EApp (EVar "lastLetterTakesValue") (EVar "more")))) (arm (PCon "Some" PWild) () (EBinOp "==" (EVar "more") (ELit (LString "")))) (arm (PCon "None") () (EVar "False")))))))) (EMatch (EApp (EApp (EVar "findFlag") (EVar "tok")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EBinOp "/=" (EFieldAccess (EVar "f") "arity") (EVar "Switch"))) (arm (PCon "None") () (EBinOp "&&" (EApp (EApp (EVar "isBundle") (EVar "sp")) (EVar "tok")) (EApp (EVar "lastLetterTakesValue") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))))
 (DTypeSig false "isHelpToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isHelpToken" ((PVar "tok")) (EBinOp "||" (EBinOp "==" (EVar "tok") (ELit (LString "--help"))) (EBinOp "==" (EVar "tok") (ELit (LString "-h")))))
 (DTypeSig true "scriptUsageExitCode" (TyCon "Int"))
@@ -1358,7 +1367,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "asksHelp" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "asksHelp" ((PVar "sp") (PVar "argv")) (ELetGroup ((lgb "declared" (clause () (EApp (EVar "rosterOf") (EVar "sp")))) (lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PLit (LString "--")) PWild)) (EVar "False")) (clause ((PCons (PVar "tok") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "isHelpToken") (EVar "tok")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "tok")) (EVar "declared")))) (EVar "True") (EIf (EBinOp "&&" (EApp (EVar "isRaw") (EFieldAccess (EVar "sp") "trailing")) (EApp (EVar "not") (EApp (EApp (EVar "isFlagToken") (EVar "sp")) (EVar "tok")))) (EVar "False") (EIf (EApp (EApp (EVar "takesNextValue") (EVar "sp")) (EVar "tok")) (EApp (EVar "go") (EApp (EVar "afterValue") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (lgb "afterValue" (clause ((PList)) (EListLit)) (clause ((PCons PWild (PVar "more"))) (EVar "more")))) (EApp (EVar "go") (EVar "argv"))))
 (DTypeSig false "takesNextValue" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "takesNextValue" ((PVar "sp") (PVar "tok")) (EMatch (EApp (EApp (EVar "findFlag") (EVar "tok")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EBinOp "/=" (EFieldAccess (EVar "f") "arity") (EVar "Switch"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "takesNextValue" ((PVar "sp") (PVar "tok")) (ELetGroup ((lgb "lastLetterTakesValue" (clause ((PVar "letters")) (EBlock (DoLet false false (PVar "more") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "letters"))) (EVar "letters"))) (DoExpr (EMatch (EApp (EApp (EVar "findFlag") (EBinOp "++" (ELit (LString "-")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "letters")))) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) ((GBool (EBinOp "==" (EFieldAccess (EVar "f") "arity") (EVar "Switch")))) (EBinOp "&&" (EBinOp "/=" (EVar "more") (ELit (LString ""))) (EApp (EVar "lastLetterTakesValue") (EVar "more")))) (arm (PCon "Some" PWild) () (EBinOp "==" (EVar "more") (ELit (LString "")))) (arm (PCon "None") () (EVar "False")))))))) (EMatch (EApp (EApp (EVar "findFlag") (EVar "tok")) (EFieldAccess (EVar "sp") "flags")) (arm (PCon "Some" (PVar "f")) () (EBinOp "/=" (EFieldAccess (EVar "f") "arity") (EVar "Switch"))) (arm (PCon "None") () (EBinOp "&&" (EApp (EApp (EVar "isBundle") (EVar "sp")) (EVar "tok")) (EApp (EVar "lastLetterTakesValue") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))))
 (DTypeSig false "isHelpToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isHelpToken" ((PVar "tok")) (EBinOp "||" (EBinOp "==" (EVar "tok") (ELit (LString "--help"))) (EBinOp "==" (EVar "tok") (ELit (LString "-h")))))
 (DTypeSig true "scriptUsageExitCode" (TyCon "Int"))

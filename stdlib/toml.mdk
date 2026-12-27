@@ -72,7 +72,6 @@ import string.{
   indexOf,
   contains,
   replaceAll,
-  trimAscii,
   padLeft,
 }
 import char.{isAlphaNumAscii, isDigit}
@@ -393,16 +392,14 @@ skipSpaces arr i0 n = go i0
       | arrayGetUnsafe i arr == '\t' = go (i + 1)
       | otherwise = i
 
--- The index of the first character at or after `i` that is not ASCII
--- whitespace (code points 9 to 13 and 32, as `trimAscii` reads it): the
--- space around a key, a header segment and its dots.
-skipWhite : Array Char -> Int -> Int -> Int
-skipWhite arr i0 n = go i0
-  where
-    go i
-      | i >= n = n
-      | charIsSpace (arrayGetUnsafe i arr) = go (i + 1)
-      | otherwise = i
+-- The string without the blanks around it.  TOML's white space is the space
+-- and the tab alone: a form feed, a vertical tab or a stray `\r` is content,
+-- and is refused wherever content of its kind is.
+withoutBlanks : String -> String
+withoutBlanks s = Str.dropWhileEnd isBlank (Str.dropWhile isBlank s)
+
+isBlank : Char -> Bool
+isBlank c = c == ' ' || c == '\t'
 
 -- How a key is named in the errors of a quoted key that does not decode.
 quotedKeyLabel : String
@@ -467,11 +464,11 @@ parseKv : String -> Result String (List Member)
 parseKv line =
   let arr = stringToChars line
   let n = arrayLength arr
-  match readKey arr n (skipWhite arr 0 n)
+  match readKey arr n (skipSpaces arr 0 n)
     Err e => Err e
-    Ok None => noKey arr n (skipWhite arr 0 n)
+    Ok None => noKey arr n (skipSpaces arr 0 n)
     Ok (Some (key, j)) =>
-      let eq = skipWhite arr j n
+      let eq = skipSpaces arr j n
       if eq >= n || arrayGetUnsafe eq arr /= '=' then
         noKey arr n eq
       else
@@ -535,7 +532,7 @@ noKey : Array Char -> Int -> Int -> Result String (List Member)
 noKey arr n at = match firstEqual arr n 0
   None => Err (stringConcat ["expected '=' in: ", stringFromChars arr])
   Some e =>
-    let text = charsText arr 0 e |> trimAscii
+    let text = charsText arr 0 e |> withoutBlanks
     if at < n && arrayGetUnsafe at arr == '.' then
       Err
         (stringConcat [
@@ -869,7 +866,7 @@ unsupportedMsg key tok why =
 -- The remaining characters of the line from `i`, trimmed.  Used for the
 -- unquoted scalar forms (integer / boolean), which run to end-of-line.
 restOfLine : Array Char -> Int -> Int -> String
-restOfLine arr n i = charsText arr i n |> trimAscii
+restOfLine arr n i = charsText arr i n |> withoutBlanks
 
 -- Unquoted scalar: `true`/`false`, or an integer.  Anything else (a float, a
 -- datetime, a bare word) is an error, never a silent drop: the whole point of
@@ -975,7 +972,7 @@ bracketed open close s
       (s
         |> take (stringLength s - stringLength close)
         |> drop (stringLength open)
-        |> trimAscii)
+        |> withoutBlanks)
   | otherwise = None
 
 -- Detect a section header written on line `ln` and classify it, or return
@@ -1004,11 +1001,11 @@ tableSegments : Array Char ->
 tableSegments arr text i0 acc0 = go i0 acc0
   where
     n = arrayLength arr
-    go i acc = match readKey arr n (skipWhite arr i n)
+    go i acc = match readKey arr n (skipSpaces arr i n)
       Err e => Err e
       Ok None => Err (badTableName text)
       Ok (Some (seg, j)) =>
-        let next = skipWhite arr j n
+        let next = skipSpaces arr j n
         if seg == "" then
           Err (badTableName text)
         else if next >= n then
@@ -1075,7 +1072,7 @@ parseLinesAcc ln (l :: _) _ _ _ _
         ln
         "raw control character \{describeChar c} in a comment is not allowed in TOML")
 parseLinesAcc ln (l :: ls) section counts headers acc =
-  let trimmed = trimAscii (stripComment l)
+  let trimmed = withoutBlanks (stripComment l)
   if trimmed == "" then
     parseLinesAcc (ln + 1) ls section counts headers acc
   else match parseHeader ln trimmed

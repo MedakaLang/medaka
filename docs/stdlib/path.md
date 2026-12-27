@@ -8,7 +8,7 @@ from a symbolic link. `fs` is the module that reads the filesystem.
 
 An extension includes its leading dot: `extname "a.txt"` is `".txt"`.
 A name that starts with a dot and has no other dot, such as `.bashrc`,
-has no extension.
+has no extension, and neither has `..`.
 
 ## Components
 
@@ -64,12 +64,14 @@ extname path
 The extension of the last component, with its dot.
 
 `""` when there is none, including for a name that starts with its only
-dot.
+dot and for the parent directory `..`.
 
 ```medaka
 > extname "a/b/c.txt"
 ".txt"
 > extname ".bashrc"
+""
+> extname "a/.."
 ""
 ```
 
@@ -209,8 +211,8 @@ trailing `/` on the path. The empty pattern matches only the empty path.
 
 A class matches one character: `[abc]` one of those listed, `[a-z]` one
 in the range, and `[!a-z]` or `[^a-z]` one not listed. A `]` right after
-the `[`, or after its `!` or `^`, is listed rather than closing the
-class, and a `[` that no `]` closes is matched as written. There are no
+the `[`, or after its `!` or `^`, is listed, or starts a range, rather than
+closing the class, and a `[` that no `]` closes is matched as written. There are no
 braces or escapes.
 
 The cost is at most the product of the lengths of the pattern and the path,
@@ -280,6 +282,8 @@ False
 > matchGlob "[^a-c]x" "dx"
 True
 > matchGlob "[]a]" "]"
+True
+> matchGlob "[]-a]" "^"
 True
 > matchGlob "a[" "a["
 True

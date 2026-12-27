@@ -794,12 +794,21 @@ asksHelp sp argv = go argv
     afterValue [] = []
     afterValue (_ :: more) = more
 
--- Whether the token is a declared flag, written without `=`, whose value is
--- the token after it.
+-- Whether the token is a declared flag, written without `=`, or single letters
+-- that end in one, whose value is the token after it.
 takesNextValue : ArgSpec -> String -> Bool
 takesNextValue sp tok = match findFlag tok sp.flags
   Some f => f.arity /= Switch
-  None => False
+  None =>
+    isBundle sp tok
+      && lastLetterTakesValue (stringSlice 1 (stringLength tok) tok)
+  where
+    lastLetterTakesValue letters =
+      let more = stringSlice 1 (stringLength letters) letters
+      match findFlag ("-" ++ stringSlice 0 1 letters) sp.flags
+        Some f if f.arity == Switch => more /= "" && lastLetterTakesValue more
+        Some _ => more == ""
+        None => False
 
 isHelpToken : String -> Bool
 isHelpToken tok = tok == "--help" || tok == "-h"
