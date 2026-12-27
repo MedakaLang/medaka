@@ -634,7 +634,7 @@ public export data ImplRow =
 -- modules, `implDeclsWithReqs` order within one); the rest are INDEXES over it.
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
--- (see `ieInsertRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
+-- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
 -- `KeyBuckets`' partition, minted through the SAME `headBucketKey` (see
 -- `ieFileRowByHead`).  Derive the set rather than trusting a count here — this
 -- sentence said "the three buckets" while there were four, which is how
@@ -3405,7 +3405,7 @@ public export data EntailKind =
 -- `MultiRegistry` rather than `Registry (List …)`: these buckets are explicitly
 -- COMMUTATIVE — every impl ever added is kept, none can be lost to arrival
 -- order — which is the invariant the ratchet asks a cross-module table to
--- declare.  They use `mregAppendK`, not `mregAddK`, because within one bucket
+-- declare.  `ieIndexRows` files them so that within one bucket
 -- the FORWARD declaration order is semantic (`findMatchingImplReqsU`).
 public export data ImplUniverse =
   ImplUniverse ImplScope (MultiRegistry ImplRow) (MultiRegistry ImplRow)

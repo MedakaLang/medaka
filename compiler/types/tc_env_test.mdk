@@ -535,7 +535,7 @@ test "the impl environment holds every row in build order, with distinct identit
 --        `ieConcrete`'s `[iface, head]` one.  An index keyed on the interface reads
 --        `[0]` or `[0, 2]`, never `[0, 1, 2, 4]`.
 --    6c. ASCENDING BY `instRefSeq` — `mergeByDeclIdx`'s precondition (RUN-B-007's
---        declaration-index ruling).  `mregAddK` in place of `mregAppendK` reads
+--        declaration-index ruling).  `ieIndexRows` filing the first row first reads
 --        `[4, 2, 1, 0]`.
 --    6d. immune to the arm-KEYING ASYMMETRY (RUN-B-025 F1).  Seq 4's interface mints
 --        ONE `oblIfaceKeys` leg where 0/1/2 mint two, and it is in the bucket all the
@@ -562,7 +562,7 @@ test "the impl environment holds every row in build order, with distinct identit
 --    comment.
 --
 -- 9. BOTH ONCE-PER-row arms file it.  `buildImplEnv` (Module, via `ieAddRows` →
---    `ieInsertRow`) and `buildFlatImplEnv` (Flat, via `ieIndexRows`) are the two
+--    `ieIndexRows`) and `buildFlatImplEnv` (Flat, via `ieIndexRows`) are the two
 --    paths B-2.1-a2 left in parallel, and the failure shape for a parallel pair in
 --    this tree is a fix landing in one and not the other (`evalModulesWith` /
 --    `cevalModules`, `AGENTS.md`).  The same five decls through the FLAT builder must
@@ -697,7 +697,7 @@ test "ungraded kind inference keeps the one applied slot" =
 -- read this before the assertions, or they will tell you something false.
 -- These tests look ONLY at the IDENTITY leg, which is the leg that does not
 -- collapse.  **`IE` does still collapse same-spelled interfaces on its other
--- LEG, DELIBERATELY.**  `ieInsertRow` indexes every row under `oblIfaceKeys`,
+-- LEG, DELIBERATELY.**  `ieFileRow` indexes every row under `oblIfaceKeys`,
 -- which is TWO keys — the identity key AND the bare-spelling compatibility leg —
 -- so `amod.Same` and `zmod.Same` below share the bare bucket, exactly as the
 -- obligation channel does today.  That is inherited on purpose (see
