@@ -13,10 +13,10 @@ import string.{contains, unlines}
 import support.path.{baseOf}
 import tools.agent_symbols.{Session, newSession}
 import tools.change_check_test.{toolchain}
-import tools.mcp.{checkedAlone, runCheckTool}
+import tools.mcp.{checkedPrograms, runCheckTool, startsProgram}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
-  checkWithDependents, grepRecords, importSegments
+  checkWithDependents, importersAmong, sourcesIn
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
@@ -479,26 +479,31 @@ test "with no manifest, a changed module's readers are checked alone, and what r
         expectEqual ["\{dir}/mid.mdk", "\{dir}/main.mdk"] found.cdReaders,
         expectTextContainsAll
           [
-            "2 files with no manifest above them read a changed file through their imports, and are checked alone as well.",
+            "2 files with no manifest above them read a changed file through their imports.",
           ]
           (unlines found.cdLines),
       ])
 
--- Each reader is a check of its own, so a call with a bound of time may not
--- reach them all: a changed file is checked whatever the time.
+-- A reader that starts a program is a check of its own, so a call with a bound
+-- of time may not reach them all: a changed file is checked whatever the time,
+-- alone when no check that was made read it.
 test "a reader is checked while the call has time, and is named when it has none" =
   let result = withTempDir "medaka-alone-" (dir =>
     let util = "\{dir}/util.mdk"
     let reader = "\{dir}/main.mdk"
     let files = [("util.mdk", shoutOf "String"), ("main.mdk", usesShout "util")]
     let outcome clock =
-      match checkedAlone (toolchain ()) [util] [reader, util] clock
-        Ok (_, _, checked, late) => (checked, late)
-        Err _ => ([], [])
+      let alone = checkedPrograms (toolchain ()) startsProgram [util]
+      match alone [reader, util] clock
+        Ok made => (made.pcChecked, made.pcInside, made.pcLate)
+        Err _ => ([], [], [])
     if all isOk (map (writeIn dir) files) then
       expectEach [
-        ("no time", expectEqual ([util], [reader]) (outcome (_ => False))),
-        ("time", expectEqual ([util, reader], []) (outcome (_ => True))),
+        (
+          "no time",
+          expectEqual ([util], [], [reader]) (outcome (_ => False)),
+        ),
+        ("time", expectEqual ([reader], [util], []) (outcome (_ => True))),
       ]
     else
       fail "cannot write the files")
@@ -665,29 +670,35 @@ test "a repository of its own is listed by git, which follows no link in it" =
       fail "cannot make the repository")
   resultOrElse (_ => fail "cannot make the directory") result
 
-test "an import line is read for the module path it writes" =
-  expectEach
-    (map
-      ((line, segments) => (line, expectEqual segments (importSegments line)))
-      [
-        ("import a.b.{f, g}", ["a", "b"]),
-        ("import a.b.*", ["a", "b"]),
-        ("  import a as M", ["a"]),
-        ("export import util'.{f}", ["util'"]),
-        ("public export import a.b", ["a", "b"]),
-        ("import\ta.b{f}\r", ["a", "b"]),
-        ("import", []),
-        ("import {", []),
-      ])
-
-test "the records of a search keep a path that holds a newline whole" =
-  expectEqual
-    [
-      ("a.mdk", "import x"),
-      ("odd\nname.mdk", "import y"),
-      ("b.mdk", "import z"),
+-- The imports are the parser's, so a spelling the parser reads is found however
+-- it is spaced, and a file git would print as binary is read as any other.
+test "an importer is found however its import is written, and whatever git says of the file" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("plain.mdk", usesShout "util"),
+      (
+        "spaced.mdk",
+        "import a . util.{shout}\n\nmain = println (shout \"x\")\n",
+      ),
+      (
+        "after.mdk",
+        "{- a\n   comment -} import util.{shout}\n\nmain = println (shout \"x\")\n",
+      ),
+      ("named.mdk", "import a.{util}\n\nmain = println 1\n"),
+      ("other.mdk", "-- import util\nmain = println \"import util\"\n"),
+      (".gitattributes", "*.mdk binary\n"),
     ]
-    (grepRecords "a.mdk\0import x\nodd\nname.mdk\0import y\nb.mdk\0import z\n")
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      expectEqual
+        (Ok [
+          "\{dir}/after.mdk",
+          "\{dir}/plain.mdk",
+          "\{dir}/spaced.mdk",
+        ])
+        (map (importersAmong ["util"]) (sourcesIn dir))
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
 
 test "a change to a manifest alone is a change to every file of its project" =
   let result = withTempDir "medaka-changed-" (dir =>
@@ -1199,3 +1210,174 @@ test "a change in a dependency is checked in the project that reads it" =
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
+
+-- The readers found, in the order they were.
+readersAre : List String -> String -> Changed -> Expectation
+readersAre readers dir found =
+  expectEqual (map (name => "\{dir}/\{name}") readers) found.cdReaders
+
+reExports : String -> String
+reExports from = "export import \{from}.{shout}\n"
+
+-- The file behind the link did not change: it reads one that did.
+test "what reads a file through a link reads what the file reads, with no manifest" =
+  afterEdit
+    [
+      ("c.mdk", shoutOf "String"),
+      ("b.mdk", reExports "c"),
+      ("main.mdk", usesShout "helper"),
+    ]
+    (dir => isOk (createSymlink "b.mdk" "\{dir}/helper.mdk"))
+    (dir => isOk (writeIn dir ("c.mdk", shoutOf "Int")))
+    (readersAre ["b.mdk", "helper.mdk", "main.mdk"])
+
+test "what reads a file through a link to a directory reads what the file reads" =
+  afterEdit
+    [
+      ("c.mdk", shoutOf "String"),
+      ("lib/b.mdk", reExports "c"),
+      ("main.mdk", usesShout "lnk.b"),
+    ]
+    (dir => isOk (createSymlink "lib" "\{dir}/lnk"))
+    (dir => isOk (writeIn dir ("c.mdk", shoutOf "Int")))
+    (readersAre ["lib/b.mdk", "main.mdk"])
+
+test "an import through a link in a project is an import of the file behind it" =
+  afterEdit
+    [
+      ("app/medaka.toml", package "app"),
+      ("app/c.mdk", shoutOf "String"),
+      ("app/aa/b.mdk", reExports "c"),
+      ("app/zz/other.mdk", shoutOf "String"),
+      ("app/main.mdk", usesShout "zz.b"),
+    ]
+    (dir => isOk (createSymlink "../aa/b.mdk" "\{dir}/app/zz/b.mdk"))
+    (dir => isOk (writeIn dir ("app/c.mdk", shoutOf "Int")))
+    (refusedIn "app/main.mdk")
+
+test "an import through a link to a directory of a project is an import of the file behind it" =
+  afterEdit
+    [
+      ("app/medaka.toml", package "app"),
+      ("app/c.mdk", shoutOf "String"),
+      ("app/lib/b.mdk", reExports "c"),
+      ("app/main.mdk", usesShout "zz.b"),
+    ]
+    (dir => isOk (createSymlink "lib" "\{dir}/app/zz"))
+    (dir => isOk (writeIn dir ("app/c.mdk", shoutOf "Int")))
+    (refusedIn "app/main.mdk")
+
+-- What `changedSince` says in the directory [sub] of a repository of [files],
+-- after [prepare], a commit, and [edit].
+changedUnder : String ->
+  List (String, String) ->
+  (String -> <IO> Bool) ->
+  (String -> <IO> Bool) ->
+  (String -> Change -> Expectation) ->
+  <IO> Expectation
+changedUnder sub files prepare edit expected =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files)
+      && prepare dir
+      && all ran (gitSteps dir)
+      && edit dir then match changedSince "\{dir}/\{sub}" "HEAD"
+      Ok found => expected dir found
+      Err why => fail why
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "a setting that has git name paths from the working directory hides no change" =
+  changedUnder
+    "proj"
+    [
+      ("proj/main.mdk", usesShout "lib.util"),
+      ("shared/util.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "../shared" "\{dir}/proj/lib"))
+    (dir =>
+      ran ["-C", dir, "config", "diff.relative", "true"]
+        && isOk (writeIn dir ("shared/util.mdk", shoutOf "Int")))
+    (dir found => expectEqual ["\{dir}/proj/lib/util.mdk"] found.chFiles)
+
+test "a program that is a link is an importer of the module it imports" =
+  changedUnder
+    "proj"
+    [
+      ("proj/util.mdk", shoutOf "String"),
+      ("shared/main.mdk", usesShout "util"),
+    ]
+    (dir => isOk (createSymlink "../shared/main.mdk" "\{dir}/proj/main.mdk"))
+    (dir => unlinked dir "proj/util.mdk")
+    (dir found => expectEqual ["\{dir}/proj/main.mdk"] found.chImporters)
+
+test "a program that is a link into a directory with a dot is an importer too" =
+  changedUnder
+    "."
+    [("util.mdk", shoutOf "String"), (".impl/main.mdk", usesShout "util")]
+    (dir => isOk (createSymlink ".impl/main.mdk" "\{dir}/main.mdk"))
+    (dir => unlinked dir "util.mdk")
+    (dir found => expectEqual ["\{dir}/./main.mdk"] found.chImporters)
+
+-- A file a program reads from the program's own directory does not load from
+-- the directory it is in, so a check of it alone would fail for no change.
+test "a file a program reads is checked as the program reads it, not alone" =
+  let result = withTempDir "medaka-alone-" (dir =>
+    let files = [
+      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
+      ("sub/a.mdk", "import b.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("b.mdk", "export\nf : Int\nf = 2\n"),
+    ]
+    let at name = "\{dir}/\{name}"
+    let alone = checkedPrograms (toolchain ()) startsProgram [at "b.mdk"]
+    if all
+      isOk
+      (map
+        (writeIn dir)
+        files) then match alone [at "sub/a.mdk", at "main.mdk"] (_ => True)
+      Ok made => expectAll [
+        expectEqual [at "main.mdk"] made.pcChecked,
+        expectEqual [at "b.mdk", at "sub/a.mdk"] made.pcInside,
+        expectFalse (contains "\"code\"" made.pcBody),
+      ]
+      Err _ => fail "the check was refused"
+    else
+      fail "cannot write the files")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+-- A program read through a link in another directory reads its imports there:
+-- it is a reader of its own, beside the file the link stands for.
+test "a program behind a link in another directory is a reader at each place" =
+  afterEdit
+    [
+      ("aa/main.mdk", usesShout "util"),
+      ("aa/util.mdk", shoutOf "String"),
+      ("zz/util.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "../aa/main.mdk" "\{dir}/zz/main.mdk"))
+    (dir =>
+      all
+        isOk
+        (map (writeIn dir) [
+          ("aa/util.mdk", shoutOf "Int"),
+          ("zz/util.mdk", shoutOf "Int"),
+        ]))
+    (readersAre ["aa/main.mdk", "zz/main.mdk"])
+
+test "a project says which program it did not check as a link starts it" =
+  afterEdit
+    [
+      ("app/medaka.toml", package "app"),
+      ("app/aa/main.mdk", usesShout "util"),
+      ("app/aa/util.mdk", shoutOf "String"),
+      ("app/zz/util.mdk", shoutOf "String"),
+    ]
+    (dir => isOk (createSymlink "../aa/main.mdk" "\{dir}/app/zz/main.mdk"))
+    (dir => isOk (writeIn dir ("app/aa/util.mdk", shoutOf "Int")))
+    (dir found =>
+      expectTextContainsAll
+        [
+          "INCOMPLETE: these paths are links to a file of the project that starts a program",
+          "\{dir}/app/zz/main.mdk",
+        ]
+        (unlines found.cdLines))

@@ -171,33 +171,55 @@ a tool error. The server continues handling subsequent requests.
     files under it out of the project above, and every file of that project is
     checked as well; the files under a gone one are checked as changed files.
 
-  The imports are read once: git lists every import line of the `.mdk` files
-  it tracks, or neither tracks nor ignores, `export import` and `public import`
-  among them, and the names are looked up in that list. No name is handed to
-  git, so a name of any spelling and any number of names are found, and the
-  listing is asked for in one fixed form, whatever the user's git settings
-  say of colour, line numbers or path style. A file that is a link is read
-  under the link's own path as well. A line that cannot be read as an import
-  is taken to import anything. If git cannot list the imports, the answer
-  says `INCOMPLETE:` and why. A file in a submodule or a nested repository is
-  not searched for imports.
+  git is asked only for names: the paths that differ, and the paths it
+  tracks, or neither tracks nor ignores. The files are read by the tool, and
+  their imports are the ones the compiler's parser finds, as a load would
+  spell them, so an import is found however it is spaced or placed, and no
+  attribute or setting of a file in git hides it. A file that holds none of
+  the names is not parsed. A file that does not parse is taken to import
+  nothing: every load that reads it fails in it, before the change and after.
+  A file that is a link is read under the link's own path, wherever the link
+  leads; the files under a link to a directory of the repository are read
+  under the link's path as well as their own. A link to a directory outside
+  the repository is named under `INCOMPLETE:` and not entered. A file in a
+  directory whose name starts with a dot, in a submodule or in a nested
+  repository is not searched for imports. If git cannot list the files, the
+  answer says `INCOMPLETE:` and why.
+
+  What differs is what git says differs. A file git is told to leave out of
+  its comparison (`git update-index --assume-unchanged` or `--skip-worktree`),
+  or whose change a `filter` attribute removes, is not a changed file here.
 
   A manifest under the working directory that writes such a directory, link
   or repository as a quoted path, read from the manifest's own directory, is
   a changed manifest: its dependency reads another package now.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
-  process. A file with no manifest above it is a program of its own and is checked
-  alone, under `Checked alone, with no project manifest above it:`. No project says
-  what depends on it, so its readers are found in the same list of imports: a file
-  under the working directory with no manifest above it, whose line `import a.b` names
-  the changed file from the file's own directory or one above it, is checked alone as
-  well, and so is what reads that file, and so on, however long the chain (`2 files
-  with no manifest above them read a changed file through their imports, and are
-  checked alone as well.`). Each reader is a check of its own. `medaka check
-  --changed` checks them all; a `medaka_check` call checks them while its `seconds`
-  last, and names the ones it did not reach under `INCOMPLETE:`. With several
-  projects, each part starts `In <root>:`.
+  process. In a project, an import through a link reads the file the link stands
+  for, so what imports through the link depends on that file. A program that a link
+  in another directory starts reads its imports from the link's directory, and is
+  not checked as that program: the project's part of the answer names the link under
+  `INCOMPLETE:`.
+
+  A file with no manifest above it has no project to say what depends on it, so its
+  readers are found by their imports: a file under the working directory with no
+  manifest above it, whose import of `a.b` names the changed file from the file's own
+  directory or one above it, reads it, and so does what reads that file, and so on,
+  however long the chain (`2 files with no manifest above them read a changed file
+  through their imports.`). A file is one file under every path that leads to it: a
+  reader is found through a link to the changed file, or to a directory above it, as
+  through the file's own path. A file read through a link in another directory is a
+  reader there as well: a program that starts at the link reads other imports.
+
+  Such a file reads its imports from the directory of the program that reached it. So
+  the files among these that start a program, by declaring `main` or by being a test
+  file, are checked first, each alone (`Checked alone, with no project manifest above
+  them:`), and a file one of those checks read was checked there, as that program
+  reads it (`Checked as those checks read them:`). A file no check read is checked
+  alone as well. `medaka check --changed` makes every check; a `medaka_check` call
+  always checks the changed files, checks their readers while its `seconds` last, and
+  names the ones it did not reach under `INCOMPLETE:`. With several projects, each
+  part starts `In <root>:`.
 - **A project that reads a changed one is checked too.** When a changed file is in a
   dependency of the project at the working directory, or of the project its own project
   lies inside, the files of that project that import a package the change reaches

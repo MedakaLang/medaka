@@ -55,15 +55,15 @@ import json.{
   asObject,
 }
 import hash_map as H
-import list.{head, sortOn, unique}
-import string.{stripCR, stripPrefix, byteLength}
+import list.{head, partition, sortOn, unique}
+import string.{stripCR, stripPrefix, byteLength, endsWith}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, flushStores, newSession}
 import tools.mcp_dispatch.{
   explainDescription, explainReply, explainSchema, saysWhere
 }
-import tools.change_check.{Toolchain(..)}
+import tools.change_check.{Toolchain(..), declaresMain}
 import tools.agent_rename.{wordMentions}
 import tools.mcp_edits.{
   defaultLimit, renameDescription, renameReply, renameSchema
@@ -73,7 +73,7 @@ import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedSince, checkWithDependents,
-  inProject, nothingChanged
+  inProject, nothingChanged, placeOf
 }
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
@@ -926,12 +926,12 @@ checkAsked session toolchain args paths = match firstUnreadable paths
     withStyle False toolchain args files (() =>
       if dependents then
         checkChanged session toolchain args [] (changeOf files [])
-      else match checkedAlone toolchain paths [] (_ => True)
+      else match checkedPrograms toolchain (_ => True) paths [] (_ => True)
         Err reply => reply
-        Ok (body, notices, _, _) => ToolReply {
-          body = DiagnosticFiles body,
-          isError = hasManifestFault body,
-          notices = notices,
+        Ok made => ToolReply {
+          body = DiagnosticFiles made.pcBody,
+          isError = hasManifestFault made.pcBody,
+          notices = made.pcNotices,
         })
 
 -- A check of [files] with what `fix` and `lint` ask for: the files are formatted
@@ -1034,26 +1034,34 @@ checkChanged session toolchain args said change =
   let inTime () = monotonicSec () - started < intToFloat within
   let found =
     checkWithDependents session toolchain limit (Some within) "." change
-  match checkedAlone toolchain found.cdAlone found.cdReaders inTime
+  let alone = checkedPrograms toolchain startsProgram found.cdAlone
+  match alone found.cdReaders inTime
     Err reply => reply
-    Ok (body, notices, checked, late) =>
-      let own = match parse body
+    Ok made =>
+      let notices = made.pcNotices
+      let own = match parse made.pcBody
         Ok doc => doc
         Err _ => jObject [("files", jArray [])]
+      let named files =
+        "\{joinWith ", " (take 20 files)}\{if length files > 20 then " and \{intToString (length files - 20)} more" else ""}"
+      let insideLines = match made.pcInside
+        [] => []
+        inside => ["Checked as those checks read them: \{named inside}"]
       let ownLines =
-        if isEmpty checked then
+        if isEmpty made.pcChecked then
           []
         else
           [
-            "Checked alone, with no project manifest above \{if length checked == 1 then "it" else "them"}: \{joinWith ", " checked}",
-            diagnosticsSummary own,
-          ]
-      -- A reader is a program of its own, and each is a check: those the
-      -- call's seconds did not reach are named, before what was found.
-      let lateLines = match late
+              "Checked alone, with no project manifest above \{if length made.pcChecked == 1 then "it" else "them"}: \{joinWith ", " made.pcChecked}",
+            ]
+            ++ insideLines
+            ++ [diagnosticsSummary own]
+      -- A reader is a check of its own unless another check reads it: those
+      -- the call's seconds did not reach are named, before what was found.
+      let lateLines = match made.pcLate
         [] => []
-        _ => [
-          "INCOMPLETE: these files with no manifest above them read a changed file and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{joinWith ", " (take 20 late)}\{if length late > 20 then " and \{intToString (length late - 20)} more" else ""}",
+        late => [
+          "INCOMPLETE: these files with no manifest above them read a changed file and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{named late}",
         ]
       let files =
         found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
@@ -1069,55 +1077,95 @@ checkChanged session toolchain args said change =
         notices = notices,
       }
 
--- Each of [needed] checked as a program of its own, under its own project's
--- profile, and each of [further] while [inTime] says so: the `{"files": [...]}`
--- document as text, the notices of the check, the files checked and those of
--- [further] that were not.
-checkedAlone : Toolchain ->
+-- What the checks of files with no manifest above them made: [pcBody] is the
+-- `{"files": [...]}` document as text and [pcNotices] the notices of the
+-- checks.  [pcChecked] are the files checked as programs of their own,
+-- [pcInside] those one of these checks read, which no check of their own was
+-- made for, and [pcLate] those no check reached.
+public export data ProgramChecks = ProgramChecks {
+  pcBody : String,
+  pcNotices : List (String, Json),
+  pcChecked : List String,
+  pcInside : List String,
+  pcLate : List String,
+}
+
+-- Whether the file at [path] is where a program starts: it declares `main`, or
+-- is a test file.  Any other file is a part of the programs that import it.
+startsProgram : String -> <IO> Bool
+startsProgram path =
+  endsWith "_test.mdk" path
+    || option False declaresMain (toOption (readFile path))
+
+-- The files [needed], and the files [further] while [inTime] says so, checked
+-- each under its own project's profile.
+--
+-- A file with no manifest above it reads its imports from the directory of the
+-- program that reached it.  So the files [isProgram] admits are checked first,
+-- each as a program of its own, and a file one of those checks read was
+-- checked there, as that program reads it.  A file no check read is checked as
+-- a program of its own: nothing else is known to start one that reads it.
+checkedPrograms : Toolchain ->
+  (String -> <IO> Bool) ->
   List String ->
   List String ->
   (Unit -> <IO> Bool) ->
-  <IO> Result ToolReply (String, List (String, Json), List String, List String)
-checkedAlone toolchain needed further inTime =
+  <IO> Result ToolReply ProgramChecks
+checkedPrograms toolchain isProgram needed further inTime =
   let stdlibDir = toolchain.tcStdlibDir
   let notices = Ref []
   let note = msg => notices := msg :: !notices
-  let must = distinctFiles needed
+  let must = distinctPlaces needed
   let more =
     filter
       (file => not (any (== file) must))
-      (distinctFiles (needed ++ further))
-  let checkOne =
-    checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note
-  let first = map (file => (file, checkOne file)) must
+      (distinctPlaces (needed ++ further))
+  let read = H.new ()
   let late = Ref []
-  let rest =
-    filterMap
-      (file =>
-        if inTime () then
-          Some (file, checkOne file)
-        else
-          late := file :: !late
-          None)
-      more
-  let checked = first ++ rest
+  let inside = Ref []
+  let checkOne file =
+    let (json, _, paths) =
+      checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note file
+    each (path => H.insertInPlace (canonicalOrSelf path) () read) paths
+    Some (file, json)
+  let unlessRead check file =
+    if isSome (H.get (canonicalOrSelf file) read) then
+      inside := file :: !inside
+      None
+    else
+      check file
+  let whileInTime file =
+    if inTime () then
+      checkOne file
+    else
+      late := file :: !late
+      None
+  let (programs, parts) = partition isProgram must
+  let (morePrograms, moreParts) = partition isProgram more
+  let first = filterMap checkOne programs
+  let second = filterMap whileInTime morePrograms
+  let third = filterMap (unlessRead checkOne) parts
+  let fourth = filterMap (unlessRead whileInTime) moreParts
+  let checked = first ++ second ++ third ++ fourth
   let body = match checked
     [] => "{\"files\":[]}"
-    [(_, (json, _))] => json
-    _ => mergedFiles (map (pair => fst (snd pair)) checked)
+    [(_, json)] => json
+    _ => mergedFiles (map snd checked)
+  let made stale = ProgramChecks {
+    pcBody = body,
+    pcNotices = stale,
+    pcChecked = map fst checked,
+    pcInside = reverse !inside,
+    pcLate = reverse !late,
+  }
   match reverse !notices |> unique
-    [] => Ok (body, [], map fst checked, reverse !late)
+    [] => Ok (made [])
     messages =>
       let reason = joinWith "\n" messages
       if envOr "MEDAKA_STRICT" "" /= "" then
         Err (toolArgError reason)
       else
-        Ok (
-          body,
-          [("staleStdlibInterfaces", JString reason)],
-          map fst checked,
-          reverse !late,
-        )
+        Ok (made [("staleStdlibInterfaces", JString reason)])
 
 -- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
 -- file of such a project was checked, so the call was not done: its diagnostic says
@@ -1134,6 +1182,18 @@ manifestFaultAmong = any (file =>
   any
     (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
     (option [] toList (andThen (get "diagnostics" file) asArray)))
+
+-- [paths] without a second spelling of a place a file is read at (`placeOf`).
+distinctPlaces : List String -> <IO> List String
+distinctPlaces paths =
+  let seen = H.new ()
+  filter
+    (path =>
+      let key = placeOf path
+      let isFirst = isNone (H.get key seen)
+      H.insertInPlace key () seen
+      isFirst)
+    paths
 
 -- [paths] without a second spelling of a file.
 distinctFiles : List String -> <IO> List String
@@ -1152,7 +1212,7 @@ checkPath : String ->
   String ->
   (String -> Unit) ->
   String ->
-  <IO> (String, Bool)
+  <IO> (String, Bool, List String)
 checkPath runtimeSrc coreSrc stdlibDir note path =
   bestEffort
     "an unreadable [target] leaves no profile selected, and the load reports the manifest"
@@ -1183,14 +1243,17 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
         stdlibDir
         json
         drive
+  let paths = option [] (made => map snd made.cdPaths) drive
   match refused
-    Some refusal => (ppCheckJson refusal, True)
-    None => (ppCheckJson json, hasErr)
+    Some refusal => (ppCheckJson refusal, True, paths)
+    None => (ppCheckJson json, hasErr, paths)
 
 -- Several `{"files": [...]}` documents as one, with one entry for each file.  What a
 -- check says of a file can depend on the program that loaded it, since an import may read
 -- another file there and only a program's own check warns of the shape of its `main`: the
--- entry holds every diagnostic that some document has.
+-- entry holds every diagnostic that some document has.  A file is one entry at
+-- each place it is read (`placeOf`): a program a link starts in another
+-- directory is another program, and its diagnostics are under the link's path.
 mergedFiles : List String -> <IO> String
 mergedFiles documents =
   let entries =
@@ -1205,7 +1268,7 @@ mergedFiles documents =
   each
     (entry =>
       let name = optionOr "" (andThen (get "file" entry) asString)
-      let key = canonicalOrSelf name
+      let key = placeOf name
       if isNone (H.get key held) then
         order := (key, name) :: !order
         H.insertInPlace key [] held
