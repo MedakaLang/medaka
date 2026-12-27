@@ -241,6 +241,7 @@ The tables below stay as narrative.
 | `T-EXPORT-UNSOLVED-AUTHORITY` | live | exported authority nothing determines |
 | `T-FFI-C-SYMBOL` | live | extern C symbol not an identifier |
 | `T-FFI-DUPLICATE-HOST` | live | extern binds a host twice |
+| `T-FFI-EARLY-ROW` | live | extern row on an arrow before the last |
 | `T-FFI-IO-ROW` | live | extern writes the shorthand `IO` in its type |
 | `T-FFI-JS-NAME` | live | extern JavaScript name not an identifier |
 | `T-FFI-NO-HOST` | live | extern row names no host |

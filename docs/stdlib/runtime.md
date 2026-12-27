@@ -816,6 +816,9 @@ the body leniently when it is not valid UTF-8; any other status gives
 that is not http or https, gives `Err <message>`. A URL outside a `Net`
 bound of the call is not fetched, and under a bound that leaves any URL out
 a redirect is not followed: both give an `Err` that begins `ENOTCAPABLE`.
+A URL whose path holds a `.` or `..` segment is judged by where the
+request would go as well: one that leads outside the bound, or that only
+its own text grants, gives the same `Err`.
 Available only on the `wasmgc/edge` target, under a host with JSPI; every
 other target refuses it at check time.
 

@@ -329,52 +329,93 @@ test "an alias is read through before two signatures are compared" =
     """
   expectEqual [] (codesFrom ffiCheckExternSymbols (aliasCtx src) True src)
 
--- A full call performs the row of each arrow, so each is the declaration's.
-test "the row of an extern is every row on its arrow spine" = expectEach [
+test "a row on an arrow before the last is T-FFI-EARLY-ROW" = expectEach [
   (
-    "a later arrow's host needs its binding",
+    "the call's row on the first arrow",
     expectEqual
-      ["T-FFI-UNBOUND-HOST"]
-      (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"js\"> Int"),
+      ["T-FFI-EARLY-ROW"]
+      (labelCodes True "Int -> <FFI \"c\"> Int -> Int"),
   ),
   (
-    "an earlier arrow's host needs its binding",
+    "a row on each arrow",
     expectEqual
-      ["T-FFI-UNBOUND-HOST"]
-      (labelCodes True "Int -> <FFI \"js\"> Int -> <FFI \"c\"> Int"),
+      ["T-FFI-EARLY-ROW"]
+      (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int"),
   ),
   (
-    "one host on two arrows",
+    "a row variable on the first arrow",
     expectEqual
-      []
-      (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"c/lib\"> Int"),
+      ["T-FFI-EARLY-ROW"]
+      (labelCodes True "Int -> <e> Int -> <FFI \"c\"> Int"),
   ),
   (
-    "a later arrow names the host of a written binding",
+    "through an alias",
     expectEqual
-      []
+      ["T-FFI-EARLY-ROW"]
       (codesFrom
         ffiCheckExternsLabelled
-        (fresh ())
+        (aliasCtx "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\n")
         True
-        """
+        "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\nextern probe : Early\n"),
+  ),
+  (
+    "an empty row on the first arrow is no row",
+    expectEqual [] (labelCodes True "Int -> <> Int -> <FFI \"c\"> Int"),
+  ),
+  (
+    "the row on the last arrow",
+    expectEqual [] (labelCodes True "Int -> Int -> <FFI \"c\"> Int"),
+  ),
+]
+
+-- The other rules read every row the signature wrote, so a declaration refused
+-- for an early row is judged by its hosts as well.
+test "a declaration refused for an early row is judged by every row it wrote" = expectEach
+  [
+    (
+      "a later arrow's host needs its binding",
+      expectEqual
+        ["T-FFI-EARLY-ROW", "T-FFI-UNBOUND-HOST"]
+        (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"js\"> Int"),
+    ),
+    (
+      "an earlier arrow's host needs its binding",
+      expectEqual
+        ["T-FFI-EARLY-ROW", "T-FFI-UNBOUND-HOST"]
+        (labelCodes True "Int -> <FFI \"js\"> Int -> <FFI \"c\"> Int"),
+    ),
+    (
+      "one host on two arrows",
+      expectEqual
+        ["T-FFI-EARLY-ROW"]
+        (labelCodes True "Int -> <FFI \"c\"> Int -> <FFI \"c/lib\"> Int"),
+    ),
+    (
+      "a later arrow names the host of a written binding",
+      expectEqual
+        ["T-FFI-EARLY-ROW"]
+        (codesFrom
+          ffiCheckExternsLabelled
+          (fresh ())
+          True
+          """
         extern probe : Int -> <FFI "c"> Int -> <FFI "c", FFI "js"> Int
           bind c "labs"
           bind js "abs"
         """),
-  ),
-  (
-    "a written binding's host no arrow names",
-    expectEqual
-      ["T-FFI-UNNAMED-HOST"]
-      (codesFrom
-        ffiCheckExternsLabelled
-        (fresh ())
-        True
-        """
+    ),
+    (
+      "a written binding's host no arrow names",
+      expectEqual
+        ["T-FFI-EARLY-ROW", "T-FFI-UNNAMED-HOST"]
+        (codesFrom
+          ffiCheckExternsLabelled
+          (fresh ())
+          True
+          """
         extern probe : Int -> <FFI "c"> Int -> <FFI "c/lib"> Int
           bind c "labs"
           bind js "abs"
         """),
-  ),
-]
+    ),
+  ]

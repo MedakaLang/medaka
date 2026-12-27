@@ -451,7 +451,12 @@ to `"api.example.com"` reaches whatever address the system gives that name.
 `fetchText` names a URL, which its host judges as text, in no normal form, since
 most of a URL depends on case. A pattern must begin the URL as written and also
 as `fetch` resolves it, so `"https://a.com/public/../x"` is refused under
-`"https://a.com/public/*"`, which the checker's order admits. Under a grant or a
+`"https://a.com/public/*"`, which the checker's order admits. An exact element
+admits its own text, and not when the path holds a `.` or `..` segment in any
+spelling `fetch` resolves (`%2e`, a `\` for a `/`, a tab or a line break inside
+one): the request would go to another path than the element names. So a row or
+a manifest that names `"https://a.com/public/%2e%2e/x"` names a URL no call
+reaches, and a policy that admits it as text admits no request. Under a grant or a
 bound that leaves some URL out it follows no redirect, because nothing has
 judged the target; the call is an `Err` that begins `ENOTCAPABLE`. A URL whose
 host `fetch` reads as an IPv4 address that the URL does not spell, such as

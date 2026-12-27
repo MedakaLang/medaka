@@ -1,5 +1,5 @@
 # META
-source_lines=422
+source_lines=443
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -46,6 +46,7 @@ import frontend.ast.{
 import types.ffi_bindings.{
   FfiDiag(..),
   ffiDeclarationDiags,
+  ffiEarlyRowDiag,
   ffiNonCrossableMsg,
   ffiSymbolSignatureMsg,
 }
@@ -102,8 +103,10 @@ ffiStampModeOwned : GraphCtx -> String -> Bool
 ffiStampModeOwned gctx "__user__" = not gctx.config.value.tcFlatEntryIsStdlib
 ffiStampModeOwned gctx mid = not (omHasKey mid gctx.config.value.tcStdlibOwned)
 
--- The row a full call of a user extern performs: the atoms of every row on
--- its arrow spine, so `Int -> <FFI "c"> Int -> <FFI "js"> Int` declares both.
+-- The row a full call of a user extern performs.  It is written on the last
+-- arrow, and a row on an earlier one is refused (`ffiRowBeforeLastArrow`); the
+-- atoms of every row on the spine are gathered all the same, so the other
+-- rules judge such a declaration by all it wrote.
 -- It is read as elaboration reads
 -- it: each step of the arrow spine expands an alias at its head, so `type Eff r
 -- = <FFI "c"> r; extern f : Int -> Eff Int` declares `<FFI "c">`, and `type CFn
@@ -306,9 +309,27 @@ ffiCheckExternsLabelled mctx True ds = ffiCheckLabelsGo mctx (externDecls ds)
 ffiCheckLabelsGo : ModuleCtx -> List Decl -> Unit
 ffiCheckLabelsGo _mctx [] = ()
 ffiCheckLabelsGo mctx ((DExtern d) :: rest) =
+  if ffiRowBeforeLastArrow mctx d.edTy then pushFfiDiag mctx (ffiEarlyRowDiag d)
   each (pushFfiDiag mctx) (ffiDeclarationDiags d (ffiDeclaredRow mctx d.edTy))
   ffiCheckLabelsGo mctx rest
 ffiCheckLabelsGo mctx (_ :: rest) = ffiCheckLabelsGo mctx rest
+
+-- Whether an arrow before the last of the spine of [t] carries a row.  The
+-- foreign function is called when its last argument is given.  A row on an
+-- earlier arrow would be performed by a partial application, which calls
+-- nothing, and the application that makes the call would perform no row.
+ffiRowBeforeLastArrow : ModuleCtx -> Ty -> Bool
+ffiRowBeforeLastArrow mctx t = match expandAliasHeadTy mctx t
+  TyConstrained _ inner => ffiRowBeforeLastArrow mctx inner
+  TyFun _ r => match expandAliasHeadTy mctx r
+    TyEffect atoms tails inner => match expandAliasHeadTy mctx inner
+      TyFun _ _ =>
+        not (isEmpty atoms)
+          || not (isEmpty tails)
+          || ffiRowBeforeLastArrow mctx inner
+      _ => False
+    later => ffiRowBeforeLastArrow mctx later
+  _ => False
 
 -- One C symbol is one C function, so every extern of the program that binds it
 -- declares one signature, compared by the heads the marshalling reads.  The first
@@ -431,7 +452,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiEarlyRowDiag" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "generatedExternSpelling" false))))
 (DTypeSig true "addExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
@@ -473,8 +494,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckExternsLabelled" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "ds"))))
 (DTypeSig false "ffiCheckLabelsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
+(DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "pushFfiDiag") (EVar "mctx")) (EApp (EVar "ffiEarlyRowDiag") (EVar "d"))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))
+(DTypeSig false "ffiRowBeforeLastArrow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "ffiRowBeforeLastArrow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "r")) (arm (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "inner")) () (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "inner")) (arm (PCon "TyFun" PWild PWild) () (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "atoms"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "tails")))) (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "inner")))) (arm PWild () (EVar "False")))) (arm (PVar "later") () (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "later"))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))
@@ -511,7 +534,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiEarlyRowDiag" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "generatedExternSpelling" false))))
 (DTypeSig true "addExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
@@ -553,8 +576,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckExternsLabelled" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "ds"))))
 (DTypeSig false "ffiCheckLabelsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
+(DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "pushFfiDiag") (EVar "mctx")) (EApp (EVar "ffiEarlyRowDiag") (EVar "d"))) (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))
+(DTypeSig false "ffiRowBeforeLastArrow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "ffiRowBeforeLastArrow" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "t")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "r")) (arm (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "inner")) () (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "inner")) (arm (PCon "TyFun" PWild PWild) () (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "atoms"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "tails")))) (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "inner")))) (arm PWild () (EVar "False")))) (arm (PVar "later") () (EApp (EApp (EVar "ffiRowBeforeLastArrow") (EVar "mctx")) (EVar "later"))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EDictApp "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))

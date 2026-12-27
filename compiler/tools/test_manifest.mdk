@@ -7,14 +7,16 @@
 -- native test probes do (`tools/native_test_decls.mdk`), and names them, so
 -- the verb asks for the manifest of each and joins the answers.
 --
--- The functions are checked and never run.  An example that does not parse is
--- left out: `medaka test` reports it as an error and runs nothing for it.
+-- The functions are checked and never run.  An example is written as the
+-- test run writes it, so one that does not parse here does not parse there:
+-- `medaka test` reports it as an error and runs nothing for it, and it is left
+-- out.
 
 import frontend.ast.{
   Decl(..), Expr(..), Pat(..), PropParam(..), bareDecl, noBinderId, noDeclLoc
 }
 import frontend.parser.{parseResult}
-import tools.doctest.{Example(..), exampleInput, exampleLine, synthSrcNamed}
+import tools.doctest.{Example(..), exampleLine, synthSrcNamed}
 import tools.printer.{declToString}
 import string.{contains}
 import support.util.{joinNl}
@@ -105,11 +107,12 @@ functionText fn params body =
   declToString (DFunDef False fn params body noDeclLoc noBinderId)
 
 -- An example is the body of a function of no argument, written as the native
--- doctest probe writes one that prints nothing.
+-- doctest probe writes it, with nothing in the place of the renderer.  An
+-- example with a result line is read between brackets there (`> a, b` is a
+-- tuple), so it is here.
 exampleFunction : Example -> List (String, String -> String)
 exampleFunction ex =
-  let text fn =
-    synthSrcNamed "" fn (Example (exampleInput ex) None (exampleLine ex))
+  let text fn = synthSrcNamed "" fn ex
   match parseResult (text "example")
     Ok _ =>
       [("the doctest example at line \{intToString (exampleLine ex)}", text)]
