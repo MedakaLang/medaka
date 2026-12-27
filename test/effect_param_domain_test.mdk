@@ -475,3 +475,21 @@ test "An instance head of another kind than the authority-indexed one is refused
       ++ "this head applies 1 argument to `Dir`, leaving kind `Type -> Type`; an instance covers every index, so write `impl Op Dir` with no arguments",
     "interface_authority_index_head_reject.mdk:32:9: instance head `(,)` has the wrong kind for interface `Op`: its type parameter has kind `Authority FileRead -> Type -> Type`, but a tuple is kind `Type`; use a type whose parameters have the interface's kinds as the head",
   ]
+
+-- HM-CORE §4: the row or authority of a declaration is bound by nothing older.
+test "A variable whose scope ended is refused where an older value would take it" =
+  let stored = fixtureIn "test/dict_fixtures"
+  expectEach [
+    (
+      "a declared row",
+      expectCheckReject (stored "goal-names-declared-row-rejected.mdk") [
+        "goal-names-declared-row-rejected.mdk:20:18: the type settled here gives a value defined outside the enclosing binding a type that names a variable that binding leaves to its callers, and that value has one type",
+      ],
+    ),
+    (
+      "a declared authority, by its name",
+      expectCheckReject (stored "goal-names-declared-authority-rejected.mdk") [
+        "goal-names-declared-authority-rejected.mdk:17:36: the type settled here gives a value defined outside the enclosing binding a type that names `q` that binding leaves to its callers",
+      ],
+    ),
+  ]
