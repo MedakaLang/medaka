@@ -584,35 +584,52 @@ manifestsReaching dir places packages =
       Err _ => []
     any (dep => names (snd dep)) (readDeps (dirAt manifest))
       || any (text => names (under home text)) quoted
-  let declared = hmNew ()
-  let depsOf root = match hmGet root declared
-    Some deps => deps
+  -- The packages the manifests asked lead to, each read once: its
+  -- dependencies, the packages that depend on it, and whether a spelling it
+  -- is written under is such a path.
+  let resolved = hmNew ()
+  let depsOf = hmNew ()
+  let readers = hmNew ()
+  let found = Ref []
+  let visit package = match hmGet package resolved
+    Some real => real
     None =>
-      let deps = map snd (readDeps root)
-      hmSet root deps declared
-      deps
-  -- One search for each manifest, with its own set of directories met, so a
-  -- cycle among packages ends.
-  let leads start =
-    let met = hmNew ()
-    let go package =
       let real = canonicalOrSelf package
-      if isSome (hmGet real met) then
-        False
-      else
-        hmSet real () met
-        names package || any go (depsOf package)
-    any go (depsOf start)
+      hmSet package real resolved
+      if names package then found := real :: !found
+      if isNone (hmGet real depsOf) then
+        hmSet real [] depsOf
+        let deps = map (dep => visit (snd dep)) (readDeps package)
+        hmSet real deps depsOf
+        each
+          (dep => hmSet dep (real :: optionOr [] (hmGet dep readers)) readers)
+          deps
+      real
+  -- Every package from which such a path is reached, by one walk back from
+  -- the ones found.
+  let leading = hmNew ()
+  let spread real =
+    if isNone (hmGet real leading) then
+      hmSet real () leading
+      each spread (optionOr [] (hmGet real readers))
   map
     (listed =>
       let below =
         map (name => if dir == "." then name else "\{dir}/\{name}") listed
       let written = filter writes below
+      let asked = below ++ manifestsAbove dir
+      let homes = map (manifest => (manifest, visit (dirAt manifest))) asked
+      each spread !found
+      let leads home =
+        any
+          (dep => isSome (hmGet dep leading))
+          (optionOr [] (hmGet home depsOf))
       written
-        ++ filter
-          (manifest =>
-            not (any (== manifest) written) && leads (dirAt manifest))
-          (below ++ manifestsAbove dir))
+        ++ map
+          fst
+          (filter
+            (asked => not (any (== fst asked) written) && leads (snd asked))
+            homes))
     (gitNames dir [
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
       "medaka.toml", "*/medaka.toml"
