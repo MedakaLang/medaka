@@ -1,0 +1,14 @@
+#!/bin/sh
+# rp_count.sh TREE TAG ARGS...: TREE's ./medaka run with ARGS (paths relative to TREE) under strace counting
+# readlink, then three times under perf stat; the check store is a private one that a first run fills.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+tree=$1; tag=$2; shift 2
+W=$S/small/rpw; rm -rf "$W/store.$tag"; mkdir -p "$W/store.$tag"
+cd "$tree" || exit 1
+MEDAKA_STRICT=1 MEDAKA_CHECK_STORE=$W/store.$tag ./medaka "$@" > "$W/out.$tag" 2> "$W/err.$tag"; rc=$?
+MEDAKA_CHECK_STORE=$W/store.$tag strace -f -c -e trace=readlink -o "$W/strace.$tag" ./medaka "$@" > /dev/null 2>&1
+calls=$(awk '$NF == "readlink" {print $4}' "$W/strace.$tag")
+for i in 1 2 3; do
+  MEDAKA_CHECK_STORE=$W/store.$tag perf stat -x, -e instructions:u,task-clock,user_time,system_time -o "$W/stat.$tag.$i" ./medaka "$@" > /dev/null 2>&1
+done
+echo "$tag: rc=$rc readlink calls ${calls:-0}; $(for i in 1 2 3; do awk -F, '/instructions/ {i=$1} /task-clock/ {t=$1} /system_time/ {s=$1} END {printf "%.3f G %.2f CPU-s (sys %.2f); ", i/1e9, t/1000, s/1e9}' "$W/stat.$tag.$i"; done)"

@@ -1,0 +1,10 @@
+# realpath_args.pl < strace-of-readlink: realpath reads each prefix of its argument in turn, so a path that does not
+# extend the one before it (per pid) starts a new call; count the calls by their last, longest path.
+my (%prev, %n, $calls);
+while (<STDIN>) { next unless /^(\d+)\s+readlink\("([^"]*)"/; my ($pid, $p) = ($1, $2);
+  if (defined $prev{$pid} && index($p, "$prev{$pid}/") != 0) { $n{$prev{$pid}}++; $calls++; } $prev{$pid} = $p; }
+for my $pid (keys %prev) { $n{$prev{$pid}}++; $calls++; }
+my @k = sort { $n{$b} <=> $n{$a} } keys %n; printf "%d calls, %d distinct paths\n", $calls, scalar @k;
+my %by; for my $k (@k) { my $c = $k =~ /\.mdk$/ ? "a .mdk file" : $k =~ /\.toml$/ ? "a manifest" : "other"; $by{$c} += $n{$k}; }
+printf "%7d  %s\n", $by{$_}, $_ for sort { $by{$b} <=> $by{$a} } keys %by;
+printf "%7d  %s\n", $n{$_}, $_ for @k[0..($#k < 24 ? $#k : 24)];

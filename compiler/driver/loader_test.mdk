@@ -2496,3 +2496,28 @@ medaka = "\{medakaVersion}"
           ["ran"],
       ),
     ])
+
+-- `lib` links to the directory `one` for the first load and to `two` for the
+-- second.  A module's id is read from its file's real path, which a load asks
+-- the host for once (`support.path.RealPaths`); the second load asks for
+-- itself, so it reads the module of `two`.
+test "a second load in one process reads a link's new target" = withScratchDir
+  (dir =>
+    let entry = "\{dir}/main.mdk"
+    let keys =
+      _ => match loadProgramFilesE (_ => None) entry [dir]
+        Ok mods => Ok (map ((key, _, _) => key) mods)
+        Err e => Err (loadErrorMessage e)
+    let actual = do
+      _ <- mapErr display (makeDirAll "\{dir}/one")
+      _ <- mapErr display (makeDirAll "\{dir}/two")
+      _ <- writeFile "\{dir}/one/m.mdk" "export\nx : Int\nx = 1\n"
+      _ <- writeFile "\{dir}/two/m.mdk" "export\nx : Int\nx = 2\n"
+      _ <- writeFile entry "import lib.m.{x}\n\nmain = x\n"
+      _ <- makeSymlink "one" "\{dir}/lib"
+      first <- keys ()
+      _ <- removeFile "\{dir}/lib"
+      _ <- makeSymlink "two" "\{dir}/lib"
+      second <- keys ()
+      Ok (first, second)
+    expectEqual (Ok (["one.m", "main"], ["two.m", "main"])) actual)
