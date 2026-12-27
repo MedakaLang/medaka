@@ -2382,6 +2382,9 @@ public export data ModuleCells = ModuleCells {
   -- row no binding owns is solved once every body of the module is inferred
   -- (`settleModuleFileBounds`)
   moduleBoundCandidates : Ref (List FileBoundCandidate),
+  -- the calls made inside a function's body, newest first; read when the module
+  -- closes, once every function's row is settled (`settleModuleFileBounds`)
+  ownCalls : Ref (List OwnCall),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
   -- Effect provenance: for each (binding, label key), the sites in that
@@ -2805,7 +2808,8 @@ public export data PinWatch = PinWatch {
 }
 
 -- [dcForcing]: the expression is evaluated while a top-level value is forced,
--- with no function around it.
+-- with no function around it.  [dcBody]: the body of the innermost function the
+-- expression is in.
 -- What is unified against the type a parameter declares: a whole argument, with its
 -- application, the slot's type and the argument's, all of which a mismatch inside them
 -- names; or a part of an argument that builds a value, before the argument has a type.
@@ -2827,6 +2831,7 @@ public export data DynCtx = DynCtx {
   dcGroup : Option GroupCtx,
   dcPerformSites : Option (Ref (List (Ref Effvar, Option Loc))),
   dcForcing : Bool,
+  dcBody : Option Expr,
   dcModule : ModuleCtx,
 }
 
@@ -2847,6 +2852,7 @@ dynFor mctx = DynCtx {
   dcGroup = None,
   dcPerformSites = None,
   dcForcing = False,
+  dcBody = None,
   dcModule = mctx,
 }
 
@@ -3570,6 +3576,10 @@ public export data FileBoundCandidate =
   | FunctionBody Expr Int Mono ScopeId
   | ForcedBody Expr EffRow ScopeId
   | PackedFlow (Option Loc) Mono Mono
+
+-- A call made inside a function's body: the callee, the row of the arrow it is
+-- applied at, the scope the call was met in, and the body.
+public export data OwnCall = OwnCall Expr EffRow ScopeId Expr
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables

@@ -1297,7 +1297,7 @@ binopOf env ev op l r dref lt rt =
 composedCallAt : TcEnv -> Expr -> Mono -> Unit
 composedCallAt env operand ty = match normalize ty
   TFun _ row _ if rowMayBoundCall row =>
-    recordCallFileBound env.teDyn.dcModule False operand row
+    recordCallFileBound env.teDyn.dcModule False None operand row
   _ => ()
 
 -- The operand of a composition that runs first, its type, and the parameter
@@ -2434,7 +2434,7 @@ inferBindingChecked : Bool ->
   Expr ->
   (Mono, EffRow)
 inferBindingChecked judge outer expected pats body =
-  let env = inBodyOf pats outer
+  let env = inBodyOf pats body outer
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
   let arity = listLen pats
@@ -2772,16 +2772,21 @@ recordCalleeBound env appExpr row
   | otherwise =
     each
       (callee =>
-        recordCallFileBound env.teDyn.dcModule env.teDyn.dcForcing callee row)
+        recordCallFileBound
+          env.teDyn.dcModule
+          env.teDyn.dcForcing
+          env.teDyn.dcBody
+          callee
+          row)
       (appCalleeExpr appExpr)
 
--- The context of a function's body.  A body with no parameters is evaluated
--- where it stands.
-inBodyOf : List Pat -> TcEnv -> TcEnv
-inBodyOf [] env = env
-inBodyOf _ env =
+-- The context of a function's body [body].  A body with no parameters is
+-- evaluated where it stands.
+inBodyOf : List Pat -> Expr -> TcEnv -> TcEnv
+inBodyOf [] _ env = env
+inBodyOf _ body env =
   let dyn = env.teDyn
-  { env | teDyn = { dyn | dcForcing = False } }
+  { env | teDyn = { dyn | dcForcing = False, dcBody = Some body } }
 
 -- The applied head is a ground non-function.  If the spine over-applies
 -- a named function (callee name known AND at least one arg was consumed before
@@ -4048,7 +4053,7 @@ inferClauseEff outer peel (written, body) =
   let pats = curriedParams outer peel written
   -- The clause is located at its body, which places what a pattern has no place
   -- for and a body the parser leaves unwrapped (an application, an operator).
-  let env = inBodyOf pats (envAtIfSome (exprSpanLoc body) outer)
+  let env = inBodyOf pats body (envAtIfSome (exprSpanLoc body) outer)
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
   let params = peelOntoParams env peel (fst pr) pats

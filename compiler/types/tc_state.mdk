@@ -945,6 +945,7 @@ freshModuleCells seed mid = ModuleCells {
   openEffectScopes = Ref [],
   fileBoundCandidates = Ref [],
   moduleBoundCandidates = Ref [],
+  ownCalls = Ref [],
   rigidEffvarsRef = Ref Map.empty,
   rigidAuthvarsRef = Ref Map.empty,
   effectSitesRef = Ref omEmpty,

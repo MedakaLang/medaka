@@ -695,8 +695,8 @@ scheme quantifies beside such a label is supplied by itself.
 
 - A tail that stands for no element of the label adds nothing: the bound is the row's own
   elements.
-- A tail that stands for the whole label leaves no bound of that label, as `IO` beside a
-  narrow atom leaves none (above). An `Effect` index is one row for everything composed
+- A tail that stands for the whole label leaves the join no bound of that label; the
+  function's own calls keep theirs (below). An `Effect` index is one row for everything composed
   at it, so a function used at `Async <FileRead | e> a` has its tail stand for that whole
   index, whatever its own callback's row is.
 - The elements a caller passes are joined as a union, and are not reduced as the checker
@@ -713,12 +713,27 @@ scheme quantifies beside such a label is supplied by itself.
   case: its row's tail is instantiated by nothing, and its bound is the row's elements
   (below).
 
-The join does not tell the function's own calls from its callback's. `withConfig`'s own
-read of `cfg/link/a.txt`, where `cfg/link` leads out of `cfg/`, is refused when the callback
-may read `"other/*"` and the link does not lead there, and is admitted when the callback
-may read every file. A file call that must stay inside `"cfg/*"` whatever the callback is
-belongs in a function whose row is `<FileRead "cfg/*">` alone, called before the callback
-runs.
+**Inside a function whose row has a tail, a call whose row has none runs inside the
+function's own elements.** Such a call performs nothing the tail stands for, so it is the
+function's own. In `withConfig`, `readFile "cfg/link/a.txt"` runs inside `"cfg/*"`, and is
+refused where `cfg/link` leads out of `cfg/`, whether the callback reads nothing,
+`"other/*"` or every file. The function's elements of each file label the call's row
+names are entered around the call. Its arguments are evaluated first, so a callback run
+to compute an argument is outside them. The function is the innermost one the call is
+written in, a lambda included, at that function's own row. This is where a tail differs
+from `IO` written beside the element: `<FileRead "cfg/*", IO>` has no file bound (above).
+
+A call whose row has a tail is not told apart from the callback. `withReader path (r =>
+... k line)` opens the file and runs the callback in one call, and that call runs inside
+the join; so does a read written in a lambda handed to such a call, which is bounded at
+the lambda's own row. A step of a `do` block after the first is such a lambda when it
+or a later step runs the callback, while the first step is the function's call. A
+composition is a function too: `(readIt >> k) ()` reads and runs the callback in the one
+call of `readIt >> k`. And only an application is a call: a method with no parameters
+performs where it is mentioned, inside the join. Given a callback that may read every file, the join is no bound,
+and a read of `cfg/link/a.txt` made that way is admitted. A file call that must stay
+inside `"cfg/*"` whatever the callback is, is made by a call whose row has no tail, and
+the callback is run on its result.
 
 **A row no body has is bounded where it is made.** Two expressions make one. A name's
 instance does when its declared row leaves something for the use to join:

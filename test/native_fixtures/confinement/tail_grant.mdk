@@ -7,9 +7,13 @@ shown : Result String String -> String
 shown (Ok s) = s
 shown (Err e) = "Err \{e}"
 
--- The function's own call at a closed row.
+-- A read made by a call that also runs the callback, which the join bounds; a
+-- function's call at a row with no tail is tail_grant_own's.
+through : (p : String) -> (String -> <r> String) -> <FileRead p | r> String
+through p k = k (shown (readFile p))
+
 own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
-own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+own f = through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
 
 -- Its own call inside a call that also runs the callback.
 readIn : (p : String) -> (String -> <r> String) -> <FileRead p | r> String

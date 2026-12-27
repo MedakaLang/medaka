@@ -26,6 +26,7 @@ import types.tc_types.{
   MethodGrant(..),
   GraphCtx,
   MethodSchemeRow,
+  OwnCall(..),
   ModuleCtx,
   TcEnv,
 }
@@ -661,8 +662,63 @@ export
 settleModuleFileBounds : ModuleCtx -> Unit
 settleModuleFileBounds mctx =
   let candidates = mctx.mcCells.moduleBoundCandidates.value
+  let calls = mctx.mcCells.ownCalls.value
   mctx.mcCells.moduleBoundCandidates := []
+  mctx.mcCells.ownCalls := []
   each (recordCandidate mctx) (reverseL candidates)
+  -- after the bodies' bounds, which a call's is read from
+  each (recordOwnCall mctx) (reverseL calls)
+
+-- A call whose row has no tail performs nothing but the function's own share.
+-- Where the function's row has a tail, the call runs inside the function's
+-- elements of each label it names, whatever the tail stands for
+-- (EFFECTS-SEMANTICS §2.3).
+recordOwnCall : ModuleCtx -> OwnCall -> Unit
+recordOwnCall mctx (OwnCall callee row scope body) =
+  let (atoms, tails) = rowFlat row
+  let called = filterList narrowFileAtom atoms
+  if isEmptyL tails && isNonEmptyL called then
+    let unit = tconBuiltin "Unit"
+    each
+      (own => match filterList (ownAtomHolds called) (fst (rowFlat own))
+        [] => ()
+        held =>
+          recordValueBoundAt
+            mctx
+            scope
+            callee
+            (TFun unit (EffRow held None) unit))
+      (tailedBodyRows mctx scope body)
+
+-- The rows with a tail that bound the function body [body], met in [scope].
+tailedBodyRows : ModuleCtx -> ScopeId -> Expr -> List EffRow
+tailedBodyRows mctx scope body =
+  let mid =
+    (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+  match fileValueKey mid body
+    None => []
+    Some key =>
+      filterList
+        rowOpen
+        (map
+          fst
+          (optionOr
+            []
+            (omLookup key mctx.mcGraph.graphRun.grants.gsBounds.value)))
+
+-- The function's narrow element [own] holds a call that names its label at
+-- [called], unless the call names that very element and is held by it already.
+ownAtomHolds : List Atom -> Atom -> Bool
+ownAtomHolds called own =
+  let sameLabel = filterList (c => atomKey c == atomKey own) called
+  narrowFileAtom own
+    && isNonEmptyL sameLabel
+    && not
+      (anyList
+        (c =>
+          authSub (atomAuth c) (atomAuth own)
+            && authSub (atomAuth own) (atomAuth c))
+        sameLabel)
 
 recordCandidate : ModuleCtx -> FileBoundCandidate -> Unit
 recordCandidate mctx (FunctionInSlot e ty actual scope) =
@@ -932,10 +988,17 @@ performsWithin own part = match (own, performedRow 1 part)
 -- was stored in or passed through on the way: a function's own bound can be
 -- wider than the row its caller sees.  The row is read when the outermost scope
 -- closes, like a slot's.  [forcing]: the call is made while a top-level value is
--- forced, with no function around it.
+-- forced, with no function around it.  [owner]: the body of the function the
+-- call is made in.
 export
-recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
-recordCallFileBound mctx forcing callee row =
+recordCallFileBound : ModuleCtx -> Bool -> Option Expr -> Expr -> EffRow -> Unit
+recordCallFileBound mctx forcing owner callee row =
+  each
+    (body =>
+      mctx.mcCells.ownCalls :=
+        OwnCall callee row (captureScope mctx ()) body
+          :: mctx.mcCells.ownCalls.value)
+    owner
   match mctx.mcCells.openEffectScopes.value
     [] =>
       recordCallBoundAt

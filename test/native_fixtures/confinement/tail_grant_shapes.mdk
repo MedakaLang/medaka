@@ -6,6 +6,11 @@ shown : Result String a -> String
 shown (Ok _) = "Ok"
 shown (Err e) = "Err \{e}"
 
+-- A read made by a call that also runs the callback, which the join bounds; a
+-- function's call at a row with no tail is tail_grant_own's.
+through : (p : String) -> (String -> <r> String) -> <FileRead p | r> String
+through p k = k (shown (readFile p))
+
 -- A write: `cfg/link/stolen.txt` would land in outdir/sub/.
 put : (Unit -> <e> String) -> <FileWrite "cfg/*" | e> String
 put f = shown (writeFile "cfg/link/stolen.txt" "x") ++ " | " ++ f ()
@@ -27,12 +32,8 @@ viaSlot run = slot run
 
 -- Two labels: each is judged by itself.
 both : (Unit -> <e> String) -> <FileRead "cfg/*", FileWrite "cfg/*" | e> String
-both f =
-  shown (readFile "cfg/link/a.txt")
-    ++ " | "
-    ++ shown (writeFile "cfg/link/stolen.txt" "x")
-    ++ " | "
-    ++ f ()
+both f = through "cfg/link/a.txt" (s =>
+  s ++ " | " ++ shown (writeFile "cfg/link/stolen.txt" "x") ++ " | " ++ f ())
 
 viaBoth : (Unit -> <e> String) -> <FileRead, FileWrite | e> String
 viaBoth f = both f
@@ -41,14 +42,14 @@ viaBoth f = both f
 ping : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
 ping n f =
   if n <= 0 then
-    shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+    through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
   else
     pong (n - 1) f
 
 pong : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
 pong n f =
   if n <= 0 then
-    shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+    through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
   else
     ping (n - 1) f
 
@@ -59,17 +60,17 @@ viaPing f = ping 3 f
 viaLocal : (Unit -> <e> String) -> <FileRead | e> String
 viaLocal f =
   let held : (Unit -> <r> String) -> <FileRead "cfg/*" | r> String =
-    g => shown (readFile "cfg/link/a.txt") ++ " | " ++ g ()
+    g => through "cfg/link/a.txt" (s => s ++ " | " ++ g ())
   held f ++ " | " ++ held none
 
--- A method has no tail grant of its own: the call is bounded by its caller's.
+-- A method takes its tail grant as a function does.
 interface Source a where
   pull : a -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
 
 data Linked = Linked
 
 impl Source Linked where
-  pull _ f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+  pull _ f = through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
 
 viaPull : Source a => a -> (Unit -> <e> String) -> <FileRead | e> String
 viaPull x f = pull x f
