@@ -1,19 +1,26 @@
-/* A primitive that opens a file judges the file it opened.
+/* A primitive that opens a file opens its last name in the directory the
+ * runtime holds, with no link followed.
  *
- * Linked with -Wl,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=stat, so
- * every file the runtime opens by name comes through here.  When armed, the
- * wrapper makes the name lead out of the granted directory just before the
- * system opens it: the runtime has judged the name by then, and what it opens
- * is another file.
+ * Linked with -Wl,--wrap=openat,--wrap=open,--wrap=fopen,--wrap=opendir,
+ * --wrap=syscall, so every open the runtime makes comes through here.  When
+ * armed, the wrapper makes a name lead out of the granted directory just
+ * before the system opens it: the runtime has looked at the name by then.
  *
- * In the `twice` case the name is put back once the file is open and changed
- * again at the next stat(2) of it.  Reading the name again then finds a path
- * inside the grant that leads to the file held; only the open file's own path
- * shows where it is.
+ * In a plain case the name is the file's own.  The open follows no link, so
+ * the call is refused and nothing outside is read or written.  A stream is
+ * opened by its whole name and judged by the file that was opened.
+ *
+ * In the `late-dir` case the name is the directory that holds the file.  It
+ * leads out while the file is opened and is put back afterwards.  The runtime
+ * holds the directory by then, so the call reads the file inside.
+ *
+ * In the `early-dir` case that directory comes to lead out just before the
+ * runtime enters it.  The walk enters no name it has not looked at, so the
+ * call fails as one whose name changed under it does, with EAGAIN.
  *
  * In the `replaced` case another file is renamed over the name just after it
  * is opened, as a writer that replaces a file whole does.  Both files are
- * inside the grant, and the call reads the one the name leads to now.
+ * inside the grant, and the call reads the one it opened.
  *
  * A case named `filtered-...` answers the runtime's openat2 with EPERM, as a
  * system call filter that does not know the call does; the case must come
@@ -61,8 +68,8 @@ extern long long mdk_fsync(long long path, long long grant);
 extern void *mdk_array_alloc(long long length);
 
 extern int __real_open(const char *path, int flags, ...);
+extern int __real_openat(int dirfd, const char *path, int flags, ...);
 extern DIR *__real_opendir(const char *path);
-extern int __real_stat(const char *path, struct stat *st);
 extern FILE *__real_fopen(const char *path, const char *mode);
 
 extern long __real_syscall(long number, ...);
@@ -86,9 +93,16 @@ long __wrap_syscall(long number, ...) {
 static const char *swap_name;   /* the name to redirect, or NULL when not armed */
 static const char *swap_target; /* where it leads afterwards */
 
-static const char *swap_via;    /* `twice`: the directory to redirect, for swap_name */
-static int swap_phase;          /* `twice`: 1 once the name is back, 2 when done */
+static const char *swap_via;    /* a `-dir` case: the directory to redirect, for swap_name */
+static int swap_early;          /* `early-dir`: redirect it as the runtime enters it */
+static int swap_done;           /* a `-dir` case: the directory was redirected */
 static const char *replace_name; /* `replaced`: the name to rename a new file over */
+
+/* The last name of a path: what the runtime gives openat. */
+static const char *leaf(const char *path) {
+  const char *slash = strrchr(path, '/');
+  return slash ? slash + 1 : path;
+}
 
 static void replace_now(void) {
   char next[4096];
@@ -134,25 +148,34 @@ int __wrap_open(const char *path, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  if (swap_via && swap_phase == 0 && strcmp(path, swap_name) == 0) {
-    redirect(swap_via);
-    int fd = __real_open(path, flags, mode);
-    put_back(swap_via);
-    swap_phase = 1;
-    return fd;
-  }
   if (swap_name && !swap_via && strcmp(path, swap_name) == 0) swap_now();
-  int fd = __real_open(path, flags, mode);
-  if (replace_name && strcmp(path, replace_name) == 0) replace_now();
-  return fd;
+  return __real_open(path, flags, mode);
 }
 
-int __wrap_stat(const char *path, struct stat *st) {
-  if (swap_via && swap_phase == 1 && strcmp(path, swap_name) == 0) {
-    redirect(swap_via);
-    swap_phase = 2;
+int __wrap_openat(int dirfd, const char *path, int flags, ...) {
+  mode_t mode = 0;
+  if (flags & O_CREAT) {
+    va_list ap;
+    va_start(ap, flags);
+    mode = (mode_t)va_arg(ap, int);
+    va_end(ap);
   }
-  return __real_stat(path, st);
+  if (swap_via && !swap_done && swap_early && strcmp(path, leaf(swap_via)) == 0) {
+    swap_done = 1;
+    redirect(swap_via);
+    return __real_openat(dirfd, path, flags, mode);
+  }
+  if (swap_via && !swap_done && !swap_early && strcmp(path, leaf(swap_name)) == 0) {
+    swap_done = 1;
+    redirect(swap_via);
+    int fd = __real_openat(dirfd, path, flags, mode);
+    put_back(swap_via);
+    return fd;
+  }
+  if (swap_name && !swap_via && strcmp(path, leaf(swap_name)) == 0) swap_now();
+  int fd = __real_openat(dirfd, path, flags, mode);
+  if (replace_name && strcmp(path, leaf(replace_name)) == 0) replace_now();
+  return fd;
 }
 
 FILE *__wrap_fopen(const char *path, const char *mode) {
@@ -239,9 +262,10 @@ int mdk_program_main(int argc, char **argv) {
     swap_name = NULL;
     replace_name = name;
     show("readFile", mdk_read_file(str(name), grant), 1);
-  } else if (strcmp(which, "twice") == 0) {
+  } else if (strcmp(which, "late-dir") == 0 || strcmp(which, "early-dir") == 0) {
     swap_name = both;
     swap_via = sub;
+    swap_early = which[0] == 'e';
     swap_target = outdir;
     show("readFile", mdk_read_file(str(both), grant), 1);
   } else if (strcmp(which, "write") == 0) {

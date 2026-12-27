@@ -544,17 +544,21 @@ arrayAllocation dir =
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
 
--- Each case of the probe `held_object.c` with what it prints. In the first
--- group a name comes to lead out of the grant after the runtime judged it and
--- before the system opens it; the file outside is not read, written or
--- listed. `twice` is the case only the open file's own path decides, and
--- `replaced` a file renamed over inside the grant, which is read. In the next
--- group the name stays, or no authority is in force. A `filtered-` case runs
--- with the system call that walks a path without links refused.
+-- Each case of the probe `held_object.c` with what it prints. In `late-dir`
+-- the directory of the file leads out of the grant while the file is opened:
+-- the runtime holds the directory, and reads the file inside. In `early-dir`
+-- it leads out as the runtime enters it, and the call fails. `replaced` is a
+-- file renamed over inside the grant just after the open, and the call reads
+-- the one it opened. In the next group the file's own name comes to lead out
+-- after the runtime looked at it and before the system opens it; the file
+-- outside is not read, written or listed. In the group after that the name
+-- stays, or no authority is in force. A `filtered-` case runs with the system
+-- call that walks a path without links refused.
 heldObjectCases : List (String, String)
 heldObjectCases = [
-  ("twice", "readFile: Err ENOTCAPABLE\n"),
-  ("replaced", "readFile: Ok replaced\n"),
+  ("late-dir", "readFile: Ok inside\n"),
+  ("early-dir", "readFile: Err EAGAIN\n"),
+  ("replaced", "readFile: Ok inside\n"),
   ("read", "readFile: Err ENOTCAPABLE\n"),
   ("bytes", "readFileBytes: Err ENOTCAPABLE\n"),
   ("hash", "hashFile: Err ENOTCAPABLE\n"),
@@ -586,9 +590,10 @@ heldObjectCases = [
   ("steady-list", "listDir: Ok inner\n"),
   ("steady-stream", "openReader: Ok\n"),
   ("open-read", "readFile: Ok outside\n"),
-  ("filtered-twice", "readFile: Err ENOTCAPABLE\n"),
+  ("filtered-late-dir", "readFile: Ok inside\n"),
+  ("filtered-early-dir", "readFile: Err EAGAIN\n"),
   ("filtered-read", "readFile: Err ENOTCAPABLE\n"),
-  ("filtered-replaced", "readFile: Ok replaced\n"),
+  ("filtered-replaced", "readFile: Ok inside\n"),
   ("filtered-steady-read", "readFile: Ok inside\n"),
   (
     "filtered-steady-write",
@@ -607,7 +612,7 @@ heldObjectCase dir name =
   boundedVerb "sh" ["-c", layout, "sh", dir, name]
 
 -- The linker's `--wrap` puts the probe between the runtime and the calls
--- that open a file by name, `stat` and `syscall`.
+-- that open a file, and `syscall`.
 heldObject : String -> <Exec, IO> Expectation
 heldObject dir =
   let root = medakaRoot ()
@@ -619,7 +624,7 @@ heldObject dir =
     "\{root}/runtime/medaka_rt.c",
     "\{root}/runtime/medaka_process.c",
     "\{root}/runtime/medaka_stdio.c",
-    "-Wl,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=stat,--wrap=syscall",
+    "-Wl,--wrap=openat,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=syscall",
     "-o",
     "\{dir}/probe",
   ]
@@ -635,9 +640,9 @@ heldObject dir =
           heldObjectCases)
     Ok (_, out, err) => fail "held-object probe did not link: \{out}\{err}"
 
--- A descriptor's own path is read from `/proc`, and `--wrap` is the GNU
--- linkers' flag: the probe runs on Linux.
-test "a primitive that opens a file judges the file it opened, not the name" =
+-- A stream's descriptor has its own path read from `/proc`, and `--wrap` is
+-- the GNU linkers' flag: the probe runs on Linux.
+test "a primitive that opens a file opens its last name in the directory it holds" =
   match boundedVerb "uname" ["-s"]
     Ok (0, "Linux\n", _) => withScratchDir heldObject
     _ => pass
