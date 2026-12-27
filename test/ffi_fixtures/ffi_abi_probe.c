@@ -18,14 +18,15 @@
  * expected values are hand-computed in that file's header, not captured. */
 
 #include <string.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
 /* §2.1 immediates — plain int64_t both directions, no tag anywhere. */
 long long ffiAddInts(long long a, long long b) { return a + b; }
 
-/* Bool: Medaka's True/False arrive as 1/0 and go back as 1/0. */
-long long ffiNegate(long long b) { return b ? 0 : 1; }
+/* Bool: C's own `bool`, both directions. */
+bool ffiNegate(bool b) { return !b; }
 
 /* Char: a codepoint, plain. */
 long long ffiCharNext(long long cp) { return cp + 1; }
@@ -98,21 +99,34 @@ double ffiMix(long long i, double f, const char *s) {
 
 /* ── #2128: inbound Bool/Char that a REAL C library is free to return ────────
  *
- * The functions above are all well-behaved: ffiNegate returns exactly 0 or 1,
- * ffiCharNext is only ever handed a valid codepoint.  That is the easy half.
- * These six are the honest half — a C library is under NO obligation to return
- * a value inside Medaka's `Bool`/`Char` subsets (FFI-ABI.md §2.1), and before
- * the inbound normalisation `cTruthy`'s 42 became an immediate word that was
- * neither True (3) nor False (1): `if` read it as true and `match` fell off the
- * end into E-NONEXHAUSTIVE-MATCH, in the same program.  They are NOT pathological
- * fixtures — `return 42` is what every C predicate written as `return flags &
- * MASK;` does. */
+ * The functions above are all well-behaved.  A C library is under NO obligation to
+ * return a value inside Medaka's `Bool`/`Char` subsets (FFI-ABI.md §2.1a).
+ *
+ * Bool: a function that returns `bool` sets the low 8 bits of the return register
+ * and may leave anything above them.  No C compiler can be made to leave garbage in
+ * a `bool`, so these return the whole register instead: 0xdeadbeefcafe00 above the
+ * byte under test.  Declared `Bool`, they are what a `bool` function may be. */
+#define DIRTY(byte) (0xdeadbeefcafe0000u | (byte))
+uint64_t cBoolFalse(void) { return DIRTY(0); }
+uint64_t cBoolOne(void) { return DIRTY(1); }
+/* Bytes C itself never puts in a `bool`.  42 and 2 have a clear low bit, so a
+ * reading of that bit alone calls them false; 128 is the byte's sign bit. */
+uint64_t cBool42(void) { return DIRTY(42); }
+uint64_t cBool2(void) { return DIRTY(2); }
+uint64_t cBool128(void) { return DIRTY(128); }
 
-/* Bool, out of the 0/1 range but true by C's own rule. */
-long long cTruthy(void) { return 42; }
-/* Bool, in-range regression floor: these two must keep behaving exactly as before. */
-long long cFalsy(void) { return 0; }
-long long cOne(void) { return 1; }
+/* A `bool` argument as the 32 bits of its register: 0 or 1 when the caller
+ * extended it, as Apple's arm64 ABI and C compilers for x86-64 expect. */
+int32_t cBoolArgWord(uint32_t b) { return (int32_t)b; }
+/* `bool` arguments that spill to the stack, where each is one slot. */
+bool cBoolNinth(bool a, bool b, bool c, bool d, bool e, bool f, bool g, bool h, bool i) {
+  return i && !(a || b || c || d || e || f || g || h);
+}
+
+/* The yes-or-no `int`: 256 is yes, and its low byte is 0.  Twice, because one C
+ * symbol has one signature in a program. */
+int cIntYes(void) { return 256; }
+int cIntYesAsBool(void) { return 256; }
 
 /* Char, in range: 65 = 'A'. */
 long long cCharA(void) { return 65; }
