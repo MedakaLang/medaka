@@ -38,6 +38,7 @@ import tools.source_snapshot.{
   SnapshotId, SourceSnapshot(..), matchesSnapshot, snapshotId
 }
 
+export
 quickFixKind : String
 quickFixKind = "quickfix"
 
@@ -90,6 +91,8 @@ documentActions kept snapshot path diags range context =
     _ => []
   (quick ++ all, orElse linted kept)
 
+{- | The part of the document a request's `range` is, in offsets. -}
+export
 requestSpan : SourceSnapshot -> Json -> Option SourceSpan
 requestSpan (SourceSnapshot _ _ _ _ index) range = do
   start <- get "start" range
@@ -101,6 +104,7 @@ requestSpan (SourceSnapshot _ _ _ _ index) range = do
 
 -- Whether [loc] and the span share a place, an end of either included, so a caret
 -- at the edge of a name is on it.
+export
 touches : SourceIndex -> SourceSpan -> Loc -> Bool
 touches index (SourceSpan lo hi) loc = match locSpan index loc
   Some (SourceSpan start end) => start <= hi && lo <= end

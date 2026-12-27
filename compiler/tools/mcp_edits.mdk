@@ -8,10 +8,9 @@
 -- that are gone.
 
 import driver.diagnostics.{cjFileEntry, diagIsError}
-import frontend.ast.{Loc(..)}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asArray, asString, get, jArray, jObject}
-import list.{groupBy, lookup, take}
+import list.{groupBy, take}
 import set.{Set, fromList as setOf, has}
 import string.{join}
 import support.path.{hostTextAt}
@@ -19,15 +18,14 @@ import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{
-  Refusal(..), Rename(..), otherMentions, planRename, readersOf, withProse
+  DerivedNames(..), Refusal(..), Rename(..), otherMentions, withProse
 }
 import tools.agent_symbols.{
-  Coverage(..), Session, Site, Snapshot, Target, coverageOf, isCurrent,
-  snapshotRoot, sourceText
+  Coverage(..), Session, Snapshot, coverageOf, isCurrent, snapshotRoot,
+  sourceText
 }
-import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
+import tools.change_check.{ChangeCheck(..), Toolchain(..)}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
-import tools.field_uses.{FieldCheck(..)}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_navigation.{
@@ -39,10 +37,12 @@ import tools.mcp_schema.{objectSchema, property}
 import tools.mcp_summary.{
   counted, editText, fileLines, items, locationText, severityCounts
 }
-import tools.text_edits.{FileEdit(..), TextEdit(..), renamedLocs}
+import tools.rename_check.{checkedRename, errorsAfter}
+import tools.text_edits.{FileEdit(..), TextEdit(..)}
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
 
+export
 defaultLimit : Int
 defaultLimit = 5000
 
@@ -431,14 +431,6 @@ listed key why paths =
 limitOf : Json -> Int
 limitOf args = max 1 (optionOr defaultLimit (intField "limit" args))
 
--- Where a place of a file may be once [edits] rename in it.
-movesOf : List FileEdit -> String -> Loc -> List Loc
-movesOf edits =
-  let moves = map (e => (e.fePath, renamedLocs e)) edits
-  path loc => match lookup path moves
-    Some move => move loc
-    None => [loc]
-
 -- ── medaka_rename ────────────────────────────────────────────────────────────
 
 export
@@ -453,86 +445,28 @@ renameReply session toolchain args =
       argumentError "medaka_rename: missing argument — give 'newName'"
     (_, Err why) => argumentError why
     (Some new, Ok (snap, target)) =>
-      let check = renameCheck toolchain snap (limitOf args) (Ref None)
-      match planRename (fieldCheck << check) stdlibDir snap target new
+      -- `mentions` is whether the comments and test titles that can only name it
+      -- follow: left out, those written as code do.
+      let prose = match get "mentions" args
+        Some (JBool False) => identity
+        Some (JBool True) => withProse True
+        _ => withProse False
+      match (checkedRename
+        DerivedFixed
+        toolchain
+        snap
+        (limitOf args)
+        prose
+        target
+        new)
         Err r =>
           refused
             r.rfCode
             r.rfWhy
             (map (location snap documentUri) r.rfPlaces)
             []
-        Ok found =>
-          -- `mentions` is whether the comments and test titles that can only name it
-          -- follow: left out, those written as code do.
-          let plan = match get "mentions" args
-            Some (JBool False) => found
-            Some (JBool True) => withProse True found
-            _ => withProse False found
-          renamed
-            toolchain.tcStdlibDir
-            snap
-            (boolField "dryRun" False args)
-            plan
-            (check plan.rnEdits)
-
-{- | The uses that read the field of [target], among those of its name that the index
-   cannot tell from another record's, by the checks a rename of the field makes.
-   `None` where they decide nothing: the project has errors, or a use is in a file no
-   check reads. -}
-export
-fieldReaders : Toolchain -> Snapshot -> Target -> <IO> Option (List Site)
-fieldReaders toolchain snap target =
-  let check = renameCheck toolchain snap defaultLimit (Ref None)
-  readersOf (fieldCheck << check) snap target
-
--- The check of a rename's edits.  A rename of a field asks for the check of several
--- sets of edits, and the answer needs that of the last, which [last] keeps.
-renameCheck : Toolchain ->
-  Snapshot ->
-  Int ->
-  Ref (Option (List (String, String), ChangeCheck)) ->
-  List FileEdit ->
-  <IO> ChangeCheck
-renameCheck toolchain snap limit last edits =
-  let texts = map (e => (e.fePath, e.feAfter)) edits
-  match !last
-    Some (held, check) if held == texts => check
-    _ =>
-      let check = checkAfterFirst toolchain snap limit (movesOf edits) edits
-      last := Some (texts, check)
-      check
-
-errorsAmong : List Finding -> List Finding
-errorsAmong = filter (f => diagIsError f.fdDiag)
-
--- What a check says to the question of which uses read a renamed field.  Its errors
--- tell only when they are all the rename's.  A file whose names do not resolve has no
--- types checked, which is one round's state while the check has errors, and a file
--- that went unread when it has none.
-fieldCheck : ChangeCheck -> FieldCheck
-fieldCheck check =
-  let delta = check.ccDelta
-  let before =
-    errorsAmong
-      (map fst delta.dlKept
-        ++ delta.dlGone
-        ++ check.ccUnknown
-        ++ flatMap (u => u.ucBefore) delta.dlUnclear)
-  let errors =
-    errorsAmong (delta.dlNew ++ flatMap (u => u.ucAfter) delta.dlUnclear)
-  let untyped =
-    if isEmpty errors then check.ccUntypedBefore ++ check.ccUntypedAfter else []
-  let whyNot =
-    if isEmpty before then
-      None
-    else
-      Some
-        "the project has \{counted (mistakes before) "error"} now, so the errors of a check would not tell: correct them and call again"
-  FieldCheck {
-    fcErrors = errors,
-    fcWhyNot = whyNot,
-    fcUnread = check.ccUnchecked ++ untyped,
-  }
+        Ok (plan, check) =>
+          renamed stdlibDir snap (boolField "dryRun" False args) plan check
 
 -- Writes each file's new text.  The files a failure names are as they were, and the
 -- others are renamed, which is said, since a project half renamed does not check.
@@ -572,9 +506,7 @@ tidied located e = match formattedText e.feAfter
 renamed : String -> Snapshot -> Bool -> Rename -> ChangeCheck -> <IO> ToolReply
 renamed stdlibDir snap dryRun plan check =
   let edits = plan.rnEdits
-  let errors =
-    errorsAmong
-      (check.ccDelta.dlNew ++ flatMap (u => u.ucAfter) check.ccDelta.dlUnclear)
+  let errors = errorsAfter check
   if not (isCurrent stdlibDir snap) then
     filesChanged
   else if not (isEmpty errors) then

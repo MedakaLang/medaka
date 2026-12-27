@@ -5,13 +5,20 @@
 
 import driver.diagnostic_value.{Diag(..), diagIdText}
 import frontend.ast.{Loc(..)}
+import frontend.import_qualifier.{moduleQualifier}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
-import list.{drop, sortOn, take, uniqueBy}
-import string.{contains, endsWith, join, stripPrefix, stripSuffix}
+import list.{drop, partition, sortOn, take, uniqueBy, uniqueOn}
+import string.{
+  contains, endsWith, join, split, splitOnce, startsWith, stripPrefix,
+  stripSuffix, trim
+}
+import support.source_index.{indexSource, sourcePositionToOffset}
 import tools.agent_symbols.{
-  Site(..), Snapshot, Symbol(..), SymbolKind(..), allSymbols
+  Site(..), Snapshot, Source(..), Symbol(..), SymbolKind(..), allSymbols,
+  importsByModule, projectSources, sourceText
 }
 import tools.diagnostic_delta.{Finding(..)}
+import tools.import_edit.{Import(..), importText}
 
 -- A name a diagnostic says nothing binds, and the kind of declaration that would.
 data Missing = Missing SymbolKind String
@@ -33,16 +40,16 @@ withImportHints snap findings =
   else
     findings
 
--- A declaration an import can name: of a module's top level, or a constructor.  A
--- test module is imported by nothing.
+-- A declaration an import can name: of a module's top level, a method, or a constructor.
+-- A test module is imported by nothing.
 isImportable : Symbol -> Bool
 isImportable s =
   not (endsWith "_test" s.syModule)
     && (match s.syKind
       KindConstructor => isSome s.syOwner
       KindValue => isNone s.syOwner
-      KindType => True
-      _ => False)
+      KindType | KindInterface | KindEffect | KindMethod => True
+      KindField => False)
 
 -- The diagnostics of a name nothing binds.  A qualified name, or a message that says
 -- more than the name, has its own advice.
@@ -56,6 +63,10 @@ missingOf (Diag _ id message _ _ _ _) = match diagIdText id
     map (Missing KindConstructor) (nameAfter "unknown constructor `" message)
   "R-UNKNOWN-TYPE" =>
     map (Missing KindType) (nameAfter "unknown type `" message)
+  "R-UNKNOWN-INTERFACE" =>
+    map (Missing KindInterface) (nameAfter "unknown interface `" message)
+  "R-UNKNOWN-EFFECT" =>
+    map (Missing KindEffect) (nameAfter "unknown effect `" message)
   _ => None
 
 -- > nameAfter "unbound variable `" "unbound variable `zip`"
@@ -90,12 +101,166 @@ hinted byName file d = match (d, missingOf d)
       Site path _ => optionOr path (stripPrefix "./" path) /= own
     let found =
       filter
-        (s => s.syKind == kind && elsewhere s)
+        (s => declares kind s && elsewhere s)
         (optionOr [] (hmGet name byName))
     match helpOf name found said
       Some help => Diag severity id message loc (Some help) fix others
       None => d
   _ => d
+
+-- Whether [s] is what a missing name of [kind] may be: a method is used as a value is.
+declares : SymbolKind -> Symbol -> Bool
+declares kind s =
+  s.syKind == kind || kind == KindValue && s.syKind == KindMethod
+
+{- | The imports that would bind the name [d] says nothing binds in the file the snapshot
+   names [path]: those of the modules of the project that export it, then those of the
+   library.  A module that imports the file itself, by way of others or not, is none of
+   them. -}
+export
+importsFor : Snapshot -> String -> Diag -> List Import
+importsFor snap path d =
+  let own = find (s => s.scPath == path) (projectSources snap)
+  let ownModule = option "" (s => s.scModule) own
+  let reaches = reaching snap ownModule
+  let taken = hmNew ()
+  each (s => hmSet s.scModule () taken) (projectSources snap)
+  -- a module of the project hides the library's of its name
+  let isHidden library m = library && isSome (hmGet m taken)
+  let usable library m =
+    not
+      (m == ownModule
+        || contains "/" m
+        || library && elem m ["core", "runtime"]
+        || isHidden library m
+        || reaches m)
+  let (Diag _ _ _ _ said _ _) = d
+  let declaring kind name =
+    allSymbols snap
+      |> filter (s =>
+        s.syName == name
+          && s.syPublic
+          && isImportable s
+          && declares kind s
+          && usable s.syLibrary s.syModule)
+      |> sortOn (s => s.syModule)
+  let found = match orElse (missingOf d) (explainedOf d)
+    Some (Missing kind name) => declaring kind name
+    None => []
+  let (library, project) = partition (s => s.syLibrary) found
+  let qualified = match qualifierOf snap path d
+    None => []
+    Some q =>
+      projectSources snap
+        |> map (s => s.scModule)
+        |> filter (m =>
+          moduleQualifier m == q && not (endsWith "_test" m) && usable False m)
+        |> map (m => Import { imModule = m, imMembers = [] })
+  let advised =
+    option [] importsIn said
+      |> filter (i => usable (isNone (hmGet i.imModule taken)) i.imModule)
+  uniqueOn
+    importText
+    (map importOfSymbol project
+      ++ qualified
+      ++ map importOfSymbol library
+      ++ advised)
+
+{- | Whether [d] says that nothing binds a name, for which `importsFor` may have an
+   import. -}
+export
+isMissingName : Diag -> Bool
+isMissingName d =
+  let (Diag _ id _ _ _ _ _) = d
+  elem (diagIdText id) [
+    "R-UNBOUND",
+    "R-UNKNOWN-CTOR",
+    "R-UNKNOWN-TYPE",
+    "R-UNKNOWN-INTERFACE",
+    "R-UNKNOWN-EFFECT",
+  ]
+
+-- The name of a message that says why it is not bound, where an import of it may be
+-- what is meant: a constructor whose type is imported without its constructors, and a
+-- name that a module has too.
+explainedOf : Diag -> Option Missing
+explainedOf (Diag _ _ message _ _ _ _) =
+  let named kind prefix why = do
+    rest <- stripPrefix prefix message
+    (name, reason) <- splitOnce "`" rest
+    if contains why reason then Some (Missing kind name) else None
+  orElse
+    (named KindConstructor "unknown constructor `" "without `(..)`")
+    (named KindValue "unbound variable `" "for a value named `")
+
+-- Whether a module's imports lead to the module [target].
+reaching : Snapshot -> String -> String -> Bool
+reaching snap target =
+  let imports = importsByModule snap
+  let visit seen m =
+    if m == target then
+      True
+    else if isSome (hmGet m seen) then
+      False
+    else
+      hmSet m () seen
+      any (visit seen) (optionOr [] (hmGet m imports))
+  m => visit (hmNew ()) m
+
+-- The qualifier a diagnostic says nothing binds: `Q` of `Q.name`, which is reported
+-- alone before a value and with the name before a type.
+qualifierOf : Snapshot -> String -> Diag -> Option String
+qualifierOf snap path (Diag _ id message loc _ _ _) = match diagIdText id
+  "R-UNBOUND" => do
+    name <- nameAfter "unbound variable `" message
+    (Loc _ line col _ _) <- loc
+    text <- sourceText snap path
+    offset <- sourcePositionToOffset (indexSource text) line col
+    let size = stringLength name
+    if startsUpper name
+      && stringSlice offset (offset + size + 1) text == "\{name}." then
+      Some name
+    else
+      None
+  _ => do
+    (what, rest) <- splitOnce "`" message
+    (q, name) <- splitOnce "." rest
+    if startsWith "unknown " what
+      && not (contains "`" q || contains " " name) then
+      Some q
+    else
+      None
+
+-- The imports a help tells the reader to add, ``add `import a.{x}` or `import b.{x}` ``:
+-- any one of them binds the name.
+--
+-- > map (i => i.imModule) (importsIn "add `import a.{x}` or `import b.{x}`")
+-- ["a", "b"]
+-- > importsIn "write `import a.{x}`"
+-- []
+importsIn : String -> List Import
+importsIn help =
+  if startsWith "add `import " help then
+    split "`" help |> filterMap (stripPrefix "import ") |> map importOfText
+  else
+    []
+
+importOfText : String -> Import
+importOfText text = match splitOnce ".{" text
+  None => Import { imModule = trim text, imMembers = [] }
+  Some (path, rest) => Import {
+    imModule = trim path,
+    imMembers =
+      map trim (split "," (optionOr rest (stripSuffix "}" (trim rest)))),
+  }
+
+importOfSymbol : Symbol -> Import
+importOfSymbol s = Import {
+  imModule = s.syModule,
+  imMembers = match (s.syKind, s.syOwner)
+    (KindConstructor, Some owner) => ["\{owner}(..)"]
+    _ => [s.syName],
+}
 
 -- How many imports one help names.
 mostChoices : Int
@@ -131,9 +296,7 @@ helpOf name found said =
       ([], []) => None
 
 importOf : Symbol -> String
-importOf s = match (s.syKind, s.syOwner)
-  (KindConstructor, Some owner) => "`import \{s.syModule}.{\{owner}(..)}`"
-  _ => "`import \{s.syModule}.{\{s.syName}}`"
+importOf s = "`\{importText (importOfSymbol s)}`"
 
 placeOf : Symbol -> String
 placeOf s = match s.sySite

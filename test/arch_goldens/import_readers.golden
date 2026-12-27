@@ -14,6 +14,8 @@ tools.doc DUse	2
 tools.doc UseMember	6
 tools.doctest DUse	3
 tools.fmt DUse	1
+tools.import_edit DUse	4
+tools.import_edit UseMember	2
 tools.lint_dup DUse	1
 tools.lint_rule_dead_code DUse	1
 tools.lint_rule_regex_literal DUse	2

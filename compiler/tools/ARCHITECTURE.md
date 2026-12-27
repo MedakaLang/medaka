@@ -36,7 +36,17 @@ set of entries (#4141).
 | `lint_baseline.mdk` | The per-file, per-rule finding-count baseline | `--baseline` reader |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
-| `lsp.mdk` | The language server: hover, completion, references, code actions | LSP server |
+| `lsp.mdk` | The language server: hover, completion, references, rename, code actions, signature help | LSP server |
+| `lsp_client.mdk` | What a client says of itself when a session starts, and the files the server asks it to watch | `Client` |
+| `lsp_rename.mdk` | Rename in an editor: the edits of a checked rename as versioned document edits | `renameEdits` |
+| `rename_check.mdk` | A rename planned by `agent_rename.mdk` and kept only when the files it reaches still check; `medaka_rename` and the language server both ask it | `checkedRename` |
+| `lsp_imports.mdk` | The quick fixes that import a missing name | `importActions` |
+| `import_edit.mdk` | The edit that adds an import to a source, into an import of the module when there is one | `importEdit` |
+| `signature_site.mdk` | The application around a cursor, read off the tokens: what it applies and which argument the cursor is at | `callSiteAt` |
+| `lsp_signature.mdk` | A type as a signature with its parameters marked | `signatureHelp` |
+| `lsp_folding.mdk` | The folding ranges of a source, read off its tokens | `foldsOf` |
+| `lsp_symbols.mdk` | The declarations of a project that a workspace query is near | `workspaceSymbols` |
+| `format_range.mdk` | The formatter's edits for some lines of a source | `rangeEdits` |
 | `lsp_names.mdk` | What a name under an editor's cursor is and where its places are, asked of a snapshot | name under the cursor |
 | `file_names.mdk` | The names a file binds that the reference index holds no binder of: an import's qualifier, a declaration's type variables | qualifier, type variable |
 | `completion_site.mdk` | What stands at a completion request's cursor, read off the text around it | completion site |

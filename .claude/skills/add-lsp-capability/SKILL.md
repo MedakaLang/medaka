@@ -5,9 +5,11 @@ description: Add or extend an LSP feature in compiler/tools/lsp.mdk (hover, comp
 
 # Add an LSP capability
 
-All LSP work lives in `compiler/tools/lsp.mdk` (stdio JSON-RPC). Existing
-handlers cover diagnostics, formatting, document symbols, hover, definition,
-highlight, completion, and inlay hints — use the nearest one as a template.
+The server is `compiler/tools/lsp.mdk` (stdio JSON-RPC): it holds the state, the
+handlers and the dispatch. What a capability computes goes into a module of its own
+that a test can call without a server (`lsp_folding.mdk`, `signature_site.mdk`,
+`lsp_symbols.mdk`); `compiler/tools/ARCHITECTURE.md` lists them. Use the nearest
+existing handler as a template.
 
 When examples involve **Medaka** code, use `x y => body`, never curried form.
 
@@ -20,11 +22,9 @@ grep the name, not the number.
    top-level **function** of the server version, not a record type:
    `initializeResultFor : String -> Json` (the argument is `serverVersion`,
    threaded from the driver), built with `jObject`. Its `"capabilities"` object
-   (`:1600`) already lists `textDocumentSync`, `documentFormattingProvider`,
-   `documentSymbolProvider`, `definitionProvider`, `documentHighlightProvider`,
-   `referencesProvider`, `hoverProvider`, `completionProvider`, `inlayHintProvider`,
-   `semanticTokensProvider`. Add your provider field there so clients know the
-   feature exists.
+   (`:1600`) lists every provider. Add yours there once it works, so clients know the
+   feature exists. What the client can do is read by `clientOf` in
+   `compiler/tools/lsp_client.mdk`.
 2. **Implement the handler** — add a `handle<Feature>` function next to the
    existing ones. Real templates: `handleHover` (`:993`), `handleCompletion`
    (`:1119`), `handleInlayHint` (`:1231`) — all with the shape
@@ -36,16 +36,16 @@ grep the name, not the number.
    argument is `serverVersion`). It matches on `methodOf msg` (`:2040`) — add an
    arm for your request's method string and call your handler.
 
-## Implementing `rename` (or extending `references`)
+## Extending `references` or `rename`
 
-`textDocument/references` is already wired (`handleReferences`, `:1873`; dispatch arm
-`:2076`; advertised as `referencesProvider`) on this substrate. `rename` is not wired
-yet, and the same substrate is the evident foundation for it.
+Both are answered from the symbol index that the MCP tools read, through
+`compiler/tools/lsp_names.mdk`. A rename is planned by `agent_rename.mdk` and checked by
+`rename_check.mdk`, for the editor and for `medaka_rename` alike: change it there, not in
+the server.
 
 The substrate is `compiler/tools/refindex.mdk` (driven standalone by
 `compiler/entries/refindex_main.mdk`). It builds a whole-project binder-keyed def/use
-index, shadow-aware and alias/re-export-collapsing. Read its header before building
-`rename`.
+index, shadow-aware and alias/re-export-collapsing. Read its header first.
 
 ## Get analysis results
 

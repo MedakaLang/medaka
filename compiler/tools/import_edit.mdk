@@ -1,0 +1,212 @@
+-- compiler/tools/import_edit.mdk — the edit of a source that adds an import: to an
+-- import of the module that lists names, when there is one, else as a line of its own.
+--
+-- `medaka fmt` keeps imports and their members in the order they are written, so where
+-- they stand in alphabetical order the new one goes to its place in it, and to the end
+-- where they do not.
+
+import frontend.ast.{
+  Decl(..), Loc(..), UseMember(..), UsePath(..), useMemberOrigin
+}
+import frontend.lexer.{
+  collectComments, commentCol, commentLine, commentText, tokenizeWithOffsetPairs
+}
+import frontend.parser.{declPosLine, parseWithPositionsOpt, positionsDecls}
+import list.{drop, findMap, head, last, reverse, splitAt, takeWhile, zip}
+import string.{contains, join, split, stripSuffix}
+import support.source_index.{indexSource, sourcePositionToOffset}
+import tools.fmt.{formatSourceChecked}
+
+{- | An import: the module as an import writes it, and the members, `f` or `T(..)`.
+   Without a member it is `import m`, which binds the module's qualifier. -}
+public export data Import = Import {
+  imModule : String,
+  imMembers : List String,
+} deriving (Eq, Debug)
+
+{- | The import as it is written on a line. -}
+export
+importText : Import -> String
+importText wanted = match wanted.imMembers
+  [] => "import \{wanted.imModule}"
+  members => "import \{wanted.imModule}.{\{join ", " members}}"
+
+{- | What to replace in [src], from one offset up to another, to add [wanted]: `None` when
+   the source does not parse or has the import.
+
+   > importEdit "import list.{sort, take}\n\na = 1\n" (Import { imModule = "list", imMembers = ["sum"] })
+   Some (0, 24, "import list.{sort, sum, take}")
+
+   > importEdit "a = 1\n" (Import { imModule = "map", imMembers = [] })
+   Some (0, 0, "import map\n\n") -}
+export
+importEdit : String -> Import -> Option (Int, Int, String)
+importEdit src wanted = do
+  (decls, positions) <- parseWithPositionsOpt src
+  let index = indexSource src
+  let spanOf (Loc _ sl sc el ec) =
+    map2
+      (from to => (from, to))
+      (sourcePositionToOffset index sl sc)
+      (sourcePositionToOffset index el ec)
+  let listing d = match d
+    DUse False (UseGroup path members) loc if join "." path
+      == wanted.imModule => Some (loc, members)
+    _ => None
+  let bare d = match d
+    DUse False (UseName path) loc if join "." path == wanted.imModule =>
+      Some loc
+    _ => None
+  match (findMap listing decls, findMap bare decls, wanted.imMembers)
+    (Some _, _, []) | (_, Some _, []) => None
+    (Some (loc, members), _, names) => do
+      (from, to) <- spanOf loc
+      places <- traverse ((UseMember _ _ at _) => spanOf at) members
+      let held =
+        map
+          (((a, b), m) => (stringSlice a b src, useMemberOrigin m, b - from))
+          (zip places members)
+      let start = option 0 (p => fst p - from) (head places)
+      let written = stringSlice from to src
+      let grown = fold addMember (written, start, held) names
+      let (text, _, _) = grown
+      if text == written then
+        None
+      else
+        Some (from, to, formattedAs src written text)
+    (None, Some loc, names) => do
+      (from, to) <- spanOf loc
+      let written = stringSlice from to src
+      let text = importText wanted
+      Some (from, to, formattedAs src written text)
+    (None, None, _) => do
+      let lines = zip decls (map declPosLine (positionsDecls positions))
+      newLine src lines wanted
+
+-- An import's text, the offset of its first member there, and its members: each as it is
+-- written, its name, and the offset it ends at.
+type Listing = (String, Int, List (String, String, Int))
+
+addMember : Listing -> String -> Listing
+addMember (text, start, held) wanted =
+  let name = optionOr wanted (stripSuffix "(..)" wanted)
+  let size = stringLength text
+  let replaced from to written =
+    stringConcat [stringSlice 0 from text, written, stringSlice to size text]
+  let moved by = map ((t, n, end) => (t, n, end + by))
+  match find ((t, _, _) => t == wanted || t == "\{name}(..)") held
+    Some _ => (text, start, held)
+    None => match takeWhile ((t, _, _) => t /= name) held
+      -- the type is listed without its constructors
+      before if length before < length held && name /= wanted =>
+        let (_, rest) = splitAt (length before) held
+        let end = option size ((_, _, e) => e) (head rest)
+        (
+          replaced end end "(..)",
+          start,
+          before ++ ((wanted, name, end + 4) :: moved 4 (drop 1 rest)),
+        )
+      _ =>
+        let names = map ((_, n, _) => n) held
+        let before =
+          if isSorted names then
+            takeWhile ((_, n, _) => n <= name) held
+          else
+            held
+        let (_, rest) = splitAt (length before) held
+        let grown = stringLength wanted + 2
+        match last before
+          Some (_, _, end) => (
+            replaced end end ", \{wanted}",
+            start,
+            before ++ ((wanted, name, end + grown) :: moved grown rest),
+          )
+          None => (
+            replaced start start "\{wanted}, ",
+            start,
+            (wanted, name, start + stringLength wanted) :: moved grown rest,
+          )
+
+isSorted : List String -> Bool
+isSorted (a :: rest@(b :: _)) = a <= b && isSorted rest
+isSorted _ = True
+
+-- [text] in the place of the import [written] of [src], laid out as the formatter lays it
+-- out where [written] was.  A source of carriage returns is left as it is typed.
+formattedAs : String -> String -> String -> String
+formattedAs src written text =
+  if not (contains "\r" src) && formatted written == Some written then
+    optionOr text (formatted text)
+  else
+    text
+
+formatted : String -> Option String
+formatted text = match tokenizeWithOffsetPairs "\{text}\n"
+  (tokens, offsets) =>
+    andThen
+      (toOption (formatSourceChecked "\{text}\n" tokens offsets))
+      (stripSuffix "\n")
+
+-- The import on a line of its own.  [lines] are the declarations with the line each
+-- starts on.
+newLine : String -> List (Decl, Int) -> Import -> Option (Int, Int, String)
+newLine src lines wanted =
+  let index = indexSource src
+  let eol = if contains "\r\n" src then "\r\n" else "\n"
+  let imports =
+    lines
+      |> dropToImport
+      |> takeWhile ((d, _) => isSome (importedPath d))
+      |> filterMap ((d, line) => map (path => (path, line, d)) (importedPath d))
+  let text = formattedAs src "import a" (importText wanted)
+  let atLine line written = match sourcePositionToOffset index line 0
+    Some offset => Some (offset, offset, "\{written}\{eol}")
+    -- the line before is the last, and has no end
+    None =>
+      let end = stringLength src
+      Some (end, end, "\{eol}\{written}")
+  let before =
+    if isSorted (map ((path, _, _) => path) imports) then
+      takeWhile ((path, _, _) => path <= wanted.imModule) imports
+    else
+      imports
+  match (last before, head imports)
+    (Some (_, _, d), _) => atLine (endLine d + 1) text
+    (None, Some (_, line, _)) => atLine line text
+    (None, None) =>
+      let top = topLine src (option 1 snd (head lines))
+      atLine top "\{text}\{eol}"
+
+dropToImport : List (Decl, Int) -> List (Decl, Int)
+dropToImport [] = []
+dropToImport (lines@((d, _) :: rest)) =
+  if isSome (importedPath d) then lines else dropToImport rest
+
+importedPath : Decl -> Option String
+importedPath (DUse _ path _) =
+  let segments = match path
+    UseName ns => ns
+    UseGroup ns _ => ns
+    UseWild ns => ns
+    UseAlias ns _ => ns
+  Some (join "." segments)
+importedPath _ = None
+
+endLine : Decl -> Int
+endLine (DUse _ _ (Loc _ _ _ line _)) = line
+endLine _ = 0
+
+-- The line of the first comment that stands on the declaration at [line], with no blank
+-- line between, or [line] itself: a comment over it documents it.
+topLine : String -> Int -> Int
+topLine src line = go line (reverse (collectComments src))
+  where
+    go at [] = at
+    go at (c :: rest) =
+      let end = commentLine c + length (split "\n" (commentText c)) - 1
+      if commentCol c == 0 && end + 1 == at then
+        go (commentLine c) rest
+      else if commentLine c >= at then
+        go at rest
+      else
+        at

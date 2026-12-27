@@ -1,5 +1,5 @@
 # META
-source_lines=227
+source_lines=270
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/source_repair.mdk — a source in the middle of an edit, with the
@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
 -- an answer about the source.
 
 import array.{get as arrayAt}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{parseErrorDiagnostic, parseLocatedResult}
 import frontend.parse_diagnostic.{diagnosticLoc}
@@ -218,6 +219,48 @@ blankLines isOut text =
       line
   join "\n" (map blank (indexed (split "\n" text)))
 
+{- | [src] with a `panic` for the body of each function that has a signature, but for the
+   declaration that has [line], counted from 1.  The names and the types of what is left
+   are those of [src], and a check of it does not read the bodies.
+
+   > signaturesBut 5 "f : Int -> Int\nf 0 = 1\nf x =\n  x\na = f\n"
+   "f : Int -> Int\nf = panic \"\"\n     \n   \na = f\n" -}
+export
+signaturesBut : Int -> String -> String
+signaturesBut line src =
+  let rows = split "\n" src
+  let signed = hmNew ()
+  let written = hmNew ()
+  each
+    (row => match split " " (optionOr row (stripPrefix "export " row))
+      name :: ":" :: _ if startsChunk name => hmSet name () signed
+      _ => ())
+    rows
+  let out = hmNew ()
+  each
+    (chunk =>
+      let isOwn = chunk.chFirst <= line - 1 && line - 1 <= chunk.chLast
+      match split " " (firstLine chunk.chText)
+        name :: next :: _ if not isOwn
+          && next /= ":"
+          && isSome (hmGet name signed) =>
+          each (i => hmSet i "" out) [chunk.chFirst..=chunk.chLast]
+          if isNone (hmGet name written) then
+            hmSet name () written
+            hmSet chunk.chFirst "\{name} = panic \"\"" out
+        _ => ())
+    (chunksOf src)
+  let row (i, text) = match hmGet i out
+    None => text
+    Some "" =>
+      stringFromChars
+        (map (c => if c == '\r' then c else ' ') (stringToChars text))
+    Some stub => stub
+  join "\n" (map row (indexed rows))
+
+firstLine : String -> String
+firstLine text = option text fst (splitOnce "\n" text)
+
 {- | [src] with blanks for all but the declaration that has [line], counted from 1.
 
    > declarationAlone 2 "a = 1\nb = 2\nc = 3\n"
@@ -232,6 +275,7 @@ declarationAlone line src =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
+(DUse false (UseGroup ("hash_map") ((mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseErrorDiagnostic" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "diagnosticLoc" false))))
@@ -279,11 +323,16 @@ declarationAlone line src =
 (DFunDef false "blanked" ((PVar "chunk")) (EApp (EVar "blankLines") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "chunk") "chFirst") (EVar "i")) (EBinOp "<=" (EVar "i") (EFieldAccess (EVar "chunk") "chLast"))))))
 (DTypeSig false "blankLines" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "blankLines" ((PVar "isOut") (PVar "text")) (EBlock (DoLet false true (PVar "blank") (ELam ((PTuple (PVar "i") (PVar "line"))) (EIf (EApp (EVar "isOut") (EVar "i")) (EApp (EVar "stringFromChars") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (EVar "c") (ELit (LChar " "))))) (EApp (EVar "stringToChars") (EVar "line")))) (EVar "line")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EVar "blank")) (EApp (EVar "indexed") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "text"))))))))
+(DTypeSig true "signaturesBut" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "signaturesBut" ((PVar "line") (PVar "src")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "src"))) (DoLet false false (PVar "signed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "written") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "row")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EVar "optionOr") (EVar "row")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "export "))) (EVar "row")))) (arm (PCons (PVar "name") (PCons (PLit (LString ":")) PWild)) ((GBool (EApp (EVar "startsChunk") (EVar "name")))) (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (ELit LUnit)) (EVar "signed"))) (arm PWild () (ELit LUnit))))) (EVar "rows"))) (DoLet false false (PVar "out") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "chunk")) (EBlock (DoLet false false (PVar "isOwn") (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "chunk") "chFirst") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EBinOp "-" (EVar "line") (ELit (LInt 1))) (EFieldAccess (EVar "chunk") "chLast")))) (DoExpr (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EVar "firstLine") (EFieldAccess (EVar "chunk") "chText"))) (arm (PCons (PVar "name") (PCons (PVar "next") PWild)) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "isOwn")) (EBinOp "/=" (EVar "next") (ELit (LString ":")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "signed")))))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "hmSet") (EVar "i")) (ELit (LString ""))) (EVar "out")))) (ERangeList (EFieldAccess (EVar "chunk") "chFirst") (EFieldAccess (EVar "chunk") "chLast") true))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "written"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (ELit LUnit)) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "chunk") "chFirst")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = panic \"\"")))) (EVar "out")))) (ELit LUnit))))) (arm PWild () (ELit LUnit))))))) (EApp (EVar "chunksOf") (EVar "src")))) (DoLet false true (PVar "row") (ELam ((PTuple (PVar "i") (PVar "text"))) (EMatch (EApp (EApp (EVar "hmGet") (EVar "i")) (EVar "out")) (arm (PCon "None") () (EVar "text")) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "stringFromChars") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (EVar "c") (ELit (LChar " "))))) (EApp (EVar "stringToChars") (EVar "text"))))) (arm (PCon "Some" (PVar "stub")) () (EVar "stub"))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EVar "row")) (EApp (EVar "indexed") (EVar "rows")))))))
+(DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "firstLine" ((PVar "text")) (EApp (EApp (EApp (EVar "option") (EVar "text")) (EVar "fst")) (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text"))))
 (DTypeSig true "declarationAlone" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "declarationAlone" ((PVar "line") (PVar "src")) (EBlock (DoLet false false (PVar "at") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "c") "chFirst") (EVar "at")) (EBinOp "<=" (EVar "at") (EFieldAccess (EVar "c") "chLast"))))) (EApp (EVar "chunksOf") (EVar "src"))) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "own")) () (EApp (EApp (EVar "blankLines") (ELam ((PVar "i")) (EBinOp "||" (EBinOp "<" (EVar "i") (EFieldAccess (EVar "own") "chFirst")) (EBinOp ">" (EVar "i") (EFieldAccess (EVar "own") "chLast"))))) (EVar "src")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
+(DUse false (UseGroup ("hash_map") ((mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseErrorDiagnostic" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "diagnosticLoc" false))))
@@ -331,5 +380,9 @@ declarationAlone line src =
 (DFunDef false "blanked" ((PVar "chunk")) (EApp (EVar "blankLines") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "chunk") "chFirst") (EVar "i")) (EBinOp "<=" (EVar "i") (EFieldAccess (EVar "chunk") "chLast"))))))
 (DTypeSig false "blankLines" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "blankLines" ((PVar "isOut") (PVar "text")) (EBlock (DoLet false true (PVar "blank") (ELam ((PTuple (PVar "i") (PVar "line"))) (EIf (EApp (EVar "isOut") (EVar "i")) (EApp (EVar "stringFromChars") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (EVar "c") (ELit (LChar " "))))) (EApp (EVar "stringToChars") (EVar "line")))) (EVar "line")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EVar "blank")) (EApp (EVar "indexed") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "text"))))))))
+(DTypeSig true "signaturesBut" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "signaturesBut" ((PVar "line") (PVar "src")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "src"))) (DoLet false false (PVar "signed") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "written") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "row")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EApp (EVar "optionOr") (EVar "row")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "export "))) (EVar "row")))) (arm (PCons (PVar "name") (PCons (PLit (LString ":")) PWild)) ((GBool (EApp (EVar "startsChunk") (EVar "name")))) (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (ELit LUnit)) (EVar "signed"))) (arm PWild () (ELit LUnit))))) (EVar "rows"))) (DoLet false false (PVar "out") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "chunk")) (EBlock (DoLet false false (PVar "isOwn") (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "chunk") "chFirst") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EBinOp "-" (EVar "line") (ELit (LInt 1))) (EFieldAccess (EVar "chunk") "chLast")))) (DoExpr (EMatch (EApp (EApp (EVar "split") (ELit (LString " "))) (EApp (EVar "firstLine") (EFieldAccess (EVar "chunk") "chText"))) (arm (PCons (PVar "name") (PCons (PVar "next") PWild)) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "isOwn")) (EBinOp "/=" (EVar "next") (ELit (LString ":")))) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "signed")))))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "hmSet") (EVar "i")) (ELit (LString ""))) (EVar "out")))) (ERangeList (EFieldAccess (EVar "chunk") "chFirst") (EFieldAccess (EVar "chunk") "chLast") true))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "written"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (ELit LUnit)) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "chunk") "chFirst")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = panic \"\"")))) (EVar "out")))) (ELit LUnit))))) (arm PWild () (ELit LUnit))))))) (EApp (EVar "chunksOf") (EVar "src")))) (DoLet false true (PVar "row") (ELam ((PTuple (PVar "i") (PVar "text"))) (EMatch (EApp (EApp (EVar "hmGet") (EVar "i")) (EVar "out")) (arm (PCon "None") () (EVar "text")) (arm (PCon "Some" (PLit (LString ""))) () (EApp (EVar "stringFromChars") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\r"))) (EVar "c") (ELit (LChar " "))))) (EApp (EVar "stringToChars") (EVar "text"))))) (arm (PCon "Some" (PVar "stub")) () (EVar "stub"))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EVar "row")) (EApp (EVar "indexed") (EVar "rows")))))))
+(DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "firstLine" ((PVar "text")) (EApp (EApp (EApp (EVar "option") (EVar "text")) (EVar "fst")) (EApp (EApp (EVar "splitOnce") (ELit (LString "\n"))) (EVar "text"))))
 (DTypeSig true "declarationAlone" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "declarationAlone" ((PVar "line") (PVar "src")) (EBlock (DoLet false false (PVar "at") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "c") "chFirst") (EVar "at")) (EBinOp "<=" (EVar "at") (EFieldAccess (EVar "c") "chLast"))))) (EApp (EVar "chunksOf") (EVar "src"))) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "own")) () (EApp (EApp (EVar "blankLines") (ELam ((PVar "i")) (EBinOp "||" (EBinOp "<" (EVar "i") (EFieldAccess (EVar "own") "chFirst")) (EBinOp ">" (EVar "i") (EFieldAccess (EVar "own") "chLast"))))) (EVar "src")))))))

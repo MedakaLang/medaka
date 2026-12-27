@@ -13,6 +13,7 @@ import list.{
 import string.{contains, join, split, startsWith, stripPrefix, trim, trimLeft}
 import string as S
 import support.char.{isIdentChar}
+import tools.agent_rename.{nameOf}
 import tools.agent_symbols.{
   Answer(..), Detail(..), detailsOf, References(..), Session, Site(..),
   Snapshot, Source(..), Symbol(..), SymbolKind(..), Target(..), allSymbols,
@@ -61,6 +62,11 @@ askedAt session document line col = do
     asReads = [],
   }
 
+{- | Where the name under the cursor is written. -}
+export
+askedLoc : Asked -> Loc
+askedLoc asked = asked.asToken.tkLoc
+
 {- | The uses, in the document, of the field under the cursor that the index has several
    records for, each with what it is read from, whose type says which: the value of a
    name, or no name but another expression. -}
@@ -91,9 +97,18 @@ export
 withReads : List (Loc, RecordType) -> Asked -> Asked
 withReads reads asked = { asked | asReads = reads }
 
+{- | The project of [document] as the editor has it. -}
+export
 snapshotOfDocument : Session -> ProjectDocument -> <IO> Snapshot
 snapshotOfDocument session document =
   snapshotOver session document.prStdlib document.prRoot document.prBuffers
+
+{- | The project of [document], and the path it knows the document by. -}
+export
+documentIn : Session -> ProjectDocument -> <IO> Option (Snapshot, String)
+documentIn session document =
+  let snapshot = snapshotOfDocument session document
+  map (path => (snapshot, path)) (pathInSnapshot snapshot document.prFile)
 
 -- A record's type: the type or constructor of this name as the document writes it, its
 -- qualifier included, or the type of this name that the module declares.
@@ -256,6 +271,40 @@ definitionSites asked = match meaningOf asked
   OfFile name => map (Site asked.asPath) name.fnBound
   OfModule source => [Site source.scPath (Loc "" 1 0 1 0)]
   NoMeaning => []
+
+{- | The one binder the name under the cursor is a place of, in the snapshot it was asked
+   of, or why there is none to rename: `None` where no name is. -}
+export
+renameTarget : Asked -> Result (Option String) (Snapshot, Target)
+renameTarget asked =
+  let Asked { asSnapshot = snapshot, asPath = path, asToken = token, ... } =
+    asked
+  let aliased target =
+    Err
+      (Some
+        "it is the name an import gives `\{nameOf target}` here, which only this import says: change it by hand, or rename `\{nameOf target}` where that is written")
+  let named target =
+    if nameOf target == token.tkText then
+      Ok (snapshot, target)
+    else
+      aliased target
+  match targetAt snapshot path [] token
+    Names target => named target
+    OneOf why targets =>
+      let read = ofRecord snapshot path (readAt asked token.tkLoc) targets
+      match read
+        [target] => named target
+        _ => Err (Some why)
+    Unbound _ => Err (Some "it has no declaration that is known")
+    NoName => match fileNameAt asked.asText token
+      Some _ =>
+        Err
+          (Some
+            "it is a type variable or the qualifier of an import, which no declaration makes")
+      None if token.tkPath =>
+        Err
+          (Some "it is a part of a module's name, which is the name of a file")
+      None => Err None
 
 {- | The source that declares the name under the cursor and the documentation above it,
    which [docsAbove] reads (`tools/doc.mdk`).  A name that may be several symbols has

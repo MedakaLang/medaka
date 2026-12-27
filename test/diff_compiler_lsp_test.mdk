@@ -172,13 +172,13 @@ import json.{
   render,
 }
 import list.{
-  drop, dropWhile, takeWhile, head, mapWithIndex, replicate, unique, reverse,
-  somes, sort, take
+  drop, dropWhile, takeWhile, head, last, mapWithIndex, replicate, unique,
+  reverse, somes, sort, take
 }
 import path.{basename, dirname}
 import string.{
-  contains, countOccurrences, join, lines, repeat, replaceAll, split, splitOnce,
-  startsWith, trim, unlines
+  contains, countOccurrences, join, lines, repeat, replaceAll, replaceFirst,
+  split, splitOnce, startsWith, trim, unlines
 }
 import percent.{encodeString}
 import test.{
@@ -289,7 +289,13 @@ initBare : Json
 initBare = rpc 1 "initialize" (jObject [])
 
 initCaps : Json
-initCaps = rpc 1 "initialize" (jObject [("capabilities", jObject [])])
+initCaps =
+  let versions =
+    jObject [("workspaceEdit", jObject [("documentChanges", JBool True)])]
+  rpc
+    1
+    "initialize"
+    (jObject [("capabilities", jObject [("workspace", versions)])])
 
 inited : Json
 inited = notify "initialized" (jObject [])
@@ -4620,7 +4626,7 @@ test "every request gets one response, and a notification or a response gets non
     initBare,
     inited,
     didOpenMsg uri "first = 1\n",
-    rpc 2 "textDocument/rename" at,
+    rpc 2 "textDocument/typeDefinition" at,
     rpc 3 "textDocument/hover" at,
     rpc 4 "textDocument/didOpen" (docParams uri),
     jObject [
@@ -4661,7 +4667,7 @@ test "every request gets one response, and a notification or a response gets non
       (
         "the error names the method",
         expectEqual
-          [JString "method not found: textDocument/rename"]
+          [JString "method not found: textDocument/typeDefinition"]
           (objs
             |> filter (o => get "id" o == Some (JInt 2))
             |> filterMap (dig ["error", "message"])),
@@ -5235,7 +5241,7 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
     ),
   ]
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg uri src,
     codeActionMsg 2 uri diagnostic,
     codeActionMsg 3 "file:///wrong.mdk" diagnostic,
@@ -5327,7 +5333,7 @@ changeSummary change =
 test "a resolve diagnostic's fix is a quick fix on its range" =
   let uri = "file:///unbound.mdk"
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg uri "-- 😀\nmain = println (lenght [1, 2])\n",
     codeActionsOn 2 uri (coordRange 1 18 18) [],
     codeActionsOn 3 uri (coordRange 1 22 22) ["quickfix"],
@@ -5383,7 +5389,7 @@ test "a resolve diagnostic's fix is a quick fix on its range" =
 test "a misspelled constructor in a pattern has a quick fix on its name alone" =
   let uri = "file:///pattern.mdk"
   let (errors, out) = drive [
-    initBare,
+    initCaps,
     didOpenMsg
       uri
       """data Shape = Circle Int | Square Int
@@ -5493,7 +5499,7 @@ test "a lint fix is a quick fix, and one action makes every safe one" = withScra
       let src = "import list.{sort}\nmain = println (not (1 == 2))\n"
       let every = Some "source.fixAll.medaka"
       let (errors, out) = drive [
-        initBare,
+        initCaps,
         didOpenMsg uri src,
         codeActionsOn 2 uri (coordRange 1 20 20) ["quickfix"],
         codeActionsOn 3 uri (coordRange 1 0 0) ["source"],
@@ -5575,6 +5581,7 @@ main = bad
           ("data", snapshotData),
         ]
         let (errors, out) = drive [
+          initCaps,
           didOpenMsg uri src,
           didOpenMsg main entry,
           codeActionMsg 2 uri diagnostic,
@@ -5659,6 +5666,7 @@ test "unversioned diagnostics bind the document generation" =
         ),
       ])
   let (errors, out) = drive [
+    initCaps,
     open,
     codeActionMsg 2 uri diagnostic,
     change,
@@ -8147,3 +8155,745 @@ test "a field read is of the type its record has, of two types of one name" = wi
             expectEqual
               ([], ["file://\{realDir dir}/lib.mdk"])
               (errors, map (strField "uri") (itemsOf (resultTo 2 objs))))
+
+-- # Rename
+
+-- The text edits of a `WorkspaceEdit`: the file below [dir], the version it is for, and
+-- each edit as its range and its new text.
+editsOf : String ->
+  Option Json ->
+  <FileRead> List (String, Option Int, List String)
+editsOf dir answer =
+  let ofChange change =
+    let document = dig ["textDocument"] change
+    (
+      replaceAll
+        "file://\{realDir dir}/"
+        ""
+        (replaceAll "file://\{dir}/" "" (option "" (strField "uri") document)),
+      match andThen document (get "version")
+        Some (JInt n) => Some n
+        _ => None,
+      map
+        (e =>
+          "\{endpoint "start" e}-\{endpoint "end" e} \{strField "newText" e}")
+        (itemsOf (get "edits" change)),
+    )
+  map ofChange (itemsOf (andThen answer (get "documentChanges")))
+
+-- The message of the error that answers the request [id].
+refusalTo : Int -> List Json -> String
+refusalTo id objs =
+  option "" (strField "message") (andThen (replyTo id objs) (dig ["error"]))
+
+renameTo : Int -> String -> (Int, Int) -> String -> Json
+renameTo id uri (line, column) new =
+  rpc
+    id
+    "textDocument/rename"
+    (jObject [
+      ("textDocument", jObject [("uri", JString uri)]),
+      ("position", coordPos line column),
+      ("newName", JString new),
+    ])
+
+renamedLib : String
+renamedLib =
+  """
+public export data Shape = Dot | Disk Int
+
+export
+area : Shape -> Int
+area Dot = 0
+area (Disk n) = n
+"""
+
+test "a rename edits the texts the editor has open, and on disk the files it does not" = withScratchDir
+  (dir =>
+    let uri = "file://\{dir}/main.mdk"
+    -- the open text is a line longer than the file on disk, and its use of `area`
+    -- comes after two characters that UTF-16 writes as three units
+    let onDisk = "import lib.{Shape(..), area}\n\nmain = println (area Dot)\n"
+    let (text, line, column) =
+      cursorIn
+        "import lib.{Shape(..), area}\n\n-- `area`\r\nmain = println \"é😀 \\{ar¦ea (Disk 2)}\"\n"
+    match layOut dir [
+      manifest,
+      ("lib.mdk", renamedLib),
+      ("main.mdk", onDisk),
+      ("other.mdk", "import lib as L\n\ntwo = L.area (L.Disk 2)\n"),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let at = (line, column)
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg uri text,
+          rpc 2 "textDocument/prepareRename" (posParams uri line column),
+          renameTo 3 uri at "size",
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "prepared",
+              expectEqual
+                (Some "area")
+                (map (strField "placeholder") (resultTo 2 objs)),
+            ),
+            (
+              "edits",
+              expectEqual
+                [
+                  (
+                    "lib.mdk",
+                    None,
+                    ["3:0-3:4 size", "4:0-4:4 size", "5:0-5:4 size"],
+                  ),
+                  (
+                    "main.mdk",
+                    Some 1,
+                    ["0:23-0:27 size", "2:4-2:8 size", "3:22-3:26 size"],
+                  ),
+                  ("other.mdk", None, ["2:8-2:12 size"]),
+                ]
+                (sort (editsOf dir (resultTo 3 objs))),
+            ),
+          ])
+
+test "a constructor that `debug` prints is renamed in the editor" = withScratchDir
+  (dir =>
+    let uri = "file://\{dir}/main.mdk"
+    let (text, line, column) =
+      cursorIn
+        "data Lamp = O¦n | Off deriving (Debug)\n\nmain = println (debug On)\n"
+    match layOut dir [manifest, ("main.mdk", text)]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg uri text,
+          renameTo 2 uri (line, column) "Lit",
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "edits",
+              expectEqual
+                [("main.mdk", Some 1, ["0:12-0:14 Lit", "2:22-2:24 Lit"])]
+                (editsOf dir (resultTo 2 objs)),
+            ),
+          ])
+
+test "a rename that would be wrong is refused, and says why" = withScratchDir
+  (dir =>
+    let uri = "file://\{dir}/main.mdk"
+    let asked marked new id =
+      let (_, line, column) = cursorIn marked
+      [
+        rpc id "textDocument/prepareRename" (posParams uri line column),
+        renameTo (id + 1) uri (line, column) new,
+      ]
+    let text =
+      "import lib.{Shape(..), area as size}\nimport string.{trim}\n\ntwice count =\n  let wide = count * 2\n  size Dot + wide + count\n\nmain = println (trim \"a\")\n"
+    let at old new = replaceFirst old new text
+    match layOut dir [manifest, ("lib.mdk", renamedLib), ("main.mdk", text)]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) =
+          drive
+            ([didOpenMsg uri text]
+              ++ asked (at "let wide" "let w¦ide") "count" 10
+              ++ asked (at "println (trim" "println (t¦rim") "cut" 20
+              ++ asked (at "  size Dot" "  si¦ze Dot") "extent" 30
+              ++ asked (at "  let" "  l¦et") "x" 40
+              ++ asked (at "let wide" "let w¦ide") "Wide" 50
+              ++ [didChangeMsg uri "\{text}\nother = (\n"]
+              ++ asked (at "let wide" "let w¦ide") "broad" 60
+              ++ [bye])
+        match decodeFrames out
+          Err e => fail e
+          Ok objs =>
+            let refused label id wants =
+              (label, expectTextContainsAll wants (refusalTo id objs))
+            expectEach [
+              ("process", expectEqual [] errors),
+              refused "a capture" 11 ["Cannot rename: ", "`count`"],
+              refused "of the library" 20 [
+                "Cannot rename: ", "outside the project"
+              ],
+              refused "of the library, asked anyway" 21 ["outside the project"],
+              refused "an import's own name" 30 [
+                "the name an import gives `area`",
+              ],
+              (
+                "a keyword is no name",
+                expectEqual (Some JNull) (resultTo 40 objs),
+              ),
+              refused "no name of a value" 51 ["`Wide`"],
+              refused "a text that does not parse" 60 ["does not parse"],
+              refused "the same, asked anyway" 61 ["does not parse"],
+            ])
+
+-- # Importing a missing name
+
+-- The quick fixes at [marked] of a document of [files]: each title, whether it is the
+-- preferred one, and its edits as `editsOf` gives them.
+importFixes : String ->
+  String ->
+  <Exec, IO> (List String, List (String, Bool, List String))
+importFixes dir marked =
+  let (text, line, column) = cursorIn marked
+  let uri = "file://\{dir}/main.mdk"
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri text,
+    codeActionsOn 2 uri (coordRange line column column) ["quickfix"],
+    bye,
+  ]
+  let summary action = (
+    strField "title" action,
+    get "isPreferred" action == Some (JBool True),
+    flatMap ((_, _, edits) => edits) (editsOf dir (get "edit" action)),
+  )
+  match decodeFrames out
+    Err e => (errors ++ [e], [])
+    Ok objs => (errors, map summary (itemsOf (resultTo 2 objs)))
+
+test "a missing name is imported from the project or the library" = withScratchDir
+  (dir => match layOut dir [
+    manifest,
+    ("shapes/kinds.mdk", renamedLib),
+    ("user.mdk", "import main.{main}\n\nexport\nlocalOnly = main\n"),
+    ("hidden.mdk", "export data Token = Token Int\n\nexport\ngirth = 1\n"),
+    ("other.mdk", "export\ngirth = 2\n"),
+    ("shapes_test.mdk", "export\ngirth = 3\n"),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let fixes label marked want =
+        let (errors, got) = importFixes dir marked
+        (label, expectEqual ([], want) (errors, got))
+      expectEach [
+        fixes
+          "into an import that lists names, in their order"
+          "import hash_map.{HashMap, new}\nimport list.{sort, zip}\n\n-- 😀\nmain = un¦iqueBy\n"
+          [
+            (
+              "Add `import list.{uniqueBy}`",
+              True,
+              ["1:0-1:23 import list.{sort, uniqueBy, zip}"],
+            ),
+          ],
+        fixes
+          "as a line of its own, in the order of the others"
+          "import array\nimport string.{trim}\n\nmain = ar¦ea\n"
+          [
+            (
+              "Add `import shapes.kinds.{area}`",
+              True,
+              ["1:0-1:0 import shapes.kinds.{area}\n"],
+            ),
+          ],
+        fixes
+          "after the others when they are in none"
+          "import string.{trim}\r\nimport array\r\n\r\nmain = ar¦ea\r\n"
+          [
+            (
+              "Add `import shapes.kinds.{area}`",
+              True,
+              ["2:0-2:0 import shapes.kinds.{area}\r\n"],
+            ),
+          ],
+        fixes
+          "the constructors with their type, a qualifier"
+          "import shapes.kinds\nmain = Do¦t\n"
+          [
+            (
+              "Add `import shapes.kinds.{Shape(..)}`",
+              True,
+              ["0:0-0:19 import shapes.kinds.{Shape(..)}"],
+            ),
+          ],
+        fixes
+          "the constructors of a type that is there without"
+          "import shapes.kinds.{Shape, area}\n\nmain = area Do¦t\n"
+          [
+            (
+              "Add `import shapes.kinds.{Shape(..)}`",
+              True,
+              ["0:0-0:33 import shapes.kinds.{Shape(..), area}"],
+            ),
+          ],
+        fixes
+          "above a comment on the first declaration"
+          "-- of the file\n\n-- the start\nmain : Sha¦pe\nmain = main\n"
+          [
+            (
+              "Add `import shapes.kinds.{Shape}`",
+              True,
+              ["2:0-2:0 import shapes.kinds.{Shape}\n\n"],
+            ),
+          ],
+        fixes "one for each module that has it" "main = gi¦rth\n" [
+          (
+            "Add `import hidden.{girth}`",
+            False,
+            ["0:0-0:0 import hidden.{girth}\n\n"],
+          ),
+          (
+            "Add `import other.{girth}`",
+            False,
+            ["0:0-0:0 import other.{girth}\n\n"],
+          ),
+        ],
+        fixes
+          "not from a module that imports this one"
+          "main = local¦Only\n"
+          [],
+        fixes "not a constructor its module keeps" "main = Tok¦en 1\n" [],
+        fixes "a module for its qualifier" "main = HashMa¦p.new ()\n" [
+          (
+            "Add `import hash_map`",
+            True,
+            ["0:0-0:0 import hash_map\n\n"],
+          ),
+        ],
+      ])
+
+-- # Completion as a `.` is typed
+
+test "a `.` that starts no name asks for nothing" =
+  let uri = "file:///dots.mdk"
+  let asked id marked =
+    let (text, line, column) = cursorIn marked
+    [
+      didChangeMsg uri text,
+      rpc
+        id
+        "textDocument/completion"
+        (jObject [
+          ("textDocument", jObject [("uri", JString uri)]),
+          ("position", coordPos line column),
+          (
+            "context",
+            jObject [("triggerKind", JInt 2), ("triggerCharacter", JString ".")],
+          ),
+        ]),
+    ]
+  let quiet = [
+    "a = [1..¦]\n",
+    "a = 1.¦\n",
+    "-- see it.¦\n",
+    "a = \"end.¦\"\n",
+    "a = nothing.¦\n",
+  ]
+  let (errors, out) =
+    drive
+      ([initCaps, didOpenMsg uri "a = 1\n"]
+        ++ flatMap identity (mapWithIndex (i => asked (i + 10)) quiet)
+        ++ asked 2 "import map as M\n\na = \"😀 \\{M.¦}\"\n"
+        ++ [bye])
+  match decodeFrames out
+    Err e => fail e
+    Ok objs =>
+      let labels id = map (strField "label") (itemsOf (resultTo id objs))
+      expectEach
+        ([
+            ("process", expectEqual [] errors),
+            (
+              "the trigger",
+              expectEqual
+                (Some (jArray [JString "."]))
+                (andThen
+                  (resultTo 1 objs)
+                  (dig [
+                    "capabilities", "completionProvider", "triggerCharacters"
+                  ])),
+            ),
+            (
+              "after a qualifier",
+              expectTrue (any (== "insert") (labels 2)),
+            ),
+          ]
+          ++ mapWithIndex
+            (i marked => (marked, expectEqual [] (labels (i + 10))))
+            quiet)
+
+-- # Signature help
+
+test "a call shows what it applies and the parameter the cursor is at" =
+  let uri = "file:///calls.mdk"
+  let before =
+    "import map as M\n\npublic export data Kind = Kind Int String\n\nlabelled : Int -> (Int -> <IO> Int) -> List String -> String\nlabelled _ _ _ = \"\"\n\n"
+  let rows = [
+    (
+      "a call that is not finished",
+      "a = labelled 1 ¦",
+      "labelled : Int -> (Int -> <IO> Int) -> List String -> String",
+      Some "(Int -> <IO> Int)",
+    ),
+    (
+      "in a bracket nothing closes",
+      "a = println (labelled 1 id [¦",
+      "labelled : Int -> (Int -> <IO> Int) -> List String -> String",
+      Some "List String",
+    ),
+    (
+      "a qualified name after an emoji",
+      "a = \"é😀 \\{debug (M.insert 1 ¦)}\"",
+      "M.insert : Ord a => a -> b -> Map a b -> Map a b",
+      Some "b",
+    ),
+    (
+      "a constructor",
+      "a = Kind 1 ¦",
+      "Kind : Int -> String -> Kind",
+      Some "String",
+    ),
+    (
+      "a local",
+      "a =\n  let near x y = x ++ \"\" ++ y\n  near \"\" ¦",
+      "near : String -> String -> String",
+      Some "String",
+    ),
+    ("more arguments than it takes", "a = Kind 1 \"\" ¦", "", None),
+    ("a definition", "labelled ¦ = 1", "", None),
+    ("a name nothing binds", "a = nothing 1 ¦", "", None),
+  ]
+  let caps = jObject [
+    (
+      "capabilities",
+      jObject [
+        (
+          "textDocument",
+          jObject [
+            (
+              "signatureHelp",
+              jObject [
+                (
+                  "signatureInformation",
+                  jObject [
+                    (
+                      "parameterInformation",
+                      jObject [("labelOffsetSupport", JBool True)],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ]
+  let asked i (_, marked, _, _) =
+    let (text, line, column) = cursorIn "\{before}\{marked}\n"
+    [
+      didChangeMsg uri text,
+      rpc (i + 10) "textDocument/signatureHelp" (posParams uri line column),
+    ]
+  let (errors, out) =
+    drive
+      ([rpc 1 "initialize" caps, didOpenMsg uri before]
+        ++ flatMap identity (mapWithIndex asked rows)
+        ++ [bye])
+  match decodeFrames out
+    Err e => fail e
+    Ok objs =>
+      expectEach
+        (("process", expectEqual [] errors)
+          :: mapWithIndex
+            (i (label, _, want, parameter) => (
+              label,
+              expectEqual (want, parameter) (helpText (resultTo (i + 10) objs)),
+            ))
+            rows)
+
+-- The label of a `SignatureHelp`, and the part of it the active parameter is.
+helpText : Option Json -> (String, Option String)
+helpText answer =
+  let signature = head (elems (andThen answer (get "signatures")))
+  let label = option "" (strField "label") signature
+  let active = do
+    help <- answer
+    at <- match get "activeParameter" help
+      Some (JInt n) => Some n
+      _ => None
+    parameter <- head (drop at (elems (andThen signature (get "parameters"))))
+    match elems (get "label" parameter)
+      [JInt from, JInt to] => Some (stringSlice from to label)
+      _ => None
+  (label, active)
+
+-- # Symbols of the workspace
+
+test "the workspace's symbols are those of its projects, by how near the query is" = withScratchDir
+  (dir => match layOut dir [
+    manifest,
+    ("shapes.mdk", renamedLib),
+    ("more.mdk", "\n-- é😀\nexport\nshapeArea = 1\n\nshipOne = 2\n"),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let folder = jObject [
+        ("capabilities", jObject []),
+        (
+          "workspaceFolders",
+          jArray [
+            jObject [("uri", JString "file://\{dir}"), ("name", JString "w")],
+          ],
+        ),
+      ]
+      let open = "file://\{dir}/more.mdk"
+      let ask id query =
+        rpc id "workspace/symbol" (jObject [("query", JString query)])
+      let (errors, out) = drive [
+        rpc 1 "initialize" folder,
+        ask 2 "shape",
+        ask 3 "spo",
+        ask 4 "takeWhileEnd",
+        didOpenMsg open "shapeUnsaved = 1\n",
+        ask 5 "shape",
+        bye,
+      ]
+      let shown id objs =
+        map
+          (s => (
+            strField "name" s,
+            strField "containerName" s,
+            basename (option "" (strField "uri") (get "location" s)),
+            option "" (endpoint "start") (get "location" s),
+          ))
+          (itemsOf (resultTo id objs))
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "of a folder, no document open",
+            expectEqual
+              [
+                ("Shape", "shapes", "shapes.mdk", "0:19"),
+                ("shapeArea", "more", "more.mdk", "3:0"),
+              ]
+              (shown 2 objs),
+          ),
+          (
+            "letters in order",
+            expectEqual [("shipOne", "more", "more.mdk", "5:0")] (shown 3 objs),
+          ),
+          ("none of the library", expectEqual [] (shown 4 objs)),
+          (
+            "an open text for its file",
+            expectEqual
+              [
+                ("Shape", "shapes", "shapes.mdk", "0:19"),
+                ("shapeUnsaved", "more", "more.mdk", "0:0"),
+              ]
+              (shown 5 objs),
+          ),
+        ])
+
+-- # Folds
+
+test "a source that does not parse keeps its folds" =
+  let uri = "file:///folds.mdk"
+  let (errors, out) = drive [
+    didOpenMsg uri "import a\nimport b\n\nf =\n  1\n\ng = (\n\nh x =\n  x\n",
+    rpc 2 "textDocument/foldingRange" (docParams uri),
+    bye,
+  ]
+  let fold' first last' kind =
+    jObject
+      ([("startLine", JInt first), ("endLine", JInt last')]
+        ++ map (k => ("kind", JString k)) kind)
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "folds",
+        expectEqual
+          (Some (jArray [fold' 0 1 ["imports"], fold' 3 4 [], fold' 8 9 []]))
+          (resultTo 2 objs),
+      ),
+    ]
+
+-- # Files another program changes
+
+test "a file changed on disk is read again for the documents that import it" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let aUri = "file://\{real}/a.mdk"
+      let caps = jObject [
+        (
+          "capabilities",
+          jObject [
+            (
+              "workspace",
+              jObject [
+                (
+                  "didChangeWatchedFiles",
+                  jObject [("dynamicRegistration", JBool True)],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ]
+      let changed name kind = jObject [
+        ("uri", JString "file://\{real}/\{name}"),
+        ("type", JInt kind),
+      ]
+      let watched changes =
+        notify
+          "workspace/didChangeWatchedFiles"
+          (jObject [("changes", jArray changes)])
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [rpc 1 "initialize" caps, inited, didOpenMsg aUri utilMain]
+          2
+          "printf 'export\\nf : Int -> Int\\nf x = x\\n' > '\{dir}/util.mdk'"
+          [
+            -- the text of an open document is the editor's
+            watched [changed "a.mdk" 2],
+            watched [changed "util.mdk" 2, changed "unrelated.mdk" 2],
+            bye,
+          ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the server asks for the changes",
+            expectEqual
+              ["client/registerCapability"]
+              (filter
+                (/= "textDocument/publishDiagnostics")
+                (filter (/= "") (map (strField "method") objs))),
+          ),
+          (
+            "faulted, then clean",
+            expectEqual [1, 0] (countsOn objs "file://\{real}/util.mdk"),
+          ),
+        ])
+
+test "a module that comes to be ends the error of its import" = withScratchDir
+  (dir => match layOut dir [manifest]
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let uri = "file://\{real}/main.mdk"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri "import late.{f}\n\nmain = println f\n"]
+          1
+          "printf 'export\\nf = 1\\n' > '\{dir}/late.mdk'"
+          [
+            notify
+              "workspace/didChangeWatchedFiles"
+              (jObject [
+                (
+                  "changes",
+                  jArray [
+                    jObject [
+                      ("uri", JString "file://\{real}/late.mdk"),
+                      ("type", JInt 1),
+                    ],
+                  ],
+                ),
+              ]),
+            bye,
+          ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("faulted, then clean", expectEqual [1, 0] (countsOn objs uri)),
+        ])
+
+-- # A request the client takes back
+
+test "a request that is taken back while it waits is not worked on" =
+  let uri = "file:///taken.mdk"
+  let cancel id = notify "$/cancelRequest" (jObject [("id", JInt id)])
+  let long =
+    join "" (map (i => "value\{intToString i} = \{intToString i}\n") [1..=2000])
+  let (errors, out) = drive
+    [
+      didOpenMsg uri cleanSrc,
+      didChangeMsg uri long,
+      rpc 2 "textDocument/hover" (posParams uri 0 0),
+      cancel 2,
+      didChangeMsg uri "last = 1\n",
+      rpc 3 "textDocument/documentSymbol" (docParams uri),
+      -- of a request that is answered already
+      cancel 3,
+      cancel 99,
+      bye,
+    ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "every request has one answer",
+        expectEqual
+          [1, 1]
+          (map (id => count (o => get "id" o == Some (JInt id)) objs) [2, 3]),
+      ),
+      (
+        "the last text is analysed",
+        expectEqual (Some []) (last (codesOn objs uri)),
+      ),
+    ]
+
+-- # Formatting some lines
+
+test "formatting a range formats its declarations and nothing else" =
+  let uri = "file:///range.mdk"
+  let ask id first last' =
+    rpc
+      id
+      "textDocument/rangeFormatting"
+      (jObject [
+        ("textDocument", jObject [("uri", JString uri)]),
+        (
+          "range",
+          jObject [("start", coordPos first 0), ("end", coordPos last' 1)],
+        ),
+        ("options", jObject []),
+      ])
+  let (errors, out) = drive [
+    didOpenMsg uri "a=\"é😀\"\n\nf x=\n  x+1 -- one\n\nc=3\n",
+    ask 2 3 3,
+    ask 3 1 1,
+    didChangeMsg uri "a=1\nb = (\n",
+    ask 4 0 0,
+    bye,
+  ]
+  let edits id objs =
+    map
+      (e => "\{endpoint "start" e}-\{endpoint "end" e} \{strField "newText" e}")
+      (itemsOf (resultTo id objs))
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "one declaration",
+        expectEqual ["2:0-4:0 f x = x + 1  -- one\n"] (edits 2 objs),
+      ),
+      ("a blank line", expectEqual [] (edits 3 objs)),
+      ("a text that does not parse", expectEqual [] (edits 4 objs)),
+    ]

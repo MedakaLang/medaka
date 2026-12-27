@@ -20,7 +20,9 @@ import test.{
 }
 import test_process.{boundedVerb, medakaBin}
 import frontend.ast.{Loc(..)}
-import tools.agent_rename.{Refusal(..), Rename(..), planRename, withProse}
+import tools.agent_rename.{
+  DerivedNames(..), Refusal(..), Rename(..), planRename, withProse
+}
 import tools.agent_symbols.{
   Answer(..), Site(..), Snapshot, Target, identifierTokens, newSession,
   openSnapshot, sourceText, targetAt, tokenAt
@@ -28,9 +30,10 @@ import tools.agent_symbols.{
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
 import tools.change_check.{Toolchain(..)}
 import tools.field_uses.{FieldCheck(..)}
-import tools.mcp_edits.{fieldReaders, renameReply}
+import tools.mcp_edits.{renameReply}
 import tools.mcp_edits_test.{writeIn}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
+import tools.rename_check.{fieldReaders}
 import tools.text_edits.{FileEdit(..)}
 
 -- ── the project ──────────────────────────────────────────────────────────────
@@ -213,7 +216,7 @@ unasked _ = FieldCheck {
 
 planAt : Snapshot -> String -> String -> String -> <IO> Result Refusal Rename
 planAt snap dir place new = match targetIn snap dir place
-  Some target => planRename unasked (library ()) snap target new
+  Some target => planRename DerivedFixed unasked (library ()) snap target new
   None => Err Refusal {
     rfCode = "no target",
     rfWhy = "the test's place names nothing: \{place}",
@@ -1308,9 +1311,10 @@ test "the uses of a field decided for a search are not decided again for its ren
       match targetIn snap dir place
         None => [("the place", fail "names nothing: \{place}")]
         Some target =>
-          let read = fieldReaders (toolchainHere ()) snap target
+          let read = fieldReaders (toolchainHere ()) snap 5000 target
           -- `unasked` decides nothing, so a plan that asks it is refused.
-          let plan = planRename unasked (library ()) snap target "x"
+          let plan =
+            planRename DerivedFixed unasked (library ()) snap target "x"
           [
             (
               "the search decides those of no constructor",
