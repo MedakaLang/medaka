@@ -882,10 +882,13 @@ const parsedUrl = (text) => { try { return new URL(text).href; } catch (_) { ret
 
 // The URL `fetch` requests for a URL whose path holds a dot segment, or `null` when
 // it holds none.  `fetch` resolves `.` and `..` and their escaped spellings (`%2e`),
-// and for http and https it reads `\` as `/` and drops tabs and line breaks first, so
-// the request goes to another path than the text names.
+// and for http and https it reads `\` as `/`, so the request goes to another path
+// than the text names.  Before any of that it drops what a URL parser drops: the
+// spaces and control characters (U+0000 to U+0020) at either end, then every tab and
+// line break; a segment is judged as it stands after both.
 export function resolvedElsewhere(url) {
-  const path = url.replace(/[\t\n\r]/g, '').split(/[?#]/)[0];
+  const read = url.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  const path = read.split(/[?#]/)[0];
   if (!path.split(/[\/\\]/).some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) return null;
   try { return new URL(url).href; } catch (_) { return null; }
 }
