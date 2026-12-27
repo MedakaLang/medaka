@@ -344,6 +344,15 @@ minI : Int -> Int -> Int
 -- lint-disable-next-line rule-if-max-min
 minI a b = if a <= b then a else b
 
+-- The help of a field that the record [owner] lacks: the nearest of its [fields] when
+-- there is one, and else all of them.
+export
+fieldsHelp : String -> Option String -> List String -> String
+fieldsHelp _ (Some sug) _ = "did you mean `\{sug}`?"
+fieldsHelp owner None [field] = "`\{owner}` has one field, `\{field}`"
+fieldsHelp owner None fields =
+  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") fields)}"
+
 -- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
 -- left out or replaced, or two neighbours in the other order.
 -- PERF: past the letters two names share, a slip is tried in each of the three ways,

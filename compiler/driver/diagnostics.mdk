@@ -1157,6 +1157,7 @@ rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
+rejectedCtorSpelling (AbstractCtorImport n _ _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
 rejectedCtorSpelling _ = []
 

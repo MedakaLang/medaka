@@ -1,5 +1,5 @@
 # META
-source_lines=697
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -347,6 +347,15 @@ minI : Int -> Int -> Int
 -- Intentional: see maxI above.
 -- lint-disable-next-line rule-if-max-min
 minI a b = if a <= b then a else b
+
+-- The help of a field that the record [owner] lacks: the nearest of its [fields] when
+-- there is one, and else all of them.
+export
+fieldsHelp : String -> Option String -> List String -> String
+fieldsHelp _ (Some sug) _ = "did you mean `\{sug}`?"
+fieldsHelp owner None [field] = "`\{owner}` has one field, `\{field}`"
+fieldsHelp owner None fields =
+  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") fields)}"
 
 -- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
 -- left out or replaced, or two neighbours in the other order.
@@ -801,6 +810,10 @@ envOr name dflt = match getEnv name
 (DFunDef false "maxI" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "minI" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
+(DTypeSig true "fieldsHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "fieldsHelp" (PWild (PCon "Some" (PVar "sug")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PList (PVar "field"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has one field, `"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "`"))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "fields"))))) (ELit (LString ""))))
 (DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
 (DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))
@@ -988,6 +1001,10 @@ envOr name dflt = match getEnv name
 (DFunDef false "maxI" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "minI" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
+(DTypeSig true "fieldsHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "fieldsHelp" (PWild (PCon "Some" (PVar "sug")) PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PList (PVar "field"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has one field, `"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "`"))))
+(DFunDef false "fieldsHelp" ((PVar "owner") (PCon "None") (PVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString "` has the fields "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "`"))))) (EVar "fields"))))) (ELit (LString ""))))
 (DTypeSig true "typoWithin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "typoWithin" ((PVar "limit") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "stringToChars") (EVar "a"))) (DoLet false false (PVar "ys") (EApp (EVar "stringToChars") (EVar "b"))) (DoLet false false (PVar "slips") (EIf (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (ELit (LInt 1)) (EApp (EApp (EApp (EVar "editsUpTo") (EVar "limit")) (EVar "xs")) (EVar "ys")))) (DoExpr (EIf (EBinOp "<=" (EVar "slips") (EVar "limit")) (EApp (EVar "Some") (EVar "slips")) (EVar "None")))))
 (DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool"))))

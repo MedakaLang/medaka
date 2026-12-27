@@ -3522,9 +3522,9 @@ both = (area (Square 3), area (Squar 3))
 """),
     ),
     (
-      "a hidden constructor under an import without `(..)` is not covered",
+      "a hidden constructor under an import without `(..)` is reported as withheld",
       expectEqual
-        ["(UnboundVariable \"Circle\")"]
+        ["(AbstractCtorImport \"Circle\" \"Shape\" \"shape\")"]
         (main """import shape.{Shape, area}
 
 one = area (Circle 3)

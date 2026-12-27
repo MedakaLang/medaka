@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/import_unknown_name.mdk:1:0: module `list` has no export `flatten`
+error: test/error_quality_fixtures/resolve/import_unknown_name.mdk:1:0: module `list` has no export `flatten`: it is `flat` in Medaka, which is in the prelude and needs no import
   |
 1 | import list.flatten
   | ^
