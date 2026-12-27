@@ -36,11 +36,11 @@ test "each bad declaration has its error, in the order of the source" = expectAl
 test "a bracket left open is one error, where the next declaration cannot continue it" =
   expectEqual [(4, 2)] (places "f = (1 +\n\n\ng = 1\n\nh = 2\n")
 
-test "a mistake in a signature with clauses under it is one error" =
+test "a mistake that recovery reads twice is one error" =
   expectEqual
-    [(1, 16)]
+    [(8, 17)]
     (places
-      "f : Int -> <Rand FileWrite> Int\nf x =\n  g x (y => y)\n\ng : Int\ng = 1\n")
+      "{- a\n   b. -}\nt d = go 16\n  where\n    go n = n\n\nexport\nf : Int -> <Rand FileWrite> Int\nf x = x\n\n{- c\n   d -}\nexport\ng : Int\ng = 1\n")
 
 test "the rest of a bad declaration is not a second error" =
   expectEqual [(1, 4)] (places "f = )\n)\n")
