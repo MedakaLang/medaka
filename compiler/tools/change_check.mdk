@@ -573,10 +573,11 @@ jointKey : Joint -> String
 jointKey joint = "joint\t\{joinWith "\n" (map (e => e.enPath) joint.jnMembers)}"
 
 -- What a load of [joint] finds in the files it reads, when it reads every member with
--- all it imports.  A verdict on a whole graph, such as two impls that overlap, is
--- filed under the file a load starts at, which here is the joint file: it may hold
--- in the load of one member, of several or of none, so a load with one stands for no
--- member's.
+-- all it imports.  A verdict on a whole graph may hold in the load of one member, of
+-- several or of none, so a load with one stands for no member's.  Two impls that
+-- overlap are such a verdict, filed under the file a load starts at, which here is
+-- the joint file; so is one C symbol bound at two signatures, filed under the module
+-- that binds it second (`graphVerdicts`).
 checkJoint : Toolchain ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
@@ -596,7 +597,10 @@ checkJoint toolchain snap parses textAt joint =
   let read = setOf (map fst own)
   let ofGraph =
     any
-      ((path, ds) => path == joint.jnPath && any diagIsError ds)
+      ((path, ds) =>
+        any
+          (d => diagIsError d && (path == joint.jnPath || isGraphVerdict d))
+          ds)
       checked.ckFound
   { checked |
     ckLoaded =
@@ -605,6 +609,13 @@ checkJoint toolchain snap parses textAt joint =
         && all (e => isSome (hmGet e.enPath read)) joint.jnMembers,
     ckFound = own,
   }
+
+-- The codes of the verdicts on a whole graph that are filed under a module of it.
+graphVerdicts : List String
+graphVerdicts = ["T-FFI-SYMBOL-SIGNATURE"]
+
+isGraphVerdict : Diag -> Bool
+isGraphVerdict (Diag _ code _ _ _ _ _) = any (== diagIdText code) graphVerdicts
 
 -- A joint load of those of [entries] that [check] can load together, with what it
 -- finds.  No load stands for a check of each entry under a target profile.  A file that

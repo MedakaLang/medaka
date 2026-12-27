@@ -1793,3 +1793,79 @@ test "with the manifest above gone, the files under the directory are programs o
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"
+
+test "a module that is gone from a package is a change to the project that reads the package" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
+      ("main.mdk", "import lib.sub.util.{u}\n\nmain = println u\n"),
+      ("lib/medaka.toml", package "lib"),
+      ("lib/sub/util.mdk", "export\nu : Int\nu = 1\n"),
+      ("lib/sub/keep.mdk", "export\nk : Int\nk = 2\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let removed = ran ["-C", dir, "rm", "-q", "lib/sub/util.mdk"]
+      let found = checkOf "\{dir}/lib/sub"
+      [
+        ("setup", expectTrue removed),
+        (
+          "the program that imports the module through the package is refused",
+          expectTextContainsAll
+            [
+              "No file in the project at \{dir}/lib writes an import that names `util`.",
+              "Checked the 1 file that imports a package the change reaches (`lib`)",
+              "main.mdk",
+              "has no module `sub.util`",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+-- Two modules bind one C symbol at two signatures.  No program reads both, so
+-- no program has the error; a load of both programs together does.
+symbolFiles : List (String, String)
+symbolFiles = [
+  ("medaka.toml", package "job"),
+  ("base.mdk", "export\nbase : Int\nbase = 1\n"),
+  (
+    "ma.mdk",
+    "import base.{base}\n\nexport extern cfn : Int -> <FFI \"c\"> Int\n\nexport\na : Int\na = base\n",
+  ),
+  (
+    "mb.mdk",
+    "import base.{base}\n\nexport extern cfn : String -> <FFI \"c\"> Int\n\nexport\nb : Int\nb = base\n",
+  ),
+  ("pa.mdk", "import ma.{a}\n\nmain = println a\n"),
+  ("pb.mdk", "import mb.{b}\n\nmain = println b\n"),
+]
+
+test "an error that only a load of unrelated programs together has is no error of the change" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) symbolFiles) && all ran (gitSteps dir) then
+      let edited = writeIn dir ("base.mdk", "export\nbase : Int\nbase = 2\n")
+      let found = checkOf dir
+      [
+        ("setup", expectTrue (isOk edited)),
+        (
+          "each program is checked, and none is refused",
+          expectTextContainsAll ["no errors"] (unlines found.cdLines),
+        ),
+        ("nothing counts", expectEqual 0 found.cdErrors),
+        (
+          "and the verdict of the load together is not reported",
+          expectEqual
+            []
+            (filter (contains "T-FFI-SYMBOL-SIGNATURE") found.cdLines),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"

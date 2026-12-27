@@ -3698,7 +3698,11 @@ changedSays steps said = withScratchDir
     medakaBin (),
   ]
     Err e => fail e
-    Ok (_, out, _) => expectTextContainsAll said out)
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "" err,
+      expectTextContainsAll said out,
+    ])
 
 test "medaka check --changed from below a project whose manifest is gone checks the files there alone" = changedSays
   (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir app && printf 'export\nf : Int -> Int\nf x = x\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > app/main.mdk && "#
@@ -3732,6 +3736,26 @@ test "medaka check --changed says so when the project has more files than it rea
   [
     "Changed: util.mdk",
     "INCOMPLETE: the project at . has more files and directories than one call reads",
+  ]
+
+test "medaka check --changed in a project whose own manifest is gone checks its files alone" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n' > medaka.toml && mkdir app && printf 'export\nf : Int -> Int\nf x = x\n' > util.mdk && printf 'import util.{f}\n\nmain = println (intToString (f 1))\n' > app/main.mdk && "#
+    ++ committed
+    ++ r#" && git rm -q medaka.toml"#)
+  [
+    "Changed: medaka.toml",
+    "Checked alone, with no project manifest above them: app/main.mdk, util.mdk",
+    "unknown module: util",
+    "exit 1",
+  ]
+
+test "medaka check --changed says so when a project that reads the changed package has more files than it reads" = changedSays
+  (r#"printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[dependencies]\nlib = "lib"\n' > medaka.toml && mkdir lib && printf '[package]\nname = "lib"\nversion = "0.1.0"\n' > lib/medaka.toml && printf 'export\nf : Int -> Int\nf x = x + 1\n' > lib/util.mdk && printf 'import lib.util.{f}\n\nmain = println (intToString (f 1))\n' > zmain.mdk && mkdir adata && (cd adata && seq 1 1000 | xargs touch) && i=100 && while [ $i -le 200 ]; do ln -s adata a$i; i=$((i+1)); done && printf 'adata\na[0-9]*\n' > .gitignore && "#
+    ++ committed
+    ++ r#" && printf 'export\nf : Int -> String\nf x = "s"\n' > lib/util.mdk"#)
+  [
+    "Changed: lib/util.mdk",
+    "INCOMPLETE: the project at . reads a package the change reaches (`lib`) and has more files and directories than one call reads",
   ]
 
 -- One project for the tool-against-shell comparisons. Each module holds what a

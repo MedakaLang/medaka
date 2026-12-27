@@ -884,9 +884,10 @@ checkWithDependents session toolchain limit within dir change =
     (names, n) => [
       "The \{intToString n} files \{searched} whose imports name \{quoted names} are checked as changed files.",
     ]
-  -- Whether the directory [held] holds [file].  One written with `..` is above
-  -- the working directory, and so above every file named from it.
-  let holds held file = isUnder held file || held == ".." || endsWith "/.." held
+  -- Whether the directory [held] holds [file].  The working directory, and one
+  -- written with `..` above it, hold every file named from it.
+  let holds held file =
+    isUnder held file || held == "." || held == ".." || endsWith "/.." held
   let governed = hmNew ()
   let govern =
     root =>
@@ -926,23 +927,44 @@ checkWithDependents session toolchain limit within dir change =
   let changedRoots = reverse !order
   let changed = hmNew ()
   each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
+  -- A path that is gone changed the project it was in, with no file of that
+  -- project left to check.
+  let goneRoots =
+    unique
+      (sort
+        (filter
+          (isProject stdlibDir)
+          (map
+            (path => rootOf stdlibDir (dirAt path))
+            (change.chGone ++ change.chTurned))))
+  let reached = hmNew ()
+  each
+    (root => hmSet (canonicalOrSelf root) () reached)
+    (changedRoots ++ goneRoots)
   -- A project that reads a changed one has its files that import the changed
   -- package checked as well.  The projects looked at are the working directory's
   -- and the one each changed project lies inside.
   let around = hmNew ()
   let readingRoots = Ref []
+  let partial = Ref []
   each
     (place =>
       let home = rootOf stdlibDir place
       let real = canonicalOrSelf home
       if isNone (hmGet real around) && isProject stdlibDir home then
         hmSet real Reading { rdPackages = [], rdFiles = [] } around
-        match reachingPackages home changed
+        match reachingPackages home reached
           [] => ()
           packages =>
             let snap = openSnapshot session stdlibDir home
             match packageReaders snap packages
-              [] => ()
+              -- A walk that stopped at its limit found no importer among the
+              -- files it read, and read not all.
+              [] =>
+                if not (coverageOf snap).cvWhole then
+                  let line =
+                    "INCOMPLETE: the project at \{home} reads \{reachedPackages packages} and has more files and directories than one call reads, so its files that import the package were not all read, and none was checked."
+                  partial := line :: !partial
               files =>
                 hmSet
                   real
@@ -950,7 +972,7 @@ checkWithDependents session toolchain limit within dir change =
                   around
                 if isNone (hmGet real changed) then
                   readingRoots := home :: !readingRoots)
-    ("." :: map dirAbove changedRoots)
+    ("." :: map dirAbove (changedRoots ++ goneRoots))
   let reports =
     map
       (root =>
@@ -974,6 +996,7 @@ checkWithDependents session toolchain limit within dir change =
         ++ addedLines
         ++ importerLines
         ++ readerLines
+        ++ reverse !partial
         ++ flatMap
           (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
           reports,

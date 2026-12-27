@@ -267,9 +267,10 @@ a tool error. The server continues handling subsequent requests.
   module they share is checked once: a file that half of a large project imports is
   checked with its hundred tests in the time of two or three checks of one program.
   What a check finds in a module is the same in that load as in a check of each
-  entry. A verdict on a whole graph is not: two impls that overlap do so in the
-  load of each program that reads both, and the load of every entry together cannot
-  say which those are. With such a verdict the load stands for no entry, and the
+  entry. A verdict on a whole graph is not: two impls that overlap, or one C symbol
+  that two modules bind at two signatures, do so in the load of each program that
+  reads both, and the load of every entry together cannot say which those are. With
+  one of these two verdicts the load stands for no entry, and the
   entries are checked one by one. The project's member of the document says how
   many entries were loaded together in `checkedTogether`.
 - **Entries checked one by one.** An entry is left out of that load and checked alone
