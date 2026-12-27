@@ -280,9 +280,11 @@ as `under` does above, and let the caller supply the authority.
 A pattern is a prefix of the string, and a string is not yet a file:
 `"cfg/" ++ name` is within `"cfg/*"` for every `name`, including
 `"../secret.txt"`. So the check does not stop at the string. The authority the
-compiler granted reaches the file function at the call, and the runtime compares
-files, not strings: it resolves the path, `..` and symlinks included, and refuses
-one that lands outside every element it was granted.
+compiler granted reaches the file function at the call, and the runtime checks
+the whole path against it. A `..` that climbs out of every element it was
+granted is refused before anything is looked up. A path that stays inside by
+its text is then walked inside the granted directory, one name at a time, and a
+symlink that leads out of that directory is refused the same way.
 
 ```medaka
 readConfig : String -> <FileRead "cfg/*"> Result String String
@@ -292,23 +294,23 @@ main = println (readConfig "../secret.txt")
 ```
 
 ```medaka-expect
-Err (ENOTCAPABLE: cfg/../secret.txt cannot be resolved to a real path, so the granted authority ["cfg/*"] cannot admit it)
+Err (ENOTCAPABLE: cfg/../secret.txt is outside the granted authority ["cfg/*"])
 ```
 
-Here there is no `cfg/` directory, so the path resolves to nothing and is
-refused for that. Where `cfg/` exists, the refusal says the resolved file is
-outside the granted authority.
+There is no `cfg/` directory here, and it makes no difference. The path leaves
+`cfg/` by its text, so nothing is looked up, and the answer does not say what is
+there.
 
-The same holds for a symlink inside `cfg/` that points out of it, and for a file
-not created yet: a new file under `cfg/` resolves through the part of its path
-that exists. A function that returns a `Result` answers with that `Err`;
+A symlink inside `cfg/` that points out of it is refused in the same words. A
+file not created yet is admitted: a new file under `cfg/` is a new name in a
+directory that is there. A function that returns a `Result` answers with that `Err`;
 `fileExists`, which has no error to return, panics with the same message. The grant is also what the manifest records, so a host that trusts
 `cfg/*` from the manifest reads it as the program does. A bare `<FileRead>`
 grants every path, and confines nothing.
 
 The compiler reads the part of a path it can see, as far as it can without
-the file system. For `FileRead` and `FileWrite`, whose file functions resolve
-the path, `.` and empty components are dropped before a bound is checked, so
+the file system. For `FileRead` and `FileWrite`, whose file functions read a
+path the same way, `.` and empty components are dropped before a bound is checked, so
 `"cfg/./" ++ name` is within `"cfg/*"`. A `..` after a named directory is left
 as written, because only the file system knows where it leads: when `cfg` is a
 symlink, `cfg/..` is the parent of whatever it points to. So `"cfg/../" ++ name`
@@ -363,10 +365,12 @@ the program is checked. Only the name is judged, never the address it leads to.
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
 
-- On macOS, and under the tree evaluator, the runtime checks the path and the
-  operating system then opens it. A symlink swapped inside `cfg/` between
-  those two steps can reach a file outside it. On Linux a built binary and
-  `medaka run` judge the file the call opened.
+- Reading, writing and listing hold the directory they checked, on Linux and
+  macOS, so a symlink swapped inside `cfg/` in between reaches nothing outside
+  it. The calls that act on a directory entry, such as removing or renaming
+  one, check the path and then use it. On Linux they judge what they hold. On
+  macOS, and for every call under the tree evaluator, a symlink swapped
+  between the two steps can reach a file outside `cfg/`.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
   and by the bounds around it, `main`'s included. Making or moving a link
@@ -375,10 +379,10 @@ The check has limits, each listed under "Open edges" in the
 - `rename` needs `FileWrite` on both names and nothing else, so a program that
   may write a directory and read part of it can move the rest under the part it
   reads.
-- A wasm build makes the same check in its host, with two small
-  differences from a native build: there are no symbolic links in the
-  browser's file system, and the path length limit is Linux's on every
-  platform.
+- A wasm build makes the same check in its host, with these differences
+  from a native build: there are no symbolic links in the browser's file
+  system, the path length limit is Linux's on every platform, and under node
+  the host checks a path and then uses it, as the tree evaluator does.
 - An authority opened from an existential, and an instance head's index
   inside a method body, are granted the whole domain. The declaration that
   reaches them is held to its own row, so that row bounds them.

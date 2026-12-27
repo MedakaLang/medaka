@@ -27,6 +27,12 @@
 --   [|2, 4, 6|]                 the array copied back
 --   9                           notes "abc" (3 bytes) + "héllo" (6 bytes)
 --   5.5                         hostMix 2 0.5 "abc"
+--   [|2, 4, 6|]                 hostAddTo xs xs: one array given twice is one buffer
+--   103                         1 to a[0], 10 to b[0], 100 to c[0], where c is a: 2 + 101
+--   [|103, 4, 6|]               and both writes come back
+--   [|15|]                      as does the write to the array between them
+--   214                         103 + 111, one array given three times
+--   [|214, 4, 6|]
 extern hostAdd : Int -> Int -> <FFI "c", FFI "js"> Int
   bind c "stub_add"
   bind js "jsAdd"
@@ -75,19 +81,31 @@ extern hostMix : Int -> Float -> String -> <FFI "c", FFI "js"> Float
   bind c "stub_mix"
   bind js "jsMix"
 
+extern hostAddTo : Array Int -> Array Int -> Int -> <FFI "c", FFI "js"> Unit
+  bind c "stub_add_to"
+  bind js "jsAddTo"
+
+extern hostThree : Array Int ->
+  String ->
+  Array Int ->
+  Array Int ->
+  <FFI "c", FFI "js"> Int
+  bind c "stub_three"
+  bind js "jsThree"
+
 main =
   let _ = println (hostAdd 20 22)
   let _ = println (hostAdd 4611686018427387903 0)
-  let _ = println (hostAdd (-4611686018427387904) 0)
+  let _ = println (hostAdd -4611686018427387904 0)
   let _ = println (hostScale 1.5 4.0)
   let nan = hostFloatId (0.0 / 0.0)
   let _ = println (nan /= nan)
-  let negZero = hostFloatId ((-1.0) * 0.0)
+  let negZero = hostFloatId (-1.0 * 0.0)
   let _ = println (1.0 / negZero < 0.0)
   let posZero = hostFloatId 0.0
   let _ = println (1.0 / posZero > 0.0)
-  let _ = println (hostFloatId (1.0 / 0.0) > 1.0e308)
-  let _ = println (hostFloatId ((-1.0) / 0.0) < (-1.0e308))
+  let _ = println (hostFloatId (1.0 / 0.0) > 1e+308)
+  let _ = println (hostFloatId (-1.0 / 0.0) < -1e+308)
   let _ = println (hostNot True)
   let _ = println (hostNot False)
   let _ = println (hostCharNext 'a')
@@ -102,4 +120,13 @@ main =
   let _ = hostNote "abc"
   let _ = hostNote "héllo"
   let _ = println (hostNotesLen ())
-  println (hostMix 2 0.5 "abc")
+  let _ = println (hostMix 2 0.5 "abc")
+  let twice = [|1, 2, 3|]
+  let _ = hostAddTo twice twice 3
+  let _ = println twice
+  let between = [|5|]
+  let _ = println (hostThree twice "q" between twice)
+  let _ = println twice
+  let _ = println between
+  let _ = println (hostThree twice "q" twice twice)
+  println twice

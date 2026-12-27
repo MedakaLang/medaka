@@ -103,6 +103,7 @@ Operations on `Array a`.
 Cooperative concurrency: tasks that take turns on one thread.
 
 - [`Wait`](async.md#wait): `data Wait (e : Effect)  -- abstract: the constructors are not exported`
+- [`Event`](async.md#event): `data Event  -- abstract: the constructors are not exported`
 - [`Async`](async.md#async-1): `data Async (e : Effect) a  -- abstract: the constructors are not exported`
 - [`Task`](async.md#task): `data Task a  -- abstract: the constructors are not exported`
 - [`liftIO`](async.md#liftio): `(Unit -> <e> a) -> Async e a`
@@ -115,6 +116,11 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
 - [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`
 - [`waitAnyFlag`](async.md#waitanyflag): `List (Ref Bool) -> Wait e`
+- [`newEvent`](async.md#newevent): `Unit -> Event`
+- [`childEvent`](async.md#childevent): `Event -> Event`
+- [`isEventSet`](async.md#iseventset): `Event -> Bool`
+- [`setEventInPlace`](async.md#seteventinplace): `Event -> Unit`
+- [`waitEvent`](async.md#waitevent): `Event -> Wait e`
 - [`waitAt`](async.md#waitat): `Instant -> Wait <Clock | e>`
 - [`await`](async.md#await): `Task a -> Async e a`
 - [`waitTask`](async.md#waittask): `Task a -> Wait e`

@@ -764,3 +764,275 @@ it, and each line can be overturned.
   sandbox whatever runs its parent.
 - **The static system is unchanged.** Rows, authorities and the solver are as
   they were.
+
+## 14. The file check, rebuilt on a held directory
+
+**Chosen by Val on 2026-12-26**, after the trial §13 asked for and a review of
+its design by an agent that did not write it. The option as put to her: "Build
+it, in Go's simple form, Linux and macOS, staged." The other two were to port
+§10's check to macOS, and to leave the limits as published.
+
+### What the trial found
+
+- **The checker is already lexical.** It admits a path under a bound only when
+  the path's text leads into the element as written
+  (`docs/spec/EFFECTS-SEMANTICS.md`, "the order compares normalized paths"). The
+  run-time check of §5 and §10 is the odd one out: it compares resolved text.
+- **The kernel does the walk correctly.** A probe of `openat2` with
+  `RESOLVE_BENEATH` gave the expected answer in 23 cases: every link out, every
+  link swapped in after entry and every write through a dangling link was
+  refused, and nothing was made outside.
+- **Cost today.** A `readFile` under a grant makes 39 system calls, and 10 with
+  no grant (13 `readlink`, 8 `newfstatat` and 4 `getcwd` of the difference).
+  A call with a literal path carries its own exact grant even under a
+  whole-domain row, so it pays this.
+- **Calls that differ.** A shadow in the runtime logged today's verdict beside
+  a held directory's for 1,490 bounded file calls of the confinement fixtures
+  and the containment gate. Of 1,027 admitted today, 21 differ: 7 leave the
+  bound by `..` and come back through a link outside it (#3644's shape), 3 are
+  `cfg/../cfg/a.txt`, 6 follow a link from one granted directory into another,
+  and 5 name a directory that is absent, where the call fails either way.
+  These suites are written to reach such edges. No suite of ordinary programs
+  makes a bounded file call, so there is no measure of those yet.
+- **The review** found twelve faults in the first written design. Two were
+  escapes, both in a fallback that followed a link out of one held directory
+  into another by matching text. That fallback is gone: see "Links" below.
+
+### The rule
+
+It covers the file calls a program makes itself, under a `FileRead` or
+`FileWrite` grant or bound. `Exec`, `Net`, an open stream and the kernel
+profile are not part of it (see "What keeps §5's check").
+
+**An element is fixed as text when its bound is entered, as before.** For a
+pattern `d/s*` that is the canonical path of `d` and the stem `s`; for an exact
+element, the canonical path of what it leads to and, for a call on an entry,
+the canonical path of its directory with its own name. A call's own grant is
+fixed at the call. New beside each: the element's text as written, made
+absolute over the working directory by text alone. No descriptor is kept
+between calls, so a bound has nothing to close, on any way out of it.
+
+**A call's path is read as the checker reads it.** It is made absolute over the
+working directory by text; `.` and empty names are dropped; a `..` removes the
+name before it only while that name is one of the working directory's own,
+which is no link, and at the root it is dropped. Any other `..` stays in the
+path. Three things are settled before that reading:
+
+- The empty path is refused, and an element whose text is empty admits no
+  path. Made absolute, either would be the working directory.
+- Whether the path as the program wrote it ended in `/` or `.` is kept beside
+  the text, which loses it. Such a path names a directory: its last name is
+  followed, it must be a directory, and the call is never one on an entry. A
+  link's target that ends so is read the same way. Such a path is opened as a
+  directory and never made: a write to `cfg/sub/` is the system's `EISDIR`,
+  whether `sub` is a directory, a file or absent. A write to `cfg/sub/.` is
+  `EISDIR` where `sub` is a directory, and otherwise the error of looking
+  `sub` up as one: `ENOTDIR` for a file, `ENOENT` for nothing.
+- A path whose text lies under `/proc`, or is one of the names `/dev` has for
+  the process's own descriptors (`/dev/fd`, `/dev/stdin`, `/dev/stdout`,
+  `/dev/stderr`), keeps §5's check whole. The rest of `/dev` is ordinary,
+  `/dev/shm` included.
+
+**An element admits a call in three steps.**
+
+1. *By text.* The path's text must lead into the element: equal an exact
+   element's text, or lie under a pattern's directory with a first name that
+   begins with the stem. A first name of `..` begins with no stem. Both the
+   written text and the canonical text of the element are tried. If neither
+   matches, the element does not admit the call, and nothing is looked up.
+
+   The rest of the path is then read as the checker reads it, a `..` removing
+   the name before it. A `..` that would remove a name of the pattern's own
+   directory, or the name a stem admits, is a refusal, and nothing is looked
+   up: `cfg/sub/../a.txt` goes on, `cfg/sub/../../x` does not, whatever `sub`
+   is. This is stricter than the walk of step 3, which would let a `..` after
+   a link into a deeper directory climb as far as that link went down. The
+   checker cannot see a link, and the two agree this way.
+2. *The element's directory is opened with no link followed.* The canonical
+   path fixed at entry held no link then. It is walked from `/` with every
+   name required to be a directory that is no link (`openat2` with
+   `RESOLVE_NO_SYMLINKS`; where that is absent, one `openat` with `O_NOFOLLOW`
+   for each name). A name on it that has become a link is a refusal. A name
+   that has become another directory is followed: a bound names a place, as
+   it does today, and `removeDir "out"` then `makeDir "out"` leaves `out/*`
+   working. Under a stem the first name of the rest is entered the same way,
+   with no link followed, and becomes the directory the walk is held to.
+
+   An element fixed through a link names where the link led then. A path that
+   matched by the element's *written* text is admitted only while that text,
+   its links followed, still leads to the directory just opened. If the link
+   has been pointed elsewhere the call is a refusal, as it is today, and not
+   a call on the old directory in silence.
+3. *The rest is walked beneath that directory.* One name at a time, each
+   opened relative to the descriptor of the one before (`openat`), with the
+   descriptors kept on a stack. A `..` pops the stack, and at the bottom it is
+   a refusal: nothing outside is looked up. The result is a *place*: the
+   descriptor of the last directory and the last name, or a directory by
+   itself. The stack holds 128 directories; a path that goes deeper is the
+   system's `ENAMETOOLONG`.
+
+A pattern with no stem also admits its own directory. To list it or ask what
+it is, the place is the directory step 2 opened. To remove it, rename it or
+make it, the place is its name in its parent, the parent opened as in step
+2. The element's written text names that entry too when a link led to the
+directory above it. When the written text's own last name is the link, it
+names the link, which the pattern does not admit. Where no directory is at
+the pattern's place (nothing is there yet, or a file is), the place is that
+name in its parent for every call, so a program can make the directory it
+was granted. Every element of an authority is tried: one that refuses ends
+that element, not the call.
+
+**Links.** A link met in step 3 is read and its target walked in its place, from
+the directory the link is in, at most 40 times a call. A target that is an
+absolute path is a refusal, wherever it leads, and so is one that climbs above
+the directory the walk is held to. There is no second directory to continue
+in: a link from one granted directory into another is a refusal, as it is in
+the Go library's rooted directory (os.Root). A call that acts on an entry does not look its last name up.
+Any other call follows a link at the last name the same way, and a link whose
+target is absent is a refusal, as today.
+
+**An exact element** has no rest. Its place is its directory, opened as in
+step 2, and its name. A call that is not on an entry opens the name with no
+link followed, so a link put there after the bound was entered is a refusal;
+what the element led to when it was fixed is the element's other form, and is
+opened the same way.
+
+**Several authorities.** A call under a grant and under bounds is admitted when
+each admits it. The grant is asked first and then the bounds from the
+innermost out, as today, and the first to refuse is the one a refusal names.
+Each gives a place, and the places must be the same: the same name in
+the same directory (`st_dev`, `st_ino`), or the same file where one of them
+is a directory by itself. The call is then made
+once, at that place, by its `*at` form with no link followed at the name
+(`openat`, `unlinkat`, `renameat`, `mkdirat`, `fstatat`, ...). So a file is
+created, truncated or opened for its side effects at most once, and only
+after every authority has admitted it.
+
+**A grant that is the path.** An exact grant whose text is the path's own
+checks nothing a bound does not, and is skipped: the bounds give the place.
+A call at a literal path always has one, because a call runs inside the bound
+of its own row (the ruling of 2026-12-21), and that row is the path. So such a
+call is judged once and not twice, and nothing it was refused is admitted: a
+dangling link at a literal path is refused as before, whatever the row of the
+function around it.
+
+**Refusals** are `ENOTCAPABLE` with the path as the program wrote it and the
+authority, and never name a place outside the bound. A path that climbs out,
+or a link whose target is an absolute path, "is outside the granted
+authority", whether or not anything is there: telling would mean looking. A
+link inside the bound whose target is absent "cannot be resolved", as today,
+and one whose target climbs out "is outside" before the target is looked at.
+A name that is absent inside the bound is the system's `ENOENT`, and so is a
+`..` after an absent name that stays inside, which today cannot be resolved.
+The walk can fail for the system's own reasons (a name on the way that is
+absent or no directory, a directory that may not be searched, more than 40
+links). That is no refusal, and the call is not made: it gives the system's
+error, whether it acts at its place or is still made by its name, since the
+name may lead where the walk never went. `fileExists` and `pathEntryExists`
+answer `False`.
+
+### What changes for a program
+
+Refused, where admitted today:
+
+- a link inside a granted directory whose target is an absolute path, even one
+  that leads back inside;
+- a link that leads from one granted directory into another;
+- a `..` that leaves the directory a bound names and comes back
+  (`cfg/../cfg/a.txt`, and #3644's `cfg/../elsewhere/../cfg/a.txt`);
+- under a stem (`logs/app-*`), a link at the name the stem admits
+  (`logs/app-current -> app-1`), and a `..` from one admitted name to another
+  (`logs/app-1/../app-2`);
+- a `..` that climbs above a bound's directory by its text, where a link
+  before it led deeper, so that the resolved path stayed inside
+  (`cfg/deep/../../a.txt` with `cfg/deep -> sub/deeper`);
+- a path that reaches an element's file under another name: through a link
+  from outside the element, or through the element's own link after it was
+  pointed elsewhere, even when the new target is a place another element
+  admits.
+
+Val was shown the first three. The others are the simple form's consequence
+and are for her to overturn; the stem's link can be relaxed for a target that
+is one name in the same directory.
+
+Nothing that was refused is admitted.
+
+Closed, for the calls each stage moves: the window between the check and the
+use (#3585) on Linux and macOS, with no `/proc`; the empty file a swapped
+write could leave; #3644's oracle, since step 3 refuses at the bottom of the
+stack before it looks at anything. The oracle stays where §5's check stays
+(below).
+
+Unchanged: a hard link or a mount inside a bound leads where it leads; a
+directory someone else renames into a bound's place is the bound; a
+directory someone else moves out of a bound while a call is walking through
+it takes the call with it.
+
+One thing a held directory allows that a path does not: a `..` out of a
+directory the process may not search. The walk holds such a directory
+without searching it and steps back, so `cfg/priv/../a.txt` is read at its
+place where the same path given to the system is `EACCES`. The place is
+inside the bound. Until stage 2 the calls still made by name give `EACCES`
+there, and so do the two ports.
+
+### What keeps §5's check
+
+- **`Exec`.** A program is judged by its canonical path and started by that
+  path. `posix_spawn` takes no descriptor, and `execveat` on a descriptor
+  opened close-on-exec cannot run a script. #3644's oracle stays for a
+  program path.
+- **An open stream.** Each read and write is judged by §5's check, against
+  the grant and the bounds in force, by its path and by the path the stream
+  had when it was opened. The open is judged by the rule from stage 1, and
+  acts at its place in stage 2.
+- **A path under `/proc`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or
+  `/dev/stderr`**, which is where the process's own descriptors have names,
+  and where a link is not an ordinary link.
+- **`canonicalizePath`**, which has to produce text. It is judged by the rule
+  like any file call, and the text it answers with is §5's.
+
+### Stages
+
+Each is reviewed before merge by an agent that did not write it.
+
+1. The reader of a path's text, the walk and the place (`mdk_judge` in
+   `runtime/medaka_rt.c`). Every file call is judged by the rule from this
+   stage on. The calls that open a file's contents or list a directory also
+   act at the place they were judged at; the others are judged, and then made
+   by name under §5's holds as before. The confinement fixtures hold the built
+   binary, the tree evaluator and the wasm host to one expected output, so the
+   same verdicts go into the other two in this stage:
+   `compiler/eval/file_place.mdk` and the host's port
+   (`playground/medaka_host.mjs`). Neither holds anything between its check
+   and its call; the threat model says so already. A place is a canonical
+   path's text there, so two names of one file through a hard link or a mount
+   are two places, where the runtime compares the files. A name these two
+   cannot look at is not known to be absent, and may be a link, so it fails
+   the walk. A place whose text is longer than the system reads is such a
+   name: the runtime judges it, and the two fail the call (`long_place`).
+   The reviews of this stage found three escapes, all in the ports and none
+   in the runtime: two took an unreadable name for an absent one, and the
+   third took a file for a directory because a file is its own canonical
+   path too (`own_directory`). The spec's run-time section and the "Known
+   holes" change with this stage.
+2. The calls that act on an entry, those that ask what a file is, and the
+   open of a stream act at their place too, and §5's holds go.
+3. macOS confirmed in CI; what §10 built that nothing calls any more is
+   removed; a faster walk where it is measured to matter.
+
+The walk was written and measured first outside the runtime: 73 cases passed
+in the form Linux takes and in the form a system with no `O_PATH` and no
+`openat2` takes, and #3585's attack (a second process that swaps a directory
+for a link out) reached the secret in none of 200,000 reads in either form,
+where a plain open by name reached it about 95,000 times. In the tree the
+attack is `test/vm/file_place_test.c`, linked with the runtime: 40,000 reads
+under a bound while a second process moves two names on their paths. With the
+open made by name in place of the place, it fails within the first thirty
+reads. The verdicts are the confinement fixtures of
+`test/native_fixtures/run.sh`, on every engine.
+
+Cost after stage 1, by the count that gave 39: a `readFile` under a pattern
+bound makes 27 system calls, and one at a literal path 24. Two things are
+done twice that stage 3 can do once. A call's own grant is taken and walked
+though a bound in force has the same elements, and a literal call's own
+bound takes its element's canonical form on every call.

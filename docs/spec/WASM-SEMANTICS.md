@@ -321,16 +321,27 @@ without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned
 
 **Confinement (EFFECTS-SEMANTICS §7).** The host confines every file operation
 the way `runtime/medaka_rt.c` does: `confine` in `playground/medaka_host.mjs`
-ports `mdk_canon_path`, `mdk_element_admits` and `mdk_confine_bounds`. A path's
-canonical form is the `realpath` of its longest prefix that resolves, then the
-rest, which may hold no `..` and whose first component must be absent; each
-element is canonicalized the same way, and the operation's grant and then each
-active bound of its mode must admit the path. A refusal is the native text:
+ports `mdk_judge` and the functions under it. A path is read by its text, each
+element's directory is taken by its canonical form, and the rest of the path
+is walked beneath that directory over the vfs (EFFECTS-SEMANTICS §2.3); the
+operation's grant and then each active bound of its mode must admit the path,
+and those that name a place must name the same one. A canonical form, which an
+element is taken by and which judges a path under `/proc` or one of `/dev/fd`,
+`/dev/stdin`, `/dev/stdout` and `/dev/stderr`, is the
+`realpath` of the path's longest prefix that resolves, then the
+rest, which may hold no `..` and whose first component must be absent. The
+host holds nothing between its check and its call, so a place is a canonical
+path's text, and a walk the vfs fails is the call's own error: no call is
+made by a name the walk did not reach. A name the vfs cannot look at is not
+known to be absent, and fails the walk; a place whose text is longer than
+the system reads is such a name, where native, which holds directories,
+judges it. A refusal is the native text:
 an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
 authority ["e1", "e2"]`, and a panic from `fileExists` or `pathEntryExists` is the same text without
 the token. The vfs
-supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
-`MemoryVfs`: no symbolic links). Both take and return byte strings, one char
+supplies `realpath`, `lexists`, `lstatKind` and `readlinkBytes` (`run.js`:
+`fs.realpathSync.native`, `lstat`, `readlink`;
+`MemoryVfs`: no symbolic links). All take and return byte strings, one char
 per byte, and every comparison and length is over those bytes, as `strcmp`,
 `strncmp` and `strlen` are in the C runtime: two directories whose names are
 not UTF-8 stay distinct, where text decoded with U+FFFD would make them equal.
@@ -339,9 +350,10 @@ ill-formed subpart as U+FFFD, as native's `mdk_str_lossy` does. A bound entered
 with no grant pushed refuses every path of its mode, as an operation with no
 grant does. A path holding a NUL byte is refused with `Err "EINVAL: …"` before
 the grant is judged (`fileExists` and `pathEntryExists` answer `False`), as native does. The known
-differences from native are two. The worker's vfs has no symbolic links. The
+differences from native are three. The worker's vfs has no symbolic links. The
 host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
-build on macOS has 1024.
+build on macOS has 1024. A place whose text reaches that length fails the
+call (above).
 The modes follow `runtime/medaka_rt.c`
 (`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,
@@ -361,16 +373,16 @@ through is never seen by a later run. Pinned by the wasm arm of
 `confine_case` in `test/native_fixtures/run.sh` (`lossy_names` for the bytes) and
 `playground/medaka_host_test.mjs` probes (k) and (q).
 
-**Not an import: `ioPoll`.** No host binds descriptor readiness, and `ioPoll`
-declares no `env.*` import. The emitter lowers it inline (`emitLeafExternRef`
-in `compiler/backend/wasm_emit.mdk`): the three arguments are evaluated left
+**Not imports: `ioPoll`, `ioWatch` and `ioWatchEnd`.** No host binds descriptor
+readiness, and these declare no `env.*` import. The emitter lowers them inline (`emitLeafExternRef`
+in `compiler/backend/wasm_emit.mdk`): the arguments are evaluated left
 to right, as native evaluates them, and the call then stops with
 `runtime error [E-WASM-NO-BINDING]: ioPoll: descriptor readiness has no wasm
 binding …` and exit 1 on every host (the `Net` and `Stdin` bindings are #3666).
 The stop is at run time, not at build time, because the async scheduler names
-`ioPoll` and a clock-only async program must still build. Pinned by the
+`ioWatch` and a clock-only async program must still build. Pinned by the
 `wasm_poll_order` and `wasm_poll_stdin` fixtures of `test/diff_async_test.mdk`;
-ledgered as the wasm `ioPoll` `TrapStub` row of `compiler/backend/extern_catalog.mdk`.
+ledgered as the wasm `TrapStub` rows of the three in `compiler/backend/extern_catalog.mdk`.
 
 ### 3.1 The `jsffi` import module: user `js` bindings
 
@@ -405,7 +417,7 @@ before anything crosses, as on native.
 | `U8` `U16` `U32` `I32` | `i32` | `i32` | a `Number` (`U32` read unsigned). The host refuses a result that is not an integer `Number` in the type's range, with a `JsBindingError` such as ``js binding `f` returned the Number 300, not U8``; it never masks or wraps |
 | `U64` `I64` | `i64` | `i64` | a `BigInt` (`U64` read unsigned) |
 | `String` | `i32`: the byte length | none | a JS string. The guest resets the path channel once per call (`mdk_path_reset`), then appends each `String` and `Array` argument in parameter order (`$mdk_push_path_more`); the host splits the channel by the lengths in the parameters and decodes each `String` as UTF-8, which a Medaka `String` always is. A `String` result goes to the result channel (`mdk_result_len`/`mdk_result_word`) after any copy-back words, encoded as UTF-8 |
-| `Array` | `i32`: the element count | refused | a `BigInt64Array` holding the elements, 8 bytes each, little-endian two's complement on the path channel. The binding may write to it. After the call the host writes every `Array` argument's elements back, in parameter order and at the same count, to the start of the result channel, and the guest copies them into the caller's array. The copy-back is unconditional, as native's is (FFI-ABI §2.4). Before it writes any element of an array, the guest checks that every element fits `Int`. If one does not, it stops with `runtime error [E-PANIC]: foreign call '<jsName>' wrote a value outside Int's range … into an Array Int argument`, as native does. An `Array Int` result is refused on wasm as it is on native (`T-FFI-NONCROSSABLE`): native has no length channel for it, and the two targets must not give one declaration two meanings |
+| `Array` | `i32`: the element count, or `-1 - k` when the argument is the same array as the `k`th `Array` argument, counted from 0 | refused | a `BigInt64Array` holding the elements, 8 bytes each, little-endian two's complement on the path channel. The binding may write to it. An array given twice crosses once, and the binding receives one `BigInt64Array` in both places, so what it writes through either stands. A binding that detaches the array's buffer ends the program with a `JsBindingError`. After the call the host writes every `Array` argument's elements back, in parameter order and at the same count, to the start of the result channel, and the guest copies them into the caller's array. The copy-back is unconditional, as native's is (FFI-ABI §2.4). Before it writes any element of an array, the guest checks that every element fits `Int`. If one does not, it stops with `runtime error [E-PANIC]: foreign call '<jsName>' wrote a value outside Int's range … into an Array Int argument`, as native does. An `Array Int` result is refused on wasm as it is on native (`T-FFI-NONCROSSABLE`): native has no length channel for it, and the two targets must not give one declaration two meanings |
 | `Unit` | none | none | nothing. A `Unit` argument is still evaluated, and the JS function receives no argument for it. The host ignores a `Unit` binding's return value when it is not a thenable. A thenable result (any non-null object or function with a function-valued `then`) is refused with a `JsBindingError`, for every result type, `Unit` included: a binding answers synchronously (TARGETS-DESIGN §7.6), and the guest cannot wait on a promise |
 
 **A `String` argument is its bytes, NUL included.** A `String` containing U+0000

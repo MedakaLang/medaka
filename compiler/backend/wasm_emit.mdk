@@ -6442,6 +6442,12 @@ emitLeafExternRef : Prog ->
 -- lo > hi answers lo; every other span, the full Int range's 2^63 included, draws.
 emitLeafExternRef prog env d loc name0 args0 = go name0 args0
   where
+    noReadiness args =
+      flatMap (a => emitRefExpr prog env d a ++ ["drop"]) args
+        ++ wasmTrap
+          (progEmit prog)
+          EWasmNoBinding
+          "ioPoll: descriptor readiness has no wasm binding (Net and Stdin bindings: #3666); build for a native target"
     callLocation () =
       siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
     messageTrap code operand =
@@ -6784,23 +6790,19 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ [rtCallW prog "mdk_fetch_text_io" 2]
     go "fetchText" _ =
       missLP prog "wasm: fetchText takes exactly one argument and its grant"
-    -- ioPoll: no wasm host binds descriptor readiness, so a call stops with a coded
-    -- runtime error.  It traps at run time, not at build time, because the async
-    -- scheduler's poller names ioPoll and calls it only when a task waits on
-    -- a descriptor; a clock-only async program must still build.  The arguments are
-    -- evaluated left to right first, as native evaluates them.
+    -- ioPoll and ioWatch: no wasm host binds descriptor readiness, so a call stops
+    -- with a coded runtime error.  It traps at run time, not at build time, because
+    -- the async scheduler's poller names ioWatch and calls it only when a task waits
+    -- on a descriptor; a clock-only async program must still build.  The arguments
+    -- are evaluated left to right first, as native evaluates them.
     go "ioPoll" [fds, interests, timeout] =
-      emitRefExpr prog env d fds
-        ++ ["drop"]
-        ++ emitRefExpr prog env d interests
-        ++ ["drop"]
-        ++ emitRefExpr prog env d timeout
-        ++ ["drop"]
-        ++ wasmTrap
-          (progEmit prog)
-          EWasmNoBinding
-          "ioPoll: descriptor readiness has no wasm binding (Net and Stdin bindings: #3666); build for a native target"
+      noReadiness [fds, interests, timeout]
     go "ioPoll" _ = missLP prog "wasm: ioPoll takes exactly three arguments"
+    go "ioWatch" [set, changes, timeout] = noReadiness [set, changes, timeout]
+    go "ioWatch" _ = missLP prog "wasm: ioWatch takes exactly three arguments"
+    go "ioWatchEnd" [set] = noReadiness [set]
+    go "ioWatchEnd" _ =
+      missLP prog "wasm: ioWatchEnd takes exactly one argument"
     -- stage-D: byte-clean file I/O.  readFileBytes returns a Result String (Array Int);
     -- writeFileBytes takes (path, Array Int) and returns Result String Unit.  Both route
     -- into the fileBytes host seam ($mdk_read_file_bytes_io / $mdk_write_file_bytes_io).

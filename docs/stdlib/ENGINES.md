@@ -126,6 +126,8 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `signalPendingRaw` | refused | refused | refused | real | refused | real |
 | `signalUnwatchRaw` | refused | refused | refused | real | refused | real |
 | `ioPoll` | refused | refused | refused | real | refused | real |
+| `ioWatch` | refused | refused | refused | real | refused | real |
+| `ioWatchEnd` | refused | refused | refused | real | refused | real |
 | `netSetNonblock` | refused | refused | refused | real | refused | refused |
 | `netSetNonblockListener` | refused | refused | refused | real | refused | refused |
 | `netTryAccept` | refused | refused | refused | real | refused | refused |

@@ -2,7 +2,7 @@
 -- a VM session (`repl_session`), linked against the standard library package
 -- of this binary. Values live in the session between inputs, and a runtime
 -- error is the failure of the input that raised it.
-import frontend.ast.{Decl(..), Expr, Loc}
+import frontend.ast.{Decl(..), Expr, ExternDecl(..), Loc}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
@@ -403,6 +403,7 @@ holdingSource : ReplHost ->
   LibraryModule ->
   <IO> Result (List String) ReplSession
 holdingSource host state m = do
+  _ <- refuseForeign m.libraryDecls
   input <- resolveHinted host (prepareModule state m)
   (typed, built) <- compiled host state input
   accepted <- oneLine
@@ -411,6 +412,22 @@ holdingSource host state m = do
       built.object
       typed.published)
   Ok (linkedWith built.instances built.identity accepted)
+
+-- An `extern` outside the standard library is a foreign function, and the VM
+-- the session runs on calls none.
+refuseForeign : List Decl -> Result (List String) Unit
+refuseForeign decls = match filterMap foreignName decls
+  [] => Ok ()
+  names => Err (map foreignRefusal names)
+
+foreignName : Decl -> Option String
+foreignName (DExtern d) = Some d.edName
+foreignName (DAttrib _ inner) = foreignName inner
+foreignName _ = None
+
+foreignRefusal : String -> String
+foreignRefusal name =
+  "`\{name}` is a foreign function, and the REPL calls no C or JavaScript; declare it in a file and build the program that uses it with `medaka build`"
 
 -- The line of the value [name] an input declared with [scheme]. A method's
 -- published scheme leaves its interface's constraint out, so its line is the
@@ -439,6 +456,7 @@ declare : ReplHost ->
   List Decl ->
   <IO> Result (List String) (ReplSession, List String)
 declare host state source parsed = do
+  _ <- refuseForeign parsed
   input <- resolveHinted host (prepareInput state source parsed)
   (typed, built) <- compiled host state input
   accepted <- oneLine

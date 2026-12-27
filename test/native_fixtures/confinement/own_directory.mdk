@@ -1,0 +1,73 @@
+-- A pattern admits its own directory: a program can look at the directory,
+-- and make it when it is absent. A link above it is followed when the pattern
+-- is read, and the pattern's own text still names the directory. As an entry
+-- the directory is its name in the one that holds it, and a link at that name
+-- is another entry, which the pattern does not admit. Where the pattern's
+-- name is a link to a file, the pattern's text names the link and not the
+-- file, for a read and a write too. A path that ends in `/` names a
+-- directory, so a write to it makes no file, whatever is there; one that
+-- ends in `.` is looked up, and fails as the lookup does.
+-- An OS error prints as `Err (host)`: each engine words it its own way.
+-- run.sh builds the tree: link -> cfg, cfg/sub is a directory, cfg/a.txt a
+-- file, and cfg/out -> ../secret.txt.
+import string.{contains}
+import fs.{errCode}
+
+look : String -> <FileRead "link/sub/*"> String
+look leaf = isLink (isSymlink ("link/sub/" ++ leaf))
+
+listed : String -> <FileRead "link/sub/*"> String
+listed leaf = said (listDir ("link/sub/" ++ leaf))
+
+present : String -> <FileRead "link/sub/*"> Bool
+present leaf = pathEntryExists ("link/sub/" ++ leaf)
+
+make : String -> <FileWrite "link/made/*"> List String
+make leaf = [
+  said (makeDir ("link/made/" ++ leaf)),
+  said (writeFile ("link/made/" ++ leaf ++ "a.txt") "a"),
+  said (removeFile ("link/made/" ++ leaf ++ "a.txt")),
+  said (removeDir ("link/made/" ++ leaf)),
+]
+
+entry : Unit -> <FileRead "link/sub/*"> String
+entry () = "\{isLink (isSymlink "link/sub")}, \{pathEntryExists "link/sub"}"
+
+makeEntry : Unit -> <FileWrite "link/made/*"> List String
+makeEntry () = [said (makeDir "link/made"), said (removeDir "link/made")]
+
+theLink : Unit -> <FileRead "link/*"> String
+theLink () = isLink (isSymlink "link")
+
+readAtLink : Unit -> <FileRead "cfg/out/*"> String
+readAtLink () = said (readFile "cfg/out")
+
+writeAtLink : Unit -> <FileWrite "cfg/out/*"> String
+writeAtLink () = said (writeFile "cfg/out" "pwned")
+
+writeCfg : String -> <FileWrite "cfg/*"> Result String Unit
+writeCfg leaf = writeFile ("cfg/" ++ leaf) "x"
+
+isLink : Result String Bool -> String
+isLink (Ok True) = "a link"
+isLink (Ok False) = "no link"
+isLink failed = said failed
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if contains "the granted authority" e then "Err \{e}" else "Err (host)"
+
+main =
+  println "the directory: \{look ""}, \{listed ""}, \{present ""}"
+  println "made and removed: \{make ""}"
+  println "as an entry: \{entry ()}, \{makeEntry ()}"
+  println "the link at its name: \{theLink ()}"
+  println "a link to a file, read: \{readAtLink ()}"
+  println "a link to a file, written: \{writeAtLink ()}"
+  println "a write to a directory: \{result errCode (_ => "Ok") (writeCfg "sub/")}"
+  println "a write to an absent one: \{said (writeCfg "absent/")}"
+  println "a write to a file as one: \{result errCode (_ => "Ok") (writeCfg "a.txt/")}"
+  println "a write through `.`: \{result errCode (_ => "Ok") (writeCfg "a.txt/.")}, \{result errCode (_ => "Ok") (writeCfg "absent/.")}"
+  println "cfg/a.txt holds: \{resultOr "?" (readFile "cfg/a.txt")}"
+  println "cfg/absent exists: \{pathEntryExists "cfg/absent"}"

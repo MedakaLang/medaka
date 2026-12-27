@@ -124,6 +124,17 @@ import frontend.visibility.{
 }
 import list.{drop, findMap, last}
 import eval.u64_halves as H
+import eval.file_place.{
+  Held,
+  Said(..),
+  Authority(..),
+  Judged(..),
+  heldElement,
+  judge,
+  pathComponents,
+  appendComponent,
+  pathMax,
+}
 import u64 as U64
 import support.opcount.{opBump}
 -- #1292: the ctor-collision rename the module drivers apply before seeding the
@@ -2944,18 +2955,22 @@ grantedCopy f = VPrim
             False
             (map unString grants)
             (unString dst))
-            None => f src dst
-            Some msg => refusedCopy src msg
+            Goes => f src dst
+            RefusedWith msg => refusedCopy src (tokenErr "ENOTCAPABLE" msg)
+            FailsWith token said =>
+              refusedCopy src (tokenErr token "\{unString dst}: \{said}")
         _ => panic "file extern: the granted authority is not a List")))))
 
 -- An `Err` whose text begins with its token, as the native runtime builds it.
 tokenErr : String -> String -> Value e
 tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
 
-refusedCopy : Value <IO> -> String -> <IO> Value <IO>
-refusedCopy (VString src) msg = match hashFile src
+-- A copy whose destination is not written answers [answer], unless the
+-- source cannot be read: the runtime opens the source first.
+refusedCopy : Value <IO> -> Value <IO> -> <IO> Value <IO>
+refusedCopy (VString src) answer = match hashFile src
   Err err => VCon "Err" [VString err]
-  Ok _ => tokenErr "ENOTCAPABLE" msg
+  Ok _ => answer
 refusedCopy _ _ = panic "copyFileRaw: expected String String"
 
 -- How a file extern resolves its path and reports a refusal: through the last
@@ -2988,11 +3003,17 @@ asEvaluator work =
   result
 
 -- The bounds in force, innermost first: whether each bounds writes, its
--- elements as written, and the files those named when it was entered.  It keeps
+-- elements as written, and the files those named when it was entered, as a
+-- canonical form compares them and as a place is found under them.  It keeps
 -- naming them, so that a link put at one of the names afterwards does not move
 -- the bound.
-fileBounds : Ref (List (Bool, List String, List ElementForm))
+fileBounds : Ref (List (Bool, List String, List ElementForm, List Held))
 fileBounds = Ref []
+
+-- The working directory by its canonical path, which is how the native
+-- runtime reads it.
+workingDir : Unit -> <FileRead | e> Option String
+workingDir _ = toOption (canonicalizePath ".")
 
 -- Entering a bound that is already in force changes nothing: it keeps the
 -- forms it was entered with (EFFECTS-SEMANTICS §2.3).
@@ -3002,11 +3023,13 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   let grant = match g
     VList elems => map unString elems
     _ => panic "file bound: the authority is not a List"
-  if any ((w, held, _) => w == write && held == grant) saved then
+  if any ((w, held, _, _) => w == write && held == grant) saved then
     apply thunk VUnit
   else
     let forms = asEvaluator (_ => map (resolveElement True) grant)
-    fileBounds := (write, grant, forms) :: saved
+    let held =
+      asEvaluator (_ => map (heldElement canonPath (workingDir ())) grant)
+    fileBounds := (write, grant, forms, held) :: saved
     let result = apply thunk VUnit
     fileBounds := saved
     result))
@@ -3061,34 +3084,87 @@ confinedBy write mode elems path k =
       name /= "." && not (endsWith "/" name || endsWith "/." name)
     _ => False
   match confineFileBounds write entry (map unString elems) (unString path)
-    None => k ()
-    Some msg => match mode
+    Goes => k ()
+    RefusedWith msg => match mode
       Presence _ => runtimePanic EPanic msg
       _ => tokenErr "ENOTCAPABLE" msg
+    -- Nothing is found by a path the host could not walk.
+    FailsWith token said => match mode
+      Presence _ => VBool False
+      _ => tokenErr token "\{unString path}: \{said}"
+
+-- What the check says of a file call: it goes on, it is refused with a
+-- message, or it fails with the host's own token and what the host says.
+data Confined = Goes | RefusedWith String | FailsWith String String
 
 confineFileBounds : Bool ->
   Bool ->
   List String ->
   String ->
-  <FileRead, FileWrite | e> Option String
-confineFileBounds write entry grant path =
-  if isEmptyL grant && isEmptyL fileBounds.value then
-    None
-  else
-    asEvaluator
-      (_ => match if isEmptyL grant then None else confinePath entry grant path
-        Some msg => Some msg
-        None => confineEnclosing write entry path fileBounds.value)
+  <FileRead, FileWrite | e> Confined
+confineFileBounds write entry grant path = asEvaluator
+  (_ =>
+    let asked = authorities write grant
+    -- With no grant and no bound of the call's kind, nothing judges the call.
+    if isEmptyL asked then
+      Goes
+    else match judge path entry asked
+      Admitted => Goes
+      ByCanonical => refusal (confineCanonical write entry grant path)
+      Refused elems why => RefusedWith (refusalText path elems why)
+      HostFailed token said => FailsWith token said)
+
+-- The call's own grant, its elements read now, and then the bounds of the
+-- kind from the innermost out: the order `mdk_judge` asks them in.
+authorities : Bool -> List String -> <FileRead | e> List Authority
+authorities write grant =
+  let cwd = workingDir ()
+  let own =
+    if isEmptyL grant then
+      []
+    else
+      [Authority grant (map (heldElement canonPath cwd) grant) True]
+  let bounds =
+    filterMap
+      ((mode, elems, _, held) =>
+        if mode == write && isNonEmptyL elems then
+          Some (Authority elems held False)
+        else
+          None)
+      fileBounds.value
+  own ++ bounds
+
+refusalText : String -> List String -> Said -> String
+refusalText path elems why =
+  let grant = joinWith ", " (map (s => "\"\{s}\"") elems)
+  match why
+    Dangling =>
+      "\{path} cannot be resolved to a real path, so the granted authority [\{grant}] cannot admit it"
+    Inexact =>
+      "\{path} resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority [\{grant}] cannot admit it"
+    _ => "\{path} is outside the granted authority [\{grant}]"
+
+-- `mdk_confine_canonical`: a path under /proc, or one of the names /dev has
+-- for the process's own descriptors, is judged by its canonical form.
+confineCanonical : Bool ->
+  Bool ->
+  List String ->
+  String ->
+  <FileRead | e> Option String
+confineCanonical write entry grant path =
+  match if isEmptyL grant then None else confinePath entry grant path
+    Some msg => Some msg
+    None => confineEnclosing write entry path fileBounds.value
 
 confineEnclosing : Bool ->
   Bool ->
   String ->
-  List (Bool, List String, List ElementForm) ->
+  List (Bool, List String, List ElementForm, List Held) ->
   <FileRead | e> Option String
 confineEnclosing write entry path modes0 = go modes0
   where
     go [] = None
-    go ((mode, grant, forms) :: rest) =
+    go ((mode, grant, forms, _) :: rest) =
       let refused =
         if mode == write && isNonEmptyL grant then
           confineForms entry grant forms path
@@ -3180,10 +3256,6 @@ begins : Option String -> String -> Bool
 begins (Some prefix) text = startsWith prefix text
 begins None _ = False
 
--- Components of a path split on `/`, with the empty and `.` ones dropped.
-pathComponents : String -> List String
-pathComponents p = filterList (c => c /= "" && c /= ".") (splitOnChar '/' p)
-
 -- `/` or `.` followed by the components, joined by `/`.
 joinComponents : Bool -> List String -> String
 joinComponents absolute cs =
@@ -3191,9 +3263,6 @@ joinComponents absolute cs =
   match cs
     [] => base
     _ => if absolute then "/" ++ joinWith "/" cs else "./" ++ joinWith "/" cs
-
-appendComponent : String -> String -> String
-appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
 -- realpath(3) of an existing path, or None when the path does not exist or
 -- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
@@ -3215,11 +3284,6 @@ namesEntry : String -> Bool
 namesEntry p = match reverseL (splitOnChar '/' p)
   leaf :: _ => leaf /= "" && leaf /= "."
   [] => False
-
--- The longest path `mdk_canon_path` (runtime/medaka_rt.c) canonicalizes is one
--- byte short of PATH_MAX.
-pathMax : Int
-pathMax = 4096
 
 -- The canonical form of a path, or None when it has none.  In entry mode the
 -- last component is appended to its directory's canonical form unresolved,
@@ -5586,10 +5650,32 @@ streamConfined write (VList elems) path k =
 streamConfined _ _ _ _ =
   panic "file stream: the granted authority is not a List"
 
-streamAnswer : Option String -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-streamAnswer None k = k ()
-streamAnswer (Some message) _ =
+streamAnswer : Confined -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamAnswer Goes k = k ()
+streamAnswer (RefusedWith message) _ =
   VCon "Err" [VTuple [VInt notCapableKind, VString message]]
+streamAnswer (FailsWith token said) _ =
+  let kind = fileErrorKind token
+  -- As `mdk_file_error`: an error of no kind of its own keeps its token.
+  let message = if kind == 7 then "\{token}: \{said}" else said
+  VCon "Err" [VTuple [VInt kind, VString message]]
+
+refusal : Option String -> Confined
+refusal (Some message) = RefusedWith message
+refusal None = Goes
+
+-- `mdk_file_error_kind`, by the token of the host's error.
+fileErrorKind : String -> Int
+fileErrorKind "ENOENT" = 1
+fileErrorKind "EACCES" = 2
+fileErrorKind "EPERM" = 2
+fileErrorKind "EEXIST" = 3
+fileErrorKind "EINVAL" = einvalKind
+fileErrorKind "EOVERFLOW" = einvalKind
+fileErrorKind "EISDIR" = 5
+fileErrorKind "EBADF" = 6
+fileErrorKind "ENOTDIR" = 8
+fileErrorKind _ = 7
 
 -- The canonical path each open stream had when it was opened, by its token, or
 -- `None` for one whose path has no canonical form.
@@ -5610,9 +5696,10 @@ openedStream _ refused = refused
 -- An operation on an open stream.  The name given may since stand for another
 -- file, so the grant and the bounds must admit both what it names now and the
 -- path the stream was opened at, as `mdk_file_stream_check`
--- (runtime/medaka_rt.c) requires.  A handle no longer open is asked of the
--- host before any path is judged, as the runtime asks: it holds no such stream,
--- so it reaches no file and answers what the handle is.
+-- (runtime/medaka_rt.c) requires.  Both are judged by the canonical form: the
+-- file is already open, and no call is made by the name.  A handle no longer
+-- open is asked of the host before any path is judged, as the runtime asks: it
+-- holds no such stream, so it reaches no file and answers what the handle is.
 grantedStream : Bool ->
   (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
   Value <IO>
@@ -5620,8 +5707,23 @@ grantedStream write f = VPrim (a => VPrim (b => VPrim (c => VPrim (g =>
   if not (streamIsOpen b) then
     f a b c
   else
-    streamConfined write g a (_ => streamAnswer (openedOutside write g b) (_ =>
+    streamNamed write g a (_ => streamAnswer (refusal
+      (openedOutside write g b)) (_ =>
       f a b c))))))
+
+streamNamed : Bool ->
+  Value <IO> ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+streamNamed write (VList elems) path k =
+  if holdsNul path then
+    nulStreamErr
+  else
+    let named = asEvaluator (_ =>
+      confineCanonical write False (map unString elems) (unString path))
+    streamAnswer (refusal named) k
+streamNamed _ _ _ _ = panic "file stream: the granted authority is not a List"
 
 streamIsOpen : Value <IO> -> Bool
 streamIsOpen (VInt token) = HM.has token streamPaths
@@ -5645,7 +5747,7 @@ canonAdmitted write grant canon =
   let admitted held = isEmptyL held || anyList (formAdmits False canon) held
   admitted forms
     && allList
-      ((mode, _, held) => mode /= write || admitted held)
+      ((mode, _, held, _) => mode /= write || admitted held)
       fileBounds.value
 
 grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>

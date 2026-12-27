@@ -1,5 +1,5 @@
 # META
-source_lines=1510
+source_lines=1527
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -625,6 +625,23 @@ extern ioPoll : Array Int ->
   Array Int ->
   Int ->
   <Clock> Result String (Array Int)
+
+-- The two primitives under the wait of `async.run`. The runtime keeps a set of
+-- waits from one call to the next, so that a call costs what is ready and not
+-- what waits. Internal, because a set is named by a number that a later set can
+-- have once this one has ended.
+
+-- | One wait on the descriptors of a set, where `0` makes a new set, for the
+-- timeout in milliseconds that `ioPoll` takes. The array holds three numbers for each change to the set, in
+-- order: a slot the caller chose, a descriptor and an interest, as `ioPoll` has
+-- them, or an interest of `0` to end the waits of the slot. The answer is the
+-- number of the set, then each slot with a wait that is satisfied, whose waits
+-- have then ended. A call can answer before its timeout with no slot. It is a
+-- timed wait, charged as the clock.
+extern ioWatch : Int -> Array Int -> Int -> <Clock> Result String (Array Int)
+
+-- | Ends a set of waits and gives back what the runtime holds for it.
+extern ioWatchEnd : Int -> <Clock> Unit
 
 -- | Switches a connection's non-blocking mode on or off.
 extern netSetNonblock : Socket h -> Bool -> <Net h> Result String Unit
@@ -1617,6 +1634,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "signalPendingRaw" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyEffect ("Signal") None (TyCon "Int")))))
 (DExtern false "signalUnwatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyCon "Unit"))))
 (DExtern false "ioPoll" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DExtern false "ioWatch" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DExtern false "ioWatchEnd" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "netSetNonblock" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netSetNonblockListener" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netTryAccept" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Socket") (TyVar "a")))))))
@@ -1900,6 +1919,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "signalPendingRaw" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyEffect ("Signal") None (TyCon "Int")))))
 (DExtern false "signalUnwatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyCon "Unit"))))
 (DExtern false "ioPoll" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DExtern false "ioWatch" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
+(DExtern false "ioWatchEnd" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "netSetNonblock" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netSetNonblockListener" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netTryAccept" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Socket") (TyVar "a")))))))

@@ -1,0 +1,11 @@
+-- A link's target is bytes, and a name in it that is not UTF-8 is not the name
+-- U+FFFD. run.sh installs lossy/in/t -> <FE>, lossy/in/<FE> -> ../../cfg/sub,
+-- which leads out of in/, and a directory lossy/in/<U+FFFD>, and runs this
+-- from lossy. The path below leads to cfg/a.txt. With the target of `t` taken
+-- as text it would seem to lead to in/a.txt.
+readIn : String -> <FileRead "in/*"> Result String String
+readIn p = readFile ("in/" ++ p)
+
+main = match readIn "t/../a.txt"
+  Ok s => println "through the link: Ok \{s}"
+  Err e => println "through the link: Err \{e}"

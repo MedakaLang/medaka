@@ -1,6 +1,6 @@
 -- A call runs inside the file bound of the row it is called at, whatever its
 -- function was stored in first.  `reader` may read through cfg/link by its own
--- row, and `main` may read outdir/, so only the row of each call can refuse.
+-- row, and `main` may read any file, so only the row of each call can refuse.
 -- run.sh installs cfg/link -> ../outdir/sub.
 import async.{liftIO, run}
 
@@ -33,7 +33,7 @@ later () = deferThen (liftIO reader)
 -- The row's tail is `tailed`'s caller's to choose.
 tailed () = (reader : Unit -> <FileRead "cfg/*" | e> Read) ()
 
-outer : Unit -> <FileRead "outdir/*"> Read
+outer : Unit -> <FileRead> Read
 outer () = readFile "outdir/sub/a.txt"
 
 main =

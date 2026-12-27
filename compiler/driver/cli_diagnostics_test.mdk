@@ -683,6 +683,28 @@ test "a goal on a type whose stdlib module is not imported names the module" =
       "an interface the module has no impl of",
       helps (user "" "(_ => True) (x ++ y)") [],
     ),
+    (
+      "a literal at a fixed-width type",
+      helps
+        [
+          (
+            "main.mdk",
+            "three : Unit -> U32\nthree () = 3\n\nmain = println \"x\"\n",
+          ),
+        ]
+        ["import `u32`, which declares `impl Num U32`"],
+    ),
+    (
+      "a literal at a type no import makes numeric",
+      helps
+        [
+          (
+            "main.mdk",
+            "three : Unit -> Bool\nthree () = 3\n\nmain = println \"x\"\n",
+          ),
+        ]
+        [],
+    ),
   ]
 
 -- ── one report for a cycle or an overlap ──────────────────────────────────

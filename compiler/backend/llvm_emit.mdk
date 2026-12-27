@@ -3523,7 +3523,7 @@ emitFfiCall e env fname args = match ffiSigOf e fname
       -- Marshal, call, THEN copy back (§2.4, #2164), then hand the result on.
       -- The order is the whole point: a copy-back emitted before the call would
       -- restore the pre-call words over whatever C wrote.
-      let (cargs, abufs) = ffiMarshalOut e ptys argOps
+      let (cargs, abufs) = ffiMarshalOut e [] ptys argOps
       let r = ffiEmitCall e (ffiSymOf e fname) rty cargs
       ffiArrayCopyBack e abufs
       r
@@ -3531,7 +3531,8 @@ emitFfiCall e env fname args = match ffiSigOf e fname
 -- Medaka → C, per argument (FFI-ABI.md §2, outbound half).  Returns the
 -- `(<ctype>, <operand>)` list for the call instruction, PLUS the §2.4 copy-back
 -- worklist: one `(live Medaka array cell operand, outbound buffer pointer)` pair
--- per `Array` parameter, in argument order.
+-- per `Array` parameter, in argument order.  `outs` is the pairs of the arguments
+-- before these.
 --
 -- The pairs are RETURNED rather than recomputed by a second pass, because
 -- `ffiArrayIntOut` does not merely name the buffer — it EMITS the out-copy call
@@ -3542,56 +3543,57 @@ emitFfiCall e env fname args = match ffiSigOf e fname
 -- effect, so binding the recursive result first would emit the later arguments'
 -- setup ahead of the earlier ones'.
 ffiMarshalOut : Emit ->
+  List (String, String) ->
   List String ->
   List String ->
   (List (String, String), List (String, String))
-ffiMarshalOut _ [] _ = ([], [])
-ffiMarshalOut _ _ [] = ([], [])
+ffiMarshalOut _ _ [] _ = ([], [])
+ffiMarshalOut _ _ _ [] = ([], [])
 -- §2.6: marshals to nothing.  The argument EXPRESSION was already emitted (by
 -- `emitArgs`, above) so its effects still happen; only the operand is dropped.
-ffiMarshalOut e ("Unit" :: ts) (_ :: rest) = ffiMarshalOut e ts rest
+ffiMarshalOut e outs ("Unit" :: ts) (_ :: rest) = ffiMarshalOut e outs ts rest
 -- §2.2: the C side receives the unboxed `double`, never the `{header, double}`
 -- cell pointer — boxing is a backend-internal representation choice that must not
 -- leak across an ABI whose other side has no concept of a Medaka heap cell.
-ffiMarshalOut e ("Float" :: ts) (a :: rest) =
+ffiMarshalOut e outs ("Float" :: ts) (a :: rest) =
   let c = ("double", unboxFloat e a)
-  let (cs, bufs) = ffiMarshalOut e ts rest
+  let (cs, bufs) = ffiMarshalOut e outs ts rest
   (c :: cs, bufs)
-ffiMarshalOut e ("String" :: ts) (a :: rest) =
+ffiMarshalOut e outs ("String" :: ts) (a :: rest) =
   let c = ("ptr", ffiStrBytes e a)
-  let (cs, bufs) = ffiMarshalOut e ts rest
+  let (cs, bufs) = ffiMarshalOut e outs ts rest
   (c :: cs, bufs)
 -- §2.4: the outbound copy, and the buffer it allocated joins the copy-back
 -- worklist paired with the LIVE cell it was copied from.
-ffiMarshalOut e ("Array" :: ts) (a :: rest) =
-  let buf = ffiArrayIntOut e a
-  let (cs, bufs) = ffiMarshalOut e ts rest
+ffiMarshalOut e outs ("Array" :: ts) (a :: rest) =
+  let buf = ffiArrayIntOut e outs a
+  let (cs, bufs) = ffiMarshalOut e ((a, buf) :: outs) ts rest
   (("ptr", buf) :: cs, (a, buf) :: bufs)
 -- §2.1b: a tagged fixed-width value is in its type's range by construction, so
 -- narrowing the untagged word to the C type loses nothing; `U64`/`I64` hand C
 -- the cell's payload.
-ffiMarshalOut e (t :: ts) (a :: rest)
+ffiMarshalOut e outs (t :: ts) (a :: rest)
   | isSome (ffiNarrowTy t) =
     let n = freshReg e
     emit e "  \{n} = trunc i64 \{untagInt e a} to \{ffiNarrowBits t}"
     let c = (optionOr "i64" (ffiNarrowTy t), n)
-    let (cs, bufs) = ffiMarshalOut e ts rest
+    let (cs, bufs) = ffiMarshalOut e outs ts rest
     (c :: cs, bufs)
   | isBoxed64Head t =
     let c = ("i64", unboxU64 e a)
-    let (cs, bufs) = ffiMarshalOut e ts rest
+    let (cs, bufs) = ffiMarshalOut e outs ts rest
     (c :: cs, bufs)
 -- §2.1: `Int`/`Bool`/`Char` are immediates — `ashr 1` to the plain C scalar.
-ffiMarshalOut e (t :: ts) (a :: rest)
+ffiMarshalOut e outs (t :: ts) (a :: rest)
   | ffiCrossableHead t =
     let c = ("i64", untagInt e a)
-    let (cs, bufs) = ffiMarshalOut e ts rest
+    let (cs, bufs) = ffiMarshalOut e outs ts rest
     (c :: cs, bufs)
   | otherwise =
     gapU
       e
       "non-crossable parameter type '\{t}' reached the FFI lowering (compiler/FFI-ABI.md section 1)"
-    ffiMarshalOut e ts rest
+    ffiMarshalOut e outs ts rest
 
 -- §2.3 Medaka → C: a BORROWED `const char*` into the String cell's own inline
 -- payload — `{i64 tag, i64 byte_len, i64 cp_count, bytes…, '\0'}` (`mdk_str_lit`,
@@ -3613,10 +3615,30 @@ ffiStrBytes e v =
 -- buffer and copies.  The C side gets NO length channel here (§2.4 specifies a
 -- flat `int64_t*`); a C function that needs the length takes it as its own
 -- explicit `Int` parameter, author-written — see the report's Notes.
-ffiArrayIntOut : Emit -> String -> String
-ffiArrayIntOut e v =
+--
+-- An array given twice crosses as one buffer: with a buffer each, the copy-back
+-- of the second would write the old elements over what C wrote through the first.
+-- `outs` is the array arguments before this one, with their buffers.
+ffiArrayIntOut : Emit -> List (String, String) -> String -> String
+ffiArrayIntOut e [] v =
   let p = freshReg e
   emit e (rtLine e p "ptr" "mdk_ffi_array_int_out" (i64Ops [v]))
+  p
+ffiArrayIntOut e outs v =
+  let shared = fold (ffiSharedBuffer e v) "null" outs
+  let p = freshReg e
+  emit
+    e
+    (rtLine e p "ptr" "mdk_ffi_array_int_shared" [("i64", v), ("ptr", shared)])
+  p
+
+-- The buffer of the array argument [a] when it is the array [v], else [found].
+ffiSharedBuffer : Emit -> String -> String -> (String, String) -> String
+ffiSharedBuffer e v found (a, buf) =
+  let same = freshReg e
+  emit e "  \{same} = icmp eq i64 \{v}, \{a}"
+  let p = freshReg e
+  emit e "  \{p} = select i1 \{same}, ptr \{buf}, ptr \{found}"
   p
 
 -- §2.4 C → Medaka, the COPY-BACK (#2164).  Emitted AFTER the call instruction,
