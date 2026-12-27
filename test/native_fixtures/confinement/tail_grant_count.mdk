@@ -1,0 +1,24 @@
+-- A function whose row has a narrow file element beside a row variable enters
+-- its joined bound once: this many turns need the self-call to stay a tail
+-- call (EFFECTS-SEMANTICS §2.3).
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+count : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+count n f =
+  if n <= 0 then
+    shown (readFile "cfg/a.txt") ++ " | " ++ f ()
+  else
+    count (n - 1) f
+
+viaCount : (Unit -> <e> String) -> <FileRead | e> String
+viaCount f = count 1000000 f
+
+other : Unit -> <FileRead "other/*"> String
+other () = shown (readFile "other/cfg/a.txt")
+
+main : <FileRead, Stdout> Unit
+main =
+  println ("direct: " ++ count 1000000 other)
+  println ("forwarded: " ++ viaCount other)

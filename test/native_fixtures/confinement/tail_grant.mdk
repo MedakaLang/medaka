@@ -1,0 +1,98 @@
+-- A row `<A | e>` is bounded by A joined with what `e` stands for at the call,
+-- which the caller supplies (EFFECTS-SEMANTICS §2.3).  run.sh installs
+-- cfg/link -> ../outdir/sub, so a read through it is in `cfg/*` only by its text.
+import file.{readLine, withReader}
+
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+-- The function's own call at a closed row.
+own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+-- Its own call inside a call that also runs the callback.
+readIn : (p : String) -> (String -> <r> String) -> <FileRead p | r> String
+readIn p k = match readFile p
+  Ok s => k s
+  Err e => "Err \{e}"
+
+mixed : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+mixed f = readIn "cfg/link/a.txt" (s => s ++ " | " ++ f ())
+
+-- The same through the library's reader.
+config : (String -> <e> String) -> <FileRead "cfg/*" | e> String
+config k = match withReader "cfg/link/a.txt" (r => match readLine r
+  Ok (Some line) => Ok (k line)
+  Ok None => Ok (k "")
+  Err e => Err e)
+  Ok s => s
+  Err e => "Err \{e}"
+
+-- A local function that reads and then runs the callback.
+local : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+local f = go "a.txt"
+  where
+    go n = shown (readFile ("cfg/link/" ++ n)) ++ " | " ++ f ()
+
+-- No link: the callback reads where the function may not.
+inside : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+inside f = readIn "cfg/a.txt" (s => s ++ " | " ++ f ())
+
+none : Unit -> String
+none () = "none"
+
+other : Unit -> <FileRead "other/*"> String
+other () = shown (readFile "other/cfg/a.txt")
+
+whole : Unit -> <FileRead> String
+whole () = shown (readFile "other/cfg/a.txt")
+
+-- Each caller's row is wider than the function's, so its own call is no bound.
+viaOwn : (Unit -> <e> String) -> <FileRead | e> String
+viaOwn f = own f
+
+viaMixed : (Unit -> <e> String) -> <FileRead | e> String
+viaMixed f = mixed f
+
+viaConfig : (String -> <e> String) -> <FileRead | e> String
+viaConfig k = config k
+
+viaLocal : (Unit -> <e> String) -> <FileRead | e> String
+viaLocal f = local f
+
+viaInside : (Unit -> <e> String) -> <FileRead | e> String
+viaInside f = inside f
+
+-- Two callers between, a value and a partial application.
+twice : (Unit -> <e> String) -> <FileRead | e> String
+twice f = viaOwn f
+
+asValue : (Unit -> <e> String) -> <FileRead | e> String
+asValue f =
+  let g = own
+  g f
+
+applied : ((Unit -> <e> String) -> <r> String) ->
+  (Unit -> <e> String) ->
+  <r> String
+applied g f = g f
+
+viaApplied : (Unit -> <e> String) -> <FileRead | e> String
+viaApplied f = applied own f
+
+main : <FileRead, Stdout> Unit
+main =
+  println ("own: " ++ own none)
+  println ("own, forwarded: " ++ viaOwn none)
+  println ("own, other: " ++ viaOwn other)
+  println ("own, twice: " ++ twice other)
+  println ("own, value: " ++ asValue other)
+  println ("own, applied: " ++ viaApplied other)
+  println ("mixed: " ++ viaMixed none)
+  println ("mixed, other: " ++ viaMixed other)
+  println ("config: " ++ viaConfig (s => s))
+  println ("local: " ++ viaLocal other)
+  println ("inside, other: " ++ inside other)
+  println ("inside, forwarded: " ++ viaInside other)
+  println ("whole callback: " ++ viaOwn whole)

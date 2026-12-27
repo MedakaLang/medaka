@@ -637,8 +637,8 @@ inferGrantedAt env name ev =
     else
       inferDictAt env name ev
   match st.gsLastInst.value
-    Some (scheme, subst) =>
-      recordGrantOcc env.teDyn.dcModule name ev scheme subst
+    Some (scheme, subst, rows) =>
+      recordGrantOcc env.teDyn.dcModule name ev scheme subst rows
     None => ()
   t
 

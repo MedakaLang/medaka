@@ -3430,8 +3430,11 @@ instantiateValueTracked : ModuleCtx ->
 instantiateValueTracked mctx name scheme =
   let inst = instantiateMethodTracked mctx scheme
   let _ = forceInstantiation mctx name inst
-  mctx.mcGraph.graphRun.grants.gsLastInst :=
-    Some (scheme, inst.mtiSubstitution.misAuthSubst)
+  mctx.mcGraph.graphRun.grants.gsLastInst := Some (
+    scheme,
+    inst.mtiSubstitution.misAuthSubst,
+    inst.mtiSubstitution.misEffectSubst,
+  )
   inst
 
 -- pair each declared slot with the argument vector its signature recorded.  The vector

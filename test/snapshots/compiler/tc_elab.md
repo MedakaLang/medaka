@@ -1,5 +1,5 @@
 # META
-source_lines=2073
+source_lines=2190
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -84,7 +84,10 @@ import types.tc_shadow.{
   methodCellOf,
 }
 import types.tc_grants.{
+  boundLabelOf,
   evOrdinal,
+  isTailGrantId,
+  tailGrantId,
   refuseLostFileBounds,
   refuseUnplacedFileBounds,
   fileValueKey,
@@ -145,7 +148,8 @@ import types.effect_authority.{
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.effect_rows.{
-  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
+  Atom, EffRow(..), Effvar, atomAuth, atomLabel, effvarId, narrowFileAtom,
+  rowFlat
 }
 import types.route_key.{
   evDictRoutesIn,
@@ -179,7 +183,6 @@ import support.util.{
   filterList,
   int64Halves,
   isEmptyL,
-  isNonEmptyL,
   listLen,
   splitOnChar,
   preludeModuleId,
@@ -1248,21 +1251,124 @@ grantBody gctx pe body =
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundExpr gctx chain row body =
   let (atoms, tails) = rowFlat row
-  if isNonEmptyL tails then
+  fold
+    (result atom =>
+      if narrowFileAtom atom then match boundGrant gctx chain atom tails
+        Some grant => applyExprs (EVar ("$with" ++ atomLabel atom ++ "Bound")) [
+          grant,
+          ELam [PWild] result,
+        ]
+        None => result
+      else
+        result)
     body
-  else
-    fold
-      (result atom =>
-        let label = atomLabel atom
-        if narrowFileAtom atom then
-          applyExprs (EVar ("$with" ++ label ++ "Bound")) [
-            grantTerm gctx chain (atomAuth atom),
-            ELam [PWild] result,
-          ]
-        else
-          result)
-      body
-      atoms
+    atoms
+
+-- The bound of the narrow [atom] in a row whose tails are [tails]: its own grant,
+-- joined with what each tail stands for at this call, of the atom's label
+-- (EFFECTS-SEMANTICS §2.3).  None: no binder around the row takes a tail's
+-- share, or the join is the whole domain, and nothing is held.
+boundGrant : GraphCtx ->
+  List GrantBinder ->
+  Atom ->
+  List (Ref Effvar) ->
+  Option Expr
+boundGrant gctx chain atom [] = Some (grantTerm gctx chain (atomAuth atom))
+boundGrant gctx chain atom tails = do
+  params <- tailParams gctx chain (atomLabel atom) tails
+  let parts = grantTerm gctx chain (atomAuth atom) :: map EVar params
+  match joinBounds gctx.graphRun.grants parts
+    EListLit [] => None
+    grant => Some grant
+
+-- The parameters that hold the share of [label] of each of [tails], or None when
+-- one of them is the tail of no enclosing binder that takes it.
+tailParams : GraphCtx ->
+  List GrantBinder ->
+  String ->
+  List (Ref Effvar) ->
+  Option (List String)
+tailParams gctx chain label tails0 = go tails0 []
+  where
+    go [] acc = Some (dedup (reverse acc))
+    go (t :: rest) acc =
+      match grantParamFor gctx chain (tailGrantId (effvarId t) label)
+        Some p => go rest (p :: acc)
+        None => None
+
+-- The tail grant of one use: the authority of [label] in the row the tail was
+-- instantiated with.  Its atoms' grants are joined with the shares of the row's
+-- own tails; a tail whose share no enclosing binder takes is the whole domain,
+-- which leaves the callee as it is with no tail grant.
+tailTerm : GraphCtx -> List GrantBinder -> (String, EffRow) -> Expr
+tailTerm gctx chain (label, row) =
+  let (atoms, tails) = rowFlat row
+  let own = filterList (atom => boundLabelOf atom == Some label) atoms
+  match tailParams gctx chain label tails
+    None => EListLit []
+    Some params =>
+      joinBounds
+        gctx.graphRun.grants
+        (map (atom => grantTerm gctx chain (atomAuth atom)) own
+          ++ map EVar params)
+
+-- The join of grants, each of which may be the whole domain when the program
+-- runs: the whole domain if one of them is, the empty authority if there are
+-- none.
+joinBounds : GrantState -> List Expr -> Expr
+joinBounds st parts
+  | any isWholeGrant parts = EListLit []
+  | otherwise = match parts
+    [] => bottomGrant
+    [p] => p
+    _ =>
+      let named = map (namedPart st) parts
+      let operands = map fst named
+      let union = match operands
+        first :: rest => fold (joinShare st) first rest
+        [] => bottomGrant
+      let guarded =
+        fold
+          (acc operand => match operand
+            EVar x => topAbsorbs x acc
+            _ => acc)
+          union
+          operands
+      fold
+        (body (operand, rhs) => match (operand, rhs)
+          (EVar x, Some e) => letFirst x e body
+          _ => body)
+        guarded
+        (reverse named)
+
+isWholeGrant : Expr -> Bool
+isWholeGrant (EListLit []) = True
+isWholeGrant _ = False
+
+-- [held] joined with [more], a part of a bound.  A named part is most often the
+-- empty authority, the share of a callback that performs nothing of the label,
+-- and then the join is [held] as it stands: that case walks no list.
+joinShare : GrantState -> Expr -> Expr -> Expr
+joinShare st held (more@(EVar _)) =
+  let kept = freshGrantName st ()
+  let h = freshGrantName st ()
+  let isEmptyH =
+    EAnnot (EBinOp "==" (EVar h) (ELit (LString "")) unwrittenOp) stringTag
+  letFirst
+    kept
+    held
+    (EMatch more [
+      Arm (PCons (grantPat h) (PList [])) [GBool isEmptyH] (EVar kept),
+      Arm PWild [] (joinGrantsWith True st (EVar kept) more),
+    ])
+joinShare st held more = joinGrantsWith True st held more
+
+-- A part of a join as its operand, and the expression to bind the operand to
+-- first when the part is neither a name nor a list of elements.
+namedPart : GrantState -> Expr -> (Expr, Option Expr)
+namedPart _ (e@(EVar _)) = (e, None)
+namedPart _ (e@(EListLit _)) = (e, None)
+namedPart st e = (EVar (freshGrantName st ()), Some e)
 
 -- [body] with every answer it can give put through [answer].  A clause whose guards
 -- can all fail ends in a call that leaves for the next clause, and it has to stay in the
@@ -1317,7 +1423,9 @@ boundAnswers part answer body = optionOrElse (_ => answer body) (go body)
 -- The grant terms of one use, one per authority the callee quantifies.
 grantTerms : GraphCtx -> GrantOcc -> List Expr
 grantTerms gctx occ = match occ.goRecIds
-  [] => map (grantTerm gctx occ.goChain) occ.goCells
+  [] =>
+    map (grantTerm gctx occ.goChain) occ.goCells
+      ++ map (tailTerm gctx occ.goChain) occ.goTails
   ids => map (i => grantIdTerm gctx occ.goChain i) ids
 
 -- The whole domain is the empty list, the empty authority a list holding only the
@@ -1355,7 +1463,12 @@ grantTerm gctx chain a = match authGrantShape a
 -- function can hand a join of its parameters to itself, so a repeated member would
 -- grow the grant on every turn.
 joinGrants : GrantState -> Expr -> Expr -> Expr
-joinGrants st held more =
+joinGrants st held more = joinGrantsWith False st held more
+
+-- [dropEmpty]: the empty element is left out of [more]'s members.  It admits no
+-- path, and stands in a tail grant for a row that names nothing of the label.
+joinGrantsWith : Bool -> GrantState -> Expr -> Expr -> Expr
+joinGrantsWith dropEmpty st held more =
   let keep = freshGrantName st ()
   let has = freshGrantName st ()
   let missing = freshGrantName st ()
@@ -1372,16 +1485,19 @@ joinGrants st held more =
       (ELit (LBool False))
       (EIf isX (ELit (LBool True)) (EApp (call has (EVar x)) (EVar rest)))
   let missingRest = call missing (EVar rest)
-  let missingClause =
-    listWalk
-      []
-      x
-      rest
-      (EListLit [])
-      (EIf
-        (EApp (call has (EVar x)) (EVar keep))
-        missingRest
-        (EBinOp "::" (EVar x) missingRest unwrittenOp))
+  let isEmptyX =
+    EAnnot (EBinOp "==" (EVar x) (ELit (LString "")) unwrittenOp) stringTag
+  let kept =
+    EIf
+      (EApp (call has (EVar x)) (EVar keep))
+      missingRest
+      (EBinOp "::" (EVar x) missingRest unwrittenOp)
+  let missingClause = listWalk
+    []
+    x
+    rest
+    (EListLit [])
+    (if dropEmpty then EIf isEmptyX missingRest kept else kept)
   -- Generated after inference: the list identity supplies the operand
   -- representation that a hidden grant parameter alone cannot carry.
   let union =
@@ -1439,12 +1555,13 @@ topAbsorbs : String -> Expr -> Expr
 topAbsorbs param join =
   EMatch (EVar param) [Arm (PList []) [] (EListLit []), Arm PWild [] join]
 
--- A recursive use forwards its enclosing binder's parameters; one whose binder is
--- not found is the empty authority, as in `grantTerm`.
+-- A recursive use forwards its enclosing binder's parameters; an authority whose
+-- binder is not found is the empty authority, as in `grantTerm`, and a tail grant
+-- whose binder is not found the whole domain, as in `tailTerm`.
 grantIdTerm : GraphCtx -> List GrantBinder -> Int -> Expr
 grantIdTerm gctx chain i = match grantParamFor gctx chain i
   Some p => EVar p
-  None => bottomGrant
+  None => if isTailGrantId i then EListLit [] else bottomGrant
 
 -- The parameter of the innermost enclosing binder that quantifies authority [i].
 grantParamFor : GraphCtx -> List GrantBinder -> Int -> Option String
@@ -2091,13 +2208,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "boundLabelOf" false) (mem "evOrdinal" false) (mem "isTailGrantId" false) (mem "tailGrantId" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" true) (mem "Effvar" false) (mem "atomAuth" false) (mem "atomLabel" false) (mem "effvarId" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
@@ -2106,7 +2223,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "cellEntriesFrom" false) (mem "servedEntriesFrom" false) (mem "setServedArity" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "reverseL" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "reverseL" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
@@ -2307,15 +2424,36 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantBody" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantBody" ((PVar "gctx") (PVar "pe") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "body"))) (DoLet false false (PVar "boundsBySite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsBounds") "value")) (DoExpr (EIf (EApp (EVar "Map.isEmpty") (EVar "boundsBySite")) (EVar "inner") (EBlock (DoLet false false (PVar "st") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (DoLet false false (PVar "held") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "fileValueKey") (EFieldAccess (EFieldAccess (EVar "st") "gsPassingModule") "value")) (EVar "body"))) (ELam ((PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "boundsBySite"))) (ELam ((PVar "bounds")) (EApp (EVar "Some") (ETuple (EVar "key") (EVar "bounds")))))))) (DoExpr (EMatch (EVar "held") (arm (PCon "Some" (PTuple (PVar "key") (PVar "bounds"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsPlacedBodies")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EVar "st") "gsPlacedBodies") "value")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PTuple (PVar "row") (PVar "chain"))) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row"))) (DoExpr (EApp (EApp (EApp (EVar "boundAnswers") (EVar "bound")) (EVar "bound")) (EVar "result")))))) (EVar "inner")) (EVar "bounds"))))) (arm (PCon "None") () (EVar "inner")))))))))
 (DTypeSig false "fileBoundExpr" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "tails")) (EVar "body") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PVar "atom")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "atomLabel") (EVar "atom"))) (DoExpr (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EVar "label")) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))) (EVar "result")))))) (EVar "body")) (EVar "atoms"))))))
+(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EMatch (EApp (EApp (EApp (EApp (EVar "boundGrant") (EVar "gctx")) (EVar "chain")) (EVar "atom")) (EVar "tails")) (arm (PCon "Some" (PVar "grant")) () (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "atomLabel") (EVar "atom"))) (ELit (LString "Bound"))))) (EListLit (EVar "grant") (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result"))))) (arm (PCon "None") () (EVar "result"))) (EVar "result")))) (EVar "body")) (EVar "atoms")))))
+(DTypeSig false "boundGrant" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Option") (TyCon "Expr")))))))
+(DFunDef false "boundGrant" ((PVar "gctx") (PVar "chain") (PVar "atom") (PList)) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom")))))
+(DFunDef false "boundGrant" ((PVar "gctx") (PVar "chain") (PVar "atom") (PVar "tails")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "tailParams") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomLabel") (EVar "atom"))) (EVar "tails"))) (ELam ((PVar "params")) (ELet false (PVar "parts") (EBinOp "::" (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "map") (EVar "EVar")) (EVar "params"))) (EMatch (EApp (EApp (EVar "joinBounds") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "parts")) (arm (PCon "EListLit" (PList)) () (EVar "None")) (arm (PVar "grant") () (EApp (EVar "Some") (EVar "grant"))))))))
+(DTypeSig false "tailParams" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "tailParams" ((PVar "gctx") (PVar "chain") (PVar "label") (PVar "tails0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EApp (EVar "Some") (EApp (EVar "dedup") (EApp (EVar "reverse") (EVar "acc"))))) (clause ((PCons (PVar "t") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EApp (EApp (EVar "tailGrantId") (EApp (EVar "effvarId") (EVar "t"))) (EVar "label"))) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EVar "p") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))))) (EApp (EApp (EVar "go") (EVar "tails0")) (EListLit))))
+(DTypeSig false "tailTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyTuple (TyCon "String") (TyCon "EffRow")) (TyCon "Expr")))))
+(DFunDef false "tailTerm" ((PVar "gctx") (PVar "chain") (PTuple (PVar "label") (PVar "row"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EBinOp "==" (EApp (EVar "boundLabelOf") (EVar "atom")) (EApp (EVar "Some") (EVar "label"))))) (EVar "atoms"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "tailParams") (EVar "gctx")) (EVar "chain")) (EVar "label")) (EVar "tails")) (arm (PCon "None") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EVar "joinBounds") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "atom")) (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))))) (EVar "own")) (EApp (EApp (EVar "map") (EVar "EVar")) (EVar "params")))))))))
+(DTypeSig false "joinBounds" (TyFun (TyCon "GrantState") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
+(DFunDef false "joinBounds" ((PVar "st") (PVar "parts")) (EIf (EApp (EApp (EVar "any") (EVar "isWholeGrant")) (EVar "parts")) (EApp (EVar "EListLit") (EListLit)) (EIf (EVar "otherwise") (EMatch (EVar "parts") (arm (PList) () (EVar "bottomGrant")) (arm (PList (PVar "p")) () (EVar "p")) (arm PWild () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "map") (EApp (EVar "namedPart") (EVar "st"))) (EVar "parts"))) (DoLet false false (PVar "operands") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "named"))) (DoLet false false (PVar "union") (EMatch (EVar "operands") (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EApp (EApp (EVar "fold") (EApp (EVar "joinShare") (EVar "st"))) (EVar "first")) (EVar "rest"))) (arm (PList) () (EVar "bottomGrant")))) (DoLet false false (PVar "guarded") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "operand")) (EMatch (EVar "operand") (arm (PCon "EVar" (PVar "x")) () (EApp (EApp (EVar "topAbsorbs") (EVar "x")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "union")) (EVar "operands"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "body") (PTuple (PVar "operand") (PVar "rhs"))) (EMatch (ETuple (EVar "operand") (EVar "rhs")) (arm (PTuple (PCon "EVar" (PVar "x")) (PCon "Some" (PVar "e"))) () (EApp (EApp (EApp (EVar "letFirst") (EVar "x")) (EVar "e")) (EVar "body"))) (arm PWild () (EVar "body"))))) (EVar "guarded")) (EApp (EVar "reverse") (EVar "named"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isWholeGrant" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isWholeGrant" ((PCon "EListLit" (PList))) (EVar "True"))
+(DFunDef false "isWholeGrant" (PWild) (EVar "False"))
+(DTypeSig false "joinShare" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "joinShare" ((PVar "st") (PVar "held") (PAs "more" (PCon "EVar" PWild))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "h") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "isEmptyH") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "h"))) (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString ""))))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "kept")) (EVar "held")) (EApp (EApp (EVar "EMatch") (EVar "more")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "PCons") (EApp (EVar "grantPat") (EVar "h"))) (EApp (EVar "PList") (EListLit)))) (EListLit (EApp (EVar "GBool") (EVar "isEmptyH")))) (EApp (EVar "EVar") (EVar "kept"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "True")) (EVar "st")) (EApp (EVar "EVar") (EVar "kept"))) (EVar "more")))))))))
+(DFunDef false "joinShare" ((PVar "st") (PVar "held") (PVar "more")) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "True")) (EVar "st")) (EVar "held")) (EVar "more")))
+(DTypeSig false "namedPart" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))))
+(DFunDef false "namedPart" (PWild (PAs "e" (PCon "EVar" PWild))) (ETuple (EVar "e") (EVar "None")))
+(DFunDef false "namedPart" (PWild (PAs "e" (PCon "EListLit" PWild))) (ETuple (EVar "e") (EVar "None")))
+(DFunDef false "namedPart" ((PVar "st") (PVar "e")) (ETuple (EApp (EVar "EVar") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (EApp (EVar "Some") (EVar "e"))))
 (DTypeSig false "boundAnswers" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "boundAnswers" ((PVar "part") (PVar "answer") (PVar "body")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "isFallthrough") (EVar "e")) (EApp (EVar "Some") (EVar "e")) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EApp (EApp (EVar "map") (EApp (EVar "ELoc") (EVar "l"))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EDoOrigin" (PVar "l") (PVar "inner")) () (EApp (EApp (EVar "map") (EApp (EVar "EDoOrigin") (EVar "l"))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "EAnnot") (EVar "x")) (EVar "ty")))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EHeadAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "EHeadAnnot") (EVar "x")) (EVar "ty")))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EIf" (PVar "c") (PVar "t") (PVar "f")) () (EMatch (ETuple (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None")) (arm (PTuple (PVar "t2") (PVar "f2")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "EIf") (EApp (EVar "part") (EVar "c"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "t")))) (EVar "t2"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "f")))) (EVar "f2"))))))) (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EVar "map") (ELam ((PVar "arm")) (EApp (EVar "goArm") (EVar "arm")))) (EVar "arms"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "arm")) (EApp (EVar "isSome") (EApp (EVar "snd") (EVar "arm"))))) (EVar "ended")) (EApp (EVar "Some") (EApp (EApp (EVar "EMatch") (EApp (EVar "part") (EVar "scrut"))) (EApp (EApp (EVar "map") (EVar "boundArm")) (EVar "ended")))) (EVar "None"))))) (arm (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "rhs") (PVar "rest")) () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EVar "p")) (EIf (EVar "r") (EVar "rhs") (EApp (EVar "partOf") (EVar "rhs"))))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "ELetGroup" (PVar "binds") (PVar "rest")) () (EApp (EApp (EVar "map") (EApp (EVar "ELetGroup") (EApp (EApp (EVar "map") (EVar "boundBind")) (EVar "binds")))) (EApp (EVar "go") (EVar "rest")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "goArm" (clause ((PCon "Arm" (PVar "p") (PVar "guards") (PVar "body"))) (ETuple (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "guards")) (EVar "body")) (EApp (EVar "go") (EVar "body"))))) (lgb "boundArm" (clause ((PTuple (PCon "Arm" (PVar "p") (PVar "guards") (PVar "body")) (PVar "ended"))) (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EApp (EApp (EVar "map") (EVar "boundGuard")) (EVar "guards"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "body")))) (EVar "ended"))))) (lgb "boundGuard" (clause ((PCon "GBool" (PVar "c"))) (EApp (EVar "GBool") (EApp (EVar "part") (EVar "c")))) (clause ((PCon "GBind" (PVar "p") (PVar "c"))) (EApp (EApp (EVar "GBind") (EVar "p")) (EApp (EVar "part") (EVar "c"))))) (lgb "boundBind" (clause ((PCon "LetBind" (PVar "x") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "x")) (EApp (EApp (EVar "map") (EVar "boundClause")) (EVar "clauses"))) (EVar "site")) (EVar "bid")))) (lgb "boundClause" (clause ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "FunClause" (PList) (PVar "rhs")) () (EApp (EApp (EVar "FunClause") (EListLit)) (EApp (EVar "partOf") (EVar "rhs")))) (arm PWild () (EVar "clause"))))) (lgb "partOf" (clause ((PVar "rhs")) (EIf (EApp (EVar "isLambda") (EVar "rhs")) (EVar "rhs") (EApp (EVar "part") (EVar "rhs")))))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "body")))) (EApp (EVar "go") (EVar "body")))))
 (DTypeSig false "grantTerms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GrantOcc") (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EApp (EApp (EVar "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells"))) (arm (PVar "ids") () (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
+(DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "tailTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goTails")))) (arm (PVar "ids") () (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
 (DTypeSig false "grantTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Authority") (TyCon "Expr")))))
 (DFunDef false "grantTerm" ((PVar "gctx") (PVar "chain") (PVar "a")) (EMatch (EApp (EVar "authGrantShape") (EVar "a")) (arm (PCon "GrantTop") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "GrantBottom") () (EVar "bottomGrant")) (arm (PCon "GrantParts" (PVar "elems") (PVar "vars")) () (EMatch (EApp (EApp (EApp (EApp (EVar "grantVarParams") (EVar "gctx")) (EVar "chain")) (EVar "vars")) (EListLit)) (arm (PCon "None") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "Some" (PVar "params")) () (EBlock (DoLet false false (PVar "parts") (EBinOp "++" (EIf (EApp (EVar "isEmptyL") (EVar "elems")) (EListLit) (EListLit (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "s"))))) (EVar "elems"))))) (EApp (EApp (EVar "map") (EVar "EVar")) (EApp (EVar "dedup") (EVar "params"))))) (DoExpr (EMatch (EVar "parts") (arm (PList) () (EVar "bottomGrant")) (arm (PList (PVar "p")) () (EVar "p")) (arm (PCons (PVar "p") (PVar "rest")) () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "param")) (EApp (EApp (EVar "topAbsorbs") (EVar "param")) (EVar "acc")))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "joinGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants"))) (EVar "p")) (EVar "rest"))) (EApp (EVar "dedup") (EVar "params"))))))))))))
 (DTypeSig false "joinGrants" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "joinGrants" ((PVar "st") (PVar "held") (PVar "more")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "has") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "x") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "y") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false true (PVar "call") (ELam ((PVar "f")) (ELam ((PVar "a")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "f"))) (EVar "a"))))) (DoLet false false (PVar "isX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "y"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "hasClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit (EApp (EVar "grantPat") (EVar "x")))) (EVar "y")) (EVar "rest")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False")))) (EApp (EApp (EApp (EVar "EIf") (EVar "isX")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "rest")))))) (DoLet false false (PVar "missingRest") (EApp (EApp (EVar "call") (EVar "missing")) (EApp (EVar "EVar") (EVar "rest")))) (DoLet false false (PVar "missingClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit)) (EVar "x")) (EVar "rest")) (EApp (EVar "EListLit") (EListLit))) (EApp (EApp (EApp (EVar "EIf") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "keep")))) (EVar "missingRest")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "missingRest")) (EVar "unwrittenOp"))))) (DoLet false false (PVar "union") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EVar "EListLit") (EListLit))) (EApp (EVar "EVar") (EVar "keep"))) (EVar "unwrittenOp"))) (EApp (EApp (EVar "call") (EVar "missing")) (EVar "more"))) (EVar "unwrittenOp"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "keep")) (EVar "held")) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "has")) (EVar "hasClause")))) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "missing")) (EVar "missingClause")))) (EVar "union")))))))
+(DFunDef false "joinGrants" ((PVar "st") (PVar "held") (PVar "more")) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "False")) (EVar "st")) (EVar "held")) (EVar "more")))
+(DTypeSig false "joinGrantsWith" (TyFun (TyCon "Bool") (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "joinGrantsWith" ((PVar "dropEmpty") (PVar "st") (PVar "held") (PVar "more")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "has") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "x") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "y") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false true (PVar "call") (ELam ((PVar "f")) (ELam ((PVar "a")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "f"))) (EVar "a"))))) (DoLet false false (PVar "isX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "y"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "hasClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit (EApp (EVar "grantPat") (EVar "x")))) (EVar "y")) (EVar "rest")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False")))) (EApp (EApp (EApp (EVar "EIf") (EVar "isX")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "rest")))))) (DoLet false false (PVar "missingRest") (EApp (EApp (EVar "call") (EVar "missing")) (EApp (EVar "EVar") (EVar "rest")))) (DoLet false false (PVar "isEmptyX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "x"))) (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString ""))))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "EIf") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "keep")))) (EVar "missingRest")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "missingRest")) (EVar "unwrittenOp")))) (DoLet false false (PVar "missingClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit)) (EVar "x")) (EVar "rest")) (EApp (EVar "EListLit") (EListLit))) (EIf (EVar "dropEmpty") (EApp (EApp (EApp (EVar "EIf") (EVar "isEmptyX")) (EVar "missingRest")) (EVar "kept")) (EVar "kept")))) (DoLet false false (PVar "union") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EVar "EListLit") (EListLit))) (EApp (EVar "EVar") (EVar "keep"))) (EVar "unwrittenOp"))) (EApp (EApp (EVar "call") (EVar "missing")) (EVar "more"))) (EVar "unwrittenOp"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "keep")) (EVar "held")) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "has")) (EVar "hasClause")))) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "missing")) (EVar "missingClause")))) (EVar "union")))))))
 (DTypeSig false "listWalk" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "FunClause")))))))
 (DFunDef false "listWalk" ((PVar "params") (PVar "x") (PVar "rest") (PVar "none") (PVar "some")) (EBlock (DoLet false false (PVar "walked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "$list")))) (DoExpr (EApp (EApp (EVar "FunClause") (EBinOp "++" (EVar "params") (EListLit (EApp (EVar "grantPat") (EVar "walked"))))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "walked"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "PList") (EListLit))) (EListLit)) (EVar "none")) (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "PCons") (EApp (EVar "grantPat") (EVar "x"))) (EApp (EVar "grantPat") (EVar "rest")))) (EListLit)) (EVar "some"))))))))
 (DTypeSig false "grantFn" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyCon "LetBind"))))
@@ -2329,7 +2467,7 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "topAbsorbs" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "topAbsorbs" ((PVar "param") (PVar "join")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "param"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "PList") (EListLit))) (EListLit)) (EApp (EVar "EListLit") (EListLit))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "join")))))
 (DTypeSig false "grantIdTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "grantIdTerm" ((PVar "gctx") (PVar "chain") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EVar "i")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "EVar") (EVar "p"))) (arm (PCon "None") () (EVar "bottomGrant"))))
+(DFunDef false "grantIdTerm" ((PVar "gctx") (PVar "chain") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EVar "i")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "EVar") (EVar "p"))) (arm (PCon "None") () (EIf (EApp (EVar "isTailGrantId") (EVar "i")) (EApp (EVar "EListLit") (EListLit)) (EVar "bottomGrant")))))
 (DTypeSig false "grantParamFor" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "grantParamFor" ((PVar "gctx") (PVar "xs0") (PVar "i")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "name") (PVar "ids")) (EMatch (EVar "b") (arm (PCon "TopGrantBinder" (PVar "mid") (PVar "n")) () (ETuple (EVar "n") (EApp (EApp (EApp (EVar "topGrantIds") (EVar "gctx")) (EVar "mid")) (EVar "n")))) (arm (PCon "LocalGrantBinder" (PVar "n")) () (ETuple (EVar "n") (EApp (EApp (EVar "localGrantIds") (EVar "gctx")) (EVar "n")))) (arm (PCon "BodyGrantBinder" (PVar "n") (PVar "bound")) () (ETuple (EVar "n") (EVar "bound"))))) (DoExpr (EMatch (EApp (EApp (EVar "elemIndex") (EVar "i")) (EVar "ids")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Some") (EApp (EApp (EVar "grantParamName") (EVar "name")) (EVar "k")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "rewriteBinopExpr" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
@@ -2476,13 +2614,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "boundLabelOf" false) (mem "evOrdinal" false) (mem "isTailGrantId" false) (mem "tailGrantId" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "EffRow" true) (mem "Effvar" false) (mem "atomAuth" false) (mem "atomLabel" false) (mem "effvarId" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
@@ -2491,7 +2629,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "cellEntriesFrom" false) (mem "servedEntriesFrom" false) (mem "setServedArity" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "reverseL" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "reverseL" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
@@ -2692,15 +2830,36 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantBody" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantBody" ((PVar "gctx") (PVar "pe") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "body"))) (DoLet false false (PVar "boundsBySite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsBounds") "value")) (DoExpr (EIf (EApp (EVar "Map.isEmpty") (EVar "boundsBySite")) (EVar "inner") (EBlock (DoLet false false (PVar "st") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (DoLet false false (PVar "held") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "fileValueKey") (EFieldAccess (EFieldAccess (EVar "st") "gsPassingModule") "value")) (EVar "body"))) (ELam ((PVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "boundsBySite"))) (ELam ((PVar "bounds")) (EApp (EVar "Some") (ETuple (EVar "key") (EVar "bounds")))))))) (DoExpr (EMatch (EVar "held") (arm (PCon "Some" (PTuple (PVar "key") (PVar "bounds"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsPlacedBodies")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EVar "st") "gsPlacedBodies") "value")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PTuple (PVar "row") (PVar "chain"))) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row"))) (DoExpr (EApp (EApp (EApp (EVar "boundAnswers") (EVar "bound")) (EVar "bound")) (EVar "result")))))) (EVar "inner")) (EVar "bounds"))))) (arm (PCon "None") () (EVar "inner")))))))))
 (DTypeSig false "fileBoundExpr" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "tails")) (EVar "body") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PVar "atom")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "atomLabel") (EVar "atom"))) (DoExpr (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EVar "label")) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))) (EVar "result")))))) (EVar "body")) (EVar "atoms"))))))
+(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EMatch (EApp (EApp (EApp (EApp (EVar "boundGrant") (EVar "gctx")) (EVar "chain")) (EVar "atom")) (EVar "tails")) (arm (PCon "Some" (PVar "grant")) () (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "atomLabel") (EVar "atom"))) (ELit (LString "Bound"))))) (EListLit (EVar "grant") (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result"))))) (arm (PCon "None") () (EVar "result"))) (EVar "result")))) (EVar "body")) (EVar "atoms")))))
+(DTypeSig false "boundGrant" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Atom") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Option") (TyCon "Expr")))))))
+(DFunDef false "boundGrant" ((PVar "gctx") (PVar "chain") (PVar "atom") (PList)) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom")))))
+(DFunDef false "boundGrant" ((PVar "gctx") (PVar "chain") (PVar "atom") (PVar "tails")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "tailParams") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomLabel") (EVar "atom"))) (EVar "tails"))) (ELam ((PVar "params")) (ELet false (PVar "parts") (EBinOp "::" (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EMethodRef "map") (EVar "EVar")) (EVar "params"))) (EMatch (EApp (EApp (EVar "joinBounds") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "parts")) (arm (PCon "EListLit" (PList)) () (EVar "None")) (arm (PVar "grant") () (EApp (EVar "Some") (EVar "grant"))))))))
+(DTypeSig false "tailParams" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "tailParams" ((PVar "gctx") (PVar "chain") (PVar "label") (PVar "tails0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EApp (EVar "Some") (EApp (EVar "dedup") (EApp (EVar "reverse") (EVar "acc"))))) (clause ((PCons (PVar "t") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EApp (EApp (EVar "tailGrantId") (EApp (EVar "effvarId") (EVar "t"))) (EVar "label"))) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EVar "p") (EVar "acc")))) (arm (PCon "None") () (EVar "None")))))) (EApp (EApp (EVar "go") (EVar "tails0")) (EListLit))))
+(DTypeSig false "tailTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyTuple (TyCon "String") (TyCon "EffRow")) (TyCon "Expr")))))
+(DFunDef false "tailTerm" ((PVar "gctx") (PVar "chain") (PTuple (PVar "label") (PVar "row"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EBinOp "==" (EApp (EVar "boundLabelOf") (EVar "atom")) (EApp (EVar "Some") (EVar "label"))))) (EVar "atoms"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "tailParams") (EVar "gctx")) (EVar "chain")) (EVar "label")) (EVar "tails")) (arm (PCon "None") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EVar "joinBounds") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "atom")) (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))))) (EVar "own")) (EApp (EApp (EMethodRef "map") (EVar "EVar")) (EVar "params")))))))))
+(DTypeSig false "joinBounds" (TyFun (TyCon "GrantState") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
+(DFunDef false "joinBounds" ((PVar "st") (PVar "parts")) (EIf (EApp (EApp (EDictApp "any") (EVar "isWholeGrant")) (EVar "parts")) (EApp (EVar "EListLit") (EListLit)) (EIf (EVar "otherwise") (EMatch (EVar "parts") (arm (PList) () (EVar "bottomGrant")) (arm (PList (PVar "p")) () (EVar "p")) (arm PWild () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "map") (EApp (EVar "namedPart") (EVar "st"))) (EVar "parts"))) (DoLet false false (PVar "operands") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "named"))) (DoLet false false (PVar "union") (EMatch (EVar "operands") (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "joinShare") (EVar "st"))) (EVar "first")) (EVar "rest"))) (arm (PList) () (EVar "bottomGrant")))) (DoLet false false (PVar "guarded") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "operand")) (EMatch (EVar "operand") (arm (PCon "EVar" (PVar "x")) () (EApp (EApp (EVar "topAbsorbs") (EVar "x")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "union")) (EVar "operands"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "body") (PTuple (PVar "operand") (PVar "rhs"))) (EMatch (ETuple (EVar "operand") (EVar "rhs")) (arm (PTuple (PCon "EVar" (PVar "x")) (PCon "Some" (PVar "e"))) () (EApp (EApp (EApp (EVar "letFirst") (EVar "x")) (EVar "e")) (EVar "body"))) (arm PWild () (EVar "body"))))) (EVar "guarded")) (EApp (EVar "reverse") (EVar "named"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isWholeGrant" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isWholeGrant" ((PCon "EListLit" (PList))) (EVar "True"))
+(DFunDef false "isWholeGrant" (PWild) (EVar "False"))
+(DTypeSig false "joinShare" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "joinShare" ((PVar "st") (PVar "held") (PAs "more" (PCon "EVar" PWild))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "h") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "isEmptyH") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "h"))) (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString ""))))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "kept")) (EVar "held")) (EApp (EApp (EVar "EMatch") (EVar "more")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "PCons") (EApp (EVar "grantPat") (EVar "h"))) (EApp (EVar "PList") (EListLit)))) (EListLit (EApp (EVar "GBool") (EVar "isEmptyH")))) (EApp (EVar "EVar") (EVar "kept"))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "True")) (EVar "st")) (EApp (EVar "EVar") (EVar "kept"))) (EVar "more")))))))))
+(DFunDef false "joinShare" ((PVar "st") (PVar "held") (PVar "more")) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "True")) (EVar "st")) (EVar "held")) (EVar "more")))
+(DTypeSig false "namedPart" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))))
+(DFunDef false "namedPart" (PWild (PAs "e" (PCon "EVar" PWild))) (ETuple (EVar "e") (EVar "None")))
+(DFunDef false "namedPart" (PWild (PAs "e" (PCon "EListLit" PWild))) (ETuple (EVar "e") (EVar "None")))
+(DFunDef false "namedPart" ((PVar "st") (PVar "e")) (ETuple (EApp (EVar "EVar") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (EApp (EVar "Some") (EVar "e"))))
 (DTypeSig false "boundAnswers" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "boundAnswers" ((PVar "part") (PVar "answer") (PVar "body")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "isFallthrough") (EVar "e")) (EApp (EVar "Some") (EVar "e")) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "ELoc") (EVar "l"))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EDoOrigin" (PVar "l") (PVar "inner")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "EDoOrigin") (EVar "l"))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EVar "EAnnot") (EVar "x")) (EVar "ty")))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EHeadAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EVar "EHeadAnnot") (EVar "x")) (EVar "ty")))) (EApp (EVar "go") (EVar "inner")))) (arm (PCon "EIf" (PVar "c") (PVar "t") (PVar "f")) () (EMatch (ETuple (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "None")) (arm (PTuple (PVar "t2") (PVar "f2")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "EIf") (EApp (EVar "part") (EVar "c"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "t")))) (EVar "t2"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "f")))) (EVar "f2"))))))) (arm (PCon "EMatch" (PVar "scrut") (PVar "arms")) () (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EMethodRef "map") (ELam ((PVar "arm")) (EApp (EVar "goArm") (EVar "arm")))) (EVar "arms"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "arm")) (EApp (EVar "isSome") (EApp (EVar "snd") (EVar "arm"))))) (EVar "ended")) (EApp (EVar "Some") (EApp (EApp (EVar "EMatch") (EApp (EVar "part") (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (EVar "boundArm")) (EVar "ended")))) (EVar "None"))))) (arm (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "rhs") (PVar "rest")) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EVar "p")) (EIf (EVar "r") (EVar "rhs") (EApp (EVar "partOf") (EVar "rhs"))))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "ELetGroup" (PVar "binds") (PVar "rest")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "ELetGroup") (EApp (EApp (EMethodRef "map") (EVar "boundBind")) (EVar "binds")))) (EApp (EVar "go") (EVar "rest")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "goArm" (clause ((PCon "Arm" (PVar "p") (PVar "guards") (PVar "body"))) (ETuple (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "guards")) (EVar "body")) (EApp (EVar "go") (EVar "body"))))) (lgb "boundArm" (clause ((PTuple (PCon "Arm" (PVar "p") (PVar "guards") (PVar "body")) (PVar "ended"))) (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EApp (EApp (EMethodRef "map") (EVar "boundGuard")) (EVar "guards"))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "body")))) (EVar "ended"))))) (lgb "boundGuard" (clause ((PCon "GBool" (PVar "c"))) (EApp (EVar "GBool") (EApp (EVar "part") (EVar "c")))) (clause ((PCon "GBind" (PVar "p") (PVar "c"))) (EApp (EApp (EVar "GBind") (EVar "p")) (EApp (EVar "part") (EVar "c"))))) (lgb "boundBind" (clause ((PCon "LetBind" (PVar "x") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "x")) (EApp (EApp (EMethodRef "map") (EVar "boundClause")) (EVar "clauses"))) (EVar "site")) (EVar "bid")))) (lgb "boundClause" (clause ((PVar "clause")) (EMatch (EVar "clause") (arm (PCon "FunClause" (PList) (PVar "rhs")) () (EApp (EApp (EVar "FunClause") (EListLit)) (EApp (EVar "partOf") (EVar "rhs")))) (arm PWild () (EVar "clause"))))) (lgb "partOf" (clause ((PVar "rhs")) (EIf (EApp (EVar "isLambda") (EVar "rhs")) (EVar "rhs") (EApp (EVar "part") (EVar "rhs")))))) (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "answer") (EVar "body")))) (EApp (EVar "go") (EVar "body")))))
 (DTypeSig false "grantTerms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GrantOcc") (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells"))) (arm (PVar "ids") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
+(DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "tailTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goTails")))) (arm (PVar "ids") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
 (DTypeSig false "grantTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Authority") (TyCon "Expr")))))
 (DFunDef false "grantTerm" ((PVar "gctx") (PVar "chain") (PVar "a")) (EMatch (EApp (EVar "authGrantShape") (EVar "a")) (arm (PCon "GrantTop") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "GrantBottom") () (EVar "bottomGrant")) (arm (PCon "GrantParts" (PVar "elems") (PVar "vars")) () (EMatch (EApp (EApp (EApp (EApp (EVar "grantVarParams") (EVar "gctx")) (EVar "chain")) (EVar "vars")) (EListLit)) (arm (PCon "None") () (EApp (EVar "EListLit") (EListLit))) (arm (PCon "Some" (PVar "params")) () (EBlock (DoLet false false (PVar "parts") (EBinOp "++" (EIf (EApp (EVar "isEmptyL") (EVar "elems")) (EListLit) (EListLit (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "s"))))) (EVar "elems"))))) (EApp (EApp (EMethodRef "map") (EVar "EVar")) (EApp (EVar "dedup") (EVar "params"))))) (DoExpr (EMatch (EVar "parts") (arm (PList) () (EVar "bottomGrant")) (arm (PList (PVar "p")) () (EVar "p")) (arm (PCons (PVar "p") (PVar "rest")) () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "param")) (EApp (EApp (EVar "topAbsorbs") (EVar "param")) (EVar "acc")))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "joinGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants"))) (EVar "p")) (EVar "rest"))) (EApp (EVar "dedup") (EVar "params"))))))))))))
 (DTypeSig false "joinGrants" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "joinGrants" ((PVar "st") (PVar "held") (PVar "more")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "has") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "x") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "y") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false true (PVar "call") (ELam ((PVar "f")) (ELam ((PVar "a")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "f"))) (EVar "a"))))) (DoLet false false (PVar "isX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "y"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "hasClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit (EApp (EVar "grantPat") (EVar "x")))) (EVar "y")) (EVar "rest")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False")))) (EApp (EApp (EApp (EVar "EIf") (EVar "isX")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "rest")))))) (DoLet false false (PVar "missingRest") (EApp (EApp (EVar "call") (EVar "missing")) (EApp (EVar "EVar") (EVar "rest")))) (DoLet false false (PVar "missingClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit)) (EVar "x")) (EVar "rest")) (EApp (EVar "EListLit") (EListLit))) (EApp (EApp (EApp (EVar "EIf") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "keep")))) (EVar "missingRest")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "missingRest")) (EVar "unwrittenOp"))))) (DoLet false false (PVar "union") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EVar "EListLit") (EListLit))) (EApp (EVar "EVar") (EVar "keep"))) (EVar "unwrittenOp"))) (EApp (EApp (EVar "call") (EVar "missing")) (EVar "more"))) (EVar "unwrittenOp"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "keep")) (EVar "held")) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "has")) (EVar "hasClause")))) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "missing")) (EVar "missingClause")))) (EVar "union")))))))
+(DFunDef false "joinGrants" ((PVar "st") (PVar "held") (PVar "more")) (EApp (EApp (EApp (EApp (EVar "joinGrantsWith") (EVar "False")) (EVar "st")) (EVar "held")) (EVar "more")))
+(DTypeSig false "joinGrantsWith" (TyFun (TyCon "Bool") (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "joinGrantsWith" ((PVar "dropEmpty") (PVar "st") (PVar "held") (PVar "more")) (EBlock (DoLet false false (PVar "keep") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "has") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "x") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "y") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshGrantName") (EVar "st")) (ELit LUnit))) (DoLet false true (PVar "call") (ELam ((PVar "f")) (ELam ((PVar "a")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "f"))) (EVar "a"))))) (DoLet false false (PVar "isX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "y"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "hasClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit (EApp (EVar "grantPat") (EVar "x")))) (EVar "y")) (EVar "rest")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False")))) (EApp (EApp (EApp (EVar "EIf") (EVar "isX")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "rest")))))) (DoLet false false (PVar "missingRest") (EApp (EApp (EVar "call") (EVar "missing")) (EApp (EVar "EVar") (EVar "rest")))) (DoLet false false (PVar "isEmptyX") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "=="))) (EApp (EVar "EVar") (EVar "x"))) (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString ""))))) (EVar "unwrittenOp"))) (EVar "stringTag"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "EIf") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "call") (EVar "has")) (EApp (EVar "EVar") (EVar "x")))) (EApp (EVar "EVar") (EVar "keep")))) (EVar "missingRest")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EApp (EVar "EVar") (EVar "x"))) (EVar "missingRest")) (EVar "unwrittenOp")))) (DoLet false false (PVar "missingClause") (EApp (EApp (EApp (EApp (EApp (EVar "listWalk") (EListLit)) (EVar "x")) (EVar "rest")) (EApp (EVar "EListLit") (EListLit))) (EIf (EVar "dropEmpty") (EApp (EApp (EApp (EVar "EIf") (EVar "isEmptyX")) (EVar "missingRest")) (EVar "kept")) (EVar "kept")))) (DoLet false false (PVar "union") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "++"))) (EApp (EVar "EListLit") (EListLit))) (EApp (EVar "EVar") (EVar "keep"))) (EVar "unwrittenOp"))) (EApp (EApp (EVar "call") (EVar "missing")) (EVar "more"))) (EVar "unwrittenOp"))) (DoExpr (EApp (EApp (EApp (EVar "letFirst") (EVar "keep")) (EVar "held")) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "has")) (EVar "hasClause")))) (EApp (EApp (EVar "ELetGroup") (EListLit (EApp (EApp (EVar "grantFn") (EVar "missing")) (EVar "missingClause")))) (EVar "union")))))))
 (DTypeSig false "listWalk" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "FunClause")))))))
 (DFunDef false "listWalk" ((PVar "params") (PVar "x") (PVar "rest") (PVar "none") (PVar "some")) (EBlock (DoLet false false (PVar "walked") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString "$list")))) (DoExpr (EApp (EApp (EVar "FunClause") (EBinOp "++" (EVar "params") (EListLit (EApp (EVar "grantPat") (EVar "walked"))))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "walked"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "PList") (EListLit))) (EListLit)) (EVar "none")) (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "PCons") (EApp (EVar "grantPat") (EVar "x"))) (EApp (EVar "grantPat") (EVar "rest")))) (EListLit)) (EVar "some"))))))))
 (DTypeSig false "grantFn" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyCon "LetBind"))))
@@ -2714,7 +2873,7 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "topAbsorbs" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "topAbsorbs" ((PVar "param") (PVar "join")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "param"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "PList") (EListLit))) (EListLit)) (EApp (EVar "EListLit") (EListLit))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EVar "join")))))
 (DTypeSig false "grantIdTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "grantIdTerm" ((PVar "gctx") (PVar "chain") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EVar "i")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "EVar") (EVar "p"))) (arm (PCon "None") () (EVar "bottomGrant"))))
+(DFunDef false "grantIdTerm" ((PVar "gctx") (PVar "chain") (PVar "i")) (EMatch (EApp (EApp (EApp (EVar "grantParamFor") (EVar "gctx")) (EVar "chain")) (EVar "i")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "EVar") (EVar "p"))) (arm (PCon "None") () (EIf (EApp (EVar "isTailGrantId") (EVar "i")) (EApp (EVar "EListLit") (EListLit)) (EVar "bottomGrant")))))
 (DTypeSig false "grantParamFor" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "grantParamFor" ((PVar "gctx") (PVar "xs0") (PVar "i")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "name") (PVar "ids")) (EMatch (EVar "b") (arm (PCon "TopGrantBinder" (PVar "mid") (PVar "n")) () (ETuple (EVar "n") (EApp (EApp (EApp (EVar "topGrantIds") (EVar "gctx")) (EVar "mid")) (EVar "n")))) (arm (PCon "LocalGrantBinder" (PVar "n")) () (ETuple (EVar "n") (EApp (EApp (EVar "localGrantIds") (EVar "gctx")) (EVar "n")))) (arm (PCon "BodyGrantBinder" (PVar "n") (PVar "bound")) () (ETuple (EVar "n") (EVar "bound"))))) (DoExpr (EMatch (EApp (EApp (EVar "elemIndex") (EVar "i")) (EVar "ids")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Some") (EApp (EApp (EVar "grantParamName") (EVar "name")) (EVar "k")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "rewriteBinopExpr" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))

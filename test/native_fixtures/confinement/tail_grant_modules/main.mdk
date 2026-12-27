@@ -1,0 +1,15 @@
+-- A tail grant crosses a module: the importer supplies what the library's
+-- row variable stands for (EFFECTS-SEMANTICS §2.3).
+import lib.{own, shown, viaOwn}
+
+other : Unit -> <FileRead "other/*"> String
+other () = shown (readFile "other/cfg/a.txt")
+
+again : (Unit -> <e> String) -> <FileRead | e> String
+again f = own f
+
+main : <FileRead, Stdout> Unit
+main =
+  println ("library caller: " ++ viaOwn other)
+  println ("importer caller: " ++ again other)
+  println ("importer caller, no callback read: " ++ again (() => "none"))

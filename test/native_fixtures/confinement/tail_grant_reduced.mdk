@@ -1,0 +1,31 @@
+-- A callback whose row names a path through a link, under a function whose row
+-- names the directory around it (EFFECTS-SEMANTICS §2.3).  Handed on as it is,
+-- its elements are joined with the function's, and it reads where the link
+-- leads.  Wrapped in a lambda, or called at a closed row, its `"cfg/link/*"` is
+-- joined into `"cfg/*"` in the row of the call, which bounds it.
+-- run.sh installs cfg/link -> ../outdir/sub.
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+readIn : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+readIn f = shown (readFile "cfg/a.txt") ++ " | " ++ f ()
+
+linked : Unit -> <FileRead "cfg/link/*"> String
+linked () = shown (readFile "cfg/link/a.txt")
+
+none : Unit -> String
+none () = "none"
+
+handed : (Unit -> <e> String) -> <FileRead | e> String
+handed f = readIn f
+
+wrapped : (Unit -> <e> String) -> <FileRead | e> String
+wrapped f = readIn (() => linked () ++ " + " ++ f ())
+
+main : <FileRead, Stdout> Unit
+main =
+  println ("alone: " ++ linked ())
+  println ("closed row: " ++ readIn linked)
+  println ("handed on: " ++ handed linked)
+  println ("wrapped: " ++ wrapped none)

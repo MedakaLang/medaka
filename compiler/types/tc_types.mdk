@@ -2922,6 +2922,12 @@ public export data LocalAbsState = LocalAbsState {
 -- method take them after their value arguments, which is why every use of one
 -- is saturated: a method's leading arguments are the ones dispatch reads.
 --
+-- A source binding whose type names a bounded label beside a row variable it
+-- quantifies takes a tail grant for the pair, after its authorities: what the
+-- variable stands for at the call, of that label (EFFECTS-SEMANTICS §2.3).  Its id
+-- is `tailGrantId`'s, which no authority variable has, so the binder tables and a
+-- recursive use carry it as they carry an authority's.
+--
 -- An enclosing binder whose own parameter a grant forwards: a top-level or local
 -- binding, or a method body (its parameter name and the ids it binds).
 public export data GrantBinder =
@@ -2932,13 +2938,16 @@ public export data GrantBinder =
 -- One recorded use: its callee, the authority cells it instantiated (in grant
 -- order), or, for a use inside the callee's own recursive group, the callee's
 -- own quantified ids; the value arity after which a file extern
--- takes its grants; and the binders enclosing the use, innermost first.
+-- takes its grants; the binders enclosing the use, innermost first; and, for
+-- each tail grant the callee takes after its authorities, the label and the row
+-- the use instantiated that tail with.
 public export data GrantOcc = GrantOcc {
   goCallee : String,
   goCells : List Authority,
   goRecIds : List Int,
   goTrailing : Option Int,
   goChain : List GrantBinder,
+  goTails : List (String, EffRow),
 }
 
 -- An interface method whose type quantifies authorities: the value arity its
@@ -2966,9 +2975,9 @@ public export data GrantState = GrantState {
   gsMethods : Ref (OrdMap MethodGrant),
   -- a method body's scope ordinal: its grant binder
   gsBodies : Ref (Map Int GrantBinder),
-  -- the scheme and authority substitution of the last value instantiation and of the
-  -- last method candidate's
-  gsLastInst : Ref (Option (Scheme, List (Int, Authority))),
+  -- the scheme and authority substitution of the last value instantiation, with
+  -- its row substitution, and of the last method candidate's
+  gsLastInst : Ref (Option (Scheme, List (Int, Authority), List (Int, Ref Effvar))),
   gsLastMethodInst : Ref (Option (Scheme, List (Int, Authority))),
   -- the authority variables no caller supplies: an existential a pattern opened,
   -- and an instance head's index inside the instance's method bodies

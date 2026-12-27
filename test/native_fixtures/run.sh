@@ -382,7 +382,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' tail_grant_shapes tail_grant_count spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -996,6 +996,41 @@ pair outside: $slot_refusal
 local inside: Ok
 local outside: $slot_refusal"
 confine_case async_main . "$entry_bound" interp
+# A row `<A | e>` is bounded by A joined with what `e` stands for at the call,
+# which each caller hands down, so the function's own read through cfg/link is
+# refused whatever row it is called at.  A callback with the whole label leaves
+# no bound to hand down (the last line).
+join_refusal="Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\", \"other/*\"]"
+confine_case tail_grant . "own: $slot_refusal | none
+own, forwarded: $slot_refusal | none
+own, other: $join_refusal | other granted
+own, twice: $join_refusal | other granted
+own, value: $join_refusal | other granted
+own, applied: $join_refusal | other granted
+mixed: $slot_refusal
+mixed, other: $join_refusal
+config: Err cfg/link/a.txt $outside [\"cfg/*\"]
+local: $join_refusal | other granted
+inside, other: granted | other granted
+inside, forwarded: granted | other granted
+whole callback: outside | other granted" interp
+write_refusal="Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
+confine_case tail_grant_shapes . "put: $write_refusal | none
+put, other: $write_refusal | Ok
+slot: $slot_refusal
+both: $join_refusal | $write_refusal | Ok
+pair: $join_refusal | Ok
+local: $join_refusal | Ok | $slot_refusal | none
+method: $join_refusal | Ok" interp
+confine_case tail_grant_count . "direct: granted | other granted
+forwarded: granted | other granted"
+confine_case tail_grant_modules/main . "library caller: $join_refusal | other granted
+importer caller: $join_refusal | other granted
+importer caller, no callback read: $slot_refusal | none" interp
+confine_case tail_grant_reduced . "alone: outside
+closed row: granted | $slot_refusal
+handed on: granted | outside
+wrapped: granted | $slot_refusal + none" interp
 # What forcing an `Async` main performs runs before the bound of its index.
 confine_case async_forced . "forcing: Ok
 driven inside: Ok

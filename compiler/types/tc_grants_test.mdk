@@ -19,12 +19,14 @@ import frontend.ast.{
   TyConOrigin(..),
   noDeclLoc,
 }
-import map.{get}
+import map.{entries, get}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), Effvar(..)}
+import types.effect_rows.{
+  Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin, effvarId, rowFlat
+}
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
 import types.tc_test_support.{
@@ -50,8 +52,12 @@ import types.tc_grants.{
   fileValueKey,
   finishFileValueScope,
   settleModuleFileBounds,
+  authGrantOrder,
   grantOccOf,
   grantOrder,
+  isTailGrantId,
+  tailGrantId,
+  tailGrantPairs,
   hasFileBoundValue,
   markSourceless,
   recordCallFileBound,
@@ -134,9 +140,13 @@ cellKinds occ =
 test "a use of a source binding records the instantiation of each grant in grant order" =
   let m = scoped ()
   let ev = EvId "probe" 3
-  recordGrantOcc m "f" ev (twoGrantScheme [1, 2]) [
-    (2, AConst (PPrefix (Some "a/"))),
-  ]
+  recordGrantOcc
+    m
+    "f"
+    ev
+    (twoGrantScheme [1, 2])
+    [(2, AConst (PPrefix (Some "a/")))]
+    []
   expectAll [
     expectEqual
       (Some ("f", ["const", "join"]))
@@ -146,10 +156,80 @@ test "a use of a source binding records the instantiation of each grant in grant
       (map (o => o.goCallee) (grantOccOf m.mcGraph (EvId "probe" 4))),
   ]
 
+-- (Int -> <e830> Int) -> <FileRead "config/", FileWrite | e830> Int -> <e831> Int,
+-- quantifying the rows [evars].
+tailScheme : List Int -> Scheme
+tailScheme evars =
+  let callback = Ref (EUnbound 830 0)
+  let other = Ref (EUnbound 831 0)
+  Forall
+    []
+    evars
+    []
+    []
+    (EffRow [] None)
+    (TFun
+      (arrowOver (EffRow [] (Some callback)))
+      (EffRow
+        [narrowRead, atomBuiltin "FileWrite" (PPrefix (Some ""))]
+        (Some callback))
+      (arrowOver (EffRow [] (Some other))))
+
+test "a scheme takes a tail grant for each bounded label a row names beside a row variable it quantifies" = expectAll
+  [
+    expectEqual
+      [(830, "FileRead"), (830, "FileWrite")]
+      (map
+        ((cell, label) => (effvarId cell, label))
+        (tailGrantPairs (tailScheme [830, 831]))),
+    expectEqual [] (tailGrantPairs (tailScheme [831]) |> map snd),
+    expectEqual [] (tailGrantPairs (tailScheme []) |> map snd),
+    expectEqual [] (tailGrantPairs (twoGrantScheme [1, 2]) |> map snd),
+  ]
+
+test "a binding's grants are its authorities, then its tail grants, and no tail grant has an authority's id" = expectAll
+  [
+    expectEqual
+      [tailGrantId 830 "FileRead", tailGrantId 830 "FileWrite"]
+      (grantOrder (tailScheme [830, 831])),
+    expectEqual [2, 1] (authGrantOrder (twoGrantScheme [1, 2])),
+    expectEqual [] (authGrantOrder (tailScheme [830, 831])),
+    expectTrue (isTailGrantId (tailGrantId 0 "FileRead")),
+    expectTrue (isTailGrantId (tailGrantId 830 "Net")),
+    expectFalse (isTailGrantId 0),
+    expectFalse (isTailGrantId (0 - 1)),
+    expectTrue
+      (tailGrantId 830 "FileRead" /= tailGrantId 830 "FileWrite"
+        && tailGrantId 830 "Net" /= tailGrantId 831 "FileRead"),
+  ]
+
+-- The tail of the row each tail grant of a recorded use was instantiated with.
+tailCellIds : GrantOcc -> List (String, List Int)
+tailCellIds occ =
+  map ((label, row) => (label, map effvarId (snd (rowFlat row)))) occ.goTails
+
+test "a use of a source binding records the row each tail grant was instantiated with" =
+  let m = scoped ()
+  let ev = EvId "probe" 6
+  recordGrantOcc m "f" ev (tailScheme [830, 831]) [] [
+    (830, Ref (EUnbound 900 0)),
+  ]
+  expectEqual
+    (Some [("FileRead", [900]), ("FileWrite", [900])])
+    (map tailCellIds (grantOccOf m.mcGraph ev))
+
+test "a tail grant whose variable the use did not instantiate stands for the variable itself" =
+  let m = scoped ()
+  let ev = EvId "probe" 7
+  recordGrantOcc m "f" ev (tailScheme [830, 831]) [] []
+  expectEqual
+    (Some [("FileRead", [830]), ("FileWrite", [830])])
+    (map tailCellIds (grantOccOf m.mcGraph ev))
+
 test "a use whose scheme quantifies no authority records nothing" =
   let m = scoped ()
   let ev = EvId "probe" 5
-  recordGrantOcc m "f" ev (twoGrantScheme []) []
+  recordGrantOcc m "f" ev (twoGrantScheme []) [] []
   expectEqual None (map (o => o.goCallee) (grantOccOf m.mcGraph ev))
 
 test "an authority variable marked sourceless is in the graph's sourceless table" =
@@ -164,16 +244,21 @@ test "an authority variable marked sourceless is in the graph's sourceless table
 
 -- ── file-bound values ─────────────────────────────────────────────────────
 
-test "a function value is file-bound when a closed row of it, or of its result, is narrowed" = expectAll
+test "a function value is file-bound when a row of it, or of its result, is narrowed, open or closed" = expectAll
   [
     expectTrue (hasFileBoundValue (arrowOver (EffRow [narrowRead] None))),
     expectTrue
       (hasFileBoundValue
         (TFun intM (EffRow [] None) (arrowOver (EffRow [narrowRead] None)))),
     expectFalse (hasFileBoundValue (arrowOver (EffRow [topRead] None))),
-    expectFalse
+    expectTrue
       (hasFileBoundValue
         (arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 820 0)))))),
+    expectFalse
+      (hasFileBoundValue
+        (arrowOver (EffRow [topRead] (Some (Ref (EUnbound 821 0)))))),
+    expectFalse
+      (hasFileBoundValue (arrowOver (EffRow [] (Some (Ref (EUnbound 822 0)))))),
     expectFalse (hasFileBoundValue intM),
   ]
 
@@ -255,13 +340,25 @@ test "a located body under a closed narrow file row has its bound recorded" =
   recordFileBound m (ELoc here (EVar "x")) (EffRow [narrowRead] None)
   expectEqual (keyOf here) (boundKeys m)
 
-test "an open row and a wide row record no bound" =
+test "a narrow row with an open tail records its bound" =
   let m = scoped ()
   recordFileBound
     m
     (ELoc here (EVar "x"))
     (EffRow [narrowRead] (Some (Ref (EUnbound 830 0))))
+  expectEqual (keyOf here) (boundKeys m)
+
+test "a wide row and a row that is one tail record no bound" =
+  let m = scoped ()
   recordFileBound m (ELoc here (EVar "x")) (EffRow [topRead] None)
+  recordFileBound
+    m
+    (ELoc here (EVar "x"))
+    (EffRow [topRead] (Some (Ref (EUnbound 831 0))))
+  recordFileBound
+    m
+    (ELoc here (EVar "x"))
+    (EffRow [] (Some (Ref (EUnbound 832 0))))
   expectEqual [] (boundKeys m)
 
 -- A span places a bound.  A body with none, or with only the span a parse
@@ -452,19 +549,31 @@ test "a call is bound under its callee's key by the row it is made at" =
     expectEqual [fileValueKey "probe" callee] (valueBoundKeys m),
   ]
 
-test "a call at an open row is bound only while a top-level value is forced" =
+-- The tails of the row each recorded value bound performs.
+valueBoundTails : ModuleCtx -> List Int
+valueBoundTails m =
+  flatMap
+    ((_, held) =>
+      flatMap
+        ((ty, _) => match ty
+          TFun _ (EffRow _ tail) _ => [if isSome tail then 1 else 0]
+          _ => [])
+        held)
+    (entries m.mcGraph.graphRun.grants.gsValueBounds.value)
+
+test "a call at an open narrow row is bound by that row, and by its atoms alone while a top-level value is forced" =
   let open = EffRow [narrowRead] (Some (Ref (EUnbound 833 0)))
   let callee = ELoc here (EVar "f")
-  let keysWhen forcing =
+  let boundsWhen forcing =
     let m = scoped ()
     beginEffectSummaryScope m ()
     recordCallFileBound m forcing callee open
     finishFileValueScope m ()
     settleModuleFileBounds m
-    valueBoundKeys m
+    (valueBoundKeys m, valueBoundTails m)
   expectAll [
-    expectEqual [] (keysWhen False),
-    expectEqual [fileValueKey "probe" callee] (keysWhen True),
+    expectEqual ([fileValueKey "probe" callee], [1]) (boundsWhen False),
+    expectEqual ([fileValueKey "probe" callee], [0]) (boundsWhen True),
   ]
 
 -- A row no binding owns is still open when its use's scope closes.
@@ -560,3 +669,15 @@ test "a generalized local records its authorities in grant order, and one that q
   registerLocalGrants gctx "k" (twoGrantScheme [])
   let rows = gctx.graphRun.grants.gsLocalIds.value
   expectEqual (Some [2, 1], None) (omLookup "h" rows, omLookup "k" rows)
+
+test "a generalized member and a generalized local record their tail grants after their authorities" =
+  let gctx = grantingGraph ()
+  let ids = [tailGrantId 830 "FileRead", tailGrantId 830 "FileWrite"]
+  recordTopGrants gctx "m" [("f", tailScheme [830, 831])] omEmpty
+  registerLocalGrants gctx "h" (tailScheme [830, 831])
+  expectEqual
+    (Some ids, Some ids)
+    (
+      topIdsOf gctx "m|f",
+      omLookup "h" gctx.graphRun.grants.gsLocalIds.value,
+    )
