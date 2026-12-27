@@ -1,5 +1,5 @@
 # META
-source_lines=2691
+source_lines=2696
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -241,6 +241,11 @@ reqWalkSeed iface args =
     [(iface, args, monoSizes args)]
     requiresNonShrinkingFuel
     (newWalkMemo ())
+
+-- The goals [walk] is under, innermost first.
+export
+reqWalkGoals : ReqWalk -> List (IfaceRef, List Mono)
+reqWalkGoals (ReqWalk path _ _) = map ((iface, args, _) => (iface, args)) path
 
 -- A walk with no goal on it yet: the first goal entered is its seed.
 export
@@ -2732,6 +2737,8 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DFunDef false "newWalkMemo" (PWild) (ERecordCreate "WalkMemo" ((fa "wmRoutes" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmJudged" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmSolved" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmFollowed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmStopped" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig true "reqWalkSeed" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "ReqWalk"))))
 (DFunDef false "reqWalkSeed" ((PVar "iface") (PVar "args")) (EApp (EApp (EApp (EVar "ReqWalk") (EListLit (ETuple (EVar "iface") (EVar "args") (EApp (EVar "monoSizes") (EVar "args"))))) (EVar "requiresNonShrinkingFuel")) (EApp (EVar "newWalkMemo") (ELit LUnit))))
+(DTypeSig true "reqWalkGoals" (TyFun (TyCon "ReqWalk") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "reqWalkGoals" ((PCon "ReqWalk" (PVar "path") PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "iface") (PVar "args") PWild)) (ETuple (EVar "iface") (EVar "args")))) (EVar "path")))
 (DTypeSig true "reqWalkStart" (TyFun (TyCon "Unit") (TyCon "ReqWalk")))
 (DFunDef false "reqWalkStart" (PWild) (EApp (EApp (EApp (EVar "ReqWalk") (EListLit)) (EVar "requiresNonShrinkingFuel")) (EApp (EVar "newWalkMemo") (ELit LUnit))))
 (DTypeSig true "reqWalkEnter" (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "ReqStep")))))
@@ -3082,6 +3089,8 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DFunDef false "newWalkMemo" (PWild) (ERecordCreate "WalkMemo" ((fa "wmRoutes" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmJudged" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmSolved" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmFollowed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "wmStopped" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig true "reqWalkSeed" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "ReqWalk"))))
 (DFunDef false "reqWalkSeed" ((PVar "iface") (PVar "args")) (EApp (EApp (EApp (EVar "ReqWalk") (EListLit (ETuple (EVar "iface") (EVar "args") (EApp (EVar "monoSizes") (EVar "args"))))) (EVar "requiresNonShrinkingFuel")) (EApp (EVar "newWalkMemo") (ELit LUnit))))
+(DTypeSig true "reqWalkGoals" (TyFun (TyCon "ReqWalk") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "reqWalkGoals" ((PCon "ReqWalk" (PVar "path") PWild PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "iface") (PVar "args") PWild)) (ETuple (EVar "iface") (EVar "args")))) (EVar "path")))
 (DTypeSig true "reqWalkStart" (TyFun (TyCon "Unit") (TyCon "ReqWalk")))
 (DFunDef false "reqWalkStart" (PWild) (EApp (EApp (EApp (EVar "ReqWalk") (EListLit)) (EVar "requiresNonShrinkingFuel")) (EApp (EVar "newWalkMemo") (ELit LUnit))))
 (DTypeSig true "reqWalkEnter" (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "ReqStep")))))

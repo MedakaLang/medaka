@@ -883,6 +883,29 @@ noteMalformedImplAnswer mctx loc =
     mctx.mcCells.explainedSpans :=
       locKey loc :: mctx.mcCells.explainedSpans.value
 
+-- `pushNoImplError` with [help] in place of the help the goal's shape gives.
+export
+pushNoImplErrorHelp : ModuleCtx ->
+  IfaceRef ->
+  Option Loc ->
+  List Mono ->
+  String ->
+  Unit
+pushNoImplErrorHelp mctx iface loc args help =
+  if malformedImplAnswers mctx iface args then
+    noteMalformedImplAnswer mctx loc
+  else
+    pushTypeErrorOncePerExpr
+      mctx
+      (TcDiag
+        TNoImpl
+        1
+        (orElseLoc loc mctx.mcLoc)
+        (noImplFoundMsg (ifaceLabelHere mctx iface) (typesHere mctx args))
+        (Some help)
+        None
+        (TcClash (frozenClash (MissingImpl iface.irName args))))
+
 pushNoImplErrorAs : ModuleCtx ->
   IfaceRef ->
   Option Loc ->

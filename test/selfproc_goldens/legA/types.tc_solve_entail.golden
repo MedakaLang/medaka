@@ -80,6 +80,7 @@ reportHeadQualifiers : SiteCtx -> IfaceRef -> List Ty -> List (String, Mono) -> 
 reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
 reqWalkEnter : ReqWalk -> IfaceRef -> List Mono -> ReqStep
+reqWalkGoals : ReqWalk -> List (IfaceRef, List Mono)
 reqWalkMemo : ReqWalk -> WalkMemo
 reqWalkSeed : IfaceRef -> List Mono -> ReqWalk
 reqWalkStart : Unit -> ReqWalk

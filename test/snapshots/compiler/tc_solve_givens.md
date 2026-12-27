@@ -1,5 +1,5 @@
 # META
-source_lines=589
+source_lines=610
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -38,6 +38,7 @@ import types.tc_mono.{
   monoTyvarIds,
   monoUnboundIds,
   monoVecSameGiven,
+  monoVecSameTypes,
   oblArgKey,
   typeArgKey,
 }
@@ -58,7 +59,7 @@ import types.repr.{IfaceRef(..), Mono(..), normalize}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.ordmap.{omHasKey}
 import support.util.{anyList, dedupBy, filterList, listLen}
-import list.{drop, indexed, takeWhile}
+import list.{drop, findMap, indexed, takeWhile}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -513,6 +514,26 @@ publishMethodPredGivens mctx mty inst scope =
     0
     (methodLevelPredicateSlots mctx mty inst.mbiSigVars inst.mbiNamedVars)
 
+-- The vector of a given on [scope]'s chain that has the types of [iface args] and does
+-- not answer it: it states them at another row or authority.  `slotHasTypes` reads a
+-- type by its name, so two types of one name are told apart here.
+export
+givenAtOtherIndex : GraphCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (List Mono)
+givenAtOtherIndex gctx iface args scope =
+  findMap
+    (g =>
+      if slotHasTypes iface args g.geSlot
+        && monoVecSameTypes (predicateSlotKnownArgs g.geSlot.psArgs) args
+        && not (givenAnswers iface args g.geSlot) then
+        Some (predicateSlotKnownArgs g.geSlot.psArgs)
+      else
+        None)
+    (givensOfIface gctx iface scope)
+
 export
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
 givenAnswers iface args slot =
@@ -594,7 +615,7 @@ knownPredicateSlot iface args = PredicateSlot {
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -606,7 +627,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "takeWhile" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -693,6 +714,8 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))
 (DFunDef false "publishMethodPredGivens" ((PVar "mctx") (PVar "mty") (PVar "inst") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "registerSlotPredGivens") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlots") (EVar "mctx")) (EVar "mty")) (EFieldAccess (EVar "inst") "mbiSigVars")) (EFieldAccess (EVar "inst") "mbiNamedVars"))))
+(DTypeSig true "givenAtOtherIndex" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "givenAtOtherIndex" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "findMap") (ELam ((PVar "g")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "slotHasTypes") (EVar "iface")) (EVar "args")) (EFieldAccess (EVar "g") "geSlot")) (EApp (EApp (EVar "monoVecSameTypes") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "args"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args")) (EFieldAccess (EVar "g") "geSlot")))) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "None")))) (EApp (EApp (EApp (EVar "givensOfIface") (EVar "gctx")) (EVar "iface")) (EVar "scope"))))
 (DTypeSig true "givenAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))))
 (DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args")) (EVar "slot")) (EApp (EApp (EVar "evidenceHolds") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "slot") "psArgs"))) (EVar "args"))))
 (DTypeSig true "registerSlotPredGivens" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))
@@ -710,7 +733,7 @@ knownPredicateSlot iface args = PredicateSlot {
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -722,7 +745,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "takeWhile" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -809,6 +832,8 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))
 (DFunDef false "publishMethodPredGivens" ((PVar "mctx") (PVar "mty") (PVar "inst") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "registerSlotPredGivens") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlots") (EVar "mctx")) (EVar "mty")) (EFieldAccess (EVar "inst") "mbiSigVars")) (EFieldAccess (EVar "inst") "mbiNamedVars"))))
+(DTypeSig true "givenAtOtherIndex" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "givenAtOtherIndex" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "findMap") (ELam ((PVar "g")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "slotHasTypes") (EVar "iface")) (EVar "args")) (EFieldAccess (EVar "g") "geSlot")) (EApp (EApp (EVar "monoVecSameTypes") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "args"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args")) (EFieldAccess (EVar "g") "geSlot")))) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "None")))) (EApp (EApp (EApp (EVar "givensOfIface") (EVar "gctx")) (EVar "iface")) (EVar "scope"))))
 (DTypeSig true "givenAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))))
 (DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args")) (EVar "slot")) (EApp (EApp (EVar "evidenceHolds") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "slot") "psArgs"))) (EVar "args"))))
 (DTypeSig true "registerSlotPredGivens" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))

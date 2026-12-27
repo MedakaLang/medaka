@@ -1,0 +1,2 @@
+-- One of two types named `T` (see main.mdk).
+public export data T = T
