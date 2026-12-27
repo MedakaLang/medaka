@@ -929,7 +929,7 @@ test "containment: the programs that showed a closed hole are refused" = expectE
       "#5292 impl head arrow row",
       refusedStatically
         "hole_5292_impl_head_arrow_row"
-        "an instance holds only at the effect rows its head writes",
+        "performs <Stderr> where only <> is allowed",
     ),
     (
       "#5293 impl head row variable",
@@ -982,6 +982,8 @@ sampled = [
 -- run` does not provide without a policy: run as built binaries.
 sweptNative : List String
 sweptNative = [
+  "effect_builtin_param_fixtures/qualifier_label_accept",
+  "effect_param_fixtures/path_order_accept",
   "native_fixtures/confinement/nul_host_names",
   "target_fixtures/policy/computed",
   "target_fixtures/policy/honest",
@@ -1007,6 +1009,10 @@ unswept = [
     under "check_policy_fixtures" [
         "build_stamp_plugin",
         "defaults_plugin",
+        "extern_two_imports_hub",
+        "extern_two_imports_plugin",
+        "failing_sample_plugin",
+        "imported_builtin_plugin",
         "int_entry_plugin",
         "io_join_plugin",
         "manifest_exact_file",
@@ -1024,13 +1030,24 @@ unswept = [
         "policy_stdlib_import",
         "policy_xmod_logger",
         "policy_xmod_main",
+        "qualified_method_iface",
+        "qualified_method_plugin",
+        "qualified_method_wild",
+        "recursive_route_plugin",
         "renamed_entry_plugin",
         "thunk_entry_plugin",
+        "unprovided_builtin_plugin",
+        "unprovided_foreign_plugin",
       ]
       ++ under "effect_builtin_param_fixtures" [
         "invocation_ctor_lib_a",
         "invocation_ctor_lib_b",
         "invocation_flip_ty",
+        "unknown_type_exported",
+      ]
+      ++ [
+        "effect_param_fixtures/recursive_group_partial_relation",
+        "native_fixtures/authority_grants/source_lib",
       ],
   ),
   (
@@ -1038,6 +1055,9 @@ unswept = [
     under "engine_fixtures" [
       "arrays_ranges",
       "byteblock_kernel",
+      "extern_array_edges",
+      "extern_string_edges",
+      "int_shift_edges",
       "nested_pattern_locals",
       "platform_and_terminal",
       "sha256_native_kernel",
@@ -1045,6 +1065,32 @@ unswept = [
       "string_ranges_infix",
       "wasm_builtin_args_once",
     ],
+  ),
+  (
+    "calls a foreign function of its own, which no engine of the sweep binds a host for",
+    under "effect_builtin_param_fixtures" [
+      "ffi_bind_catalog_name_accept",
+      "ffi_catalog_name_accept",
+    ],
+  ),
+  (
+    "makes or replaces a link after a call or a bound read the name, and a logged path is judged as the run left it",
+    under "native_fixtures/confinement" [
+      "closed_stream_relinked",
+      "link_after_entry",
+    ],
+  ),
+  (
+    "makes calls at paths the log cannot hold or that have no real path, whose answers its own test reads",
+    under "native_fixtures/confinement" [
+      "late_answers",
+      "stream_spelt",
+      "system_answers",
+    ],
+  ),
+  (
+    "names its paths through /proc/self/cwd, which the reader of the log resolves as its own directory",
+    ["native_fixtures/confinement/proc_calls"],
   ),
 ]
 
@@ -1062,6 +1108,7 @@ refusedPrograms =
     ++ under "effect_builtin_param_fixtures" [
       "authority_set_surface_launder",
       "prefix_set_variable_launder",
+      "qualifier_order_unsigned_whole",
       "process_env",
       "process_existential",
       "process_negative",

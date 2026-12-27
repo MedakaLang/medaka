@@ -39,9 +39,15 @@ public export data FrozenAtom = FrozenAtom {
   domainTop : Param,
   authority : FrozenAuthority,
 }
+-- [unanswered] are the goals of the entry's context that decide what more it performs and
+-- that no instance of the program answers: what the entry does is known only once an
+-- importer declares one.  [answered] are those that an instance of the program does answer:
+-- the manifest covers what these instances perform, and one a host declares is the host's.
 public export data CapabilityManifest = CapabilityManifest {
   request : ManifestRequest,
   atoms : List FrozenAtom,
+  unanswered : List String,
+  answered : List String,
 }
 public export data ManifestDefect = ManifestDefect String
 

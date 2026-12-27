@@ -40,10 +40,10 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  emptyMethodRowUniverse, qualPrepend, QualTable, MethodSchemeRow,
-  MethodRowUniverse(..), AliasKeyBinding(..), funSlotTableWithout,
-  setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
+  DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend, QualTable,
+  MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
+  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
+  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
   GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
@@ -70,7 +70,7 @@ import types.registry.{
 import types.effect_solver.{SummaryFailure}
 import types.publish.{
   EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
-  freezePub, freezeRows, noEntryTables
+  freezePub, freezeRows, noEntryTables, publishBindings
 }
 import types.tc_env.{
   aliasTable, ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt,
@@ -85,10 +85,10 @@ import types.tc_env.{
 }
 import types.tc_decls.{
   addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
-  declEnvSeedDataUniverse, ifaceMethodSchemeRows, importerDefiners, isAliasDecl,
-  withDeclaredKinds, loadDataUniverse, recordDeclKinds, registerAllData,
-  registerAllDataScoped, registerData, rejectCyclicAliases, numLitRowIn,
-  sigToScheme
+  declEnvSeedDataUniverse, ifaceMethodSchemeRows, methodContexts,
+  importerDefiners, isAliasDecl, withDeclaredKinds, loadDataUniverse,
+  recordDeclKinds, registerAllData, registerAllDataScoped, registerData,
+  rejectCyclicAliases, numLitRowIn, sigToScheme
 }
 import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
@@ -128,12 +128,17 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
+  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
   improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
   settleDeterminedReads, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
+import types.tc_carried.{
+  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
+}
 import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
   beginEffectContract,
   beginEffectSummaryScope,
   borrowedEffectCells,
@@ -141,6 +146,8 @@ import types.tc_effects.{
   checkUndeterminedRetEffVars,
   closeModuleRows,
   finishEffectContract,
+  holdDeclared,
+  releaseDeclared,
   finishEffectSummaryScopeKeeping,
   flushPendingEscapes,
   freshEffectSummary,
@@ -175,8 +182,9 @@ import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_lambda_hint.{lambdaParamHelps}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  generalize, isPoisoned, qualConstraintKey, resolvePendingJoins, rowInto,
-  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  generalize, isPoisoned, lookupSchemeObls, qualConstraintKey,
+  resolvePendingJoins, rowInto, settleFieldReads, settlePatLitsDeclared,
+  unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
@@ -193,8 +201,8 @@ import types.tc_groups.{
   publishContracts, standingSignatures, declRefNames, depGraphMap,
   groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
   memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  quantifiableAuthorities, registerSchemeObligations, quantifyGoalVars,
-  sccProtectedSignatureIds, sccSchemes
+  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
+  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, ordinalSentinelMsg,
@@ -1163,9 +1171,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
-  enterPass "settleLiveGoals"
-  settleFieldReads mctx True
-  settleLiveGoals mctx ()
+  enterPass "settleWrittenGoals"
   let heldWritten =
     settleWrittenGoals
       mctx
@@ -1201,6 +1207,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
     ModuleBindings {
       mbSchemes = globalS ++ topSchemes,
       mbStandaloneSchemes = omFromPairs (reverseL topSchemes) omEmpty,
+      mbMethodContexts = methodContexts mctx currentMethodRows,
     },
     progOut,
     mctx,
@@ -1251,8 +1258,17 @@ inferClosedBody outer owner params body bodyTy =
   let mctx = env.teDyn.dcModule
   let local = extendPropParams env params
   enterLevel mctx ()
-  let savedRoots = beginEffectContract mctx pureRow bodyTy
-  openScope mctx (childScope mctx (captureScope mctx ()) owner)
+  let scope = childScope mctx (captureScope mctx ()) owner
+  -- A test or a property writes no context.
+  let contract = beginEffectContract mctx DeclaredContract {
+    dclBy = ByDeclaration,
+    dclScope = scope,
+    dclHeads = [],
+    dclType = bodyTy,
+    dclForce = pureRow,
+    dclContext = [],
+  }
+  openScope mctx scope
   let oblMark = wMark mctx.mcCells.implObls
   let callMark = wMark mctx.mcCells.obls
   let dictMark = goalsMark mctx.mcGraph ()
@@ -1267,9 +1283,12 @@ inferClosedBody outer owner params body bodyTy =
   settleDeterminedReads env.teDyn outerIds outerIds bodyGoals
   settleFieldReads mctx True
   settleIndexDiscards mctx False
-  finishEffectContract env.teDyn savedRoots
+  resolvePendingJoins env.teDyn mctx.mcCells.currentLevel.value
   exitLevel mctx ()
-  settleClosedBody mctx bodyTy oblMark callMark dictMark
+  settleClosedBody mctx bodyTy oblMark callMark dictMark (_ =>
+    enterLevel mctx ()
+    finishEffectContract env.teDyn contract
+    exitLevel mctx ())
   closeScope mctx ()
 
 -- The variables of the goals [obls] that belong to a binder outside a closed body, whose
@@ -1284,10 +1303,17 @@ closedBodyRigidIds mctx level obls =
 -- to its enclosing binder and is held rigid, judged where it lives.  The body runs
 -- the method-body settle sequence with an empty surviving set, then the verdict,
 -- so a goal the body leaves open is judged here as a top-level binding's is.
--- [bodyTy] is the closed type the body was unified with.
+-- [bodyTy] is the closed type the body was unified with, and [closeEffects] closes its
+-- effect contract, once its goals are settled.
 export
-settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
-settleClosedBody mctx bodyTy oblMark callMark dictMark =
+settleClosedBody : ModuleCtx ->
+  Mono ->
+  Int ->
+  Int ->
+  Int ->
+  (Unit -> Unit) ->
+  Unit
+settleClosedBody mctx bodyTy oblMark callMark dictMark closeEffects =
   let level = mctx.mcCells.currentLevel.value + 1
   let addedObls = wWindow mctx.mcCells.implObls oblMark
   let bodyObls = addedObls ++ callUOblsWindow mctx callMark
@@ -1308,6 +1334,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
   }
   improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
   determineGoals mctx rigidIds [] bodyObls
+  closeEffects ()
   rejectUndeterminedVectors
     mctx
     rigidIds
@@ -1355,6 +1382,12 @@ settleLiveGoals mctx _ =
         omEmpty
     improveByUniqueImpl (dynFor mctx) quantified goals
     determineGoals mctx quantified [] goals
+  -- A goal a group left to the module can be on no variable by now: a later group gave
+  -- it every type, and its instance still fixes the rows and authorities it names.
+  equateGoalIndices
+    (dynFor mctx)
+    omEmpty
+    (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
 
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
@@ -1705,7 +1738,8 @@ processTopGroups env sigs defs names =
   let deps = depGraphMap names grouped
   processSCCs env sigs deps grouped (tarjanSCCs names deps)
 
--- What the module's scopes left to its root, decided: the variables no scope
+-- What the module's scopes left to its root, decided: first the goals on a variable no
+-- group owned, which give rows and authorities their terms, then the variables no scope
 -- owned take their least solution over every use in the module, and each
 -- obligation over them fails or holds.  A cell an exported monomorphic binding
 -- of [schemes] holds is an importer's to use too, so it is never defaulted,
@@ -1719,6 +1753,8 @@ settleRoot : TcEnv ->
 settleRoot env exported schemes grouped =
   let mctx = env.teDyn.dcModule
   resolvePendingJoins env.teDyn 0
+  settleFieldReads mctx True
+  settleLiveGoals mctx ()
   let failures = EffectSolver.closeRootAuthorities
     mctx.mcCells.effectSummaries
     mctx.mcCells.rigidAuthvarsRef.value
@@ -1993,26 +2029,10 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
       grouped
       placeholders
   let (regs, sigTvMaps) = preunifySigsEx env.teDyn.dcModule scopedMembers
-  let savedRigidEffects = env.teDyn.dcModule.mcCells.rigidEffvarsRef.value
-  let savedRigidAuths = env.teDyn.dcModule.mcCells.rigidAuthvarsRef.value
-  env.teDyn.dcModule.mcCells.rigidEffvarsRef :=
-    fold
-      (roots member =>
-        IdMap.foldWithKey
-          (acc id _ => IdMap.insert id () acc)
-          roots
-          member.smDeclaredRoots.value)
-      savedRigidEffects
-      scopedMembers
-  env.teDyn.dcModule.mcCells.rigidAuthvarsRef :=
-    fold
-      (roots member =>
-        IdMap.foldWithKey
-          (acc id _ => IdMap.insert id () acc)
-          roots
-          member.smDeclaredAuths.value)
-      savedRigidAuths
-      scopedMembers
+  let savedDeclared =
+    holdDeclared
+      env.teDyn.dcModule
+      (map (member => member.smDeclared.value) scopedMembers)
   let env2 = extendBindings env (map scopedMemberBinding scopedMembers)
   let groupCtx = GroupCtx {
     gcPendingEscapes = Ref [],
@@ -2045,32 +2065,13 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   settleIndexDiscards env.teDyn.dcModule False
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
-  let residuals =
-    finishEffectSummaryScopeKeeping
-      env.teDyn.dcModule
-      (Some groupCtx)
-      { quantifiableAuthorities env2 grouped scopedMembers |
-        rlRigidAfter = Some savedRigidAuths,
-      }
-      (fold
-        (acc member => memberEffectRoots member acc)
-        Map.empty
-        scopedMembers)
-      (fold
-        (acc member =>
-          borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
-        Map.empty
-        scopedMembers)
-  env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
-  env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   settlePatLitsDeclared
     env.teDyn
     (flatMap ((_, _, tvs) => map snd tvs) sigTvMaps)
-  let rejected = checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
-  flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
+  -- The group's goals are settled before its effects close: an instance fixes rows and
+  -- authorities, which the close solves.
   exitLevel env.teDyn.dcModule ()
-  checkSigsEscaped env2 grouped scopedMembers
   -- PLAN.md #11 (locked §0.2): GROUP-LEVEL + per-binding Num defaulting.  Ground
   -- every ambiguous Num-only var to Int before this group generalizes.  A live var
   -- carried by a declared signature stays caller-determined across both passes;
@@ -2126,6 +2127,39 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
+  enterLevel env.teDyn.dcModule ()
+  let retained =
+    fold (acc member => memberEffectRoots member acc) Map.empty scopedMembers
+  let groupRoles = { quantifiableAuthorities env2 grouped scopedMembers |
+    rlRigidAfter = Some savedDeclared.dxAuths,
+  }
+  let isSigned = anyList (member => member.smSigned.value) scopedMembers
+  let types = map snd placeholders
+  let roles =
+    goalRoles
+      env.teDyn.dcModule
+      (goalsReachingOut [])
+      types
+      (if isSigned then [] else types)
+      (contextualMembers env2 grouped scopedMembers)
+      groupRoles
+  let residuals =
+    finishEffectSummaryScopeKeeping
+      env.teDyn.dcModule
+      (Some groupCtx)
+      roles
+      retained
+      (fold
+        (acc member =>
+          borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
+        Map.empty
+        scopedMembers)
+  releaseDeclared env.teDyn.dcModule savedDeclared
+  let rejected = checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
+  flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
+  exitLevel env.teDyn.dcModule ()
+  -- What a goal determined can give an older binding a declared variable.
+  checkSigsEscaped env2 grouped scopedMembers
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
   let standing = standingSignatures sigTvMaps
@@ -2149,13 +2183,18 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let verdicts = memberVerdicts env2 marks grouped scopedMembers
   checkSigsFixedByExpansive env2 verdicts sigTvMaps
+  let supplied =
+    if isSigned then
+      IdMap.empty
+    else
+      suppliedByContext env.teDyn.dcModule types groupObls
   let typeSchemes =
-    sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
+    sccSchemes env2 sigs (isLetrecGroup members) supplied residuals 0 verdicts
       |> publishContracts rejected scopedMembers
   -- A signed member's context is the one it declares.
   let schemes =
-    if anyList (member => member.smSigned.value) scopedMembers then
-      typeSchemes
+    if isSigned then
+      map (quantifyWrittenContext env.teDyn.dcModule regs) typeSchemes
     else
       zipL
         (map fst typeSchemes)
@@ -2298,8 +2337,8 @@ scopeMembers mctx parent grouped members0 = go members0
           smName = name,
           smMono = mono,
           smOwned = owned,
-          smDeclaredRoots = Ref Map.empty,
-          smDeclaredAuths = Ref Map.empty,
+          smDeclared =
+            Ref DeclaredIndices { dxRows = Map.empty, dxAuths = Map.empty },
           smDeclaredVars = Ref [],
           smSigned = Ref False,
           smRecursive = Ref None,
@@ -2308,6 +2347,17 @@ scopeMembers mctx parent grouped members0 = go members0
           smScope = sid,
         }
         :: go rest
+
+-- The scheme of a signed member, whose context is the one its signature writes.
+quantifyWrittenContext : ModuleCtx ->
+  List ConstraintReg ->
+  (String, Scheme) ->
+  (String, Scheme)
+quantifyWrittenContext mctx regs (name, scheme) =
+  match find (reg => reg.crName == name) regs
+    Some reg =>
+      (name, quantifyStatedContext mctx (flatMap identity reg.crArgVecs) scheme)
+    None => (name, scheme)
 
 alignScopedSchemes : List ScopedMember ->
   List (String, Scheme) ->
@@ -2629,6 +2679,44 @@ importedContextRows qual (DUse _ path _) =
       ((n, obs) => (n, Some obs))
       (schemeOblEntriesFor (useModId path) path qual)
 importedContextRows _ _ = []
+
+-- A module's own schemes, each with its context, taken when the module closes:
+-- [mctx] still holds that module's tables, and the next module's check
+-- mints its own record.
+export
+publishOwn : ModuleCtx -> ModuleBindings -> List (String, PubScheme)
+publishOwn mctx bindings =
+  publishBindings (ownContext mctx) bindings.mbMethodContexts bindings.mbSchemes
+
+-- The prelude's schemes, each with its context in [contexts].
+export
+publishCore : OrdMap (List VecObl) -> ModuleBindings -> List (String, PubScheme)
+publishCore contexts bindings =
+  publishBindings
+    (name => optionOr [] (omLookup name contexts))
+    bindings.mbMethodContexts
+    bindings.mbSchemes
+
+-- The same with their variables closed; [Some] holds them from an earlier check.
+export
+publishedCore : Option (List (String, PubScheme)) ->
+  OrdMap (List VecObl) ->
+  ModuleBindings ->
+  List (String, PubScheme)
+publishedCore (Some rows) _ _ = rows
+publishedCore None contexts bindings =
+  freezeRows (publishCore contexts bindings)
+
+-- The context the module last checked recorded for its binding [n].
+ownContext : ModuleCtx -> String -> List VecObl
+ownContext mctx n =
+  -- #837: key the obligation lookup by (name, binding-id), exactly as the check-path
+  -- reader does — recovering the id from schemeDefIdsRef (top-level binders of the
+  -- module last checked).  With the leak-guard windows retired this is what stops a
+  -- where-helper `g`'s obligation rendering on an unrelated top-level `g`; a binder
+  -- absent from schemeDefIdsRef (id 0) falls to the bare-name scan (today's path).
+  let id = optionOr 0 (omLookup n mctx.mcCells.schemeDefIdsRef.value)
+  optionOr [] (lookupSchemeObls n id mctx.mcCells.schemeObligationsRef.value)
 
 -- The last module of [modules], checked in [mctx]: its locals, its import seed and
 -- the names it can write, frozen with their contexts.  [coreContexts] is

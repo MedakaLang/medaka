@@ -1,0 +1,18 @@
+-- EFFECTS §6.9: the variables a signature declares are no other type in its body, so the
+-- predicate at `a` is no answer to the goal at `b`, and each goal has one predicate.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Mk k r where
+  mk : k -> r
+impl Mk Bool (Job <Stdout>) where
+  mk _ = Job loud
+impl Mk Int (Job <>) where
+  mk _ = Job (_ => 4)
+g : (Mk a (Job e), Mk b (Job e2)) => a -> b -> <e | e2> Int
+g x y = run (mk x) + run (mk y)
+main = println (g True (1 : Int))

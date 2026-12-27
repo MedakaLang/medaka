@@ -1,0 +1,17 @@
+-- EFFECTS §6.9: the row only a written context names is the caller's choice, so the body
+-- cannot take the goal to be at a row of its own.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+data Env2 (p : Authority Env) = Env2 (String @p)
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g : Conv a b (Job e) => a -> b -> (Job <Stdout> -> Int) -> Int
+g x w k = k (conv x w)
+main = println (g 1 (Job quiet) (_ => 1))

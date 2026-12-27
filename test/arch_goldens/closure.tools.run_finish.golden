@@ -46,6 +46,7 @@ backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
 driver.diagnostics
+driver.errors_beside
 driver.loader
 driver.main_autoprint
 driver.manifest_keys
@@ -197,6 +198,7 @@ types.stored_reads
 types.superclass
 types.symbol_origins
 types.target_profile
+types.tc_carried
 types.tc_decls
 types.tc_decls_types
 types.tc_decls_variance

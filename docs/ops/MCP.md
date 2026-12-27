@@ -398,7 +398,14 @@ library's own files are not listed.
 **Navigation (#850, #4772).** A `medaka_find` lookup or search answers from one
 snapshot of the project: the text of its files and of the library it reads, as they
 are on disk at the call. What a name means is the reference index's answer
-(`compiler/tools/refindex.mdk`), never a match by spelling.
+(`compiler/tools/refindex.mdk`), never a match by spelling. A session keeps a
+snapshot, and what a check of it found, for as long as what a load can read is
+what it was (`compiler/tools/load_reach.mdk`): every directory, source and
+manifest of the project, of each dependency and of the library, and of each place
+a link in one of them leads into, with the package around that place and its
+dependencies. A directory that holds a manifest of its own is read when a
+dependency names it or a link leads into it, and an entry whose name begins with
+`.` when a link leads into it.
 
 - A **`query` of several words, or a type,** is a search by words: the declarations
   whose name, signature and doc comment together hold the words, in the project and
@@ -658,6 +665,9 @@ unchecked. A report is a call that was done,
 whatever it found: diagnostics, failed tests and a failed test job are in the text,
 which leads with them, and do not set it. A client cuts the text of an error short
 (Claude Code keeps the first and last 5,000 characters of a long one).
+An argument given a value of another JSON type than its schema declares, such as
+`"dependents": "false"`, is a bad argument: the call names it and does nothing.
+A `null` is left to the tool, which reads it as an argument not given or refuses it.
 
 | Tool | `structuredContent` |
 |------|---------------------|

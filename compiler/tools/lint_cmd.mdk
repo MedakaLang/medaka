@@ -34,6 +34,7 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
+import driver.parse_failures.{parseFailureDiags}
 import frontend.parser.{ParseError, Positions}
 import driver.loader.{
   findProjectRoot,
@@ -50,7 +51,6 @@ import driver.diagnostics.{
   ppDiagCliLines,
   ppDiagCliSrc,
   srcLinesArr,
-  parseErrDiag,
 }
 import support.cli_targets.{collectMdkFiles, expandLintTarget}
 import support.stage_count.{stageExit}
@@ -967,7 +967,9 @@ lintOneFileReport idx multiFile disableNames onlyNames denyNames baseCtx cacheCt
         entryOfFile idx cacheCtx disableNames onlyNames wantSummaries target src
       match found
         Err e =>
-          ePutStrLn (ppDiagCliSrc src target (parseErrDiag target e))
+          each
+            (d => ePutStrLn (ppDiagCliSrc src target d))
+            (parseFailureDiags target src e)
           (True, [])
         Ok entry =>
           lintOneFileRender

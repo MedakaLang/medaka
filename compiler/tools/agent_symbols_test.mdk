@@ -1526,6 +1526,220 @@ handleOutcome (Ok (_, s)) = "\{s.syModule}.\{s.syName}"
 handleOutcome (Err (StaleHandle name)) = "stale \{name}"
 handleOutcome (Err MalformedHandle) = "malformed"
 
+test "a snapshot is another once a library file a load can read is another" = inProject
+  []
+  (dir =>
+    let written = map
+      (writeIn dir)
+      [
+        ("medaka.toml", manifestOf "main" [("one", "dep")]),
+        ("dep/medaka.toml", manifestOf "one" []),
+        ("dep/a.mdk", "export f : Int\nf = 1\n"),
+        ("dep/b.mdk", "export f : Int\nf = 2\n"),
+        ("dep/help_test.mdk", "export helped : Int\nhelped = 1\n"),
+        ("own.mdk", "import one.h.{f}\n\nexport shared : Int\nshared = f\n"),
+      ]
+    -- The link's name sorts after its file's, so the walk meets it second.
+    let linked = isOk (createSymlink "a.mdk" "\{dir}/dep/h.mdk")
+    let session = newSession ()
+    let idNow () = (openSnapshot session (library ()) "\{dir}/own.mdk").snId
+    let first = idNow ()
+    let again = idNow ()
+    let edited =
+      writeIn dir ("dep/help_test.mdk", "export helped : Int\nhelped = 2\n")
+    let afterTest = idNow ()
+    let turned =
+      isOk (removeFile "\{dir}/dep/h.mdk")
+        && isOk (createSymlink "b.mdk" "\{dir}/dep/h.mdk")
+    let afterLink = idNow ()
+    [
+      (
+        "the project is written",
+        expectTrue (all identity written && linked && edited && turned),
+      ),
+      ("with nothing changed it is the same snapshot", expectEqual first again),
+      (
+        "a dependency's test file with another text",
+        expectNotEqual first afterTest,
+      ),
+      (
+        "a dependency's link that leads to another file",
+        expectNotEqual afterTest afterLink,
+      ),
+    ])
+
+test "a snapshot is another once a manifest comes below a dependency" = inProject
+  []
+  (dir =>
+    let written = map (writeIn dir) [
+      ("medaka.toml", manifestOf "main" [("one", "dep")]),
+      ("dep/medaka.toml", manifestOf "one" []),
+      ("dep/sub/h.mdk", "export f : Int\nf = 1\n"),
+      ("own.mdk", "import one.sub.h.{f}\n\nexport shared : Int\nshared = f\n"),
+    ]
+    let session = newSession ()
+    let idNow () = (openSnapshot session (library ()) "\{dir}/own.mdk").snId
+    let first = idNow ()
+    let again = idNow ()
+    let made = writeIn dir ("dep/sub/medaka.toml", manifestOf "sub" [])
+    let withManifest = idNow ()
+    let gone = isOk (removeFile "\{dir}/dep/sub/medaka.toml")
+    [
+      (
+        "the project is written",
+        expectTrue (all identity written && made && gone),
+      ),
+      ("with nothing changed it is the same snapshot", expectEqual first again),
+      (
+        "a manifest below the dependency's root",
+        expectNotEqual first withManifest,
+      ),
+      ("and that manifest removed", expectEqual first (idNow ())),
+    ])
+
+-- `app/main.mdk` is a link to a program of another project, which a check that
+-- starts at it reads the imports of.
+test "a snapshot is another once the place a linked file is really in is another" = inProject
+  []
+  (dir =>
+    let program = "import h.{f}\n\nmain = println f\n"
+    let written = map (writeIn dir) [
+      ("app/medaka.toml", manifestOf "app" []),
+      ("app/h.mdk", "export f : Int\nf = 1\n"),
+      ("shared/medaka.toml", manifestOf "shared" []),
+      ("shared/h.mdk", "export f : Int\nf = 2\n"),
+      ("shared/main.mdk", program),
+      ("other/medaka.toml", manifestOf "other" []),
+      ("other/h.mdk", "export f : Int\nf = 3\n"),
+      ("other/main.mdk", program),
+    ]
+    let linked = isOk (createSymlink "../shared/main.mdk" "\{dir}/app/main.mdk")
+    let session = newSession ()
+    let idNow () = (openSnapshot session (library ()) "\{dir}/app/h.mdk").snId
+    let first = idNow ()
+    let again = idNow ()
+    let edited = writeIn dir ("shared/h.mdk", "export f : Int\nf = 4\n")
+    let afterEdit = idNow ()
+    let turned =
+      isOk (removeFile "\{dir}/app/main.mdk")
+        && isOk (createSymlink "../other/main.mdk" "\{dir}/app/main.mdk")
+    let afterLink = idNow ()
+    [
+      (
+        "the projects are written",
+        expectTrue (all identity written && linked && edited && turned),
+      ),
+      ("with nothing changed it is the same snapshot", expectEqual first again),
+      (
+        "a file beside the program the link leads to",
+        expectNotEqual first afterEdit,
+      ),
+      (
+        "the link leads to a program of the same text in another project",
+        expectNotEqual afterEdit afterLink,
+      ),
+    ])
+
+-- Whether the snapshot [entry] is in is another after [change], in a tree of
+-- [files] and of [links], each the text of a link and its path.
+anotherAfter : List (String, String) ->
+  List (String, String) ->
+  String ->
+  (String -> <IO> Bool) ->
+  <IO> Expectation
+anotherAfter files links entry change = inProject files (dir =>
+  let linked =
+    map
+      ((target, at) =>
+        isOk (makeDirAll (dirOf "\{dir}/\{at}"))
+          && isOk (createSymlink target "\{dir}/\{at}"))
+      links
+  let session = newSession ()
+  let idNow () = (openSnapshot session (library ()) "\{dir}/\{entry}").snId
+  let first = idNow ()
+  let again = idNow ()
+  let changed = change dir
+  [
+    ("the tree is written", expectTrue (all identity linked && changed)),
+    ("with nothing changed it is the same snapshot", expectEqual first again),
+    ("after the change it is another", expectNotEqual first (idNow ())),
+  ])
+
+usesDep : List (String, String)
+usesDep = [
+  ("app/medaka.toml", manifestOf "app" [("dep", "../dep")]),
+  ("app/main.mdk", "import dep.m.{n}\n\nmain = println n\n"),
+  ("dep/medaka.toml", manifestOf "dep" []),
+]
+
+-- A program that reads `h` from the directory its file is in.
+readsBeside : String
+readsBeside = "import h.{f}\n\nmain = println f\n"
+
+fIs : Int -> String
+fIs n = "export f : Int\nf = \{intToString n}\n"
+
+test "a snapshot is another once a directory comes that has a dependency's name" = anotherAfter
+  (("dep/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+  []
+  "app/main.mdk"
+  (dir => isOk (makeDirAll "\{dir}/app/dep"))
+
+test "a snapshot is another once a link that leads nowhere comes as a manifest" = anotherAfter
+  (("dep/sub/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+  []
+  "app/main.mdk"
+  (dir => isOk (createSymlink "nowhere" "\{dir}/dep/sub/medaka.toml"))
+
+test "a snapshot is another once a manifest comes above the file a dependency's link leads to" =
+  anotherAfter
+    (("third/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+    [("../third/m.mdk", "dep/m.mdk")]
+    "app/main.mdk"
+    (dir => writeIn dir ("third/medaka.toml", manifestOf "third" []))
+
+test "a snapshot is another once a file is, beside the program a link leads to in a package below" =
+  anotherAfter
+    [
+      ("app/medaka.toml", manifestOf "app" []),
+      ("app/h.mdk", fIs 1),
+      ("app/sub/medaka.toml", manifestOf "sub" []),
+      ("app/sub/h.mdk", fIs 2),
+      ("app/sub/main.mdk", readsBeside),
+    ]
+    [("sub/main.mdk", "app/main.mdk")]
+    "app/h.mdk"
+    (dir => writeIn dir ("app/sub/h.mdk", fIs 3))
+
+test "a snapshot is another once a file is, beside the program a link leads to in a hidden directory" =
+  anotherAfter
+    [
+      ("app/medaka.toml", manifestOf "app" []),
+      ("app/h.mdk", fIs 1),
+      ("app/.gen/h.mdk", fIs 2),
+      ("app/.gen/main.mdk", readsBeside),
+    ]
+    [(".gen/main.mdk", "app/main.mdk")]
+    "app/h.mdk"
+    (dir => writeIn dir ("app/.gen/h.mdk", fIs 3))
+
+test "a snapshot is another once a link leads elsewhere, in the place a link of the project leads to" =
+  anotherAfter
+    [
+      ("app/medaka.toml", manifestOf "app" []),
+      ("app/h.mdk", fIs 1),
+      ("shared/medaka.toml", manifestOf "shared" []),
+      ("shared/main.mdk", readsBeside),
+      ("shared/in/h.mdk", fIs 2),
+      ("other/medaka.toml", manifestOf "other" []),
+      ("other/h.mdk", fIs 2),
+    ]
+    [("../shared/main.mdk", "app/main.mdk"), ("in/h.mdk", "shared/h.mdk")]
+    "app/h.mdk"
+    (dir =>
+      isOk (removeFile "\{dir}/shared/h.mdk")
+        && isOk (createSymlink "../other/h.mdk" "\{dir}/shared/h.mdk"))
+
 test "the library below a project's directory is the library" =
   inProject
     [

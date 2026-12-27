@@ -1,6 +1,7 @@
 import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.errors_beside.{errorsBeside}
 import driver.parse_failures.{parseFailureDiags}
 import driver.main_autoprint.{executedMainInputs}
 import support.source_index.{
@@ -1913,17 +1914,29 @@ loadErrorDiag _ tsrc target le = match loadErrorSite target le
     (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
   None => (target, tsrc, mkDiag SevError RModuleLoad (loadErrorMessage le) None)
 
--- `loadErrorDiag` for a surface that lists every error of a file: a module that
--- does not parse has one for each declaration that does not.
+-- [judge] for the modules of the project [target] is in, each checked as it would be
+-- on its own.  A module of another project is loaded from this one with what this
+-- one's manifest says of its packages, which a check of its own does not read.
 export
-loadErrorDiags : Option String ->
+judgeInProject : TextJudge -> String -> TextJudge
+judgeInProject judge target path text =
+  let project file = map findProjectRootOrSelf (entryDirectory file)
+  if project path == project target then judge path text else []
+
+-- `loadErrorDiag` for a surface that lists every error of a file: a module that
+-- does not parse has the errors of its syntax, and beside them what [judge] says of
+-- its other declarations.
+export
+loadErrorDiags : TextJudge ->
+  Option String ->
   String ->
   String ->
   LoadError ->
   <IO> (String, String, List Diag)
-loadErrorDiags _ _ _ (LoadParseFailed mpath msrc pe) =
-  (mpath, msrc, parseFailureDiags mpath msrc pe)
-loadErrorDiags stdlibDir tsrc target le =
+loadErrorDiags judge _ _ target (LoadParseFailed mpath msrc pe) =
+  let own = judgeInProject judge target
+  (mpath, msrc, errorsBeside (own mpath) mpath msrc pe)
+loadErrorDiags _ stdlibDir tsrc target le =
   let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
   (file, src, [d])
 
@@ -1948,9 +1961,14 @@ ppDiagOrBare render d = render d
 
 -- The text `medaka check` prints for a failed load.
 export
-loadErrorText : Option String -> String -> String -> LoadError -> <IO> String
-loadErrorText stdlibDir tsrc target le =
-  let (file, src, ds) = loadErrorDiags stdlibDir tsrc target le
+loadErrorText : TextJudge ->
+  Option String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> String
+loadErrorText judge stdlibDir tsrc target le =
+  let (file, src, ds) = loadErrorDiags judge stdlibDir tsrc target le
   ppDiagsOrBare src file ds
 
 -- The errors [ds] of one file as the command line prints them.
@@ -4114,12 +4132,15 @@ readFileSafe path =
     Some src => src
     None => resultOr "" (readFile path)
 
--- The located parse errors of a file, as the {"files":[...]} JSON string.
+-- What a check says of a text in the place of the file at a path: its diagnostics of
+-- that file alone, `[]` for a text it cannot load.
+export type TextJudge = String -> String -> <IO> List Diag
+
+-- The errors of a file that does not parse, as the {"files":[...]} JSON string.
 -- Uses the same serializer as other diagnostics, including typed edits.
-export
-cjParseErrJson : String -> String -> ParseError -> String
-cjParseErrJson target src e =
-  cjAllToJson [(target, src, parseFailureDiags target src e)]
+cjParseErrJson : TextJudge -> String -> String -> ParseError -> <IO> String
+cjParseErrJson judge target src e =
+  cjAllToJson [(target, src, errorsBeside (judge target) target src e)]
 
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
@@ -4176,7 +4197,7 @@ checkJsonFile files allowInternal rsrc csrc target stdlibDir =
 -- serves that text for it, and the check renders from it too.
 public export data CheckFiles = CheckFiles {
   cfParse : ModuleParser,
-  cfRead : String -> Option String,
+  cfRead : String -> <FileRead> Option String,
   cfSeed : List String -> List LoadedDecls -> <IO> ServedLibraries,
   cfHeads : DriveInputs -> ServedLibraries -> List LoadedDecls -> Option (List LoadedDecls),
   cfTrace : Option TraceSink,
@@ -4210,45 +4231,117 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
     None => readFileSafe target
   let roots = targetSearchRoots stdlibDir target
   match loadProgramFilesUsing files.cfParse files.cfRead target roots
-    Err le => (cjLoadFailure target src stdlibDir le, True, None)
+    Err le =>
+      let judge = judgeFile files allowInternal (rsrc, csrc) stdlibDir
+      (cjLoadFailure judge target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
-      let mods = map dropPathTriple modsWithPath
-      -- #1362: one trust set guards every module count, as on human `check`.
-      let (trusted, classes) = projectTrust target roots stdlibDir mods
-      -- #2072: the FFI-stamp discriminator (stdlib-root ownership, NO
-      -- `allow-internal` opt-out) — see `stdlibOwnedMods` in loader.mdk for
-      -- why it is not `trusted` above.
-      let (flatStdlib, ownedStdlib) =
-        stdlibOwnership target roots stdlibDir mods
-      let served = files.cfSeed ownedStdlib modsWithPath
-      let chainKey = chainKeyOf target roots
-      let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-        diSibling = siblingPairsOf roots modsWithPath,
-        diTrace = files.cfTrace,
-      }
-      let headed = files.cfHeads inputs served modsWithPath
-      let loaded = optionOr modsWithPath headed
-      let unmemoed = if isSome headed then served.slIds else []
-      let front = frontEnd (stdlibExportsReader roots) (checkDriveReport
-        chainKey) FrontInput {
-        fiInputs = inputs,
-        fiAllowInternal = allowInternal,
-        fiTrusted = trusted,
-        fiClasses = classes,
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
-        fiPolicy = DriveUnblockedServed chainKey NoSteps ServedFront {
+      let front = checkedFront
+        files
+        allowInternal
+        rsrc
+        csrc
+        target
+        stdlibDir
+        modsWithPath
+        (served headed => DriveUnblockedServed (chainKeyOf
+          target
+          roots) NoSteps ServedFront {
           sfServed = served,
-          sfHeaded = isSome headed,
+          sfHeaded = headed,
           sfFull = _ => frontProgramOf modsWithPath [],
-        },
-        fiProgram = frontProgramOf loaded unmemoed,
-      }
+        })
       let (cj, hasErr) = match modsWithPath
         [(_, _, decls)] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
-        _ => cjGraphParts target stdlibDir mods front.foDiags
+        _ =>
+          cjGraphParts
+            target
+            stdlibDir
+            (map dropPathTriple modsWithPath)
+            front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
+
+-- What the check of [files] says of a text in the place of a file (`TextJudge`).  A
+-- text whose names do not all resolve is not driven.  The sources are those of the
+-- `runtime` and `core` modules.
+export
+judgeFile : CheckFiles -> Bool -> (String, String) -> String -> TextJudge
+judgeFile files allowInternal (runtimeSrc, coreSrc) stdlibDir target text =
+  let read path = if path == target then Some text else files.cfRead path
+  match (loadProgramFilesUsing
+    files.cfParse
+    read
+    target
+    (targetSearchRoots stdlibDir target))
+    Err le => loadJudgement stdlibDir text target le
+    Ok (modsWithPath, _) =>
+      let front = checkedFront
+        files
+        allowInternal
+        runtimeSrc
+        coreSrc
+        target
+        stdlibDir
+        modsWithPath
+        (served _ => CheckServedLibraries served noStoredModules)
+      option [] (entry => entryBucket entry front.foDiags) (last modsWithPath)
+
+-- What the failed load [le] of [text] as [target] says of that file: nothing when it is
+-- the text of a module that does not parse, or the fault is another file's.
+export
+loadJudgement : String -> String -> String -> LoadError -> <IO> List Diag
+loadJudgement _ _ _ (LoadParseFailed _ _ _) = []
+loadJudgement stdlibDir text target le =
+  let (file, _, d) = loadErrorDiag (Some stdlibDir) text target le
+  if file == target then [d] else []
+
+-- The diagnostics [buckets] hold of the module [entry].
+export
+entryBucket : (String, String, List Decl) ->
+  List (String, List Diag) ->
+  List Diag
+entryBucket (_, path, _) buckets = optionOr [] (lookupAssoc path buckets)
+
+-- The front end of `check --json` over the loaded program [modsWithPath], under the
+-- policy [policyOf] makes of the modules served from files and whether they are held
+-- as their heads.
+checkedFront : CheckFiles ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List LoadedDecls ->
+  (ServedLibraries -> Bool -> FrontPolicy) ->
+  <IO> FrontOutput CheckDrive
+checkedFront files allowInternal rsrc csrc target stdlibDir modsWithPath policyOf =
+  let roots = targetSearchRoots stdlibDir target
+  let mods = map dropPathTriple modsWithPath
+  -- #1362: one trust set guards every module count, as on human `check`.
+  let (trusted, classes) = projectTrust target roots stdlibDir mods
+  -- #2072: the FFI-stamp discriminator (stdlib-root ownership, NO
+  -- `allow-internal` opt-out) — see `stdlibOwnedMods` in loader.mdk for
+  -- why it is not `trusted` above.
+  let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
+  let served = files.cfSeed ownedStdlib modsWithPath
+  let chainKey = chainKeyOf target roots
+  let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+    diSibling = siblingPairsOf roots modsWithPath,
+    diTrace = files.cfTrace,
+  }
+  let headed = files.cfHeads inputs served modsWithPath
+  let loaded = optionOr modsWithPath headed
+  let unmemoed = if isSome headed then served.slIds else []
+  frontEnd (stdlibExportsReader roots) (checkDriveReport chainKey) FrontInput {
+    fiInputs = inputs,
+    fiAllowInternal = allowInternal,
+    fiTrusted = trusted,
+    fiClasses = classes,
+    fiRuntimeSrc = rsrc,
+    fiCoreSrc = csrc,
+    fiPolicy = policyOf served (isSome headed),
+    fiProgram = frontProgramOf loaded unmemoed,
+  }
 
 -- The program [mods] a verb that only checks drives (`check`, `check --json`): a
 -- lone module under no name, else the graph, the modules named by [unmemoed]
@@ -4277,7 +4370,17 @@ checkJsonText stdlibDir rsrc csrc src =
   let (loaded, analysis) =
     keyedLoad (stdlibExportsReader [stdlibDir]) (checkQuery load stdlibDir)
   match loaded.jlResult
-    Err le => (cjLoadFailure textEntry src stdlibDir le, True)
+    Err le =>
+      let judge path text =
+        judgeQuery
+          (stdlibExportsReader [stdlibDir])
+          (checkQuery
+            { load |
+              plRead = asked => if asked == path then Some text else None,
+              plCache = Ref [],
+            }
+            stdlibDir)
+      (cjLoadFailure judge textEntry src stdlibDir le, True)
     Ok (modsWithPath, _) => match modsWithPath
       [(_, _, decls)] =>
         cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
@@ -4391,10 +4494,26 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 -- caller gave, not the path the loader minted, so the entry's own parse is
 -- checked first.
 export
-cjLoadFailure : String -> String -> String -> LoadError -> <IO> CheckJson
-cjLoadFailure target src stdlibDir le = match parseResult src
-  Err e => CjRendered (cjParseErrJson target src e)
-  Ok _ => fst (checkJsonLoadErr target src stdlibDir le)
+cjLoadFailure : TextJudge ->
+  String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> CheckJson
+cjLoadFailure judge target src stdlibDir le = match parseResult src
+  Err e => CjRendered (cjParseErrJson judge target src e)
+  Ok _ => fst (checkJsonLoadErr judge target src stdlibDir le)
+
+-- What the analysis of [query] says of its entry, `[]` when it does not load.
+export
+judgeQuery : (List String -> <IO> List (String, List String)) ->
+  ProjectQuery ->
+  <IO> List Diag
+judgeQuery exportsFor query =
+  let analysis = analyzeProjectResolved exportsFor query
+  match analysis.paDiags
+    [] => []
+    buckets => option [] identity (lookupAssoc query.pqLoad.plEntry buckets)
 
 -- The multi-module envelope over the per-file diagnostic buckets of a loaded
 -- graph, its paths relative to the install root.  #1236: the main-shape warning
@@ -4430,14 +4549,16 @@ lastDecls (_ :: rest) = lastDecls rest
 -- real range — only attributed to the MODULE's file and rendered against the
 -- module's OWN source.
 export
-checkJsonLoadErr : String ->
+checkJsonLoadErr : TextJudge ->
+  String ->
   String ->
   String ->
   LoadError ->
   <IO> (CheckJson, Bool)
-checkJsonLoadErr _ _ _ (LoadParseFailed mpath msrc pe) =
-  (CjRendered (cjParseErrJson mpath msrc pe), True)
-checkJsonLoadErr target src stdlibDir le =
+checkJsonLoadErr judge target _ _ (LoadParseFailed mpath msrc pe) =
+  let own = judgeInProject judge target
+  (CjRendered (cjParseErrJson own mpath msrc pe), True)
+checkJsonLoadErr _ target src stdlibDir le =
   let (file, fsrc, d) = loadErrorDiag (Some stdlibDir) src target le
   (CjParts target [(file, fsrc, [withModulesHelp stdlibDir le d])], True)
 

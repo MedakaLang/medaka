@@ -1,0 +1,29 @@
+-- EFFECTS §6.9: a predicate at another authority does not answer the goal of an unsigned
+-- local, as one at another row does not: the local's scheme carries it, or the instance
+-- answers it, at each use's authority.
+data H (p : Authority Env) = H (String @p)
+data Job (e : Effect) = Job (Unit -> <e> Int)
+interface Sz a where
+  sz : a -> Int
+impl Sz (H p) where
+  sz _ = 3
+impl Sz (Job e) where
+  sz _ = 4
+one : H p -> Int
+one _ = 1
+nought : Job e -> Int
+nought _ = 0
+g : Sz (H p) => H p -> Int
+g x =
+  let z y = sz y + one y
+  z x + z (H "A1")
+h : Sz (H p) => H p -> Int
+h x = one x + sz (H "A1")
+j : Sz (Job e) => Job e -> Int
+j x =
+  let z y = sz y + nought y
+  z x + z (Job (u => 5))
+main =
+  println (g (H "B1"))
+  println (h (H "B1"))
+  println (j (Job (u => 6)))

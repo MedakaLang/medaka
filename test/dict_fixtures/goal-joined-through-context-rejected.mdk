@@ -1,0 +1,24 @@
+-- EFFECTS §6.9: the row a use gives the farther goal is charged at the use.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+data Box a = Box a
+ub (Box a) = a
+interface Deep k a b where
+  deep : k -> a -> b
+impl Deep k (Box a) (Box b) requires Conv k a b where
+  deep k (Box a) = Box (conv k a)
+g w = work (ub (deep 1 (deep 1 (Box w))))
+top : Unit -> <> Int
+top () = g (Job loud)
+main = println (top ())

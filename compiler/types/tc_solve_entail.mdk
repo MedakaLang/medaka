@@ -63,10 +63,12 @@ import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
   anyListM,
+  authCellsIn,
   cohEqMono,
   cohOverlapGo,
   containsI,
   dedupI,
+  effectCells,
   effvarIdOf,
   headsUnifier,
   headTyconMono,
@@ -76,7 +78,6 @@ import types.tc_mono.{
   matchTyMono,
   matchTyMonos,
   mergeSubstPreferConcrete,
-  evidenceHolds,
   monoHasAuthority,
   monoHasQualifier,
   monoSizes,
@@ -96,7 +97,6 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   ambiguousOverlapMsg,
-  givenQualifiersDifferMsg,
   instanceQualifiersDifferMsg,
   instanceRowsDifferMsg,
   instanceHeadDiffersMsg,
@@ -108,7 +108,9 @@ import types.effect_authority.{
   authNorm,
   authTop,
   authvarId,
+  authvarLevel,
   authVars,
+  isClosedLevel,
 }
 import types.tc_env.{
   scopeRows,
@@ -144,7 +146,8 @@ import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
-  contextVectorsAt, givenEntryRoute, givenFor, noteAssumption
+  answersAsItStands, contextVectorsAt, givenEntryRoute, givenFor,
+  noteAssumption, statedAsItStands
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
@@ -1061,6 +1064,27 @@ selectedRowReqMatch mctx goals (ImplRow _ _ _ itys reqs _ _) =
     HeadHolds subst => Some (subst, reqs)
     HeadShapeDiffers | HeadRowsDiffer => None
 
+-- The same for a goal that takes the row's head by its types alone (`rowTakesGoal`): a
+-- head variable stands for the goal's type, or its row, at the first position it has.
+export
+openRowReqMatch : ModuleCtx ->
+  List Mono ->
+  ImplRow ->
+  Option (List (String, Mono), List Require)
+openRowReqMatch mctx goals (row@(ImplRow _ _ _ itys reqs _ _))
+  | not (rowTakesGoal goals row) = None
+  | otherwise =
+    let (_, headSig, heads) = implHeadScope mctx itys
+    let headIds = map effvarIdOf headSig.svRows
+    -- Links each row variable of the head to what it meets first.
+    let _ =
+      map
+        ((head, goal) => rowsAgree mctx.mcGraph headIds head goal)
+        (zip heads goals)
+    map
+      (binds => (headRowBindings headSig ++ binds, reqs))
+      (positionBindings itys goals [])
+
 -- The typing obligation a selected instance owes (EFFECTS-SEMANTICS §6.9).
 -- Selection reads a head's shape and no effect row, so the instance it chooses
 -- can write another row than the goal has; the instance was checked at its
@@ -1086,11 +1110,13 @@ headScopeAt mctx tys goals = match matchTyMonos tys goals
         if allList
           (p => rowsAgree mctx.mcGraph headIds (fst p) (snd p))
           (zip heads goals) then
-          HeadHolds
-            (map (r => (fst r, TEff (EffRow [] (Some (snd r))))) headSig.svRows
-              ++ subst)
+          HeadHolds (headRowBindings headSig ++ subst)
         else
           HeadRowsDiffer
+
+headRowBindings : SigVars -> List (String, Mono)
+headRowBindings headSig =
+  map (r => (fst r, TEff (EffRow [] (Some (snd r))))) headSig.svRows
 
 -- Whether a written type states an effect row: an arrow (a bare one states the
 -- empty row) or a row in an `Effect` slot.
@@ -1218,18 +1244,6 @@ reportHeadQualifiers sx iface tys subst goals =
       sx.sxSite
       (instanceQualifiersDifferMsg iface.irName heads goals)
 
--- The same judgment for a goal a given answers: the given's dictionary was
--- built at the given's own vector.
-export
-reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
-reportGivenQualifiers sx iface given goals =
-  if not (evidenceHolds given goals) then
-    pushTypeErrorOnceAt
-      sx.sxModule
-      TAuthority
-      sx.sxSite
-      (givenQualifiersDifferMsg iface.irName given goals)
-
 -- Before a scope takes the least solution of its authorities, a goal it
 -- recorded gives each of its still-open qualifiers the bound its evidence
 -- requires.  A value that reaches a method through an argument has a qualifier
@@ -1241,7 +1255,9 @@ reportGivenQualifiers sx iface given goals =
 -- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
 -- Nothing is selected and nothing reported here: a debt over a written or
--- rigid authority is the checker's to judge (`reportHeadQualifiers`).
+-- rigid authority is the checker's to judge (`reportHeadQualifiers`).  A given at
+-- another authority is the evidence only where no instance has the goal's types, as one at
+-- another row is (`equateGoalIndices`).
 export
 settleGoalQualifiers : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Unit
 settleGoalQualifiers sx scope iface goals =
@@ -1255,13 +1271,15 @@ settleQualifiersWithin : SiteCtx ->
   Unit
 settleQualifiersWithin sx scope depth iface goals
   | depth <= 0 || not (anyList monoHasAuthority goals) = ()
-  | otherwise = match contextVectorsAt sx.sxModule iface goals scope
-    [] =>
-      each
-        (settleRowQualifiers sx scope depth goals)
-        (goalRows sx.sxModule iface goals)
-    [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
-    _ => ()
+  | otherwise =
+    let rows = goalRows sx.sxModule iface goals
+    match contextVectorsAt sx.sxModule iface goals scope
+      [] => each (settleRowQualifiers sx scope depth goals) rows
+      _ if not (statedAsItStands sx.sxModule iface goals scope)
+        && anyList (rowTypesMatch goals) rows =>
+        each (settleRowQualifiers sx scope depth goals) rows
+      [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
+      _ => ()
 
 -- One instance the goal can still come to select.  A goal is settled while
 -- some of its variables are open (a numeric literal is defaulted after its
@@ -1282,12 +1300,41 @@ settleRowQualifiers sx scope depth goals row =
         (rowFollowUps sx row goals)
     None => ()
 
+-- The types of the goal [iface goals], and of each goal below it on the walk of
+-- `settleGoalQualifiers`, that no evidence in scope answers as they stand: a given
+-- answers at its own types and rows, and an instance where its head matches them.  A
+-- goal with no type variable is among them while no head matches the rows and
+-- authorities that are still variables in it.
+export
+undecidedGoals : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
+undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
+  where
+    go depth iface goals
+      | goalVectorClosed goals
+        || answersAsItStands sx.sxModule iface goals scope = []
+      | depth <= 0 = goals
+      | otherwise =
+        let rows = goalRows sx.sxModule iface goals
+        let holds row = isSome (selectedRowReqMatch sx.sxModule goals row)
+        if goalIsProjection goals rows
+          || monoVectorClosed goals && anyList (rowHeadMatches goals) rows then
+          []
+        else match filterList holds rows
+          _ if monoVectorClosed goals => goals
+          [] => goals
+          held =>
+            held
+              |> flatMap (row => rowFollowUps sx row goals)
+              |> flatMap ((below, vec) => go (depth - 1) below vec)
+
 -- How many instance prerequisites deep a qualifier settles before it stops.
+export
 selectionDepth : Int
 selectionDepth = 16
 
 -- The selected row's `requires` at the substitution its head match gives, and its
 -- interface's supers at the same vector.
+export
 rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List (IfaceRef, List Mono)
 rowFollowUps sx row goals =
   let reqs = match selectedRowReqMatch sx.sxModule goals row
@@ -1329,7 +1376,9 @@ authorityOpen : ModuleCtx -> Authority -> Bool
 authorityOpen mctx q =
   anyList
     (cell =>
-      not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value))
+      not
+        (isClosedLevel (authvarLevel cell)
+          || IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value))
     (authVars (authNorm q))
 
 -- Exact prerequisite routing consumes the complete predicate vector and the row
@@ -2324,7 +2373,7 @@ goalReach args cands =
 
 stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
 stableMinimum args rows row =
-  rowHeadMatches args row
+  rowTakesGoal args row
     && allList (other => tySubsumesV (ieRowTys other) (ieRowTys row)) rows
 
 -- A candidate does not count when its first head unifies with the goal only by
@@ -2358,6 +2407,18 @@ export
 freshRowHeads : ModuleCtx -> ImplRow -> List Mono
 freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
 
+-- Whether [types] name a row or an authority that is still a variable.
+export
+hasOpenIndex : List Mono -> Bool
+hasOpenIndex types =
+  not (IdMap.isEmpty (fold (acc t => effectCells t acc) IdMap.empty types))
+    || not (IdMap.isEmpty (fold (acc t => authCellsIn t acc) IdMap.empty types))
+
+-- Whether nothing in the goal [args] is still a variable: no type, row or authority.
+export
+goalVectorClosed : List Mono -> Bool
+goalVectorClosed args = monoVectorClosed args && not (hasOpenIndex args)
+
 -- [row]'s heads with each of its variables fresh, and the name each fresh variable
 -- stands for.
 export
@@ -2370,6 +2431,25 @@ freshRowHeadsTvs mctx row =
 export
 rowHeadMatches : List Mono -> ImplRow -> Bool
 rowHeadMatches args row = isSome (matchTyMonos (ieRowTys row) args)
+
+-- Whether the head of [row] matches [args] as they stand, their rows and authorities
+-- left out.
+export
+rowTypesMatch : List Mono -> ImplRow -> Bool
+rowTypesMatch args row = match positionBindings (ieRowTys row) args []
+  Some binds =>
+    allList
+      ((first, again) => cohEqMono first again)
+      (repeatedBindings binds [])
+  None => False
+
+-- Whether the goal [args] takes [row]'s head as it stands, which its types alone decide
+-- while a row or an authority of it is open: the scope that solves that one, or the
+-- instance's equations (`equateGoalIndices`), can still make it the head's.
+export
+rowTakesGoal : List Mono -> ImplRow -> Bool
+rowTakesGoal args row =
+  rowHeadMatches args row || hasOpenIndex args && rowTypesMatch args row
 
 -- Whether [row]'s head matches [args] once the types a repeated head variable stands
 -- at are made equal (`matchEqPairs`), so `Get (Box a) a` accepts `Get (Box t) Int` by

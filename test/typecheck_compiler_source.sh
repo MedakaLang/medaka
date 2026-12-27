@@ -865,8 +865,8 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     words a hint; it decides nothing about acceptance.
 #   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
 #     type names a message must qualify, and the qualified spelling.
-#   `sameTyConHead n o "String" OriginBuiltin` (`compiler/types/effect_infer.mdk`):
-#     whether a type is the builtin `String`.
+#   `sameTyConHead n o "String" OriginBuiltin`  — `isTextType`
+#     (`compiler/types/repr.mdk`): whether a type is the builtin `String`.
 #   `runtimeTypeOf`, `appliedRuntimeType` (`compiler/types/runtime_types.mdk`): the
 #     run-time representation of a head, by its identity.
 #   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
@@ -876,6 +876,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
 #     recorded goal names, for the words of `medaka_explain`. It READS the origin of
 #     a goal whose dispatch is already decided, and decides nothing.
+#   `TCon name origin => [declared origin name tyTabKey]`  — `declaredIn`
+#     (`compiler/types/tc_solve.mdk`): the key of a goal below a manifest's entry, which
+#     keeps two types of one name in two modules apart. A READER of the origin.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -893,6 +896,7 @@ appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 (TCon n o, args) =>
 TCon name (OriginModule m) => [(name, m)]
+TCon name origin => [declared origin name tyTabKey]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True
@@ -1033,7 +1037,7 @@ cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
 # The predicate-slot pins read typecheck.mdk, the declaration layer and the solver layer together: rows of the
 # former single file that moved to tc_decls or a tc_solve_* module stay pinned by the same text.
 predicate_slot_rows_src="$RESULTS/predicate_slot_rows.mdk"
-predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
+predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
 cat $predicate_slot_row_files > "$predicate_slot_rows_src"
 # The method-return trace publisher lives in tc_solve_test.mdk; its rows are sliced like the layer's but stay out of the concatenated source above.
 predicate_slot_row_files="$predicate_slot_row_files $ROOT/compiler/types/tc_solve_test.mdk"
@@ -1069,8 +1073,10 @@ slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
       && monoVecSameGiven slotArgs args
   PSArgsUnknown => False
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
-      (g => slotStates iface args g.geSlot)
-      (givensOfIface gctx iface scope)
+  find (g => givenAnswers iface args g.geSlot) (givensOfIface gctx iface scope)
+givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
+  slotStates iface args slot
+    && evidenceHolds (predicateSlotKnownArgs slot.psArgs) args
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
 goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
@@ -1507,17 +1513,25 @@ fi
 # its caller (`inferClosedBody`) has exited the body's level, so
 # its owner is the level just exited.  So is the owner of the variables that a recursive
 # group's awaited members leave open, settled when the group has ended.
-# Every local binding form settles through `settleLocalBoundary`, called once its level
-# is exited, and says only what becomes of its numeric variables.
-local_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
+# Every local binding form settles through `finishValueEffectsKeeping`, which calls
+# `settleLocalBoundary` before it closes the effect scope, and says only what becomes of
+# its numeric variables.  A recursive `let` does so in `inferRecursiveValue`.
+local_boundaries='inferRecursiveValue sourceBindingArity NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
-inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup'
 printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
-  require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'
-  require_typecheck_arm_flat "$reader" "$next" "settleLocalBoundary env.teDyn $disposition"
+  require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
+for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
+  'processLetGroup inferLetBinds' 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
+done
+for reader in 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  require_typecheck_arm ${reader% *} ${reader#* } 'inferRecursiveValue env x'
+done
+require_typecheck_arm finishValueEffectsKeeping settleOpenLocal 'settleOpenLocal dyn disposition monos'
+require_typecheck_arm_flat settleOpenLocal localRole 'exitLevel dyn.dcModule () settleLocalBoundary dyn disposition members'
 
 numeric_boundaries='settleLocalBoundary connectedTiedIds disposition
 processSCC sccSchemes NumBoundaryOwnedScc
@@ -1686,14 +1700,15 @@ if grep -Fq 'argImplDictRoutesFor :' "$tc_union_src"; then
   exit 1
 fi
 
-# The readers of the one relation between a goal and a given are the goal lookup
-# (`givenFor`), the stated-context reader (`contextVectorsAt`), the written-slot test
-# (`givenAnswers`), the annotation's inner givens (`judgeWrittenGoal`) and the exact
-# return's published-given check (`methodReturnResolutionValid`).
+# The readers of the one relation between a goal and a given are the stated-context
+# readers (`contextVectorsAt`, `answersAt`, `annotatedTypesAt`), the test that a given
+# answers a goal as it stands (`givenAnswers`, which `givenFor` reads), the givens inside an
+# annotation (`statedAsWritten`) and the exact return's published-given check
+# (`methodReturnResolutionValid`).
 predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
   | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
-if [ "$predicate_relation_uses" -ne 6 ]; then
-  echo "FAIL: #1318 shared goal/given relation must serve its five readers plus its definition (got $predicate_relation_uses)"
+if [ "$predicate_relation_uses" -ne 7 ]; then
+  echo "FAIL: #1318 shared goal/given relation must serve its six readers plus its definition (got $predicate_relation_uses)"
   exit 1
 fi
 

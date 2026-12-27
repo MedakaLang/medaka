@@ -1,0 +1,26 @@
+-- HM-CORE §4: the goal `conv k z` is decided after `look` is checked, and it would give
+-- its result, which the module holds, the row `look` leaves to its callers.  Taken as the
+-- pure row, `p` would print under `<>`.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+keys = Ref []
+look : Job e -> <> Int
+look z = match !keys
+  k :: _ => work (conv k z)
+  [] => 0
+p : Unit -> <> Int
+p () = look (Job loud)
+main =
+  keys := [1]
+  println (p ())

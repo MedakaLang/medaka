@@ -4,8 +4,10 @@
 -- this module re-exports the surface the CLI, MCP server and tests consume.
 
 import tools.lint_fix as LF
-import driver.diagnostics.{ppDiagCliSrc, parseErrDiag}
+import driver.diagnostics.{ppDiagCliSrc}
+import driver.parse_failures.{parseFailureDiags}
 import frontend.ast.{Decl}
+import string.{join}
 import frontend.parser.{ParseError, Positions}
 import tools.lint_walk.{
   lintParseSource,
@@ -168,7 +170,8 @@ fixParsed idx limit only disable place path src0 parsed0 = rounds LF.fixPassLimi
             rounds (left - 1) out reparsed total
 
 parseFailure : String -> String -> ParseError -> String
-parseFailure src path e = ppDiagCliSrc src path (parseErrDiag path e)
+parseFailure src path e =
+  join "\n" (map (ppDiagCliSrc src path) (parseFailureDiags path src e))
 
 -- The index the rules named by `only` are linted with: the CLI's when one of
 -- them reads it, else the empty one.

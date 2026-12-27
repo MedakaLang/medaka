@@ -1,4 +1,4 @@
-classify : Box Float -> String
+get : Get a b => a -> b
 dbl : (Get a b, Num b) => a -> b
-get : a -> b
+classify : Box Float -> String
 local : Array Float -> String

@@ -7,7 +7,7 @@ import frontend.ast.{Loc(..)}
 import frontend.parser.{parseResult}
 import list.{replicate}
 import string.{join}
-import test.{expectAll, expectEqual, expectTrue}
+import test.{expectAll, expectEqual}
 
 places : String -> List (Int, Int)
 places src = match parseResult src
@@ -49,5 +49,11 @@ test "a text of several lines keeps what follows it from being read as code" =
   expectEqual [(1, 6)] (places "f = 1 $ \"\"\"\nclass A\n\"\"\"\nclass B\n")
 
 test "many mistakes are reported to a bound" =
-  let src = join "\n" (replicate 40 "f = f $ x")
-  expectTrue (length (places src) <= 32)
+  let src = join "\n\n" (replicate 40 "f = f $ x")
+  let atBound = map (n => (2 * n + 1, 6)) [0..=32] ++ [(67, 0)]
+  expectEqual atBound (places src)
+
+test "an import that names what it takes in another way is an error of its own" =
+  expectEqual
+    [(1, 0), (5, 0)]
+    (places "import list (sortBy)\n\ng = 1\n\nimport map (get)\n\nh = 1\n")

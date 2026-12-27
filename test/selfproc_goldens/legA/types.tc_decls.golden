@@ -97,6 +97,7 @@ ktypeTvs : List String -> List Kind -> List Mono -> List (String, Mono)
 loadDataUniverse : ModuleCtx -> String -> Unit
 locateTyAt : Option Loc -> Ty -> Ty
 mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
+methodContexts : ModuleCtx -> List MethodSchemeRow -> Map String (List VecObl)
 methodDictArityOf : ModuleCtx -> String -> Int
 methodInterfacePredicateTemplate : List String -> List (String, Mono) -> List (Option Mono)
 methodPredicateSlotsOfType : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
@@ -175,6 +176,7 @@ tyVarNamesWithConstraints : Ty -> List String
 tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
 valuesAmong : List String -> ExportView -> List Decl -> List String
+vecOblAt : IfaceRef -> List Mono -> VecObl
 withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List Decl -> a) -> a
 withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule

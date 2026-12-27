@@ -86,6 +86,8 @@ main =
   println "missing path outside: \{inDirectory "../other/absent"}"
   println "a program named as a directory: \{inDirectory "tool/"}"
   println "a directory: \{inDirectory ""}"
+  println "a program named with a final dot: \{inDirectory "tool/."}"
+  println "a file that is no program: \{inDirectory "bare"}"
   println "batch refused: \{joined (batch ())}"
   println "batch: \{joined (admittedBatch ())}"
   println "planted earlier in PATH: \{plant ()}"

@@ -830,6 +830,9 @@ test "arch_boundaries: types.tc_shadow closure matches its golden" =
 test "arch_boundaries: types.tc_grants closure matches its golden" =
   closurePin "types.tc_grants"
 
+test "arch_boundaries: types.tc_carried closure matches its golden" =
+  closurePin "types.tc_carried"
+
 test "arch_boundaries: types.tc_effects closure matches its golden" =
   closurePin "types.tc_effects"
 
@@ -1667,6 +1670,7 @@ typecheckFamily = [
   "types.tc_solve_check",
   "types.tc_shadow",
   "types.tc_grants",
+  "types.tc_carried",
   "types.tc_effects",
   "types.tc_occurrence",
   "types.tc_mark",
@@ -1793,7 +1797,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 106 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 107 (length (filter (startsWith "ModuleCells.") fields)),
       expectEqual
         []
         (symmetricDifference

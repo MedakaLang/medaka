@@ -1,0 +1,12 @@
+-- EFFECTS §6.9: the row the annotation's predicate takes is the signature's, which the
+-- signature's own row must have.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+interface Mk k r where
+  mk : k -> r
+f : Mk k (Job e) => k -> Int
+f k =
+  let h : Mk k (Job e) => k -> <e> Int = x => run (mk x)
+  h k
+main = println 1

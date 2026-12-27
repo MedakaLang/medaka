@@ -103,7 +103,7 @@ test "the sentence follows the help the refusal already has" = withErrorsOf
     expectEqual
       [
         Some
-          "`h`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs; \{sentence "p"}",
+          "`h`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it, as in `name : String @(FileRead \"cfg/*\")`; \{sentence "p"}",
       ]
       (map snd errs))
 
@@ -127,6 +127,30 @@ test "a parameter with a written type that is refused is not told to write one" 
       "h _ = map ((p : String) => rd p) [\"cfg/a\"]",
     ])
   [(5, False)]
+
+-- The bound that is performed is the one `fixed` writes: no type of `p` changes it.
+test "a leak of a bound the function called writes says nothing of the parameter" =
+  hinted
+    [
+      "fixed : String -> <FileRead \"log/x\"> Int",
+      "fixed _ = 2",
+      "",
+      "g : List String -> <FileRead \"cfg/*\"> List Int",
+      "g ps = map (p => fixed p) ps",
+    ]
+    [(5, False)]
+
+-- The two set bounds share an element, and neither is the whole label.
+test "a leak of a set bound the function called writes says nothing of the parameter" =
+  hinted
+    [
+      "fixed : String -> <Env {\"A\", \"Z\"}> Int",
+      "fixed _ = 2",
+      "",
+      "g : List String -> <Env {\"B\", \"Z\"}> List Int",
+      "g ps = map (p => fixed p) ps",
+    ]
+    [(5, False)]
 
 -- The leak is of `Stdout`, which the row does not hold: no type of `p` changes it.
 test "a leak of a label the row does not hold says nothing of the parameter" =

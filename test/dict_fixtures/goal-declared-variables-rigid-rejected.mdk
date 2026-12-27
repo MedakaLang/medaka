@@ -1,0 +1,9 @@
+-- EFFECTS §6.9: the predicate at `a` is no answer to the goal at `b`.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+interface Mk k r where
+  mk : k -> r
+g : Mk a (Job e) => a -> b -> <e> Int
+g x y = run (mk x) + run (mk y)
+main = println 1

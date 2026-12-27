@@ -31,7 +31,7 @@
     "production_boundary_qualified": false,
     "compiled_entry_qualified": false,
     "scope": "Owner-provenance regression plus compiled public legacy-reader exclusion and disabling controls only.",
-    "blocker": "No authorized byte-preserving lease transport door for the public-only compiled target; readExactly loses partial and non-UTF-8 input.",
+    "blocker": "No authorized byte-preserving lease transport door for the public-only compiled target; readExactly replaces non-UTF-8 input.",
     "next_action": "Explicitly authorize a private scratch lease-transport ABI and its compiled target invocation before resuming the remaining coupled proof.",
     "unexecuted_requirements": [
       "endpoint directions/types/flags/shared identities/distinct stderr rejection matrix",

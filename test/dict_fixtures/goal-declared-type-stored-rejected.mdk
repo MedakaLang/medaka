@@ -1,0 +1,14 @@
+-- HM-CORE §4: the instance `Conv Bool a a` makes the type of the older `cell` the variable
+-- `put` declares, which each caller chooses.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+cell = Ref None
+put : a -> <> Unit
+put d = cell := Some (conv True d)
+main =
+  put "text"
+  println (option 0 (n => n + 1) !cell)

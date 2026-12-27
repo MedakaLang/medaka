@@ -48,6 +48,7 @@ import string.{
 }
 import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
+import support.manifest.{manifestThere}
 import support.source_index.{
   SourceIndex,
   indexSource,
@@ -57,6 +58,7 @@ import support.source_index.{
 }
 import tools.index_entry.{ExternalUse(..), Extra(..)}
 import tools.index_store.{Store, loadEntry, openStore, pruneStore, saveEntry}
+import tools.load_reach.{reachLines}
 import tools.packed_index.{
   PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
   looseUsesOf, packFile, usesOf
@@ -424,7 +426,7 @@ walkLimit = 100000
 export
 othersWith : Snapshot -> (String -> Bool) -> <IO> List String
 othersWith snap holds =
-  let closed dir = fileExists "\{dir}/medaka.toml"
+  let closed dir = manifestThere dir
   let accepted path = match readFile path
     Ok text => holds text
     Err _ => False
@@ -542,9 +544,14 @@ data Gathered = Gathered {
 -- [flSecond] are the project's paths that lead to a file another path was
 -- gathered under, each with the file's real path: a link gives a file a second
 -- path, and an import can be written through either.
+-- [flReach] is a line for each directory, source and manifest a load of the
+-- project can read (`load_reach.reachLines`), which is more than the rows: a
+-- library's test files, the directories a module is looked for in, and the
+-- places links lead to.
 data Files = Files {
   flRows : List Gathered,
   flSecond : List (String, String),
+  flReach : List String,
   flOthers : List String,
   flDependents : List String,
   flManifests : List (String, String),
@@ -576,7 +583,7 @@ gatherFiles buffers stdlibDir root =
   -- project's it would be no answer to a search of the library.
   let isOther =
     dir =>
-      if fileExists "\{dir}/medaka.toml" && not (isDependency dir) then
+      if manifestThere dir && not (isDependency dir) then
         others := dir :: !others
         True
       else
@@ -586,12 +593,19 @@ gatherFiles buffers stdlibDir root =
     flatMap
       (filesOf texts seen second whole (_ => False) True)
       (deps ++ [library])
+  -- A row's text is in the digest by its row, which a buffer can stand for.
+  let (reach, reachedAll) =
+    reachLines
+      walkLimit
+      (real => isSome (hmGet real seen))
+      (root :: map (p => p.pkRoot) deps ++ [stdlibDir])
   let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
   let project = onDisk ++ unsaved
   let nested = allNested whole isDependency (reverse !others)
   Files {
     flRows = project ++ read,
     flSecond = reverse !second,
+    flReach = reach,
     flOthers = reverse !others,
     flDependents = filter (dependsOn root) nested,
     flManifests =
@@ -600,7 +614,7 @@ gatherFiles buffers stdlibDir root =
           let path = "\{dir}/medaka.toml"
           (path, optionOr "" (toOption (readFile path))))
         (root :: map (p => p.pkRoot) deps ++ nested),
-    flWhole = !whole,
+    flWhole = !whole && reachedAll,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
   }
 
@@ -612,7 +626,7 @@ allNested whole isDependency = go
     below dir =
       let found = Ref []
       let closed sub =
-        if fileExists "\{sub}/medaka.toml" then
+        if manifestThere sub then
           if not (isDependency sub) then found := sub :: !found
           True
         else
@@ -659,7 +673,8 @@ unsavedFile seen others own (real, text) =
     }
     _ => None
 
--- A library's test files declare nothing a project can import.
+-- A library's test file is no row: it declares nothing a search of the project
+-- answers with.
 filesOf : HashMap String String ->
   HashMap String Unit ->
   Ref (List (String, String)) ->
@@ -692,6 +707,9 @@ filesOf texts seen second whole closed isLibrary pkg =
         })
     paths
 
+digestOfText : Option String -> String
+digestOfText text = optionOr "?" (map hashStringHex text)
+
 digestOf : String -> Files -> String
 digestOf root files =
   hashStringHex
@@ -702,10 +720,9 @@ digestOf root files =
         :: map
             ((path, text) => "\{path} \{hashStringHex text}")
             files.flManifests
-          ++ map
-            (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
-            files.flRows
-          ++ map ((path, real) => "\{path} -> \{real}") files.flSecond))
+          ++ map (f => "\{f.gaPath} \{digestOfText f.gaText}") files.flRows
+          ++ map ((path, real) => "\{path} -> \{real}") files.flSecond
+          ++ files.flReach))
 
 buildSnapshot : String -> String -> String -> Files -> Kept -> <IO> Snapshot
 buildSnapshot stdlibDir root id files kept =

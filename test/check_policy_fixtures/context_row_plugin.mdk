@@ -1,0 +1,92 @@
+-- Entries whose row or authority only the goal of their context names: an instance
+-- determines it, and the host that calls the entry does not.
+import io.{eprintln}
+
+data Job (e : Effect) = Job (Unit -> <e> Int)
+
+work : Job e -> <e> Int
+work (Job f) = f ()
+
+data Key (p : Authority Env) = Key (String @p)
+
+look : Key p -> <Env p> String
+look (Key s) = optionOr "unset" (getEnv s)
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+
+err : Unit -> <Stderr> Int
+err () =
+  eprintln "err"
+  4
+
+interface Conv k a b where
+  conv : k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+data Fixed = Fixed
+
+interface Via a b where
+  via : a -> b
+
+impl Via Fixed (Job <Stderr>) where
+  via _ = Job err
+
+interface Pick k a b where
+  pick : k -> a -> b
+
+impl Pick Int a a where
+  pick _ x = x
+
+impl Pick Fixed a (Job <Stderr>) where
+  pick _ _ = Job err
+
+data Runner = Runner (Unit -> <Stdout> Int)
+
+impl Pick Fixed Bool Runner where
+  pick _ _ = Runner loud
+
+interface Lift k a b where
+  lift : k -> a -> b
+
+data Wrap a = Wrap a
+
+impl Lift Fixed (Wrap a) (Wrap b) requires Via a b where
+  lift _ (Wrap x) = Wrap (via x)
+
+unwrap (Wrap a) = a
+
+-- the goal writes the row
+written k = work (conv k (Job loud))
+
+-- the row is in the value handed back
+handed k = conv k (Job loud)
+
+-- the caller's argument has the row, and no instance changes it
+passed k x = work (conv k x)
+
+-- an instance's head has the row
+fromHead k x = work (pick k x)
+
+-- a premise of an instance has the row
+fromPremise k x = work (unwrap (lift k (Wrap x)))
+
+-- an instance gives a value whose field has the row
+held k = pick k True
+
+-- the row the signature writes stands for the context's
+stated : Conv Int (Unit -> <Stdout> Int) (a -> <e> b) => a -> <e> b
+stated x = conv (1 : Int) loud x
+
+-- the caller chooses the row by an argument
+called : (Unit -> <e> Int) -> <e> Int
+called f = f ()
+
+-- an authority the goal's instance determines
+looked k = look (conv k (Key "UNSET_A"))
+
+main = println (written 1)

@@ -111,7 +111,6 @@ modDiagErrs : (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> 
 moduleSeedFor : ModuleCtx -> List (String, Scheme) -> List (String, ExportBinding) -> String -> List Decl -> Map String (List (String, ExportBinding)) -> ModuleSeed
 moduleUserFnNames : List (String, List Decl) -> List String
 noteBuiltinExternNames : GraphCtx -> List Decl -> Unit
-ownContext : ModuleCtx -> String -> List VecObl
 preludeArgPosDictNames : List Decl -> List Decl -> List String
 preludeMarkFactsOf : List Decl -> PreludeMarkFacts
 preludePreambleFor : GraphCtx -> Option (Int, Int) -> List Decl -> DeclEnvModule -> PreludePreamble
@@ -119,7 +118,6 @@ preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
 preludePreambleOf : GraphCtx -> List Decl -> DeclEnvModule -> PreludePreamble
 preludePreambleStore : GraphCtx -> (Int, Int) -> List Decl -> DeclEnvModule -> PreludePreamble
 preludeReturnPosDictNames : List Decl -> List Decl -> List String
-publishOwn : ModuleCtx -> List (String, Scheme) -> List (String, PubScheme)
 reexportSeed : GraphCtx -> List (String, a) -> Map String (List (String, a)) -> UsePath -> List (String, a)
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List Decl)

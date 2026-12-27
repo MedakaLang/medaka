@@ -1,0 +1,14 @@
+-- The twin of `goal-declared-type-stored-rejected.mdk` at the one type the cell has.
+-- Hand-derived: 4 + 1 = 5.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+cell = Ref None
+put : Int -> <> Unit
+put d = cell := Some (conv True d)
+main =
+  put 4
+  println (option 0 (n => n + 1) !cell)

@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: a signed function's scheme has the context its signature writes and carries no
+-- goal of the body, so the row of the goal is the body's to solve, and the instance selected
+-- for a rigid `k` holds at it.
+interface Pick k a b where
+  pick : k -> a -> b
+
+impl Pick k (Unit -> <e> Int) (Unit -> <e> Int) where
+  pick _ x = () => x ()
+
+impl Pick Int (Unit -> <e> Int) (Unit -> <Stdout> Int) where
+  pick _ _ =
+    () =>
+      println "loud"
+      3
+
+quiet : Unit -> <> Int
+quiet () = 7
+
+g : k -> Int
+g k = pick k quiet ()
+
+main = println (g 1)

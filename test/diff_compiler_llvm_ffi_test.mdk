@@ -403,30 +403,52 @@ ffiBuildRun dir name src combined = do
       ["build", "\{dir}/\{name}.mdk", "-o", "\{dir}/\{name}.bin"])
   okOutput "run \{name}.bin" (boundedVerb "\{dir}/\{name}.bin" [])
 
--- # Cell 7: INBOUND Bool. `if` and `match` must agree on an out-of-range C bool
--- (42 -> True). The in-range lines (0 -> False, 1 -> True) are the regression floor.
+-- # Cell 7: `Bool` is C's `bool` (FFI-ABI.md 2.1a). A result is its low byte, with
+-- garbage above it: 0 is False and any other byte True, and `if`, `match` and `not`
+-- agree on it, in a call and through the function as a value. An argument is
+-- extended. A yes-or-no `int` is declared I32; declared Bool, its low byte is read.
 
 boolInSrc : String
 boolInSrc =
   """
-extern cTruthy : Unit -> <FFI "c"> Bool
-extern cFalsy : Unit -> <FFI "c"> Bool
-extern cOne : Unit -> <FFI "c"> Bool
+import i32
+import string.{unwords}
+
+extern cBoolFalse : Unit -> <FFI "c"> Bool
+extern cBoolOne : Unit -> <FFI "c"> Bool
+extern cBool42 : Unit -> <FFI "c"> Bool
+extern cBool2 : Unit -> <FFI "c"> Bool
+extern cBool128 : Unit -> <FFI "c"> Bool
+extern cBoolArgWord : Bool -> <FFI "c"> I32
+extern cBoolNinth : Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> <FFI "c"> Bool
+extern cIntYes : Unit -> <FFI "c"> I32
+extern cIntYesAsBool : Unit -> <FFI "c"> Bool
+
+viaIf : Bool -> String
+viaIf b = if b then "if:True" else "if:False"
 
 viaMatch : Bool -> String
 viaMatch b = match b
   True => "match:True"
   False => "match:False"
 
+report : Bool -> <IO> Unit
+report b =
+  println (unwords [viaIf b, viaMatch b, display b, display (not b), display (b == True)])
+
 main : <IO, FFI "c*"> Unit
 main =
-  let _ = println (if cTruthy () then "if:True" else "if:False")
-  let _ = println (viaMatch (cTruthy ()))
-  let _ = println (cTruthy ())
-  let _ = println (if cFalsy () then "if:True" else "if:False")
-  let _ = println (viaMatch (cFalsy ()))
-  let _ = println (if cOne () then "if:True" else "if:False")
-  println (viaMatch (cOne ()))
+  let _ = println (if cBoolFalse () then "direct:True" else "direct:False")
+  let _ = report (cBoolFalse ())
+  let _ = report (cBoolOne ())
+  let _ = report (cBool42 ())
+  let _ = report (cBool2 ())
+  let _ = report (cBool128 ())
+  let _ = println (map (f => f ()) [cBoolFalse, cBoolOne, cBool42, cBool2])
+  let _ = println (map cBoolArgWord [False, True])
+  let _ = println (cBoolNinth False False False False False False False False True)
+  let _ = println (cIntYes () /= 0)
+  println (cIntYesAsBool ())
 """
 
 cell7 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
@@ -435,9 +457,23 @@ cell7 w combined = graded (ffiBuildRun
   "ffi_bool_in"
   boolInSrc
   combined) (got =>
-  expectEqualText
-    "if:True\nmatch:True\nTrue\nif:False\nmatch:False\nif:True\nmatch:True"
-    (trimRight got))
+  expectEqualText (trimRight boolInExpect) (trimRight got))
+
+boolInExpect : String
+boolInExpect =
+  """
+direct:False
+if:False match:False False True False
+if:True match:True True False True
+if:True match:True True False True
+if:True match:True True False True
+if:True match:True True False True
+[False, True, True, True]
+[0, 1]
+True
+True
+False
+"""
 
 -- # Cell 8: INBOUND Char in range. 65 is a valid codepoint, so the range check
 -- must be transparent: 'A' through `==`, a literal match arm, and Show.

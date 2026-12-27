@@ -1,0 +1,36 @@
+-- The row that joins the two results of `conv` is named by goals `g` decides and no use of
+-- `g` poses again, so it is not the scheme's: `p` solves it as that of `loud`.
+data Job (e : Effect) a = Job (Unit -> <e> a)
+
+two : a -> a -> a
+two x _ = x
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quiet : Unit -> <> Int
+quiet () = 7
+
+interface Conv k a b where
+  conv : k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+impl Conv Bool a a where
+  conv _ x = x
+
+run1 : (Unit -> <e> Int) -> <e> Int
+run1 f = f ()
+
+work : Job e a -> <e> a
+work (Job f) = f ()
+
+p : Unit -> <> Int
+p () =
+  let g u = two (conv True (Job quiet)) (conv True (Job loud))
+  work (g ())
+
+main = println (p ())

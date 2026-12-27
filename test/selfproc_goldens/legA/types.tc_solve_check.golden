@@ -1,4 +1,6 @@
 absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
+annotationHasTypes : WrittenContext -> IfaceRef -> List Mono -> Bool
+annotationOwes : ModuleCtx -> WrittenContext -> UObligation -> Bool
 argsReaching : ModuleCtx -> ImplRow -> List (ImplRow, List (Int, Mono)) -> List Mono -> List Mono
 armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
 bareVarIds : List Mono -> Option (List Int)
@@ -36,6 +38,7 @@ defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit ->
 defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultKeepsGoalsSatisfiable : ModuleCtx -> ArmedGuard -> Int -> Bool
 defaultLiveNumRoots : ModuleCtx -> Unit
+differsInIndex : List Mono -> ImplRow -> Bool
 directInferredPredOf : List Int -> (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
@@ -77,6 +80,8 @@ inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
 isUnboundVar : Int -> Mono -> Bool
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
 joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
+judgeAnnotatedGoal : ModuleCtx -> AnnotatedGoal -> Unit
+judgeGoalUnder : ModuleCtx -> WrittenContext -> (IfaceRef -> List Mono -> Bool) -> UObligation -> Unit
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
@@ -132,14 +137,13 @@ registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
 rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
-reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportIfMany : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> List (ImplRow, List (Int, Mono)) -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
 reportNeedsSpecificType : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportRefusedGoal : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
-reportUncovered : ModuleCtx -> WrittenContext -> Option Loc -> (IfaceRef, List Mono) -> Unit
+reportUncovered : ModuleCtx -> WrittenContext -> UObligation -> (IfaceRef, List Mono) -> Unit
 reportUndeterminedGoal : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
 reportUndeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reqObligationsFor : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
@@ -164,6 +168,7 @@ settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (Writ
 settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligation)
 slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
 standingAnnotation : WrittenContext -> Option WrittenContext
+statedAsWritten : ModuleCtx -> WrittenContext -> UObligation -> IfaceRef -> List Mono -> Bool
 statedForSome : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> ScopeId -> Bool
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)

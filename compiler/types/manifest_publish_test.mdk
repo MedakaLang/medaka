@@ -95,6 +95,7 @@ input protocol force mono wrappers = ManifestEntryInput {
   },
   owner = SourceModule "entry",
   scheme = Forall [] [] [] [] force mono,
+  context = [],
   wrappers = wrappers,
 }
 

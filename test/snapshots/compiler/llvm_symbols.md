@@ -1,5 +1,5 @@
 # META
-source_lines=440
+source_lines=415
 stages=DESUGAR,MARK
 # SOURCE
 -- The physical symbols of one LLVM module under emission: each function and
@@ -288,31 +288,6 @@ retuneRegistry (name :: rest) reg = match omLookup name reg.entries
     }
   _ => retuneRegistry rest reg
 
--- The attribute that keeps LLVM from shrink-wrapping a function
--- (`unwrappedDefines` in backend/llvm_text_coverage.mdk). Of the attributes that
--- do, it is the one that generates the code of the function as before.
-unwrappedAttribute : String
-unwrappedAttribute = " sanitize_thread"
-
--- The registry with `unwrappedAttribute` on each function in [names].
-export
-unwrapRegistry : List String -> SymbolRegistry -> SymbolRegistry
-unwrapRegistry names reg0 = fold unwrap reg0 names
-  where
-    unwrap reg name = match omLookup name reg.entries
-      Some (Entry binding sym (FuncProto convention ret ps attrs) at) =>
-        let proto = FuncProto convention ret ps (attrs ++ unwrappedAttribute)
-        { reg |
-          entries = omInsert name (Entry binding sym proto at) reg.entries,
-        }
-      _ => reg
-
--- The prototype [name] is registered with.
-export
-registeredPrototype : SymbolRegistry -> String -> Option Prototype
-registeredPrototype reg name =
-  map ((Entry _ _ proto _) => proto) (omLookup name reg.entries)
-
 wait : String -> Waiting -> SymbolRegistry -> SymbolRegistry
 wait name w reg =
   let earlier = optionOr [] (omLookup name reg.waiting)
@@ -518,12 +493,6 @@ registryScope reg = reg.scope
 (DTypeSig true "retuneRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
 (DFunDef false "retuneRegistry" ((PList) (PVar "reg")) (EVar "reg"))
 (DFunDef false "retuneRegistry" ((PCons (PVar "name") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "FastCC")) (EVar "ret")) (EVar "ps")) (EVar "attrs"))) (EVar "at"))) (EFieldAccess (EVar "reg") "entries"))))))) (arm PWild () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (EVar "reg")))))
-(DTypeSig false "unwrappedAttribute" (TyCon "String"))
-(DFunDef false "unwrappedAttribute" () (ELit (LString " sanitize_thread")))
-(DTypeSig true "unwrapRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
-(DFunDef false "unwrapRegistry" ((PVar "names") (PVar "reg0")) (ELetGroup ((lgb "unwrap" (clause ((PVar "reg") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PVar "convention") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EBlock (DoLet false false (PVar "proto") (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "convention")) (EVar "ret")) (EVar "ps")) (EBinOp "++" (EVar "attrs") (EVar "unwrappedAttribute")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EVar "proto")) (EVar "at"))) (EFieldAccess (EVar "reg") "entries")))))))) (arm PWild () (EVar "reg")))))) (EApp (EApp (EApp (EVar "fold") (EVar "unwrap")) (EVar "reg0")) (EVar "names"))))
-(DTypeSig true "registeredPrototype" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Prototype")))))
-(DFunDef false "registeredPrototype" ((PVar "reg") (PVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "Entry" PWild PWild (PVar "proto") PWild)) (EVar "proto"))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries"))))
 (DTypeSig false "wait" (TyFun (TyCon "String") (TyFun (TyCon "Waiting") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry")))))
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
@@ -652,12 +621,6 @@ registryScope reg = reg.scope
 (DTypeSig true "retuneRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
 (DFunDef false "retuneRegistry" ((PList) (PVar "reg")) (EVar "reg"))
 (DFunDef false "retuneRegistry" ((PCons (PVar "name") (PVar "rest")) (PVar "reg")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PCon "TailCC") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "FastCC")) (EVar "ret")) (EVar "ps")) (EVar "attrs"))) (EVar "at"))) (EFieldAccess (EVar "reg") "entries"))))))) (arm PWild () (EApp (EApp (EVar "retuneRegistry") (EVar "rest")) (EVar "reg")))))
-(DTypeSig false "unwrappedAttribute" (TyCon "String"))
-(DFunDef false "unwrappedAttribute" () (ELit (LString " sanitize_thread")))
-(DTypeSig true "unwrapRegistry" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
-(DFunDef false "unwrapRegistry" ((PVar "names") (PVar "reg0")) (ELetGroup ((lgb "unwrap" (clause ((PVar "reg") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries")) (arm (PCon "Some" (PCon "Entry" (PVar "binding") (PVar "sym") (PCon "FuncProto" (PVar "convention") (PVar "ret") (PVar "ps") (PVar "attrs")) (PVar "at"))) () (EBlock (DoLet false false (PVar "proto") (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "convention")) (EVar "ret")) (EVar "ps")) (EBinOp "++" (EVar "attrs") (EVar "unwrappedAttribute")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "entries" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EApp (EVar "Entry") (EVar "binding")) (EVar "sym")) (EVar "proto")) (EVar "at"))) (EFieldAccess (EVar "reg") "entries")))))))) (arm PWild () (EVar "reg")))))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "unwrap")) (EVar "reg0")) (EVar "names"))))
-(DTypeSig true "registeredPrototype" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Prototype")))))
-(DFunDef false "registeredPrototype" ((PVar "reg") (PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Entry" PWild PWild (PVar "proto") PWild)) (EVar "proto"))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "entries"))))
 (DTypeSig false "wait" (TyFun (TyCon "String") (TyFun (TyCon "Waiting") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry")))))
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))

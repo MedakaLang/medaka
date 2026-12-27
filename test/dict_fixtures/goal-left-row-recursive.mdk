@@ -1,0 +1,18 @@
+-- EFFECTS §6.9: a recursive local whose goal the enclosing binding decides, applied to its
+-- own result.  Hand-derived: `quiet ()` is 7.
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+f k =
+  let g d a = if d == 0 then conv k quiet else g (d - 1) (g (d - 1) quiet)
+  g 1 quiet ()
+main = println (f True + (0 : Int))

@@ -1,0 +1,27 @@
+-- The twin of `goal-declared-authority-stored-rejected.mdk` at the one authority the cell
+-- has.  Hand-derived: the variable of that name is not set, so None.
+data H (p : Authority Env) = H (String @p)
+un : H p -> <Env p> Option String
+un (H s) = getEnv s
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+impl Conv Bool a a where
+  conv _ x = x
+key = Ref []
+pin : Unit -> <> Unit
+pin () = key := [1]
+cell = Ref None
+put : H {"MEDAKA_NO_SUCH_NAME"} -> <> Unit
+put d = match !key
+  k :: _ => cell := Some (conv k d)
+  [] => ()
+p : Unit -> <Env {"MEDAKA_NO_SUCH_NAME"}> Option String
+p () = match !cell
+  Some d => un d
+  None => None
+main =
+  pin ()
+  put (H "MEDAKA_NO_SUCH_NAME")
+  println (p ())

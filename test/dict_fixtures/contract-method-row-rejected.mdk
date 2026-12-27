@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: the row only the context of a method names is no choice of the body, which
+-- performs it where the method declares nothing.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Make k r where
+  make : k -> r
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+impl Make Int (Job <>) where
+  make _ = Job quiet
+interface G s where
+  g : Make k (Job e) => s -> k -> Int
+impl G Unit where
+  g _ k = run (make k)
+main = println (g () True)

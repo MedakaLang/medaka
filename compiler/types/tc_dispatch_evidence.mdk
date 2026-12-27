@@ -747,9 +747,10 @@ requireText (Require { requireHead = name, requireArgs = args, ... }) =
 
 ownerAt : Recorder -> ScopeId -> Owner
 ownerAt rc scope =
-  match ((Scopes.scopeFrame
-    (currentScopeStore rc.rcModule.mcGraph ())
-    scope).sfOwner)
+  let frame = Scopes.scopeFrame (currentScopeStore rc.rcModule.mcGraph ()) scope
+  match frame.sfOwner
+    -- an annotation owns nothing: its goals are those of the body it is written in
+    AnnotationOwner => option InModule (ownerAt rc) frame.sfParent
     ModuleOwner => InModule
     BindingOwner name => InBinding name
     ImplMethodOwner iface name => InImplMethod (implHeadAt rc scope iface) name

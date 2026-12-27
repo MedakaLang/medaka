@@ -1,1 +1,1 @@
-gm : a -> (Unit -> <e> Unit) -> Box e Unit -> Box e Unit
+gm : GM a => a -> (Unit -> <e> Unit) -> Box e Unit -> Box e Unit

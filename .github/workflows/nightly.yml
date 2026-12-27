@@ -729,7 +729,7 @@ jobs:
   macos-smoke:
     name: "macOS smoke (build from seed + check/run/build + dist — #2533)"
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       issues: write
@@ -983,12 +983,17 @@ jobs:
           binary: build
           wasm: 'true'
 
+      # The file checked is one whose check collects in the mode under either of
+      # the two settings above: where the mode comes on at 2 MiB, the check of a
+      # small program ends before a collection is made in it. The check store is
+      # off, so that a second run of this job does the same work.
       - name: This build collects in the mode, with the barrier checked
         env:
           MEDAKA_GC_GEN_STATS: "1"
+          MEDAKA_NO_CHECK_STORE: "1"
         run: |
           set -u
-          stats="$(./medaka check test/gc_generational_fixtures/heap_held_stores.mdk 2>&1 >/dev/null | grep '^gen-stats:' || true)"
+          stats="$(./medaka check compiler/frontend/lex_token.mdk 2>&1 >/dev/null | grep '^gen-stats:' || true)"
           echo "$stats"
           case "$stats" in
             *"; checks "[1-9]*) ;;

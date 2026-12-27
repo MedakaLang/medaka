@@ -1,0 +1,26 @@
+-- EFFECTS §6.9: a row the context of a method names is the caller's, in the body an instance
+-- supplies and in a default one, and each use answers the goal at its own.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+run : Job e -> <e> Int
+run (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Make k r where
+  make : k -> r
+impl Make Bool (Job <Stdout>) where
+  make _ = Job loud
+impl Make Int (Job <>) where
+  make _ = Job quiet
+interface G s where
+  g : Make k (Job e) => s -> k -> Job e
+  h : Make k (Job e) => s -> k -> Job e
+  h _ k = make k
+impl G Unit where
+  g _ k = make k
+main =
+  let a = run (g () True)
+  println (a + run (g () 1) + run (h () True) + run (h () 1))

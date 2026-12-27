@@ -66,6 +66,7 @@ import tools.lint_index.{
   projectShardDirOf,
   lintCacheOverride,
 }
+import driver.parse_failures.{parseFailureDiags}
 import driver.diagnostics.{
   sourceReadDiag,
   Severity(..),
@@ -1756,7 +1757,7 @@ lintSourceTriple : StdlibIndex ->
   <IO> (String, String, List Diag, Positions, List Decl)
 lintSourceTriple idx disable only deny path src =
   match lintSourceFindings idx disable only deny path src
-    Err e => (path, src, [parseErrDiag path e], Positions [] [] 0 [], [])
+    Err e => (path, src, parseFailureDiags path src e, Positions [] [] 0 [], [])
     Ok (findings, pos, decls) =>
       (path, src, map findingToDiag findings, pos, decls)
 

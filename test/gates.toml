@@ -861,7 +861,7 @@ link = "production"
 [[gate]]
 name = "pds/test/pbkdf2"
 area = "engines"
-shard = "gates_2"
+shard = "gates_4"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1069,7 +1069,7 @@ link = "production"
 [[gate]]
 name = "pds/test/store_persistence"
 area = "engines"
-shard = "gates_7"
+shard = "gates_2"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1698,7 +1698,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_build"
 area = "backend"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1732,7 +1732,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_vm_parity"
 area = "backend"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1818,7 +1818,7 @@ link = "differential"
 [[gate]]
 name = "stdlib_import_profiles"
 area = "types"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1958,7 +1958,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2415,7 +2415,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_ir_scaling"
 area = "infra"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2534,7 +2534,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_rule_fixtures"
 area = "tools"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2551,7 +2551,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_baseline"
 area = "tooling"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2606,7 +2606,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_ffi"
 area = "backend"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2708,7 +2708,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_lsp"
 area = "tools"
-shard = "gates_3"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2725,7 +2725,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_mcp"
 area = "tools"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2886,7 +2886,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_preflight_base"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3366,7 +3366,7 @@ link = "production"
 [[gate]]
 name = "effect_containment"
 area = "soundness"
-shard = "gates_7"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3485,7 +3485,7 @@ link = "differential"
 [[gate]]
 name = "diff_native_stack"
 area = "infra"
-shard = "gates_5"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3674,7 +3674,9 @@ name = "native_fixtures/run"
 area = "infra"
 shard = "gates_1"
 project = "compiler"
-tiers = ["merge"]
+# `nightly`: nightly.yml's macos-smoke job also runs it, on macOS, where the
+# wasm arm is required as it is in the merge tier's shard.
+tiers = ["merge", "nightly/MEDAKA_REQUIRE_WASM=1"]
 cost = "cheap"
 kind = "exec"
 migration = "inverted-polarity"
@@ -3714,7 +3716,7 @@ kind = "exec"
 migration = "blocked:interactive-handle"
 run = "test/lsp_warm_session.sh"
 oracles = []
-sources = ["compiler/driver/diagnostics.mdk", "compiler/support/manifest.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "test/lsp_warm_session.sh"]
+sources = ["compiler/driver/diagnostics.mdk", "compiler/support/manifest.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_carried.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "test/lsp_warm_session.sh"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4213,7 +4215,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_emitted_code_floor"
 area = "infra"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4552,7 +4554,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_catch_all_census_test.mdk"
 oracles = []
-sources = ["compiler/frontend/ast.mdk", "compiler/types/repr.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/types/chain_key.mdk", "compiler/types/evidence_coverage.mdk", "test/catch_all_census.ledger", "test/decl_runner.ledger", "test/catch_all_census.py", "test/diff_compiler_catch_all_census_test.mdk"]
+sources = ["compiler/frontend/ast.mdk", "compiler/types/repr.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_carried.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/types/chain_key.mdk", "compiler/types/evidence_coverage.mdk", "test/catch_all_census.ledger", "test/decl_runner.ledger", "test/catch_all_census.py", "test/diff_compiler_catch_all_census_test.mdk"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4644,7 +4646,7 @@ kind = "exec"
 migration = "shell:instrumentation"
 run = "test/diff_interface_onoff.sh"
 oracles = []
-sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "compiler/driver/interface_files.mdk", "compiler/driver/module_store.mdk", "compiler/driver/prelude_write.mdk", "compiler/types/module_interface.mdk", "compiler/types/module_interface_sexp.mdk", "compiler/types/module_tree_sexp.mdk", "compiler/types/module_tree_ids.mdk", "compiler/types/serve_policy.mdk", "compiler/types/interface_frame.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_trees.mdk", "compiler/tools/emitter_cmd.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar*.mdk", "compiler/frontend/let_order.mdk", "compiler/frontend/runtime_constructors.mdk", "compiler/frontend/parse*.mdk", "compiler/frontend/recovery_result.mdk", "compiler/frontend/syntax_source.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/check_policy.mdk", "compiler/backend/package_interface.mdk", "compiler/tools/stdlib_fingerprint.mdk", "compiler/types/program_facts.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/decl_heads.mdk", "compiler/frontend/resolve*.mdk", "compiler/frontend/import_qualifier.mdk", "compiler/frontend/observed_decls.mdk", "compiler/frontend/name_scope.mdk", "compiler/tools/mcp.mdk", "compiler/tools/run_cmd.mdk", "test/stage_count_fixtures/hello.mdk", "test/stage_count_fixtures/startup4.mdk"]
+sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_carried.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "compiler/driver/interface_files.mdk", "compiler/driver/module_store.mdk", "compiler/driver/prelude_write.mdk", "compiler/types/module_interface.mdk", "compiler/types/module_interface_sexp.mdk", "compiler/types/module_tree_sexp.mdk", "compiler/types/module_tree_ids.mdk", "compiler/types/serve_policy.mdk", "compiler/types/interface_frame.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_trees.mdk", "compiler/tools/emitter_cmd.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar*.mdk", "compiler/frontend/let_order.mdk", "compiler/frontend/runtime_constructors.mdk", "compiler/frontend/parse*.mdk", "compiler/frontend/recovery_result.mdk", "compiler/frontend/syntax_source.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/check_policy.mdk", "compiler/backend/package_interface.mdk", "compiler/tools/stdlib_fingerprint.mdk", "compiler/types/program_facts.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/decl_heads.mdk", "compiler/frontend/resolve*.mdk", "compiler/frontend/import_qualifier.mdk", "compiler/frontend/observed_decls.mdk", "compiler/frontend/name_scope.mdk", "compiler/tools/mcp.mdk", "compiler/tools/run_cmd.mdk", "test/stage_count_fixtures/hello.mdk", "test/stage_count_fixtures/startup4.mdk"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4704,7 +4706,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_gc_stress"
 area = "backend"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"

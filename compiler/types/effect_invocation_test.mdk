@@ -2,12 +2,13 @@
 -- control that differs in one position.
 import test.{expectAll, expectEqual}
 import types.effect_invocation.{
-  InvocationOps(..), Variance(..), invocationSummary
+  ContextGoal(..), Invocation(..), InvocationOps(..), Variance(..),
+  invocationSummary
 }
 import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_rows.{EffRow(..), atomBuiltin, renderAtoms}
-import types.repr.{Scheme(..), Mono(..)}
+import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin, renderAtoms}
+import types.repr.{Scheme(..), Mono(..), Tyvar(..)}
 import types.effect_authority.{Authority(..)}
 
 net : String -> EffRow
@@ -62,8 +63,12 @@ holders [] = unit
 holders (p :: rest) = TApp (TApp (con "__tuple2__") (holder p)) (holders rest)
 
 summary : EffRow -> Mono -> String
-summary force mono =
-  renderAtoms (invocationSummary ops (Forall [] [] [] [] force mono))
+summary force mono = summaryUnder [] force mono
+
+summaryUnder : List ContextGoal -> EffRow -> Mono -> String
+summaryUnder context force mono =
+  renderAtoms
+    (invocationSummary ops context (Forall [] [] [] [] force mono)).ivAtoms
 
 callback : String -> Mono
 callback path = TFun unit (net path) unit
@@ -115,6 +120,107 @@ test "tuple elements and constructor fields are read at their position" = expect
     expectEqual "Net \"api/\"" (summary pure (con "Api")),
     expectEqual "" (summary pure (TFun (con "Api") pure unit)),
     expectEqual "Net \"loop/\"" (summary pure (con "Loop")),
+  ]
+
+test "a variable of the context is charged with what answers the context" =
+  let e = Ref (EUnbound 1 1)
+  let f = Ref (EUnbound 2 1)
+  let a = TVar (Ref (Unbound 3 1))
+  let row cell = EffRow [] (Some cell)
+  let runs cell = TFun unit (row cell) unit
+  let goal args path = ContextGoal {
+    cgGoal = "Mk",
+    cgArgs = args,
+    cgAnswered = [callback path],
+    cgUnanswered = [],
+  }
+  expectAll
+    [
+      -- the host supplies it, and no goal names it
+      expectEqual
+        ""
+        (summaryUnder
+          [goal [TEff (row f)] "i/"]
+          pure
+          (TFun (runs e) (row e) unit)),
+      -- an instance gives it
+      expectEqual
+        "Net \"i/\""
+        (summaryUnder [goal [TEff (row e)] "i/"] pure (runs e)),
+      -- what the goal writes beside it may be what the instance gives it
+      expectEqual
+        "Net \"g/\", Net \"i/\""
+        (summaryUnder [goal [TEff (row e), callback "g/"] "i/"] pure (runs e)),
+      -- a goal is reached through another one
+      expectEqual
+        "Net \"i/\", Net \"j/\""
+        (summaryUnder
+          [goal [TEff (row e), TEff (row f)] "i/", goal [TEff (row f)] "j/"]
+          pure
+          (runs e)),
+      -- and in no charged position it costs nothing
+      expectEqual
+        ""
+        (summaryUnder
+          [goal [TEff (row e)] "i/"]
+          pure
+          (TFun (runs e) pure unit)),
+      -- a type variable an instance answers may be a function that performs
+      expectEqual "Net \"i/\"" (summaryUnder [goal [a] "i/"] pure a),
+      -- or a value with a field that does
+      expectEqual
+        "Net \"api/\""
+        (summaryUnder
+          [
+            ContextGoal {
+              cgGoal = "Mk a",
+              cgArgs = [a],
+              cgAnswered = [con "Api"],
+              cgUnanswered = [],
+            },
+          ]
+          pure
+          a),
+    ]
+
+test "a goal nothing answers is unanswered where the host could run its answer" =
+  let e = Ref (EUnbound 1 1)
+  let row = EffRow [] (Some e)
+  let runs = TFun unit row unit
+  let goal unanswered = ContextGoal {
+    cgGoal = "Open e",
+    cgArgs = [TEff row],
+    cgAnswered = [],
+    cgUnanswered = unanswered,
+  }
+  let open unanswered mono =
+    let reached =
+      invocationSummary ops [goal unanswered] (Forall [] [] [] [] pure mono)
+    (reached.ivUnanswered, reached.ivAnswered)
+  expectAll
+    [
+      expectEqual (["Open e"], []) (open ["Open e"] runs),
+      expectEqual ([], []) (open ["Open e"] (TFun runs pure unit)),
+      -- the program answers it, and a host can by an instance of its own
+      expectEqual ([], ["Open e"]) (open [] runs),
+      expectEqual ([], []) (open [] (TFun runs pure unit)),
+      -- the program answers it but for a goal below it
+      expectEqual (["Below e"], []) (open ["Below e"] runs),
+    ]
+
+test "a goal that is one type variable is answered by the type the host names" =
+  let a = TVar (Ref (Unbound 3 1))
+  let answered args =
+    let context = ContextGoal {
+      cgGoal = "Mk",
+      cgArgs = args,
+      cgAnswered = [],
+      cgUnanswered = [],
+    }
+    (invocationSummary ops [context] (Forall [] [] [] [] pure a)).ivAnswered
+  expectAll [
+    expectEqual [] (answered [a]),
+    expectEqual ["Mk"] (answered [a, unit]),
   ]
 
 test "each authority instantiation of a head is opened, and a growing type ends" = expectAll

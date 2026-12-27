@@ -1,0 +1,12 @@
+-- EFFECTS §6.9: no instance answers `Sz (H ?)`, so the local's goal is the one predicate in
+-- scope, at the caller's authority, and `H "A1"` is at another.
+data H (p : Authority Env) = H (String @p)
+interface Sz a where
+  sz : a -> Int
+one : H p -> Int
+one _ = 1
+g : Sz (H p) => H p -> Int
+g x =
+  let z y = sz y + one y
+  z x + z (H "A1")
+main = println 1

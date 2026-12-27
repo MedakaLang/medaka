@@ -1,5 +1,5 @@
 # META
-source_lines=104
+source_lines=102
 stages=DESUGAR,MARK
 # SOURCE
 import backend.runtime_layout.{abiVersion}
@@ -22,7 +22,6 @@ public export data GeneratedFamily =
   | GenExternEta
   | GenU64
   | GenI64
-  | GenFloat
   | GenCString
 
 public export data LlvmName =
@@ -30,7 +29,7 @@ public export data LlvmName =
   | LUserGlobal String
   | LModuleInit String
   | LRawWorker String
-  | LFloatBox
+  | LFloatWorker String
   | LImplMethod String String
   | LDefaultMethod String String String
   | LSlotFunction String String
@@ -70,7 +69,6 @@ familyTag GenCtorEta = "ctoreta"
 familyTag GenExternEta = "externeta"
 familyTag GenU64 = "u64"
 familyTag GenI64 = "i64"
-familyTag GenFloat = "float"
 familyTag GenCString = "cstring"
 
 export
@@ -79,7 +77,7 @@ llvmName (LUserFunction name) = "mdk.user." ++ encodeComponent name
 llvmName (LUserGlobal name) = "mdk.global." ++ encodeComponent name
 llvmName (LModuleInit mid) = "mdk.init." ++ encodeComponent mid
 llvmName (LRawWorker name) = "mdk.worker.raw." ++ encodeComponent name
-llvmName LFloatBox = "mdk.floatbox"
+llvmName (LFloatWorker name) = "mdk.worker.float." ++ encodeComponent name
 llvmName (LImplMethod tag method) =
   "mdk.impl.\{encodeComponent tag}.\{encodeComponent method}"
 llvmName (LDefaultMethod iface method key) =
@@ -110,8 +108,8 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenFloat" (ConPos)) (variant "GenCString" (ConPos))) ())
-(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatBox" (ConPos)) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
+(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig true "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
@@ -129,14 +127,13 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenExternEta")) (ELit (LString "externeta")))
 (DFunDef false "familyTag" ((PCon "GenU64")) (ELit (LString "u64")))
 (DFunDef false "familyTag" ((PCon "GenI64")) (ELit (LString "i64")))
-(DFunDef false "familyTag" ((PCon "GenFloat")) (ELit (LString "float")))
 (DFunDef false "familyTag" ((PCon "GenCString")) (ELit (LString "cstring")))
 (DTypeSig true "llvmName" (TyFun (TyCon "LlvmName") (TyCon "String")))
 (DFunDef false "llvmName" ((PCon "LUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.global.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LModuleInit" (PVar "mid"))) (EBinOp "++" (ELit (LString "mdk.init.")) (EApp (EVar "encodeComponent") (EVar "mid"))))
 (DFunDef false "llvmName" ((PCon "LRawWorker" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.worker.raw.")) (EApp (EVar "encodeComponent") (EVar "name"))))
-(DFunDef false "llvmName" ((PCon "LFloatBox")) (ELit (LString "mdk.floatbox")))
+(DFunDef false "llvmName" ((PCon "LFloatWorker" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.worker.float.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LImplMethod" (PVar "tag") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.impl.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "tag")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LDefaultMethod" (PVar "iface") (PVar "method") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.default.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "iface")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotFunction" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slot.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
@@ -161,8 +158,8 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenFloat" (ConPos)) (variant "GenCString" (ConPos))) ())
-(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatBox" (ConPos)) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
+(DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig true "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
@@ -180,14 +177,13 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenExternEta")) (ELit (LString "externeta")))
 (DFunDef false "familyTag" ((PCon "GenU64")) (ELit (LString "u64")))
 (DFunDef false "familyTag" ((PCon "GenI64")) (ELit (LString "i64")))
-(DFunDef false "familyTag" ((PCon "GenFloat")) (ELit (LString "float")))
 (DFunDef false "familyTag" ((PCon "GenCString")) (ELit (LString "cstring")))
 (DTypeSig true "llvmName" (TyFun (TyCon "LlvmName") (TyCon "String")))
 (DFunDef false "llvmName" ((PCon "LUserFunction" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.user.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LUserGlobal" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.global.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LModuleInit" (PVar "mid"))) (EBinOp "++" (ELit (LString "mdk.init.")) (EApp (EVar "encodeComponent") (EVar "mid"))))
 (DFunDef false "llvmName" ((PCon "LRawWorker" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.worker.raw.")) (EApp (EVar "encodeComponent") (EVar "name"))))
-(DFunDef false "llvmName" ((PCon "LFloatBox")) (ELit (LString "mdk.floatbox")))
+(DFunDef false "llvmName" ((PCon "LFloatWorker" (PVar "name"))) (EBinOp "++" (ELit (LString "mdk.worker.float.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "llvmName" ((PCon "LImplMethod" (PVar "tag") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.impl.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "tag")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LDefaultMethod" (PVar "iface") (PVar "method") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.default.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "iface")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString ""))))
 (DFunDef false "llvmName" ((PCon "LSlotFunction" (PVar "key") (PVar "method"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "mdk.slot.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))

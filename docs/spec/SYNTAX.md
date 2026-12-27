@@ -1647,6 +1647,9 @@ Rules, each a located error when broken:
   An `Array Int` crosses as an argument only: a reached extern that returns one is
   refused with the same code by `build` and `check --target`, since a foreign call
   returns one value and the array would come with no length.
+- `Bool` is C's one-byte `bool`: a result byte of 0 is `False` and any other is
+  `True`. A C function that answers yes or no in an `int` is declared `I32` and
+  compared with 0; declared `Bool`, only its low byte is read.
 - A **nullary** `extern k : Int` is refused (`T-FFI-NULLARY`) — an effect row lives
   on an arrow's result, so a signature with no arrow has nowhere to write `FFI`.
   Write `extern k : Unit -> <FFI "c"> Int` and call it as `k ()`.

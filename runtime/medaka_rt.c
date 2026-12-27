@@ -5094,9 +5094,11 @@ static int mdk_search_next(const char **at, char *dir, int *fits) {
   return 1;
 }
 
-/* The program file posix_spawnp finds for a name without a `/`, into `file`: the
+/* The program file a name without a `/` stands for, into `file`: that of the
  * first directory of the list that holds a regular file of that name this
- * process may execute, an empty directory being the working one.  Otherwise 0,
+ * process may execute, an empty directory being the working one.  The search
+ * does not go on past that file when the system starts nothing by it, where a
+ * search made by the system (posix_spawnp, execvp) does.  Otherwise 0,
  * with errno the reason a search that fails gives: EACCES when some directory
  * holds the name, else ENOENT. */
 static int mdk_find_program(const char *name, char *file) {
@@ -7031,7 +7033,15 @@ static int mdk_place_unread(long long path, struct mdk_place *place) {
   return 1;
 }
 
-/* Why the system starts nothing by a name that ends in a `/`: it names a
+/* Whether a program's name is spelled as a directory: its last name is empty
+ * or `.`. */
+static int mdk_spelled_as_directory(const char *name) {
+  size_t length = strlen(name);
+  if (length > 0 && name[length - 1] == '/') return 1;
+  return length > 1 && name[length - 1] == '.' && name[length - 2] == '/';
+}
+
+/* Why the system starts nothing by a name spelled as a directory: it names a
  * directory, or a file that is none. */
 static int mdk_slashed_program_error(const char *name) {
   struct stat st;
@@ -7107,9 +7117,10 @@ static int mdk_program_text_own(long long grant, const char *cwd, const char *na
 /* A program is judged by the real file that would run, as a path is by its
  * canonical form: a name with a `/` is a path, and one without is the file PATH
  * gives for it.  The caller executes `file`, not the name, so that a second
- * lookup cannot find another.  A name that ends in a `/` is judged as the path
- * it is and then starts nothing, as it starts nothing where no bound is in
- * force: its canonical form has lost the `/` and would name a program.
+ * lookup cannot find another.  A name that ends in a `/` or in `/.` is judged
+ * as the path it is and then starts nothing, as it starts nothing where no
+ * bound is in force: its canonical form has lost that ending and would name a
+ * program.
  *
  * A path that climbs is refused before its canonical form is asked for, by
  * the first authority that does not leave it to that form, so the answer is
@@ -7155,8 +7166,7 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
     *refusal = mdk_refusal(program, refused, resolved);
     return MDK_PROGRAM_REFUSED;
   }
-  size_t length = strlen(name);
-  if (!missing && length > 0 && name[length - 1] == '/') {
+  if (!missing && mdk_spelled_as_directory(name)) {
     missing = 1;
     *error = mdk_slashed_program_error(name);
   }
@@ -9393,8 +9403,8 @@ static void mdk_cmd_keep_standard(void) {
 #endif
 }
 
-/* Starts prog as posix_spawnp does, with its stdout and stderr on the two
- * descriptors: the child borrows this process's address space until it execs,
+/* Starts the file `prog` with its stdout and stderr on the two descriptors:
+ * the child borrows this process's address space until it execs,
  * so a start costs the same from a large heap as from a small one, where fork
  * copies the page tables.  Returns the pid, or -1 when the child could not be
  * made this way, whatever the reason; the caller then forks, so an exec
@@ -9422,7 +9432,7 @@ static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd
             && !posix_spawn_file_actions_addclose(&actions, err_fd)
             && !posix_spawnattr_setsigdefault(&attr, &dfl)
             && !posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
-  if (!set_up || posix_spawnp(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
+  if (!set_up || posix_spawn(&pid, prog, &actions, &attr, argv, environ)) pid = -1;
   posix_spawnattr_destroy(&attr);
   posix_spawn_file_actions_destroy(&actions);
   return pid;
@@ -9483,8 +9493,22 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     return -1;
   }
 
+  /* A name is looked up once, here, and the file found is handed to the
+   * system as it is.  A search made by the system (posix_spawnp, execvp)
+   * starts /bin/sh on a file that is no program, and no element names that
+   * shell. */
+  char found[PATH_MAX];
+  const char *run = prog;
+  int unfound = 0;
+  if (!strchr(prog, '/') && !mdk_find_program(prog, found)) {
+    run = NULL;
+    unfound = errno;
+  } else if (!strchr(prog, '/')) {
+    run = found;
+  }
+
   mdk_cmd_keep_standard();
-  pid_t pid = mdk_cmd_spawn(prog, argv, out_fd, err_fd);
+  pid_t pid = run ? mdk_cmd_spawn(run, argv, out_fd, err_fd) : -1;
   if (pid < 0) pid = fork();
   if (pid < 0) {
     int saved_errno = errno;
@@ -9499,7 +9523,8 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     dup2(err_fd, STDERR_FILENO);
     close(out_fd); close(err_fd);
     signal(SIGPIPE, SIG_DFL);
-    execvp(prog, argv);
+    if (run) execv(run, argv);
+    else errno = unfound;
     const char *msg = strerror(errno);
     write(STDERR_FILENO, msg, strlen(msg));
     _exit(127);
@@ -10707,12 +10732,15 @@ void medakaRunEnded(void) { mdk_run_end = NULL; }
  * as one.  It takes inet_aton's spellings: `010.0.0.1` is 8.0.0.1 and `127.1`,
  * `0x7f.0.0.1` and `2130706433` are 127.0.0.1.  The `Net` label is charged at
  * the text, so such a host is refused rather than reached under another name.
+ * inet_aton also reads a number that white space follows, whatever follows
+ * the space, so a host is judged up to its first white space.
  * As in the WHATWG URL standard, a host whose last dot-separated part (before
  * one optional trailing dot) is a number must be a dotted quad; inet_pton is
  * the strict reading, with four decimal parts and no leading zeros. */
 static int mdk_host_is_disguised_ipv4(const char *host) {
-  size_t end = strlen(host);
   if (strchr(host, ':')) return 0;
+  size_t end = strcspn(host, " \t\n\v\f\r");
+  int spaced = host[end] != '\0';
   if (end > 0 && host[end - 1] == '.') end--;
   size_t start = end;
   while (start > 0 && host[start - 1] != '.') start--;
@@ -10722,7 +10750,7 @@ static int mdk_host_is_disguised_ipv4(const char *host) {
   if (!numeric && host[start] == '0' && (host[start + 1] == 'x' || host[start + 1] == 'X'))
     numeric = start + 2 + strspn(host + start + 2, "0123456789abcdefABCDEF") >= end;
   struct in_addr quad;
-  return numeric && inet_pton(AF_INET, host, &quad) != 1;
+  return numeric && (spaced || inet_pton(AF_INET, host, &quad) != 1);
 }
 
 static long long mdk_err_disguised_ipv4(void) {

@@ -1,0 +1,30 @@
+-- judge_text: what `medaka check` says of a text in the place of a file, for a verb
+-- that is refusing a file that does not parse (`driver.errors_beside`).
+
+import driver.diagnostics.{CheckFiles(..), TextJudge, judgeFile}
+import driver.interface_files.{
+  loadPreludeInterface, seedCheckedNotice, servedHeadsUnlessProfile,
+  shippedInputs, stdlibModuleParser
+}
+
+-- The judgement over the stdlib in [stdlibDir].  It prints nothing: the verb has said
+-- what it says of a stale file, and a stale file is not read.  Whether the program may
+-- name an internal extern is not judged, since that is the verb's flag to say.
+export
+judgeText : String -> TextJudge
+judgeText stdlibDir path text = match (
+  readFile "\{stdlibDir}/runtime.mdk",
+  readFile "\{stdlibDir}/core.mdk",
+)
+  (Ok rsrc, Ok csrc) =>
+    let prelude = shippedInputs stdlibDir rsrc csrc
+    let _ = loadPreludeInterface prelude
+    let files = CheckFiles {
+      cfParse = stdlibModuleParser True (_ => ()) prelude,
+      cfRead = _ => None,
+      cfSeed = owned loaded => fst (seedCheckedNotice prelude owned loaded),
+      cfHeads = servedHeadsUnlessProfile,
+      cfTrace = None,
+    }
+    judgeFile files True (rsrc, csrc) stdlibDir path text
+  _ => []

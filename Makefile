@@ -270,7 +270,7 @@ inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
 
 inlang-tools-mcp-lsp-tests:
-	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_names_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/name_places_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_actions_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/lsp_folding_test.mdk compiler/tools/signature_site_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/index_wire_test.mdk compiler/tools/index_maker_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk compiler/tools/lsp_harness_test.mdk
+	./medaka test compiler/tools/mcp_test.mdk compiler/tools/mcp_schema_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_names_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/name_places_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_actions_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/lsp_folding_test.mdk compiler/tools/signature_site_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/index_wire_test.mdk compiler/tools/index_maker_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk compiler/tools/lsp_harness_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
@@ -688,12 +688,13 @@ inlang-frontend-name-scope-test:
 inlang-frontend-name-scope-alloc-test:
 	./medaka test compiler/frontend/name_scope_alloc_test.mdk
 
-## compiler/driver/loader_test.mdk, cli_diagnostics_test.mdk and
+## compiler/driver/loader_test.mdk, cli_diagnostics_test.mdk, errors_beside_test.mdk and
 ## parse_failures_test.mdk are `*_test.mdk` siblings, outside every entry's import
 ## closure ([W-MODULE-BLIND]): they pin the test-sibling relation, what the verbs report
-## about a program of several modules, and which parse errors a source has.
+## about a program of several modules, which parse errors a source has, and which other
+## errors stand beside them.
 inlang-driver-loader-test:
-	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk
+	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk compiler/driver/errors_beside_test.mdk
 
 ## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside
 ## every entry's import closure ([W-MODULE-BLIND]): it pins the dependency

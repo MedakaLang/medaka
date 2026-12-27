@@ -1,12 +1,13 @@
 /* The C half of the programs in this directory: plain C, no knowledge of
  * Medaka's representation.  bindings.mjs is the JS half and must keep the same
  * semantics, function by function. */
+#include <stdbool.h>
 #include <string.h>
 
 long long stub_add(long long a, long long b) { return a + b; }
 double stub_scale(double x, double y) { return x * y; }
 double stub_float_id(double x) { return x; }
-long long stub_not(long long b) { return b ? 0 : 1; }
+bool stub_not(bool b) { return !b; }
 long long stub_char_next(long long cp) { return cp + 1; }
 long long stub_char_id(long long cp) { return cp; }
 
