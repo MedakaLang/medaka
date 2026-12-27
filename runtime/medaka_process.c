@@ -373,6 +373,9 @@ static void submission_hold(int stage) {
 typedef struct {
   const MdkSpawnSpec *spec;
   int child[3], error_fd;
+  /* The working directory, opened by the parent with no link followed, or -1
+     and why it could not be. */
+  int cwd, cwd_error;
   sigset_t mask;
 #ifdef MDK_PROCESS_TESTING
   int gate, ready;
@@ -410,7 +413,12 @@ static int child_main(void *arg) {
   for (int i = 0; i < 3; ++i) if (dup2(c->child[i], i) < 0) goto child_failure;
   failure[0] = 10; if (s->group && setpgid(0, 0)) goto child_failure;
   if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
-  failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
+  /* The directory is entered by the descriptor the parent opened, so it is
+     the one the path named when the parent walked it: a link put on the path
+     since leads nowhere else. */
+  failure[0] = 3;
+  if (c->cwd < 0) { failure[1] = c->cwd_error; goto child_report; }
+  if (fchdir(c->cwd) < 0) goto child_failure;
   const char *image = s->image ? s->image : s->program;
   failure[0] = 4; execve(image, s->argv, s->env);
   /* ENOENT for a program file that exists: the file `execve` did not find
@@ -418,6 +426,7 @@ static int child_main(void *arg) {
   if (errno == ENOENT && !access(image, F_OK)) { failure[0] = 14; errno = ENOENT; }
 child_failure:
   failure[1] = errno;
+child_report:
   while (write(c->error_fd, failure, sizeof(failure)) < 0 && errno == EINTR) {}
   _exit(127);
 }
@@ -504,7 +513,7 @@ static void *construct_native(void *arg) {
     *error = (MdkProcessError){7, 0, "SIGCHLD wait ownership unavailable"}; return NULL;
   }
   if (capability()) { *error = (MdkProcessError){10, errno, "required process facility unavailable"}; return NULL; }
-  int child[3] = {-1, -1, -1}, ep[2] = {-1, -1};
+  int child[3] = {-1, -1, -1}, ep[2] = {-1, -1}, cwd = -1, cwd_error = 0;
   for (int i = 0; i < 3; ++i) {
     if (s->mode[i] == 3) {
       /* Standard error joins standard output, as `2>&1` does: the child's
@@ -529,6 +538,11 @@ static void *construct_native(void *arg) {
     }
   }
   if (make_pipe(ep) || nonblock(ep[0])) goto fail;
+  /* A directory that cannot be opened is the child's failure to enter it,
+     reported by the child as every step of its own is. */
+  cwd = mdk_open_plain_dir(s->cwd);
+  if (cwd < 0) cwd_error = errno;
+  else if ((cwd = move_fd(cwd)) < 0) goto fail;
   struct clone_args args = {0};
   args.flags = CLONE_PIDFD | CLONE_PARENT_SETTID; args.exit_signal = SIGCHLD;
   args.pidfd = (uintptr_t)&p->pidfd; args.parent_tid = (uintptr_t)&p->child_tid;
@@ -542,7 +556,8 @@ static void *construct_native(void *arg) {
 #ifdef MDK_PROCESS_TESTING
   if (p->stop) submission_hold(2);
 #endif
-  ChildSetup setup = {.spec = s, .child = {child[0], child[1], child[2]}, .error_fd = ep[1], .mask = old_mask};
+  ChildSetup setup = {.spec = s, .child = {child[0], child[1], child[2]}, .error_fd = ep[1],
+                      .cwd = cwd, .cwd_error = cwd_error, .mask = old_mask};
   int copied = 0;
 #ifdef MDK_PROCESS_TESTING
   /* A test that holds the child before its execve needs this thread running,
@@ -571,6 +586,7 @@ static void *construct_native(void *arg) {
   if (p->stop) submission_hold(3);
 #endif
   for (int i = 0; i < 3; ++i) close(child[i]);
+  if (cwd >= 0) close(cwd);
   close(ep[1]); p->error_fd = ep[0]; p->created = 1;
   p->pgid = s->group ? (pid_t)pid : 0;
 #ifdef MDK_PROCESS_TESTING
@@ -581,6 +597,7 @@ fail:
   *error = (MdkProcessError){1, errno, "pipe or descriptor setup"};
 cleanup:
   for (int i = 0; i < 3; ++i) if (child[i] >= 0) close(child[i]);
+  if (cwd >= 0) close(cwd);
   if (ep[0] >= 0) close(ep[0]); if (ep[1] >= 0) close(ep[1]);
   for (int i = 0; i < 3; ++i) close_once(&p->streams[i]);
   return NULL;

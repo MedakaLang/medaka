@@ -498,7 +498,10 @@ confined. It inherits the environment, the working directory and the standard in
 `runCommand` gives it: an `Exec` authority already covers whatever the program
 does. The check and the execution are two steps, so another process that
 replaces the file, or a directory on the way to it, between them can change what
-runs.
+runs. The directory a child of the `process` module starts in is not such a
+gap: `process.workDirAt` resolves its links under `FileRead`, and the launch
+opens the resolved path with no link followed, so a link put there since is
+a failed launch and a real directory moved there is the one entered.
 
 **A `Net` element names a host as text.** The externs that take a host
 (`netResolve`, `netTcpConnect`, `netConnectStart`, `netTcpListen`) receive the

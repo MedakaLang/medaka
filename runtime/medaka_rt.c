@@ -6553,8 +6553,9 @@ static int mdk_open_dir_at(int at, const char *name) {
 
 /* The directory the absolute path `canon` names, every name on it required to
  * be a directory that is no link.  A descriptor, or -1: errno is ELOOP when a
- * name on the path is a link, and the system's reason otherwise. */
-static int mdk_open_plain_dir(const char *canon) {
+ * name on the path is a link, and the system's reason otherwise.  A launch
+ * opens its child's working directory with it (runtime/medaka_process.c). */
+int mdk_open_plain_dir(const char *canon) {
   if (canon[0] != '/') { errno = EINVAL; return -1; }
 #if defined(SYS_openat2) && defined(MDK_HAVE_OPENAT2)
   struct open_how how = {.flags = O_PATH | O_DIRECTORY | O_CLOEXEC,

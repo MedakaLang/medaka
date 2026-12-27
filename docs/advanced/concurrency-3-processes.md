@@ -73,6 +73,8 @@ is built on: **a child inherits nothing it is not given.**
   answer of `workDirAt dir`. `rootDir` is `/`, and `ownDir ()` is this program's own
   current directory. `workDirAt dir` names another absolute directory, answers an
   `Err` when there is no directory at it, and carries `FileRead dir` in its row.
+  It resolves the links on `dir` then; the launch follows none, and fails at
+  `Chdir` when a name on the resolved path has become a link since.
 - `environment` is the child's entire environment. The empty list means no variables at
   all, not a copy of this program's.
 - `stdin`, `stdout` and `stderr` are each `Piped`, a pipe this program reads or

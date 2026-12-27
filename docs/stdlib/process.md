@@ -103,9 +103,11 @@ program's own current directory (`ownDir`), and a directory named under
 entered, so a path given to it freely would say, under `Exec` alone,
 whether that path exists and is a directory.
 
-A `WorkDir` holds the path's text. The launch enters whatever is at that
-path when it runs, which is another directory if the first was renamed
-or replaced by a link in between.
+A `WorkDir` holds the directory's path with every link resolved, as it
+was when the value was made. A launch enters the directory at that path
+and follows no link on it: where a name on the path has become a link
+since, the launch fails at `Chdir` and starts nothing. A directory moved
+into that same path in between is the one entered.
 
 Instances: `Eq`, `Debug`
 
@@ -142,7 +144,9 @@ The directory at `dir`, an absolute path, for a child to start in.
 
 `Err` when `dir` is not an absolute path, does not exist or is not a
 directory. The row names `dir`, so a policy bounds the directories a
-program may start children in as it bounds the files it reads.
+program may start children in as it bounds the files it reads. Links on
+`dir` are resolved here, under that row, and `workDirPath` gives the
+resolved path.
 
 ### `workDirPath`
 

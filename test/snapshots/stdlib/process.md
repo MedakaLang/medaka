@@ -1,5 +1,5 @@
 # META
-source_lines=1345
+source_lines=1351
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -80,9 +80,11 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    entered, so a path given to it freely would say, under `Exec` alone,
    whether that path exists and is a directory.
 
-   A `WorkDir` holds the path's text. The launch enters whatever is at that
-   path when it runs, which is another directory if the first was renamed
-   or replaced by a link in between. -}
+   A `WorkDir` holds the directory's path with every link resolved, as it
+   was when the value was made. A launch enters the directory at that path
+   and follows no link on it: where a name on the path has become a link
+   since, the launch fails at `Chdir` and starts nothing. A directory moved
+   into that same path in between is the one entered. -}
 export data WorkDir = WorkDir String deriving (Eq, Debug)
 
 {- | The root directory, which every child can start in.
@@ -105,7 +107,9 @@ ownDir _ = match currentDir ()
 
    `Err` when `dir` is not an absolute path, does not exist or is not a
    directory. The row names `dir`, so a policy bounds the directories a
-   program may start children in as it bounds the files it reads. -}
+   program may start children in as it bounds the files it reads. Links on
+   `dir` are resolved here, under that row, and `workDirPath` gives the
+   resolved path. -}
 export
 workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
 workDirAt dir =
@@ -116,7 +120,9 @@ workDirAt dir =
         IoError.InvalidInput
         "a working directory is an absolute path")
   else match statFile dir
-    Ok (_, True, _, _) => Ok (WorkDir dir)
+    Ok (_, True, _, _) => match canonicalizePath dir
+      Ok resolved => Ok (WorkDir resolved)
+      Err host => Err (IoError.fromHostTextAt dir host)
     Ok _ => Err (IoError.newAt dir IoError.NotADirectory "not a directory")
     Err host => Err (IoError.fromHostTextAt dir host)
 
@@ -1371,7 +1377,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig true "ownDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "WorkDir"))))
 (DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "WorkDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
 (DTypeSig true "workDirAt" (TyFun (TyNamed "dir" (TyCon "String")) (TyEffect ((atom "FileRead" (name "dir"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "WorkDir")))))
-(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "dir")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
+(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved")))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
 (DTypeSig true "workDirPath" (TyFun (TyCon "WorkDir") (TyCon "String")))
 (DFunDef false "workDirPath" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
 (DData Public "SpawnOptions" () ((variant "SpawnOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "WorkDir")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "stdin" (TyCon "PipeChoice")) (field "stdout" (TyCon "PipeChoice")) (field "stderr" (TyCon "PipeChoice")) (field "group" (TyCon "GroupChoice"))))) ())
@@ -1675,7 +1681,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig true "ownDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "WorkDir"))))
 (DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "WorkDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
 (DTypeSig true "workDirAt" (TyFun (TyNamed "dir" (TyCon "String")) (TyEffect ((atom "FileRead" (name "dir"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "WorkDir")))))
-(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "dir")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
+(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved")))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
 (DTypeSig true "workDirPath" (TyFun (TyCon "WorkDir") (TyCon "String")))
 (DFunDef false "workDirPath" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
 (DData Public "SpawnOptions" () ((variant "SpawnOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "WorkDir")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "stdin" (TyCon "PipeChoice")) (field "stdout" (TyCon "PipeChoice")) (field "stderr" (TyCon "PipeChoice")) (field "group" (TyCon "GroupChoice"))))) ())

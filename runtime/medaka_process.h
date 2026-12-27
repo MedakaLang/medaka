@@ -40,4 +40,9 @@ long long mdk_process_try_write(long long, long long, long long, long long);
 long long mdk_process_stream_fd(long long, long long);
 long long mdk_process_pid(long long);
 
+/* runtime/medaka_rt.c: the directory an absolute path names, opened for search
+   with every name on it required to be a directory that is no link.  A
+   descriptor that closes at exec, or -1 with errno (ELOOP for a link). */
+int mdk_open_plain_dir(const char *canon);
+
 #endif
