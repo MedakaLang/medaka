@@ -219,6 +219,7 @@ import support.ordmap.{
   omFromNames,
   omMapValues,
 }
+import support.name_index.{nameTest}
 import list.{
   drop,
   take,
@@ -2024,7 +2025,7 @@ dispositionSlotsOfImpls [] _ = []
 dispositionSlotsOfImpls (r :: rest) ce =
   let (iface, _, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
-  let supplied = ieRowMethodNames r
+  let isSupplied = nameTest (ieRowMethodNames r)
   let here =
     match (ceLookupAt
       (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName))
@@ -2032,10 +2033,11 @@ dispositionSlotsOfImpls (r :: rest) ce =
       ce)
       None => []
       Some ceRow =>
+        let isRequired = nameTest (ceRowRequired ceRow)
         map
           (m => (inst, iface, m))
           (filter
-            (m => contains m supplied || not (contains m (ceRowRequired ceRow)))
+            (m => isSupplied m || not (isRequired m))
             (ceRowMethodNames ceRow))
   here ++ dispositionSlotsOfImpls rest ce
 
@@ -2061,7 +2063,7 @@ dispositionRowsOfImpl _ r ce =
   let (iface, tys, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
   let ifaceWord = ifaceWordOf iface.irOrigin iface.irName
-  let supplied = ieRowMethodNames r
+  let isSupplied = nameTest (ieRowMethodNames r)
   let shape = InstanceShape {
     isWord = implRouteKeyWord iface.irOrigin iface.irName tys None,
     isTys = tys,
@@ -2079,8 +2081,8 @@ dispositionRowsOfImpl _ r ce =
         (dispositionRowsOfMethods
           inst
           iface
-          supplied
-          (ceRowRequired ceRow)
+          isSupplied
+          (nameTest (ceRowRequired ceRow))
           (ceRowMethodNames ceRow))
 
 -- The interface word of [r]'s interface with its direct superinterface count: the
@@ -2095,28 +2097,22 @@ ifaceSuperCountOfRow gctx r =
 
 dispositionRowsOfMethods : InstId ->
   IfaceRef ->
-  List String ->
-  List String ->
+  (String -> Bool) ->
+  (String -> Bool) ->
   List String ->
   List MethodDisposition
--- Bound: test/arch_ratchet.sh pins typecheck.mdk's code-line count; the where-go form adds three code lines here.
--- lint-disable-next-line rule-threaded-invariant
-dispositionRowsOfMethods _ _ _ _ [] = []
-dispositionRowsOfMethods inst iface supplied required (m :: rest) =
-  let restRows = dispositionRowsOfMethods inst iface supplied required rest
-  if contains m supplied then
-    Supplied { instance = inst, iface = iface, method = m } :: restRows
-  else if not (contains m required) then
-    InheritedDefault { instance = inst, iface = iface, method = m } :: restRows
-  else
-    -- A required method with no default and no override: M1 pushes a
-    -- diagnostic (accumulate-errors, never an abort — T-ERRORS-ACCUM), so
-    -- elaboration still reaches this walk on an already-ill-typed program.
-    -- No disposition is correct for a slot the program will not compile
-    -- with, so it is skipped rather than fabricated — panicking here turned
-    -- a clean REJECT into a crash on
-    -- test/run_check_agreement_fixtures/p0_17_missing_impl_method.mdk.
-    restRows
+dispositionRowsOfMethods inst iface isSupplied isRequired = filterMap rowOf
+  where
+    rowOf m
+      | isSupplied m =
+        Some Supplied { instance = inst, iface = iface, method = m }
+      | not (isRequired m) =
+        Some InheritedDefault { instance = inst, iface = iface, method = m }
+      -- A required method with no default and no override has been reported, and
+      -- elaboration still reaches this walk.  No disposition is correct for a slot
+      -- the program will not compile with, so it has none
+      -- (test/run_check_agreement_fixtures/p0_17_missing_impl_method.mdk).
+      | otherwise = None
 
 -- Drive the whole module graph ONCE: stamp type-constructor identity, run the
 -- shared preamble, check every module dependency-first through one worker, drain

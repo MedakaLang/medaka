@@ -96,7 +96,8 @@ import frontend.ast.{
 }
 import hash_map as HM
 import support.name_index.{
-  NameSet, nsEmpty, nsFromNames, nsHas, nsSize, nsNames
+  NameIndex, NameSet, nameTest, niEmpty, niFromPairs, niLookup, nsEmpty,
+  nsFromNames, nsHas, nsSize, nsNames
 }
 import support.ordmap.{
   OrdMap,
@@ -107,6 +108,7 @@ import support.ordmap.{
   omFromNames,
   omFromPairs,
   omKeys,
+  omMapValues,
   omSize,
 }
 import frontend.ast_walk.{firstExprLoc}
@@ -785,8 +787,8 @@ public export data Env = Env {
   aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
-  aliasAbstractCtor : List (String, String),
-  typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
+  aliasAbstractCtor : NameIndex String,
+  typeOnlyCtorTable : NameIndex (String, String),  -- `typeOnlyCtorRows`
   refusedCtors : NameSet,  -- `refusedAbstractCtors`
   internalGuard : NameSet,
   internalClass : TrustClass,
@@ -1968,13 +1970,13 @@ ambigMods env n = bindingImporters env.bareScope NsValue n
 -- the constructor is hidden.  Keyed by the dotted spelling, so it can only
 -- answer at an occurrence the author actually wrote.
 aliasAbstractCtorMod : Env -> String -> Option String
-aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
+aliasAbstractCtorMod env n = niLookup n env.aliasAbstractCtor
 
 -- A constructor [n] nothing binds as a value or a constructor, whose type an
 -- import names without `(..)`: the error naming the module that declares the
 -- type, else none.  Read before `env.imported`, which holds the type's spelling.
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
-typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
+typeOnlyCtorErrs env n cur = match niLookup n env.typeOnlyCtorTable
   Some (m, t) if not (hasValue env n || hasCtor env n) =>
     [TypeOnlyCtor n t (typeDeclarer env m t) cur]
   _ => []
@@ -3268,8 +3270,9 @@ checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 -- `DuplicateDefinition` reports, is held to neither declaration's place.
 unionSameName : List (String, List String) -> List (String, List String)
 unionSameName ifaces =
-  let addTo acc (n, ms) = omInsert n (optionOr [] (omLookup n acc) ++ ms) acc
-  let union = fold addTo omEmpty ifaces
+  let addTo acc (n, ms) = omInsert n (ms :: optionOr [] (omLookup n acc)) acc
+  let union =
+    omMapValues (flatMap identity << reverseL) (fold addTo omEmpty ifaces)
   map ((n, ms) => (n, optionOr ms (omLookup n union))) ifaces
 
 checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
@@ -3277,12 +3280,14 @@ checkImplIface env iface loc methods
   | not (omHasKey iface env.interfaces) = [UnknownInterface iface loc]
   | otherwise =
     flatMap
-      (checkMethodMember iface (ifaceMethodsOf iface env.ifaceMethods))
+      (checkMethodMember
+        iface
+        (nameTest (ifaceMethodsOf iface env.ifaceMethods)))
       methods
 
-checkMethodMember : String -> List String -> ImplMethod -> List ResError
-checkMethodMember iface known (ImplMethod mname _ body) =
-  if contains mname known then
+checkMethodMember : String -> (String -> Bool) -> ImplMethod -> List ResError
+checkMethodMember iface isKnown (ImplMethod mname _ body) =
+  if isKnown mname then
     []
   else
     [MethodNotInInterface mname iface (firstExprLoc body)]
@@ -3452,8 +3457,8 @@ buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) 
     aliasModules = flatMap aliasModuleOf (usePathsOf prog),
     bareScope = scope,
     exportsOf = mid => if mid == "core" then Some coreExp else None,
-    aliasAbstractCtor = [],
-    typeOnlyCtorTable = [],
+    aliasAbstractCtor = niEmpty,
+    typeOnlyCtorTable = niEmpty,
     refusedCtors = nsEmpty,
     internalGuard = nsFromNames guardedNames,
     internalClass = cls,
@@ -5391,8 +5396,9 @@ buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
     aliasModules = flatMap aliasModuleOf (usePathsOf prog),
     bareScope = scope,
     exportsOf = surfaceOfModule ps known,
-    aliasAbstractCtor = aliasAbstractCtors known prog,
-    typeOnlyCtorTable = typeOnlyCtorRows known prog,
+    -- The first import that supplies a spelling answers for it.
+    aliasAbstractCtor = niFromPairs (reverseL (aliasAbstractCtors known prog)),
+    typeOnlyCtorTable = niFromPairs (reverseL (typeOnlyCtorRows known prog)),
     refusedCtors = nsFromNames (refusedAbstractCtors known prog),
     internalGuard = nsFromNames guardedNames,
     internalClass = cls,

@@ -95,7 +95,7 @@ import frontend.visibility.{
   nsInterfaces,
   nsTypes,
 }
-import support.name_index.{niLookup}
+import support.name_index.{niFromPairs, niLookup}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -1429,15 +1429,20 @@ ownKindEntries gctx known m =
 -- constraint, one declared at or after it.
 refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
   Bool
-refersAhead [] = False
-refersAhead ((name, _, _, methods, supers, _, _) :: rest) =
-  let ahead = name :: map ((n, _, _, _, _, _, _) => n) rest
-  anyList (s => contains s.superHead ahead) supers
-    || anyList
-      ((IfaceMethod _ mty _ _) =>
-        anyList (h => contains h ahead) (constraintHeadsIn mty))
-      methods
-    || refersAhead rest
+refersAhead facts = go 0 facts
+  where
+    -- Of two declarations of a name the last place stands: it is the one a reader of
+    -- the name is before.
+    places =
+      niFromPairs (mapWithIndex (i (n, _, _, _, _, _, _) => (n, i)) facts)
+    go _ [] = False
+    go i ((_, _, _, methods, supers, _, _) :: rest) =
+      let ahead h = option False (>= i) (niLookup h places)
+      anyList (s => ahead s.superHead) supers
+        || anyList
+          ((IfaceMethod _ mty _ _) => anyList ahead (constraintHeadsIn mty))
+          methods
+        || go (i + 1) rest
 
 classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
 classEnvRowsFix roundOf fuel rows
