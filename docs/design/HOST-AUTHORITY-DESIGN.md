@@ -981,12 +981,15 @@ inside the bound. The two ports call by path, and give `EACCES` there.
   opened close-on-exec cannot run a script. A program path is read by its
   text before that, and one that keeps a `..` is refused with nothing looked
   up (`mdk_program_judge`), which closes #3644's oracle for it. That is the
-  checker's reading of a literal: a `..` after a named directory is not
-  resolved, because the directory can be a link, so such a path is within
-  an element only by the element's own spelling: an exact element of the
-  same text, or a pattern whose directory is written with the same `..`
-  (`"./sub/../bin/" ++ name` under `"./sub/../bin/*"`). The runtime leaves
-  those two to the canonical form, and `*`. Step 3 admits more for a file
+  checker's reading: a `..` after a named directory is not resolved,
+  because the directory can be a link, so a text that holds one is within
+  an element only by the element's own spelling. The checker takes a
+  literal so under an exact element of the same text, and an append to a
+  literal under a pattern written with the same `..`
+  (`"./sub/../bin/" ++ name` under `"./sub/../bin/*"`; the plain literal
+  `"./sub/../bin/tool"` it refuses there). The runtime leaves a path that
+  leads into either kind of element by its spelling to the canonical form,
+  that literal included, and `*`. Step 3 admits more for a file
   (`cfg/sub/../a.txt` under `"cfg/*"`), since its walk holds the directory
   the `..` steps back into; no walk holds one here. What a link on a
   program path leads to is still read: the path is admitted or refused by

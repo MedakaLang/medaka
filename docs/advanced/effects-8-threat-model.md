@@ -538,11 +538,12 @@ These are open, and each is the thing to search the tracker for.
   is refused in different words when a link on it leads nowhere or back to
   itself. That holds of every name the program can put in a program path,
   and it learns of such a name that it is a link with no target, and nothing
-  of what a target holds. A `..` tells it nothing: a program path that keeps
-  one when read by its text is refused before anything is looked up. A
-  file's path is not read by where its links lead: one that leaves its bound
-  by its text is refused the same way, and a link out of the bound is
-  refused whatever it leads to.
+  of what a target holds. A `..` tells it nothing beyond the row: a program
+  path that keeps one when read by its text is refused before anything is
+  looked up, unless the row is itself written with that `..`, and then the
+  answer tells only of the names the row spells. A file's path is not read
+  by where its links lead: one that leaves its bound by its text is refused
+  the same way, and a link out of the bound is refused whatever it leads to.
 
 One more is a place where the compiler accepts a call that the runtime then
 refuses. It lets a program do no more than its row says:

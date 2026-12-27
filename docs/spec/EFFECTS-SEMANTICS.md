@@ -480,8 +480,11 @@ bounds in force, as it holds a file operation, by the real file that would run:
   or a pattern whose directory as written the text begins with, where no
   `..` follows the directory (`"./sub/../bin/" ++ name` under
   `"./sub/../bin/*"`). Where the working directory has no path the runtime
-  can read (it was removed, or its path is longer than the system gives), a
-  relative program path that holds a `..` is refused.
+  can read (it was removed, or its path is longer than the system gives), no
+  `..` of a relative program path is settled by the text, and no text is
+  compared: every authority refuses a relative path that holds a `..`, but
+  one that holds `*` or an exact element written exactly as the path is,
+  which leave it to its canonical form.
 - An element that is a path is read as a file element is. An exact name is the
   file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
   directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
