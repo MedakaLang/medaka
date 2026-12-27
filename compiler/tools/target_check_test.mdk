@@ -147,6 +147,29 @@ test "target_check: what the VM alone binds runs on it and is refused on the tre
         ],
     ])
 
+-- The built-in is reached through the stdlib, and the program is not at
+-- fault, nor is the compiler: the refusal is at the program's own frame and
+-- names the engine.
+test "target_check: a built-in the VM alone binds, reached through the stdlib on the tree evaluator, is refused at the program's frame and is no compiler gap" = withScratchDir
+  (dir =>
+    let files = [
+      (
+        "p.mdk",
+        "import process.{run, runOptions}\n\nmain = match run \"/bin/true\" runOptions\n  Ok _ => println \"ran\"\n  Err _ => println \"failed\"\n",
+      ),
+    ]
+    let argv = ["run", "--engine", "eval"]
+    expectAll [
+      programCase dir files argv "p.mdk" 1 [
+        "p.mdk:3:0: the built-in `ioPoll` is reached via",
+        "the tree evaluator has no binding for it",
+        "help: run it on the default engine: leave `--engine eval` out",
+      ],
+      programLacks dir files argv "p.mdk" [
+        "BUG", "gap in the compiler", "process.mdk:"
+      ],
+    ])
+
 test "target_check: the matrix is non-empty on every column" =
   expectEqual [] (filter (pg => isEmpty (snd pg)) profileGaps |> map fst)
 
@@ -177,6 +200,20 @@ programCase dir files argv entry code texts = match writeAll dir files
       else
         fail
           "expected exit \{intToString code}, got \{intToString got}: \{out}\{err}"
+
+-- The same run, whose output holds none of [absent].
+programLacks : String ->
+  List (String, String) ->
+  List String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+programLacks dir files argv entry absent = match writeAll dir files
+  Err e => fail "could not write \{dir}: \{e}"
+  Ok _ => match boundedVerb (medakaBin ()) (argv ++ ["\{dir}/\{entry}"])
+    Err e => fail "could not spawn: \{e}"
+    Ok (_, out, err) =>
+      expectEqual [] (filter (text => contains text "\{out}\{err}") absent)
 
 writeAll : String -> List (String, String) -> <FileWrite> Result String Unit
 writeAll _ [] = Ok ()
