@@ -1,0 +1,16 @@
+-- diff two lists: what is only in one, and a line diff
+import diff.{unified}
+import fs.{readLines, readFile}
+import set as Set
+import string.{splitLines}
+
+main =
+  let a = resultOrPanic "read" (readLines "data/old.txt")
+  let b = resultOrPanic "read" (readLines "data/new.txt")
+  let sa = Set.fromList a
+  let sb = Set.fromList b
+  let gone = filter (x => not (Set.has x sb)) a
+  let fresh = filter (x => not (Set.has x sa)) b
+  println "\{length gone} gone, \{length fresh} new, \{Set.size (Set.intersection sa sb)} shared"
+  let text = unified 3 ("old", resultOrPanic "r" (readFile "data/old.txt")) ("new", resultOrPanic "r" (readFile "data/new.txt"))
+  println "\{length (splitLines text)} lines of diff"

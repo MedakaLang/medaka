@@ -1,0 +1,14 @@
+-- render a table with columns as wide as their longest cell
+import fs.{readFile}
+import csv
+import string.{join, padRight}
+import string as Str
+import list.{take, transpose, zip}
+
+main =
+  let rows = resultOrPanic "csv" (Csv.parse (resultOrPanic "read" (readFile "data/orders.csv")))
+  let widths = map (col => fold max 0 (map Str.length col)) (transpose rows)
+  let line cells = "| " ++ join " | " (map ((w, c) => padRight w ' ' c) (zip widths cells)) ++ " |"
+  let out = map line rows
+  each println (take 5 out)
+  println "\{fold (+) 0 (map Str.length out)} characters"

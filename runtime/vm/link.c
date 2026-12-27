@@ -227,6 +227,9 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (entry->global) return reject(r, "native export is a global value");
       if (entry->slots) return reject(r, "native export is a dictionary instance");
       if (entry->arity != arity) return reject(r, "native export arity mismatch");
+      uint32_t takes;
+      if (entry->closure ? !mdk_vm_native_closure(entry->closure, &takes) || takes != arity
+                         : !entry->entry) return reject(r, "invalid native export");
       ref->native = entry->closure ? entry->closure
                                    : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
       if (!ref->native) return reject(r, "native closure allocation failed");
@@ -838,17 +841,35 @@ static void specialize_slot_sequences(mdk_vm_program *p, const mdk_vm_function *
       code[at] = MDK_VM_SLOT_PAIR;
 }
 
-/* Whether the checked jump, branch or switch at `at`, if it is one, goes only
-   to later instructions. */
-static int leaves_forward(const mdk_vm_program *p, const mdk_vm_function *f, uint32_t at) {
-  const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
-  uint32_t operand = shape->operands ? mdk_vm_u32(f->code + at + 1) : 0;
-  if (shape->flow == MDK_BC_FLOW_JUMP || shape->flow == MDK_BC_FLOW_BRANCH) return operand > at;
-  if (shape->flow != MDK_BC_FLOW_DISPATCH) return 1;
-  const mdk_vm_switch *table = p->constants[operand].table;
-  for (size_t j = 0; j < table->target_count; ++j)
-    if (table->targets[j] <= at) return 0;
-  return 1;
+/* Whether some path through the checked code reaches a return by instructions
+   a leaf run gets past. A leaf run takes no jump back, so one backward pass
+   settles every instruction; `finishes`, a word for each byte of the code, is
+   scratch. */
+static int leaf_finishes(const mdk_vm_program *p, const mdk_vm_function *f, uint32_t *finishes) {
+  for (uint32_t at = f->code_size; at--;) {
+    if (!f->layout[at]) continue;
+    const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
+    uint32_t next = at + 1 + 4 * (uint32_t)shape->operands;
+    uint32_t operand = shape->operands ? mdk_vm_u32(f->code + at + 1) : 0;
+    finishes[at] = 0;
+    if (!mdk_vm_leaf_instruction(p, f->code + at)) continue;
+    switch (shape->flow) {
+      case MDK_BC_FLOW_RETURN: finishes[at] = 1; break;
+      case MDK_BC_FLOW_JUMP: finishes[at] = operand > at && finishes[operand]; break;
+      case MDK_BC_FLOW_BRANCH:
+        finishes[at] = (operand > at && finishes[operand]) || (next < f->code_size && finishes[next]);
+        break;
+      case MDK_BC_FLOW_NEXT: finishes[at] = next < f->code_size && finishes[next]; break;
+      case MDK_BC_FLOW_DISPATCH: {
+        const mdk_vm_switch *table = p->constants[operand].table;
+        for (size_t j = 0; j < table->target_count; ++j)
+          if (table->targets[j] > at && finishes[table->targets[j]]) finishes[at] = 1;
+        break;
+      }
+      default: break;
+    }
+  }
+  return f->code_size && finishes[0];
 }
 
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
@@ -910,7 +931,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
   memset(heights, 0xff, (size_t)f->code_size * sizeof(*heights));
   size_t head = 0, tail = 1;
   heights[0] = 0; queue[0] = 0;
-  int ok = 1, leaf = owner != p->initializer;
+  int ok = 1;
   uint32_t deepest = 0;
   while (head < tail && ok) {
     uint32_t at = queue[head++], height = heights[at];
@@ -925,7 +946,6 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
       ok = mdk_vm_error(fault, owner, at, "operand stack height overflow"); break;
     }
     if (after > deepest) deepest = (uint32_t)after;
-    leaf = leaf && mdk_vm_leaf_instruction(p, f->code + at) && leaves_forward(p, f, at);
     switch (shape->flow) {
       case MDK_BC_FLOW_RETURN: case MDK_BC_FLOW_TAIL:
         if (height != pops) ok = mdk_vm_error(fault, owner, at, "terminal instruction leaves operands");
@@ -955,7 +975,8 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     }
   }
   /* No loop and a step for the application: `tail` instructions at most. */
-  if (ok && leaf && (uint64_t)f->slots + 1 + deepest <= MDK_VM_LEAF_WORDS && tail < UINT16_MAX) {
+  if (ok && owner != p->initializer && (uint64_t)f->slots + 1 + deepest <= MDK_VM_LEAF_WORDS &&
+      tail < UINT16_MAX && leaf_finishes(p, f, heights)) {
     f->leaf_words = (uint16_t)(f->slots + 1 + deepest);
     f->leaf_steps = (uint16_t)(tail + 1);
   }
@@ -1139,11 +1160,10 @@ static mdk_vm_program *load_with_index(const void *bytes, size_t length,
                                        const mdk_vm_native_export *exports, size_t count,
                                        const mdk_vm_package *package, mdk_vm_fault *fault) {
   mdk_vm_export_index index;
-  const char *reason = mdk_vm_exports_init(&index, exports, count);
+  const char *reason = package ? mdk_vm_exports_package(&index, exports, count)
+                              : mdk_vm_exports_init(&index, exports, count);
   if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = mdk_vm_link_object(bytes, length, &index, package, NULL, fault);
-  mdk_vm_exports_destroy(&index);
-  return program;
+  return mdk_vm_link_object(bytes, length, &index, package, NULL, fault);
 }
 
 mdk_vm_program *mdk_vm_load_with_exports(const void *bytes, size_t length,

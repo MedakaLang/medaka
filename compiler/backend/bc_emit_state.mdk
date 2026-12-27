@@ -42,7 +42,8 @@ public export data EmitState = EmitState {
   globalValues : Ref (M.Map String Int),
   globalBinders : Ref (M.Map String BinderId),
   runtimeConstants : Ref (M.Map String (Int, List Int)),
-  inlineOpcodes : Ref (M.Map Int Int),
+  -- of a runtime wrapper's reference: the instruction it wraps
+  inlineOpcodes : Ref (M.Map Int (Int, List Int)),
   runtimeResults : Ref (M.Map String (Int, String)),
   nextFunction : Ref Int,
   constants : Ref (List Constant),

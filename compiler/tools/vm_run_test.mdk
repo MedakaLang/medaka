@@ -447,6 +447,43 @@ test "VM CLI calls concrete methods without unused superclass witnesses" = expec
     ],
   ]
 
+test "library containers and sorts use a program's own Ord and Hashable instances" = runCase
+  """
+import map.{entries, fromList}
+import set as S
+import hash_map as H
+import list.{sort}
+
+-- Ordered from the largest number down.
+data Down = Down Int deriving (Eq, Debug)
+impl Ord Down where
+  compare (Down a) (Down b) = compare b a
+
+-- Equal without regard to case, in every engine's table.
+data Fold = Fold String deriving (Debug)
+lower : String -> String
+lower s = if s == "A" then "a" else s
+impl Eq Fold where
+  eq (Fold a) (Fold b) = lower a == lower b
+impl Hashable Fold where
+  hash (Fold a) = hash (lower a)
+impl Ord Fold where
+  compare (Fold a) (Fold b) = compare (lower a) (lower b)
+
+main =
+  println (map ((Down n) => n) (toList (S.fromList (map Down [2, 9, 4]))))
+  println (sort [2, 9, 4])
+  println (map ((Fold s, n) => (lower s, n)) (entries (fromList [(Fold "b", 1), (Fold "A", 2), (Fold "a", 3)])))
+  println (H.size (H.fromList [(Fold "b", 1), (Fold "A", 2), (Fold "a", 3)]))
+  println (entries (fromList [("b", 1), ("A", 2), ("a", 3)]))
+  println (H.size (H.fromList [("b", 1), ("A", 2), ("a", 3)]))
+"""
+  [
+    "[9, 4, 2]\n[2, 4, 9]\n",
+    "[(a, 3), (b, 1)]\n2\n",
+    "[(A, 2), (a, 3), (b, 1)]\n3\n",
+  ]
+
 test "VM static methods separate context and instance prerequisites" = runCase
   """
   data Box a = Box a

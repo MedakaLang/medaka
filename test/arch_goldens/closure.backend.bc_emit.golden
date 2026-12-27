@@ -75,6 +75,7 @@ ir.occurrence_work
 ir.sexp
 support.content_digest
 support.diag_codes
+support.memo
 support.name_index
 support.opcount
 support.ordmap

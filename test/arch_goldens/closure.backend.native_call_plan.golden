@@ -4,6 +4,7 @@ backend.llvm_symbols
 backend.runtime_c_abi
 frontend.ast
 support.diag_codes
+support.memo
 support.opcount
 support.ordmap
 support.path

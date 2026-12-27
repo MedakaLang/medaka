@@ -168,11 +168,12 @@ join a b =
 -- > join "//" "a"
 -- "/a"
 
+-- `dropWhileEnd` reads the whole string, and most segments end in no slash.
 stripTrailingSlashes : String -> String
-stripTrailingSlashes s = dropWhileEnd (== '/') s
+stripTrailingSlashes s = if endsWith "/" s then dropWhileEnd (== '/') s else s
 
 stripLeadingSlashes : String -> String
-stripLeadingSlashes s = dropWhile (== '/') s
+stripLeadingSlashes s = if startsWith "/" s then dropWhile (== '/') s else s
 
 {- | The segments joined in order with `join`.
 

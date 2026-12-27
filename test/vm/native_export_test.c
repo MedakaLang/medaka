@@ -130,7 +130,6 @@ static int distinct_slot_adapters(void) {
   int ok = 1;
   for (size_t i = 0; i < count; ++i)
     if (mdk_vm_export_adapter(index.adapters, slots[i]) != entries[i]) ok = 0;
-  mdk_vm_exports_destroy(&index);
   return ok;
 }
 #define CHECK(c, name) do { if (!(c)) { fprintf(stderr, "%s\n", name); return 1; } } while (0)

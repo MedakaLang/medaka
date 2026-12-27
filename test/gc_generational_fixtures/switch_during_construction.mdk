@@ -1,0 +1,20 @@
+-- One value larger than the heap size that turns the mode on, filled while the
+-- mode comes on: its cells are held by the function that fills them, marked by
+-- the collection of the switch, and stored into after it. The argument names
+-- the construction: the tail of a list built front to back, the slots of an
+-- array whose elements are allocated between two stores.
+import array
+import env.{args}
+
+countUp : Int -> Int -> List Int
+countUp i n = if i >= n then [] else i :: countUp (i + 1) n
+
+main = match args ()
+  ["list"] =>
+    let xs = countUp 0 100000
+    println (length xs)
+    println (sum xs)
+  ["array"] =>
+    let rows = Array.makeWith 300000 (i => (i, i + 1))
+    println (Array.foldWithIndex (acc i (a, b) => acc + a - i + b) 0 rows)
+  _ => println "usage: list | array"

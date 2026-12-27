@@ -1,11 +1,12 @@
 # META
-source_lines=111
+source_lines=113
 stages=DESUGAR,MARK
 # SOURCE
 import backend.extern_catalog.{
   ExternRow, Disposition(..), rowName, rowLlvm, catalogRows
 }
 import backend.bc_isa.{OpcodeRow, opcodeRows, inlineAliases}
+import support.memo.{Memo, memoGet, memoNew}
 import map as M
 
 public export data VmLowering =
@@ -101,15 +102,16 @@ buildVmExterns rows instructions = do
   checkInlineOwners index (M.keys opcodes)
   Ok index
 
-vmExternIndex : Result VmExternFault (M.Map String VmLowering)
-vmExternIndex = buildVmExterns catalogRows opcodeRows
+-- Built on first use: a run of a cached program emits nothing.
+vmExternIndex : Memo (Result VmExternFault (M.Map String VmLowering))
+vmExternIndex = memoNew (_ => buildVmExterns catalogRows opcodeRows)
 
 -- CSymbol names are descriptive native ABI facts. Bytecode EXTERN_CALL operands
 -- retain the catalog name; typed C adapters must supply the actual invocation.
 export
 vmExtern : String -> Result VmExternFault VmLowering
 vmExtern name = do
-  index <- vmExternIndex
+  index <- memoGet vmExternIndex
   match M.get name index
     Some selected => Ok selected
     None => Err (UnknownExtern name)
@@ -117,6 +119,7 @@ vmExtern name = do
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "rowName" false) (mem "rowLlvm" false) (mem "catalogRows" false))))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "OpcodeRow" false) (mem "opcodeRows" false) (mem "inlineAliases" false))))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseAlias ("map") "M"))
 (DData Public "VmLowering" () ((variant "VmOpcode" (ConPos (TyCon "Int"))) (variant "VmCSymbol" (ConPos (TyCon "String"))) (variant "VmUnavailable" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "VmLowering")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "VmOpcode" (PVar "$der$a0")) (PCon "VmOpcode" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "VmCSymbol" (PVar "$der$a0")) (PCon "VmCSymbol" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "VmUnavailable" (PVar "$der$a0")) (PCon "VmUnavailable" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -140,14 +143,15 @@ vmExtern name = do
 (DFunDef false "checkInlineOwners" ((PVar "index") (PCons (PVar "name") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "index")) (arm (PCon "Some" (PCon "VmOpcode" PWild)) () (EApp (EApp (EVar "checkInlineOwners") (EVar "index")) (EVar "rest"))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "UnknownInline") (EVar "name"))))))
 (DTypeSig true "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
 (DFunDef false "buildVmExterns" ((PVar "rows") (PVar "instructions")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "indexInline") (EVar "instructions"))) (ELam ((PVar "opcodes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkOrdinals") (EVar "instructions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexRows") (EVar "opcodes")) (EVar "rows"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkInlineOwners") (EVar "index")) (EApp (EVar "M.keys") (EVar "opcodes")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "index")))))))))))
-(DTypeSig false "vmExternIndex" (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))
-(DFunDef false "vmExternIndex" () (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))
+(DTypeSig false "vmExternIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")))))
+(DFunDef false "vmExternIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))))
 (DTypeSig true "vmExtern" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyCon "VmLowering"))))
-(DFunDef false "vmExtern" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EVar "vmExternIndex")) (ELam ((PVar "index")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "index")) (arm (PCon "Some" (PVar "selected")) () (EApp (EVar "Ok") (EVar "selected"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "UnknownExtern") (EVar "name"))))))))
+(DFunDef false "vmExtern" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "memoGet") (EVar "vmExternIndex"))) (ELam ((PVar "index")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "index")) (arm (PCon "Some" (PVar "selected")) () (EApp (EVar "Ok") (EVar "selected"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "UnknownExtern") (EVar "name"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "rowName" false) (mem "rowLlvm" false) (mem "catalogRows" false))))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "OpcodeRow" false) (mem "opcodeRows" false) (mem "inlineAliases" false))))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseAlias ("map") "M"))
 (DData Public "VmLowering" () ((variant "VmOpcode" (ConPos (TyCon "Int"))) (variant "VmCSymbol" (ConPos (TyCon "String"))) (variant "VmUnavailable" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "VmLowering")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "VmOpcode" (PVar "$der$a0")) (PCon "VmOpcode" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "VmCSymbol" (PVar "$der$a0")) (PCon "VmCSymbol" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "VmUnavailable" (PVar "$der$a0")) (PCon "VmUnavailable" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -171,7 +175,7 @@ vmExtern name = do
 (DFunDef false "checkInlineOwners" ((PVar "index") (PCons (PVar "name") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EMethodRef "index")) (arm (PCon "Some" (PCon "VmOpcode" PWild)) () (EApp (EApp (EVar "checkInlineOwners") (EMethodRef "index")) (EVar "rest"))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "UnknownInline") (EVar "name"))))))
 (DTypeSig true "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
 (DFunDef false "buildVmExterns" ((PVar "rows") (PVar "instructions")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "indexInline") (EVar "instructions"))) (ELam ((PVar "opcodes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkOrdinals") (EVar "instructions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexRows") (EVar "opcodes")) (EVar "rows"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkInlineOwners") (EMethodRef "index")) (EApp (EVar "M.keys") (EVar "opcodes")))) (ELam (PWild) (EApp (EVar "Ok") (EMethodRef "index")))))))))))
-(DTypeSig false "vmExternIndex" (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))
-(DFunDef false "vmExternIndex" () (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))
+(DTypeSig false "vmExternIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")))))
+(DFunDef false "vmExternIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))))
 (DTypeSig true "vmExtern" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyCon "VmLowering"))))
-(DFunDef false "vmExtern" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EVar "vmExternIndex")) (ELam ((PVar "index")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EMethodRef "index")) (arm (PCon "Some" (PVar "selected")) () (EApp (EVar "Ok") (EVar "selected"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "UnknownExtern") (EVar "name"))))))))
+(DFunDef false "vmExtern" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "memoGet") (EVar "vmExternIndex"))) (ELam ((PVar "index")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EMethodRef "index")) (arm (PCon "Some" (PVar "selected")) () (EApp (EVar "Ok") (EVar "selected"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "UnknownExtern") (EVar "name"))))))))

@@ -128,25 +128,28 @@ public export data Apply = Apply {
   exact : Option (Int -> Int -> Unit),
 }
 
+-- A call's written arguments. `push beneath` emits them in order onto the
+-- [beneath] operands the call has pushed already: dictionaries come before them,
+-- and building one neither stops the program nor is seen by an argument.
+public export data Operands = Operands {
+  count : Int,
+  push : Int -> Result EmitFault Unit,
+}
+
+export
+noOperands : Operands
+noOperands = Operands { count = 0, push = _ => Ok () }
+
 -- The reference an exact call of [callee] under [count] operands names: a
 -- top-level function of exactly that many parameters, dictionaries included.
--- A function the native half answers keeps the dynamic call, since its site
--- arguments are packed only where `nativeSites` is consulted.
 exactTarget : EmitState -> FrameRead -> Int -> Option Int
 exactTarget state callee count = match callee.access
   GlobalName name if not (M.has name !state.runtimeConstants)
-    && not (M.has name !state.globalValues)
-    && not (M.has name !state.nativeSites) => match M.get name !state.globals
+    && not (M.has name !state.globalValues) => match M.get name !state.globals
     Some (reference, parameters) if parameters == count && count > 0 =>
       Some reference
     _ => None
   _ => None
-
-pushSlots : FunctionEmit -> List Int -> Unit
-pushSlots _ [] = ()
-pushSlots output (slot :: rest) =
-  instruction output 1 [slot]
-  pushSlots output rest
 
 export
 emitConstrained : (FrameRead -> Result EmitFault Unit) ->
@@ -154,22 +157,23 @@ emitConstrained : (FrameRead -> Result EmitFault Unit) ->
   FunctionEmit ->
   FramedNode ->
   List Route ->
-  List Int ->
+  Operands ->
   Apply ->
   Result EmitFault Unit
 emitConstrained read state output node routes arguments apply = match node.reads
   [] => failure output "constrained function has no framed callee"
   callee :: rest =>
-    let count = length routes + length arguments
+    let dictionaries = length routes
+    let count = dictionaries + arguments.count
     match (apply.exact, exactTarget state callee count)
       (Some call, Some reference) => do
         emitRoutes state output (witnesses read rest routes) routes
-        let _ = pushSlots output arguments
+        arguments.push dictionaries
         Ok (call reference count)
       _ => do
         read callee
         emitRoutes state output (witnesses read rest routes) routes
-        let _ = pushSlots output arguments
+        arguments.push (1 + dictionaries)
         Ok (apply.dynamic count)
 
 export
@@ -179,7 +183,7 @@ emitMethod : (FrameRead -> Result EmitFault Unit) ->
   FramedNode ->
   String ->
   MethodEvidence ->
-  List Int ->
+  Operands ->
   Apply ->
   Result EmitFault Unit
 emitMethod read state output node name evidence arguments apply =
@@ -206,7 +210,7 @@ emitStaticMethod : (FrameRead -> Result EmitFault Unit) ->
   FramedNode ->
   StaticMethod ->
   MethodEvidence ->
-  List Int ->
+  Operands ->
   Apply ->
   Result EmitFault Unit
 emitStaticMethod read state output node target evidence arguments apply =
@@ -219,16 +223,17 @@ emitStaticMethod read state output node target evidence arguments apply =
     let routes =
       evidence.meContext ++ take target.requirements evidence.mePrereqs
     let inputs = witnesses read node.reads routes
-    let count = length routes + length arguments
+    let dictionaries = length routes
+    let count = dictionaries + arguments.count
     match apply.exact
       Some call if count == target.parameters && count > 0 => do
         emitRoutes state output inputs routes
-        let _ = pushSlots output arguments
+        arguments.push dictionaries
         Ok (call target.target count)
       _ => do
         let _ = instruction output 7 [target.target, 0]
         emitRoutes state output inputs routes
-        let _ = pushSlots output arguments
+        arguments.push (1 + dictionaries)
         Ok (apply.dynamic count)
 
 -- A call the lowering resolved statically carries no super witnesses in its
@@ -249,7 +254,7 @@ emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
   FramedNode ->
   String ->
   MethodEvidence ->
-  List Int ->
+  Operands ->
   Apply ->
   Result EmitFault Unit
 emitDictionaryMethod read state output node name evidence arguments apply =
@@ -267,12 +272,32 @@ emitDictionaryMethod read state output node name evidence arguments apply =
           let receiver = withOmittedSupers state (receiverEvidence evidence)
           let inputs =
             witnesses read node.reads (receiver :: evidence.meContext)
-          emitRoute state output inputs receiver
-          let slot = freshSlot output
-          let _ = instruction output 2 [slot]
-          let _ = instruction output 1 [slot]
-          let _ = instruction output 99 [layout.field]
-          let _ = instruction output 1 [slot]
+          emitReceiver state output inputs receiver layout.field
           emitRoutes state output inputs evidence.meContext
-          let _ = pushSlots output arguments
-          Ok (apply.dynamic (1 + layout.contexts + length arguments))
+          arguments.push (2 + layout.contexts)
+          Ok (apply.dynamic (1 + layout.contexts + arguments.count))
+
+-- The method at [field] of the dictionary [receiver], and the dictionary over
+-- it. One read costs what a load of a kept dictionary costs, so a receiver that
+-- is one read is read twice and takes no slot.
+emitReceiver : EmitState ->
+  FunctionEmit ->
+  Witnesses ->
+  Route ->
+  Int ->
+  Result EmitFault Unit
+emitReceiver state output inputs receiver field = do
+  emitRoute state output inputs receiver
+  if isOneRead receiver then
+    instruction output 99 [field]
+    emitRoute state output inputs receiver
+  else
+    let slot = freshSlot output
+    instruction output 2 [slot]
+    instruction output 1 [slot]
+    instruction output 99 [field]
+    Ok (instruction output 1 [slot])
+
+isOneRead : Route -> Bool
+isOneRead (RDict _ | RDictFwd _ | RKey _ _ [] []) = True
+isOneRead _ = False

@@ -1,0 +1,7 @@
+import string as Str
+main =
+  let part = Str.repeat 30000000 "abcdefghij"
+  let parts = [part, part]
+  each (k =>
+    let text = stringJoin "," parts
+    if stringStartsWith "x" text then () else println "\{k} \{stringSlice 0 3 text}") [1..=3]

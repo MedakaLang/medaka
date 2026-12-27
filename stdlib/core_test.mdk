@@ -15,8 +15,8 @@ import test.{
 }
 import array as A
 import map.{Map}
-import list.{lookup, reverse}
-import string.{repeat, stripPrefix}
+import list.{lookup, replicate, reverse}
+import string.{fromChars, repeat, stripPrefix}
 
 -- # Debug and Display of lists
 
@@ -217,6 +217,35 @@ prop "string compare of a shared first character agrees with the operators" (a :
     Lt => a < b
     Gt => a > b
     Eq => a == b
+
+-- The runtime compares several bytes at a time, so the first difference stands
+-- at every distance from the ends here, beside characters of one to four bytes.
+test "string compare is the order of the code points at every length" =
+  let texts =
+    flatMap
+        (shared =>
+          flatMap
+            (rest =>
+              map
+                (c => replicate shared 'k' ++ [c] ++ rest)
+                ['a', 'b', '\u{7F}', 'é', '中', '😀'])
+            [[], ['z'], replicate 9 'q'])
+        [0..=18]
+      ++ map (n => replicate n 'k') [0..=18]
+  let keyed = map (cs => (fromChars cs, map charCode cs)) texts
+  let wrong =
+    flatMap
+      ((a, codesA) =>
+        filterMap
+          ((b, codesB) =>
+            if compare a b == compare codesA codesB
+              && a < b == (codesA < codesB) then
+              None
+            else
+              Some (a, b))
+          keyed)
+      keyed
+  expectEqual [] wrong
 
 test "pair compare decides on the first field" =
   expectEqual [Lt, Gt] [compare (1, 9) (2, 0), compare (3, 0) (2, 9)]

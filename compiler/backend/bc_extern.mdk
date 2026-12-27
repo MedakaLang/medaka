@@ -2,6 +2,7 @@ import backend.extern_catalog.{
   ExternRow, Disposition(..), rowName, rowLlvm, catalogRows
 }
 import backend.bc_isa.{OpcodeRow, opcodeRows, inlineAliases}
+import support.memo.{Memo, memoGet, memoNew}
 import map as M
 
 public export data VmLowering =
@@ -97,15 +98,16 @@ buildVmExterns rows instructions = do
   checkInlineOwners index (M.keys opcodes)
   Ok index
 
-vmExternIndex : Result VmExternFault (M.Map String VmLowering)
-vmExternIndex = buildVmExterns catalogRows opcodeRows
+-- Built on first use: a run of a cached program emits nothing.
+vmExternIndex : Memo (Result VmExternFault (M.Map String VmLowering))
+vmExternIndex = memoNew (_ => buildVmExterns catalogRows opcodeRows)
 
 -- CSymbol names are descriptive native ABI facts. Bytecode EXTERN_CALL operands
 -- retain the catalog name; typed C adapters must supply the actual invocation.
 export
 vmExtern : String -> Result VmExternFault VmLowering
 vmExtern name = do
-  index <- vmExternIndex
+  index <- memoGet vmExternIndex
   match M.get name index
     Some selected => Ok selected
     None => Err (UnknownExtern name)

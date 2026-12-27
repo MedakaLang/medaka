@@ -1,0 +1,23 @@
+-- join two CSV files on the customer id and total by region
+import csv
+import fs.{readFile}
+import map as Map
+import string.{split}
+
+load path = resultOrPanic path (Csv.parse (resultOrPanic path (readFile path)))
+
+cents s = match split "." s
+  [a, b] => optionOr 0 (stringToInt a) * 10 + optionOr 0 (stringToInt b)
+  _ => 0
+
+main =
+  let users = Map.fromList (filterMap (r => match r
+    [id, name, region] => Some (id, (name, region))
+    _ => None) (load "data/users.csv"))
+  let step m r = match r
+    [_, user, amount] => match Map.get user users
+      Some (_, region) => Map.insertWith (+) region (cents amount) m
+      None => Map.insertWith (+) "unknown" 1 m
+    _ => m
+  let totals = fold step Map.empty (load "data/orders.csv")
+  each ((r, t) => println "\{r},\{t / 10}.\{t % 10}") (Map.entries totals)

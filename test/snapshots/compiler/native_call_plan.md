@@ -1,5 +1,5 @@
 # META
-source_lines=542
+source_lines=546
 stages=DESUGAR,MARK
 # SOURCE
 import backend.extern_catalog.{
@@ -10,6 +10,7 @@ import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow, runtimeAbiRows}
 import types.runtime_abi_data as R
 import types.runtime_abi_types.{CallableShape}
 import types.runtime_grants.{runtimePathCount}
+import support.memo.{Memo, memoGet, memoNew}
 import map as M
 import list.{replicate, zip}
 
@@ -525,25 +526,28 @@ indexOf = map (calls =>
 
 -- The calls the VM binds.
 export
-nativeCalls : Result NativeCallFault (List NativeCall)
-nativeCalls = callsOf nativeCallSpecs
+nativeCalls : Unit -> Result NativeCallFault (List NativeCall)
+nativeCalls _ = callsOf nativeCallSpecs
 
-nativeIndex : Result NativeCallFault (M.Map String NativeCall)
-nativeIndex = indexOf nativeCalls
+-- Both indexes are built on first use: a run of a cached program reads neither,
+-- and each costs more than the rest of a verb's start.
+nativeIndex : Memo (Result NativeCallFault (M.Map String NativeCall))
+nativeIndex = memoNew (_ => indexOf (nativeCalls ()))
 
 export
 nativeCall : String -> Result NativeCallFault (Option NativeCall)
-nativeCall key = map (M.get key) nativeIndex
+nativeCall key = map (M.get key) (memoGet nativeIndex)
 
 -- Built from both lists at once, so an extern in both is a duplicate plan.
-emitterIndex : Result NativeCallFault (M.Map String NativeCall)
-emitterIndex = indexOf (callsOf (nativeCallSpecs ++ emitterCallSpecs))
+emitterIndex : Memo (Result NativeCallFault (M.Map String NativeCall))
+emitterIndex =
+  memoNew (_ => indexOf (callsOf (nativeCallSpecs ++ emitterCallSpecs)))
 
 -- | The call the LLVM emitter makes for an extern: one the VM binds, or a socket
 -- leaf it does not.
 export
 emitterCall : String -> Result NativeCallFault (Option NativeCall)
-emitterCall key = map (M.get key) emitterIndex
+emitterCall key = map (M.get key) (memoGet emitterIndex)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "LlvmFamily" true) (mem "catalogRows" false) (mem "rowName" false) (mem "rowLlvm" false))))
@@ -552,6 +556,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DUse false (UseAlias ("types" "runtime_abi_data") "R"))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "runtimePathCount" false))))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "zip" false))))
 (DData Public "NativeArgument" () ((variant "PassWord" (ConPos)) (variant "StringList" (ConPos)) (variant "CharArray" (ConPos)) (variant "IntArray" (ConPos)) (variant "UntagInt" (ConPos)) (variant "UntagChar" (ConPos)) (variant "UntagBool" (ConPos)) (variant "UnboxFloat" (ConPos)) (variant "IgnoreSite" (ConPos))) ())
@@ -618,16 +623,16 @@ emitterCall key = map (M.get key) emitterIndex
 (DFunDef false "callsOf" ((PVar "specs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "runtimeAbiRows") (EVar "runtimeDecls")) (arm (PCon "Ok" (PVar "rows")) () (EApp (EVar "Ok") (EVar "rows"))) (arm (PCon "Err" (PVar "error")) () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (ELit (LString "runtime"))) (EApp (EVar "display") (EVar "error"))))))) (ELam ((PVar "prototypes")) (EApp (EApp (EApp (EApp (EVar "buildNativeCalls") (EVar "specs")) (EVar "catalogRows")) (EVar "prototypes")) (EVar "R.runtimeAbiRows")))))
 (DTypeSig false "indexOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
 (DFunDef false "indexOf" () (EApp (EVar "map") (ELam ((PVar "calls")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "call")) (ETuple (EFieldAccess (EAnnot (EVar "call") (TyCon "NativeCall")) "key") (EVar "call")))) (EVar "calls"))))))
-(DTypeSig true "nativeCalls" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))
-(DFunDef false "nativeCalls" () (EApp (EVar "callsOf") (EVar "nativeCallSpecs")))
-(DTypeSig false "nativeIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
-(DFunDef false "nativeIndex" () (EApp (EVar "indexOf") (EVar "nativeCalls")))
+(DTypeSig true "nativeCalls" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall")))))
+(DFunDef false "nativeCalls" (PWild) (EApp (EVar "callsOf") (EVar "nativeCallSpecs")))
+(DTypeSig false "nativeIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
+(DFunDef false "nativeIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "indexOf") (EApp (EVar "nativeCalls") (ELit LUnit))))))
 (DTypeSig true "nativeCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
-(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "nativeIndex")))
-(DTypeSig false "emitterIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
-(DFunDef false "emitterIndex" () (EApp (EVar "indexOf") (EApp (EVar "callsOf") (EBinOp "++" (EVar "nativeCallSpecs") (EVar "emitterCallSpecs")))))
+(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "M.get") (EVar "key"))) (EApp (EVar "memoGet") (EVar "nativeIndex"))))
+(DTypeSig false "emitterIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
+(DFunDef false "emitterIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "indexOf") (EApp (EVar "callsOf") (EBinOp "++" (EVar "nativeCallSpecs") (EVar "emitterCallSpecs")))))))
 (DTypeSig true "emitterCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
-(DFunDef false "emitterCall" ((PVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "emitterIndex")))
+(DFunDef false "emitterCall" ((PVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "M.get") (EVar "key"))) (EApp (EVar "memoGet") (EVar "emitterIndex"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "ExternRow" false) (mem "Disposition" true) (mem "LlvmFamily" true) (mem "catalogRows" false) (mem "rowName" false) (mem "rowLlvm" false))))
@@ -636,6 +641,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DUse false (UseAlias ("types" "runtime_abi_data") "R"))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "runtimePathCount" false))))
+(DUse false (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoNew" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "zip" false))))
 (DData Public "NativeArgument" () ((variant "PassWord" (ConPos)) (variant "StringList" (ConPos)) (variant "CharArray" (ConPos)) (variant "IntArray" (ConPos)) (variant "UntagInt" (ConPos)) (variant "UntagChar" (ConPos)) (variant "UntagBool" (ConPos)) (variant "UnboxFloat" (ConPos)) (variant "IgnoreSite" (ConPos))) ())
@@ -702,13 +708,13 @@ emitterCall key = map (M.get key) emitterIndex
 (DFunDef false "callsOf" ((PVar "specs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "runtimeAbiRows") (EVar "runtimeDecls")) (arm (PCon "Ok" (PVar "rows")) () (EApp (EVar "Ok") (EVar "rows"))) (arm (PCon "Err" (PVar "error")) () (EApp (EVar "Err") (EApp (EApp (EVar "NativeCallFault") (ELit (LString "runtime"))) (EApp (EMethodRef "display") (EVar "error"))))))) (ELam ((PVar "prototypes")) (EApp (EApp (EApp (EApp (EVar "buildNativeCalls") (EVar "specs")) (EVar "catalogRows")) (EVar "prototypes")) (EVar "R.runtimeAbiRows")))))
 (DTypeSig false "indexOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))) (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
 (DFunDef false "indexOf" () (EApp (EMethodRef "map") (ELam ((PVar "calls")) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "call")) (ETuple (EFieldAccess (EAnnot (EVar "call") (TyCon "NativeCall")) "key") (EVar "call")))) (EVar "calls"))))))
-(DTypeSig true "nativeCalls" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall"))))
-(DFunDef false "nativeCalls" () (EApp (EVar "callsOf") (EVar "nativeCallSpecs")))
-(DTypeSig false "nativeIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
-(DFunDef false "nativeIndex" () (EApp (EVar "indexOf") (EVar "nativeCalls")))
+(DTypeSig true "nativeCalls" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "List") (TyCon "NativeCall")))))
+(DFunDef false "nativeCalls" (PWild) (EApp (EVar "callsOf") (EVar "nativeCallSpecs")))
+(DTypeSig false "nativeIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
+(DFunDef false "nativeIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "indexOf") (EApp (EVar "nativeCalls") (ELit LUnit))))))
 (DTypeSig true "nativeCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
-(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "nativeIndex")))
-(DTypeSig false "emitterIndex" (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall"))))
-(DFunDef false "emitterIndex" () (EApp (EVar "indexOf") (EApp (EVar "callsOf") (EBinOp "++" (EVar "nativeCallSpecs") (EVar "emitterCallSpecs")))))
+(DFunDef false "nativeCall" ((PVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "M.get") (EVar "key"))) (EApp (EVar "memoGet") (EVar "nativeIndex"))))
+(DTypeSig false "emitterIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "NativeCall")))))
+(DFunDef false "emitterIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "indexOf") (EApp (EVar "callsOf") (EBinOp "++" (EVar "nativeCallSpecs") (EVar "emitterCallSpecs")))))))
 (DTypeSig true "emitterCall" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeCallFault")) (TyApp (TyCon "Option") (TyCon "NativeCall")))))
-(DFunDef false "emitterCall" ((PVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "M.get") (EVar "key"))) (EVar "emitterIndex")))
+(DFunDef false "emitterCall" ((PVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "M.get") (EVar "key"))) (EApp (EVar "memoGet") (EVar "emitterIndex"))))
