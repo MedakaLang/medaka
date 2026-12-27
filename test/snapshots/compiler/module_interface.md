@@ -35,7 +35,7 @@ stages=DESUGAR,MARK
 -- needs no such start: `tc_unify.mdk:instantiate` replaces each by a fresh
 -- variable.  A module whose own roots keep a variable no quantifier binds (a weak
 -- top-level variable the drain does not default) is never recorded
--- (`serve_policy.mdk:ownRootsOpen`), and neither is a REPL input that exports a type with an
+-- (`serve_policy.mdk:ownRootsOpen`), and neither is one that exports a type with an
 -- effect row no quantifier binds (`serve_policy.mdk:holdsOpenRow`).  The
 -- evidence cells a served module minted are not carried, so the
 -- served drive's evidence table lacks their entries; no diagnostics-arm reader reads

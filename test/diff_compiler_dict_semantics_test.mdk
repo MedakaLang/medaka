@@ -517,15 +517,15 @@ table = [
     codes = [],
   },
   Row {
-    entry = "s3-effect-carrying-impl-head-routes.mdk",
+    entry = "s3-effect-carrying-impl-head-rejected.mdk",
     label =
-      "§3 head projection + §7 single-evaluator law at an EFFECT-CARRYING impl head -- the #1618 DRAIN. ONE interface, ONE `impl Sz (<Stdout> Int)`, ONE call: `typecheck.headTyconTy` answered None for the `TyEffect` head while eval`s and `core_ir_lower`s `headTycon` STRIPPED the effect to `Int`, so the front end resolved a call the EMITTER then could not find -- `check` 0 and `run` 2 were both already CORRECT and `build` exited 1 with `no impl of method ‘sz’ for type ‘__none__’`. ⚠️ THE LOAD-BEARING CELL IS **build**, not the value: check and run pass on a compiler that still has this bug, and it is `ALL_EXACT`s requirement that build ACCEPT with stdout byte-identical to run`s and to the pinned 2 that makes the row discriminate. ⚠️ ONE impl block, so Section 4 derives no pair here -- correctly, there is no declaration order to be free of; its sibling drain above carries that axis",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "2\n",
-    codes = [],
+      "§3 a row leading an impl head is refused: `impl Sz (<Stdout> Int)` is on no arrow, so the row would give no method a row to perform (EFFECTS-SEMANTICS, a written row is read in two places). One report, T-EFFECT-KIND-MISMATCH, on every verb; the rest of the program is read with the impl at `Int`, so nothing else is reported",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-KIND-MISMATCH", Absent "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
     entry = "s3-constrained-impl-head-routes.mdk",
@@ -550,15 +550,15 @@ table = [
     codes = [],
   },
   Row {
-    entry = "s3-constrained-effect-impl-head-routes.mdk",
+    entry = "s3-constrained-effect-impl-head-rejected.mdk",
     label =
-      "§3 head projection with TWO STACKED WRAPPERS over one headed body -- the #1630 COMPOSITION row. `impl Sz (Eq a => <Stdout> Int)` puts the `TyConstrained` peel on top of #1618`s `TyEffect` peel; pre-fix it failed byte-identically to its sibling (check 0, run 6, build 1 with `no impl of method ‘sz’ for type ‘__none__’`), which is the measurement showing the #1618 peel alone did NOT reach a head an outer wrapper hides. ⚠️ NOT A DUPLICATE: a fix special-casing the reported shape `TyConstrained cs (TyCon …)` greens the sibling row and REDS this one -- that is this row`s whole job. ⚠️ Load-bearing cell is **build**",
-    expCheck = "ACCEPT",
-    expRun = "ACCEPT",
-    expBuild = "ACCEPT",
-    mode = AllExact,
-    pinned = "6\n",
-    codes = [],
+      "§3 a row leading an impl head under a context is refused as it is with no context above it: `impl Sz (Eq a => <Stdout> Int)`. A refusal that read only the head`s outermost node would let this spelling through",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-KIND-MISMATCH"],
   },
   Row {
     entry = "s3-w1-cyclic-superinterface-rejected.mdk",
@@ -5284,13 +5284,13 @@ table = [
   Row {
     entry = "undetermined-effect-head-counts.mdk",
     label =
-      "§3 the effect-qualified twin: `impl Zero (<Stdout> Int)` and `impl Zero Bool` both reach `Zero ?a`, so the goal is ambiguous (#1641)",
+      "§3 the effect-qualified twin: the row leading `impl Zero (<Stdout> Int)` is refused, the impl is then read at `Int`, and it and `impl Zero Bool` both reach `Zero ?a`, so the goal is ambiguous too (#1641)",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+    codes = [Present "T-EFFECT-KIND-MISMATCH", Present "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
     entry = "undetermined-dict-unused-ambiguous.mdk",

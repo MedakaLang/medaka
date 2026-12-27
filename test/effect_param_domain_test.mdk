@@ -399,6 +399,30 @@ test "An instance selected for a goal with a type variable is held to its head" 
     ),
   ]
 
+test "A constraint at another authority than its goal's is another predicate" = expectEach
+  [
+    (
+      "the goal goes on to the instance that has its types",
+      expectVerbExitStartsWithAndContains
+        "run"
+        [fixture "given_other_authority_instance_accept.mdk"]
+        0
+        "11\n21\n"
+        [],
+    ),
+    (
+      "with no such instance, a qualifier the body may choose takes the constraint's",
+      expectCheckAccept (fixture "given_other_authority_no_instance_accept.mdk"),
+    ),
+    (
+      "the constraint is passed over for the instance, and is no evidence at a fixed authority",
+      expectCheckReject (fixture "given_other_authority_reject.mdk") [
+        "given_other_authority_reject.mdk:21:15: no impl of Rx for String",
+        "given_other_authority_reject.mdk:27:19: no impl of Ry for Cell String",
+      ],
+    ),
+  ]
+
 test "An update that waited for its record's type is reported in its own binding" = expectCheckReject
   (fixture "held_update_authority_reject.mdk")
   [

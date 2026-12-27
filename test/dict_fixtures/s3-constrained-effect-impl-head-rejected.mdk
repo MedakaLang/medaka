@@ -1,0 +1,14 @@
+-- §3 head projection with a context over a row over one headed body. The row
+-- under the context leads the head as it would with no context above it, so
+-- it is refused the same way (`s3-effect-carrying-impl-head-rejected.mdk`).
+-- Hand-derived: REJECT on all three verbs, T-EFFECT-KIND-MISMATCH.
+--
+-- A refusal that looked only at the head's outermost node would let this
+-- spelling through, and the row would again mean nothing.
+interface Sz a where
+  sz : a -> Int
+
+impl Sz (Eq a => <Stdout> Int) where
+  sz _ = 6
+
+main = println (sz 0)

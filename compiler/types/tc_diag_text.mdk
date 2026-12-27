@@ -1214,6 +1214,13 @@ rowUnderRowMsg (ShownRow outer outerTail outerAlias) (ShownRow under underTail u
   let above = if outerAlias == underAlias then None else outerAlias
   "the row <\{ppEffInsideTy under underTail}>\{broughtBy underAlias} is written under the row <\{ppEffInsideTy outer outerTail}>\{broughtBy above}, and a result carries one row; write the atoms in one row, <\{ppEffInsideTy (outer ++ more) tails}>"
 
+-- A row leading [place], an impl's head or a predicate's argument.
+export
+headRowMsg : String -> ShownRow -> String
+headRowMsg place (ShownRow labels tail alias) =
+  let row = "<\{ppEffInsideTy labels tail}>"
+  "the row \{row}\{broughtBy alias} leads \{place}, where no arrow carries it: an instance is chosen by the type under the row, and a method performs what its interface's signature says; write the type without the row"
+
 -- A row in a place no arrow reads one from: a type argument, a component, a
 -- domain, a field.
 export

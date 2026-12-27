@@ -1,0 +1,35 @@
+-- A constraint that has a goal's types at another authority is another
+-- predicate (DICT-SEMANTICS §3, `assum`). The goal of `viaInstance` goes on to
+-- `impl Rx (R a)`, whose context the second constraint answers; the first
+-- constraint is what a caller is asked for and is not used. `Ref` makes `R`
+-- invariant, so the first constraint's dictionary could not serve the goal.
+interface Rx a where
+  rx : a -> Int
+
+data R a = R (Ref a)
+
+impl Rx (R a) requires Rx a where
+  rx (R x) = rx x.value + 1
+
+impl Rx (a, Int) where
+  rx (_, n) = n
+
+viaInstance : (Rx (R (String @FileRead "cfg/*", b)), Rx (String @FileRead "cfg/a", b)) =>
+  R (String @FileRead "cfg/a", b) ->
+  b ->
+  Int
+viaInstance q _ = rx q
+
+-- The constraint written at the goal's authority answers it.
+atGoal : Rx (R (String @FileRead "cfg/a", b)) =>
+  R (String @FileRead "cfg/a", b) ->
+  b ->
+  Int
+atGoal q _ = rx q
+
+held : String @FileRead "cfg/a"
+held = "cfg/a"
+
+main =
+  println (viaInstance (R (Ref (held, 10))) 0)
+  println (atGoal (R (Ref (held, 20))) 0)

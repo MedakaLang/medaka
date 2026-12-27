@@ -3175,10 +3175,15 @@ explainDispatchRun dir =
     Err e => fail e
     Ok [answer] => expectAll [
       expectTextContainsAll
-        ["tag : Tag a => a -> Int\n1 dispatch here.", "13:10-13:13 method `tag`"]
+        [
+          "tag : Tag a => a -> Int\n1 dispatch here.",
+          "13:10-13:13 method `tag`"
+        ]
         (resultText answer),
       expectTrue
-        (startsWith "tag : Tag a => a -> Int\n1 dispatch here." (resultText answer)),
+        (startsWith
+          "tag : Tag a => a -> Int\n1 dispatch here."
+          (resultText answer)),
       expectEqual (Some (JBool False)) (answerIsError answer),
     ]
     Ok _ => fail "expected one answer"
@@ -3375,27 +3380,40 @@ listedTools dir =
     Err e => fail e
     Ok input => match mcpRun 30 input "" []
       Err e => fail e
-      Ok (_, out, _) =>
-        expectEqual
-          (Some [
-            Some "medaka_check",
-            Some "medaka_find",
-            Some "medaka_explain",
-            Some "medaka_rename",
-            Some "medaka_test",
-          ])
-          (toolNames out)
+      Ok (_, out, _) => expectAll
+        [
+          expectEqual
+            (Some [
+              Some "medaka_check",
+              Some "medaka_find",
+              Some "medaka_explain",
+              Some "medaka_rename",
+              Some "medaka_test",
+            ])
+            (map (map (symbolField "name")) (listedDescriptors out)),
+          -- A client loads a marked tool with the session; the others it defers.
+          expectEqual
+            (Some [Some "medaka_check", Some "medaka_find"])
+            (map
+              (tools => map (symbolField "name") (filter loadedUpFront tools))
+              (listedDescriptors out)),
+        ]
 
-toolNames : String -> Option (List (Option String))
-toolNames out = do
+listedDescriptors : String -> Option (List Json)
+listedDescriptors out = do
   message <- parsedMessage (stripEnd out)
   result <- get "result" message
   tools <- get "tools" result
   match tools
-    JArray items => Some (map (symbolField "name") (toList items))
+    JArray items => Some (toList items)
     _ => None
 
-test "mcp tools/list has five tools, in order" = withScratchDir listedTools
+loadedUpFront : Json -> Bool
+loadedUpFront tool =
+  andThen (get "_meta" tool) (get "anthropic/alwaysLoad") == Some (JBool True)
+
+test "mcp tools/list has five tools, in order, and marks two to be loaded with the session" =
+  withScratchDir listedTools
 
 -- An operator has a dispatch and is no name: the answer is the dispatch alone.
 operatorRun : String -> <Exec, IO, FileRead> Expectation
@@ -4684,7 +4702,9 @@ chosenImplRun dir =
       (
         "it prints top-level schemes alone, and no impl",
         expectAll [
-          expectEqual "area : Area a => a -> Int\nround : Int\nboxed : Int\n" out,
+          expectEqual
+            "area : Area a => a -> Int\nround : Int\nboxed : Int\n"
+            out,
           expectFalse (contains "impl" out),
         ],
       ),

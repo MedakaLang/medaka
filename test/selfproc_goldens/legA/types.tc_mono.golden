@@ -121,8 +121,6 @@ matchTyMonos : List Ty -> List Mono -> Option (List (String, Mono))
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeSubstPreferConcrete : List (String, Mono) -> List (String, Mono) -> List (String, Mono)
 minLevelOf : List (Ref Effvar) -> Int
-mintMarks : GraphCtx -> MintMarks
-mintedPairs : Int -> Map Int (Ref a) -> Map Int (Ref a) -> Option (List (Int, Ref a))
 monoArgUnboundIds : Mono -> List Int
 monoArrowUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
@@ -137,7 +135,7 @@ monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
 monoIsApp : Mono -> Bool
 monoIsBool : Mono -> Bool
 monoIsTyvarId : Mono -> Int -> Bool
-monoMintedBefore : MintMarks -> Mono -> Bool
+monoMintedBefore : Int -> Int -> Mono -> Bool
 monoRootIdSet : List Mono -> Map String Unit
 monoSameGiven : Mono -> Mono -> Bool
 monoScheme : Mono -> Scheme
@@ -239,6 +237,5 @@ unquantifiedAuthIds : Scheme -> Map Int Unit
 unquantifiedRowIds : Scheme -> Map Int Unit
 unrigidSig : List (Ref Tyvar) -> Mono -> Mono
 walkMonoSame : Mono -> Mono -> Bool
-walkMonosRenamed : GraphCtx -> MintMarks -> List Mono -> List Mono -> Bool
 walkMonosSame : List Mono -> List Mono -> Bool
 xmodOblArgId : Mono -> List Int

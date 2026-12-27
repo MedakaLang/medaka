@@ -1,0 +1,26 @@
+-- A row that writes nothing leads a head and a predicate's argument as it
+-- leads anything else: it is passed over. A row an arrow in a head carries is
+-- that arrow's. An alias whose row is its argument writes nothing when the
+-- argument does.
+type Under (e : Effect) a = <e> a
+
+interface Sz a where
+  sz : a -> Int
+
+impl Sz (Under <> Bool) where
+  sz _ = 3
+
+viaArgument : Sz (Under <> a) => a -> Int
+viaArgument x = sz x
+
+impl Sz (<> Int) where
+  sz n = n + 1
+
+impl Sz (Unit -> <Stdout> Unit) where
+  sz _ = 7
+
+viaContext : Sz (<> a) => a -> Int
+viaContext x = sz x
+
+main : <Stdout> Unit
+main = println (viaContext 41 + sz (_ => println "unrun") + viaArgument True)

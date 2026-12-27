@@ -2447,8 +2447,8 @@ stableMinimum args rows row =
     && allList (other => tySubsumesV (ieRowTys other) (ieRowTys row)) rows
 
 -- A candidate does not count when its first head unifies with the goal only by
--- peeling a qualifier: `<Stdout> Int` elaborates to `Int`, and the head matcher
--- reads through a constraint or authority qualifier the same way, so against a
+-- peeling a qualifier: the head matcher reads through a context
+-- (`Eq a => Int`) or an authority qualifier to the type under it, so against a
 -- goal whose first position is already `Int` such an instance is not a second
 -- type the goal could have (`test/engine_fixtures/fun_head_impl_bystander.mdk`).
 -- A goal whose first position is a variable binds it to the qualified head

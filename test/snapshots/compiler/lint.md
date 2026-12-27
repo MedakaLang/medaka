@@ -1,5 +1,5 @@
 # META
-source_lines=255
+source_lines=252
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint.mdk — the `medaka lint` facade.  The framework lives in
@@ -8,10 +8,8 @@ stages=DESUGAR,MARK
 -- this module re-exports the surface the CLI, MCP server and tests consume.
 
 import tools.lint_fix as LF
-import driver.diagnostics.{ppDiagCliSrc}
-import driver.parse_failures.{parseFailureDiags}
+import driver.diagnostics.{ppDiagCliSrc, parseErrDiag}
 import frontend.ast.{Decl}
-import string.{join}
 import frontend.parser.{ParseError, Positions}
 import tools.lint_walk.{
   lintParseSource,
@@ -174,8 +172,7 @@ fixParsed idx limit only disable place path src0 parsed0 = rounds LF.fixPassLimi
             rounds (left - 1) out reparsed total
 
 parseFailure : String -> String -> ParseError -> String
-parseFailure src path e =
-  join "\n" (map (ppDiagCliSrc src path) (parseFailureDiags path src e))
+parseFailure src path e = ppDiagCliSrc src path (parseErrDiag path e)
 
 -- The index the rules named by `only` are linted with: the CLI's when one of
 -- them reads it, else the empty one.
@@ -260,10 +257,8 @@ editFindings idx rules place path src (decls, pos) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("tools" "lint_fix") "LF"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false))))
-(DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withFixPlace" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
@@ -278,7 +273,7 @@ editFindings idx rules place path src (decls, pos) =
 (DTypeSig true "fixParsed" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun")))))))))))
 (DFunDef false "fixParsed" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "editRules" (clause () (EApp (EApp (EVar "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))))) (lgb "rounds" (clause ((PVar "left") (PVar "src") (PVar "parsed") (PVar "made")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "isEmpty") (EVar "editRules")) (EApp (EVar "Ok") (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "place")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src"))))) (ELam ((PVar "edited")) (ELet false (PTuple (PVar "text") (PVar "edits")) (EApp (EVar "LF.runParts") (EVar "edited")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "edits") (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "parsed")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "parseFailure") (EVar "text")) (EVar "path"))) (EApp (EVar "lintParseSource") (EVar "text"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (ELet false (PTuple (PVar "out") (PVar "adapted")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyFixes") (EVar "limit")) (EVar "only")) (EVar "disable")) (EVar "text")) (EVar "decls")) (EVar "pos")) (ELet false (PVar "total") (EBinOp "+" (EBinOp "+" (EVar "made") (EVar "edits")) (EVar "adapted")) (EIf (EBinOp "||" (EBinOp "==" (EVar "adapted") (ELit (LInt 0))) (EBinOp "==" (EVar "out") (EVar "text"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "LF.sameCap") (EVar "edited")) (EVar "text")) (EBinOp "+" (EVar "made") (EVar "edits")))) (EMatch (EApp (EVar "lintParseSource") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "why") (EApp (EApp (EApp (EVar "parseFailure") (EVar "out")) (EVar "path")) (EVar "e"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EApp (EApp (EVar "LF.FixedOutputDoesNotParse") (ELit (LInt 1))) (EVar "why"))))) (ELit (LString ""))))))) (arm (PCon "Ok" (PVar "reparsed")) () (EIf (EBinOp "<=" (EVar "left") (ELit (LInt 1))) (EApp (EVar "Ok") (EApp (EApp (EVar "LF.Capped") (EVar "out")) (EVar "total"))) (EApp (EApp (EApp (EApp (EVar "rounds") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "out")) (EVar "reparsed")) (EVar "total")))))))))))))))))) (EApp (EApp (EApp (EApp (EVar "rounds") (EVar "LF.fixPassLimit")) (EVar "src0")) (EVar "parsed0")) (ELit (LInt 0)))))
 (DTypeSig false "parseFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
-(DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path"))) (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "path")) (EVar "src")) (EVar "e")))))
+(DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
 (DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
@@ -292,10 +287,8 @@ editFindings idx rules place path src (decls, pos) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("tools" "lint_fix") "LF"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false))))
-(DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withFixPlace" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
@@ -310,7 +303,7 @@ editFindings idx rules place path src (decls, pos) =
 (DTypeSig true "fixParsed" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun")))))))))))
 (DFunDef false "fixParsed" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "editRules" (clause () (EApp (EApp (EMethodRef "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))))) (lgb "rounds" (clause ((PVar "left") (PVar "src") (PVar "parsed") (PVar "made")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EMethodRef "isEmpty") (EVar "editRules")) (EApp (EVar "Ok") (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "place")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src"))))) (ELam ((PVar "edited")) (ELet false (PTuple (PVar "text") (PVar "edits")) (EApp (EVar "LF.runParts") (EVar "edited")) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EVar "edits") (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "parsed")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "parseFailure") (EVar "text")) (EVar "path"))) (EApp (EVar "lintParseSource") (EVar "text"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "decls") (PVar "pos")) () (ELet false (PTuple (PVar "out") (PVar "adapted")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyFixes") (EVar "limit")) (EVar "only")) (EVar "disable")) (EVar "text")) (EVar "decls")) (EVar "pos")) (ELet false (PVar "total") (EBinOp "+" (EBinOp "+" (EVar "made") (EVar "edits")) (EVar "adapted")) (EIf (EBinOp "||" (EBinOp "==" (EVar "adapted") (ELit (LInt 0))) (EBinOp "==" (EVar "out") (EVar "text"))) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "LF.sameCap") (EVar "edited")) (EVar "text")) (EBinOp "+" (EVar "made") (EVar "edits")))) (EMatch (EApp (EVar "lintParseSource") (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "why") (EApp (EApp (EApp (EVar "parseFailure") (EVar "out")) (EVar "path")) (EVar "e"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EApp (EApp (EVar "LF.FixedOutputDoesNotParse") (ELit (LInt 1))) (EVar "why"))))) (ELit (LString ""))))))) (arm (PCon "Ok" (PVar "reparsed")) () (EIf (EBinOp "<=" (EVar "left") (ELit (LInt 1))) (EApp (EVar "Ok") (EApp (EApp (EVar "LF.Capped") (EVar "out")) (EVar "total"))) (EApp (EApp (EApp (EApp (EVar "rounds") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "out")) (EVar "reparsed")) (EVar "total")))))))))))))))))) (EApp (EApp (EApp (EApp (EVar "rounds") (EVar "LF.fixPassLimit")) (EVar "src0")) (EVar "parsed0")) (ELit (LInt 0)))))
 (DTypeSig false "parseFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
-(DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path"))) (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "path")) (EVar "src")) (EVar "e")))))
+(DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
 (DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))

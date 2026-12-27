@@ -405,11 +405,18 @@ Notes.
   `Cv a Int`; and `Debug a` does not answer an `==` at `a`, whatever order a
   context lists them in (`test/engine_fixtures/given_operator_predicate.mdk`,
   `test/run_check_agreement_fixtures/reject_given_other_argument.mdk`). A goal
-  no assumption equals goes on to `inst`. An authority qualifier does not take part
-  in that choice: an assumption that differs from the goal in nothing else is the one
-  the goal is held to, and is rejected there unless its dictionary holds at the
-  goal's authority too. The assumptions also answer the selected
-  instance's own context
+  no assumption equals goes on to `inst`. An authority is part of that equality,
+  as a row is (EFFECTS-SEMANTICS §6.9): an assumption that has the goal's types
+  at another authority is another predicate. Where an instance has the goal's
+  types the goal goes on to it, and the assumption is passed over
+  (`test/effect_param_fixtures/given_other_authority_instance_accept.mdk`), though
+  the instance's own context then finds no answer
+  (`given_other_authority_reject.mdk`, `passedOver`). Where none has them, a
+  qualifier of the goal that the body may still choose takes the assumption's,
+  which then answers (`given_other_authority_no_instance_accept.mdk`); one that
+  is fixed, as under a `Ref`, leaves the goal with no evidence
+  (`given_other_authority_reject.mdk`, `fixedAuthority`). The assumptions also
+  answer the selected instance's own context
   (`test/run_check_agreement_fixtures/accept_given_reduced_through_instance.mdk`).
 - **`super`** is pure projection into the nested record — never a re-resolution.
   It is the formal meaning of `requires` on an interface. `super(C)` is a set of
