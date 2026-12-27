@@ -223,7 +223,10 @@ a tool error. The server continues handling subsequent requests.
   Such a file reads its imports from the directory of the program that reached it. So
   the files among these that start a program, by declaring `main` or by being a test
   file, are checked first, each alone (`Checked alone, with no project manifest above
-  them:`). A check that starts in a file's own directory reads every import as a
+  them:`). A file that has a project above it which did not read it, because the
+  walk leaves it out or stopped at its limit first, is checked the same way and named
+  apart (`Checked alone, as the project above it did not read it, …`). A check that
+  starts in a file's own directory reads every import as a
   check of that file alone does, so a file such a check read needs no check of its own
   (`Checked by a check that started in their own directory:`). Any other file is
   checked alone as well. A file that a program in another directory reads can have two
