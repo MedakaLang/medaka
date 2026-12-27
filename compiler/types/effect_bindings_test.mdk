@@ -294,7 +294,34 @@ test "generic produced choices cannot widen an existing mutable container" =
       (errorsFor (source ++ "bad = choose [|x => x|] [|emitAudit|] False\n")),
     expectNotEqual
       []
-      (errorsFor (source ++ "bad = choose [|emitAudit|] [|x => x|] True\n")),
+      (errorsFor
+        (source
+          ++ """
+            quiet : Array (Unit -> Unit)
+            quiet = [|x => x|]
+            bad = choose [|emitAudit|] quiet True
+            """)),
+  ]
+
+-- The second array is written where the first has fixed the parameter's type,
+-- so it is a new array at that type; no array that exists is seen at another.
+test "an array literal passed where an array of a wider row is expected is a new array at that row" =
+  let source = "choose x y flag = if flag then x else y\n"
+  expectAll [
+    expectEqual
+      []
+      (errorsFor (source ++ "fresh = choose [|emitAudit|] [|x => x|] True\n")),
+    expectEqual
+      "Audit"
+      (forcingFor
+        (source
+          ++ """
+            fresh = choose [|emitAudit|] [|x => x|] True
+            run : Array (Unit -> <e> Unit) -> <e> Unit
+            run fs = each (f => f ()) fs
+            ran = run fresh
+            """)
+        "ran"),
   ]
 
 test "mutual unknown produced shapes retain an unrelated callback effect" =
