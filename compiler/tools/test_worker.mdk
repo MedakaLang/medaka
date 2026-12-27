@@ -13,7 +13,6 @@ import tools.target_parse.{
 import driver.loader.{readSource}
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
-import types.typecheck.{TcDiag}
 import eval.eval.{
   Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
   resetOutput, testCapableExterns, seedRunRng
@@ -55,8 +54,8 @@ import tools.test_props.{
 import tools.test_selection.{filterExamplesByName, propRequestsFor}
 import tools.test_trees.{
   MultiRequest(..), ProgramTrees, StdlibTrees(..), TestPrelude, TreeUse(..),
-  helperElabDiags, holdTestPrelude, prepareMulti, prepareSingle,
-  singleExamplesResolved, testPrelude
+  holdTestPrelude, prepareMulti, prepareSingle, singleExamplesResolved,
+  testPrelude
 }
 import int as Int
 
@@ -387,13 +386,13 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
     match prepared
       Err err => evalWorkerDie (gateRefusal target err)
       Ok (work, _) =>
-        runEvalRequestRows nonce (work ()) None target filterOpt requests
+        runEvalRequestRows nonce (work ()) target filterOpt requests
         emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let (trees, diags) = prepareSingle prelude target
-    runEvalRequestRows nonce (Ok trees) (Some diags) target filterOpt requests
+    let trees = prepareSingle prelude target
+    runEvalRequestRows nonce (Ok trees) target filterOpt requests
     emitEvalPropEnd nonce
 
 -- The [examples] the requests number, each judged and its row out before the next
@@ -469,35 +468,31 @@ emitPlanErrorRows nonce err requests =
     nonce
     (preparedResults (map (preparedPlanError "eval" err) requests))
 
--- `held` is the diagnostics of the elaboration that built the pair, when that
--- elaboration had the input a helper baseline needs (`helperElabDiags`); None
--- makes helper validation drive its own baseline. Every row reaches stdout
--- through [nonce]'s framing, one at a time as it is known.
+-- Every row reaches stdout through [nonce]'s framing, one at a time as it is
+-- known.
 runEvalRequestRows : String ->
   Result String ProgramTrees ->
-  Option (List (String, TcDiag)) ->
   TestTarget ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> Unit
-runEvalRequestRows nonce pair held target filterOpt requests =
+runEvalRequestRows nonce pair target filterOpt requests =
   let props = workerPropRequests requests
-  if isNonEmptyL props then runEvalPropRows nonce pair held target props
+  if isNonEmptyL props then runEvalPropRows nonce pair target props
   if any isTestRequest requests then
     runEvalTestRows nonce pair target filterOpt requests
 
 runEvalPropRows : String ->
   Result String ProgramTrees ->
-  Option (List (String, TcDiag)) ->
   TestTarget ->
   List PropRequest ->
   <IO> Unit
-runEvalPropRows nonce (Err message) _ _ requests =
+runEvalPropRows nonce (Err message) _ requests =
   emitWorkerRuntimeRows
     nonce
     requests
     "interpreter property worker could not prepare properties: \{message}"
-runEvalPropRows nonce (Ok trees) held target requests =
+runEvalPropRows nonce (Ok trees) target requests =
   match planProps target trees requests
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
@@ -505,10 +500,7 @@ runEvalPropRows nonce (Ok trees) held target requests =
       match customPlansReachable planEnv plans
         [] => runEvalPreparedRows nonce planEnv [] rows trees
         _ =>
-          let baseline = match held
-            Some diags => diags
-            None => helperElabDiags trees.written
-          validateHelperPlans planEnv baseline trees.written plans
+          validateHelperPlans planEnv trees plans
             |> runValidatedEvalRequests nonce target requests
 
 -- The rows whose bridge did not elaborate report that; the rest run over the

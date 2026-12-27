@@ -1,0 +1,21 @@
+#!/bin/sh
+# usage: ab.sh OUT REL...   -- each file twice under the old (att) and new (pb) trees, interleaved
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+out=$1; shift
+for rel in "$@"; do
+  for run in 1 2 3; do
+    for arm in att pb; do
+      cd "$S/$arm" || exit 1
+      MEDAKA_PERF=1 perf stat -x, -e instructions:u,task-clock -o "$out/stat.tmp" \
+        /usr/bin/time -f "RSS %M" ./medaka test "$S/$arm/$rel" > "$out/log.tmp" 2>&1
+      rc=$?
+      ins=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$out/stat.tmp")
+      cpu=$(awk -F, '/task-clock/{printf "%.2f", $1/1000}' "$out/stat.tmp")
+      gate=$(awk -F'\t' '/^\[perf\] test-gate/ {s+=$2} END {printf "%.2f", s+0}' "$out/log.tmp")
+      elab=$(awk -F'\t' '/^\[perf\] test-elab/ {s+=$2} END {printf "%.2f", s+0}' "$out/log.tmp")
+      rss=$(awk '/^RSS /{printf "%.0f", $2/1024}' "$out/log.tmp")
+      tot=$(grep -a "passed" "$out/log.tmp" | tail -1 | sed 's/.*: //')
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$arm" "$run" "$rc" "$ins" "$cpu" "$gate" "$elab" "$rss" "$tot" >> "$out/ab.tsv"
+    done
+  done
+done

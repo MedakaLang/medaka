@@ -1,5 +1,5 @@
 # META
-source_lines=498
+source_lines=492
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -33,8 +33,7 @@ import types.tc_diag_text.{tcDiagGoalKey}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{propRequestsFor}
 import tools.test_trees.{
-  EngineRows, ProgramTrees, WrittenProgram, elaboratedRootProps,
-  helperElabDiags, helperElaboration, perfRow
+  EngineRows, HelperDrive(..), ProgramTrees, elaboratedRootProps, perfRow
 }
 
 -- What came of elaborating the bridges custom `Arbitrary` parameters need, a
@@ -132,11 +131,8 @@ compiledPropRows options target pins engine leaf trees =
       match customPlansReachable planEnv plans
         [] => structural ()
         _ =>
-          validateHelperPlans
-              planEnv
-              (helperElabDiags trees.written)
-              trees.written
-              plans
+          perfRow "test-elab" "bridges" (_ =>
+              validateHelperPlans planEnv trees plans)
             |> bridgedPropRows engine leaf target requests
 
 -- The compiled property phase on the leaf the merged probe hands it: the path
@@ -174,33 +170,31 @@ prependPlans : List GenPlan -> List GenPlan -> List GenPlan
 prependPlans [] acc = acc
 prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
 
--- Elaborates [written] with the bridges [plans] need, dropping the plans of
--- each bridge the typechecker rejects until the rest elaborate.  Baseline
--- diagnostics are keyed by their complete typecheck goal.  A helper pass is
--- allowed to add only diagnostics located in a synthetic helper body.
--- [baseline] is the program's own elaboration diagnostics, as
--- `helperElabDiags` computes them.
+-- Elaborates the program of [trees] with the bridges [plans] need, dropping the
+-- plans of each bridge the typechecker rejects until the rest elaborate.  The
+-- program's own diagnostics are keyed by their complete typecheck goal.  A
+-- helper pass is allowed to add only diagnostics located in a synthetic helper
+-- body.  Both elaborations are those of [trees]'s own drive (`HelperDrive`),
+-- and a program left with no bridge keeps [trees].
 export
 validateHelperPlans : PlanEnv ->
-  List (String, TcDiag) ->
-  WrittenProgram ->
+  ProgramTrees ->
   List GenPlan ->
-  HelperValidation
-validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
+  <IO> HelperValidation
+validateHelperPlans planEnv trees plans0 = go (helperDiagIndex (trees.helperDrive.own ())) plans0 omEmpty
   where
-    known = helperDiagIndex baseline
     withoutHelpers rejected fault = HelperValidation {
-      trees = fst (helperElaboration written []),
+      trees = trees,
       helpers = [],
       rejected = rejected,
       fault = fault,
     }
-    go plans rejected =
+    go known plans rejected =
       let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
       match helpers
         [] => withoutHelpers rejected None
         _ =>
-          let (trees, diags) = helperElaboration written decls
+          let (bridged, diags) = trees.helperDrive.bridged decls
           let delta = helperDiagDelta known diags
           let helperFiles = helperFileIndex helpers 0 omEmpty
           let (bad, unexpected) =
@@ -213,14 +207,14 @@ validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
                   "property helper elaboration produced an unattributed diagnostic")
             else
               HelperValidation {
-                trees = trees,
+                trees = bridged,
                 helpers = helpers,
                 rejected = rejected,
                 fault = None,
               }
           else
             let merged = mergeHelperFailures rejected bad
-            go (filterHelperPlans planEnv merged plans) merged
+            go known (filterHelperPlans planEnv merged plans) merged
 
 helperDiagIndex : List (String, TcDiag) -> OrdMap Unit
 helperDiagIndex [] = omEmpty
@@ -519,7 +513,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "ProgramTrees" false) (mem "WrittenProgram" false) (mem "elaboratedRootProps" false) (mem "helperElabDiags" false) (mem "helperElaboration" false) (mem "perfRow" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
 (DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
@@ -531,7 +525,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "propsReportEngines" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "ProgramTrees") (TyFun (TyCon "EvalWorkerRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "propsReportEngines" ((PVar "options") (PVar "target") (PVar "pins") (PVar "trees") (PVar "worker")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EBlock (DoLet false false (PVar "leaf") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledPropRows") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "leaf")) (EVar "trees"))))))))) (EApp (EApp (EVar "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines"))))
 (DTypeSig false "compiledPropRows" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "NativePropLeaf") (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "compiledPropRows" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "leaf") (PVar "trees")) (EBlock (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine"))) (DoLet false false (PVar "structural") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "leaf") (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EApp (EVar "planModules") (EVar "trees"))) (EVar "requests")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (arm (PCon "Err" PWild) () (EApp (EVar "structural") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planned"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EVar "structural") (ELit LUnit))) (arm PWild () (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "bridgedPropRows") (EVar "engine")) (EVar "leaf")) (EVar "target")) (EVar "requests"))))))))))))
+(DFunDef false "compiledPropRows" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "leaf") (PVar "trees")) (EBlock (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine"))) (DoLet false false (PVar "structural") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "leaf") (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EApp (EVar "planModules") (EVar "trees"))) (EVar "requests")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (arm (PCon "Err" PWild) () (EApp (EVar "structural") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planned"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EVar "structural") (ELit LUnit))) (arm PWild () (EBinOp "|>" (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "bridges"))) (ELam (PWild) (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "trees")) (EVar "plans")))) (EApp (EApp (EApp (EApp (EVar "bridgedPropRows") (EVar "engine")) (EVar "leaf")) (EVar "target")) (EVar "requests"))))))))))))
 (DTypeSig true "nativePropPhase" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "nativePropPhase" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "trees") (PVar "leaf")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "trees") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "program")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledPropRows") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "leaf")) (EVar "program")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "workerPropRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "PropResult"))))
@@ -545,8 +539,8 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "prependPlans" (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
 (DFunDef false "prependPlans" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "prependPlans" ((PCons (PVar "plan") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependPlans") (EVar "rest")) (EBinOp "::" (EVar "plan") (EVar "acc"))))
-(DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "HelperValidation"))))))
-(DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "baseline") (PVar "written") (PVar "plans0")) (ELetGroup ((lgb "known" (clause () (EApp (EVar "helperDiagIndex") (EVar "baseline")))) (lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EApp (EVar "fst") (EApp (EApp (EVar "helperElaboration") (EVar "written")) (EListLit)))) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "helperElaboration") (EVar "written")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "omEmpty"))))
+(DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect ("IO") None (TyCon "HelperValidation"))))))
+(DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "trees") (PVar "plans0")) (ELetGroup ((lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "known") (PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "bridged") (PVar "diags")) (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "bridged") (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "bridged")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "known")) (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EApp (EVar "go") (EApp (EVar "helperDiagIndex") (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "own") (ELit LUnit)))) (EVar "plans0")) (EVar "omEmpty"))))
 (DTypeSig false "helperDiagIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "helperDiagIndex" ((PList)) (EVar "omEmpty"))
 (DFunDef false "helperDiagIndex" ((PCons (PVar "diag") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (ELit LUnit)) (EApp (EVar "helperDiagIndex") (EVar "rest"))))
@@ -640,7 +634,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "ProgramTrees" false) (mem "WrittenProgram" false) (mem "elaboratedRootProps" false) (mem "helperElabDiags" false) (mem "helperElaboration" false) (mem "perfRow" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
 (DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
@@ -652,7 +646,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "propsReportEngines" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "ProgramTrees") (TyFun (TyCon "EvalWorkerRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "propsReportEngines" ((PVar "options") (PVar "target") (PVar "pins") (PVar "trees") (PVar "worker")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EBlock (DoLet false false (PVar "leaf") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledPropRows") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "leaf")) (EVar "trees"))))))))) (EApp (EApp (EDictApp "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines"))))
 (DTypeSig false "compiledPropRows" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "NativePropLeaf") (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "compiledPropRows" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "leaf") (PVar "trees")) (EBlock (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine"))) (DoLet false false (PVar "structural") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "leaf") (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EApp (EVar "planModules") (EVar "trees"))) (EVar "requests")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (arm (PCon "Err" PWild) () (EApp (EVar "structural") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planned"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EVar "structural") (ELit LUnit))) (arm PWild () (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EApp (EVar "bridgedPropRows") (EVar "engine")) (EVar "leaf")) (EVar "target")) (EVar "requests"))))))))))))
+(DFunDef false "compiledPropRows" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "leaf") (PVar "trees")) (EBlock (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine"))) (DoLet false false (PVar "structural") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "leaf") (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EApp (EVar "planModules") (EVar "trees"))) (EVar "requests")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (arm (PCon "Err" PWild) () (EApp (EVar "structural") (ELit LUnit))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planned"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EVar "structural") (ELit LUnit))) (arm PWild () (EBinOp "|>" (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "bridges"))) (ELam (PWild) (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "trees")) (EVar "plans")))) (EApp (EApp (EApp (EApp (EVar "bridgedPropRows") (EVar "engine")) (EVar "leaf")) (EVar "target")) (EVar "requests"))))))))))))
 (DTypeSig true "nativePropPhase" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "nativePropPhase" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "trees") (PVar "leaf")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "trees") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "program")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledPropRows") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "leaf")) (EVar "program")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "workerPropRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "PropResult"))))
@@ -666,8 +660,8 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "prependPlans" (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
 (DFunDef false "prependPlans" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "prependPlans" ((PCons (PVar "plan") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependPlans") (EVar "rest")) (EBinOp "::" (EVar "plan") (EVar "acc"))))
-(DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "HelperValidation"))))))
-(DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "baseline") (PVar "written") (PVar "plans0")) (ELetGroup ((lgb "known" (clause () (EApp (EVar "helperDiagIndex") (EVar "baseline")))) (lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EApp (EVar "fst") (EApp (EApp (EVar "helperElaboration") (EVar "written")) (EListLit)))) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "helperElaboration") (EVar "written")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "omEmpty"))))
+(DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect ("IO") None (TyCon "HelperValidation"))))))
+(DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "trees") (PVar "plans0")) (ELetGroup ((lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "known") (PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "bridged") (PVar "diags")) (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "bridged") (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "bridged")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "known")) (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EApp (EVar "go") (EApp (EVar "helperDiagIndex") (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "own") (ELit LUnit)))) (EVar "plans0")) (EVar "omEmpty"))))
 (DTypeSig false "helperDiagIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "helperDiagIndex" ((PList)) (EVar "omEmpty"))
 (DFunDef false "helperDiagIndex" ((PCons (PVar "diag") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (ELit LUnit)) (EApp (EVar "helperDiagIndex") (EVar "rest"))))
