@@ -19,6 +19,7 @@ import driver.diagnostics.{
   diagIsError, diagIdKind, diagOfResError, hintResErrorPairs,
   stdlibExportsReader
 }
+import driver.judge_text.{judgeText}
 import support.util.{joinNl, isNonEmptyL}
 
 -- Setup failures have no structured location; diagnostic failures retain per-file source.
@@ -66,7 +67,8 @@ export
 loadFailure : String -> String -> LoadError -> <IO> TestReportError
 loadFailure stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
-  let (file, src, ds) = loadErrorDiags (Some stdlibDir) tsrc target le
+  let (file, src, ds) =
+    loadErrorDiags (judgeText stdlibDir) (Some stdlibDir) tsrc target le
   TestDiagnosticError [(file, src, ds)]
 
 export

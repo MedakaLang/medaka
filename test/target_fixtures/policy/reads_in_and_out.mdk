@@ -1,0 +1,5 @@
+-- Reads a file the policy grants and one it does not: the refusal names the
+-- second alone.
+main =
+  println (debug (readFile "data/a"))
+  println (debug (readFile "/etc/hostname"))

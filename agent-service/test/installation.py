@@ -53,8 +53,10 @@ class Bench:
         return (self.prefix / 'current').resolve()
 
     def connect(self):
-        """A client that is started the way `.mcp.json` starts one."""
-        return Client(None, self.project, command=self.wrapper, PREFIX=self.prefix)
+        """A client that is started the way `.mcp.json` starts one. Its home is the
+        user's own, so the wrapper is told to leave their usage record alone."""
+        return Client(None, self.project, command=self.wrapper, PREFIX=self.prefix,
+                      environment={'MEDAKA_NO_USAGE_RECORD': '1'})
 
     def broken(self, part, content):
         """The distribution with one file replaced, or left out."""

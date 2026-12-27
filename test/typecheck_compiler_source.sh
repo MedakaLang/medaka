@@ -876,6 +876,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
 #     recorded goal names, for the words of `medaka_explain`. It READS the origin of
 #     a goal whose dispatch is already decided, and decides nothing.
+#   `TCon name origin => [declared origin name tyTabKey]`  — `declaredIn`
+#     (`compiler/types/tc_solve.mdk`): the key of a goal below a manifest's entry, which
+#     keeps two types of one name in two modules apart. A READER of the origin.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -893,6 +896,7 @@ appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 (TCon n o, args) =>
 TCon name (OriginModule m) => [(name, m)]
+TCon name origin => [declared origin name tyTabKey]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True

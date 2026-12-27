@@ -23,8 +23,11 @@ import tools.lsp_diagnostics.{
 import tools.source_snapshot.{
   SourceSnapshot, SourceRevision(..), SnapshotId(..), makeSnapshot
 }
-import frontend.parse_diagnostic.{diagnosticCode, diagnosticLoc}
-import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import frontend.parse_diagnostic.{
+  ParseDiagnostic, diagnosticCode, diagnosticLoc
+}
+import driver.errors_beside.{errorsBeside}
+import driver.parse_failures.{parseFailures}
 -- lint-disable-file rule-duplicate-body
 -- (A handful of small pure cursor/env helpers here — identifierAt/
 --  prefixBefore/lookupSchemeL/jHover/… — are intentionally mirrored in
@@ -68,6 +71,7 @@ import driver.diagnostics.{
   analyzeProjectKeyedSources,
   SourcesAnalysis(..),
   loadErrorDiag,
+  judgeQuery,
   withOverrideNotes,
   projectEntryAnalysisOr,
   ProjectLoad(..),
@@ -123,7 +127,6 @@ import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
   ParseError,
   parseLocatedResult,
-  parseErrorDiagnostic,
   parseWithPositionsOpt,
   positionsDecls,
   Positions,
@@ -2288,9 +2291,45 @@ placedFaults _ _ = []
 diagsByManifest : List (String, Diag) -> List (String, List Diag)
 diagsByManifest = map ((manifest, p) => (manifest, [p]))
 
+-- What the analysis of [text] in the place of the document at [placement] says of it
+-- (`driver.errors_beside`).  [text] is not the document's: the sources and trees the
+-- session keeps by file are read and not added to.
+judgeDocument : String ->
+  String ->
+  String ->
+  Placement ->
+  List (String, String) ->
+  Docs ->
+  String ->
+  <IO> List Diag
+judgeDocument runtimeSrc coreSrc stdlibDir placement opens docs text =
+  match parseLocatedResult text
+    Err _ => []
+    Ok decls if anyImport decls =>
+      let load =
+        editorProjectLoad
+          (shippedInputs stdlibDir runtimeSrc coreSrc)
+          placement
+          opens
+          docs
+      let read = load.plRead
+      let entry = load.plEntry
+      judgeQuery
+        (stdlibExportsReader (placedRoots stdlibDir placement))
+        (checkQuery
+          { load |
+            plCache = Ref !load.plCache,
+            plParseCache = Ref !load.plParseCache,
+            plRead = path => if path == entry then Some text else read path,
+          }
+          stdlibDir)
+    Ok decls =>
+      fst
+        (singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls)
+
 -- The single-document or project analysis of a freshly-edited buffer.  A
--- buffer that does not parse is its parse error and its project's package
--- graph judgement.
+-- buffer that does not parse is its errors (`errorsBeside`) and its project's
+-- package graph judgement.
 analyzeDocument : String ->
   String ->
   String ->
@@ -2305,9 +2344,13 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
   match parseCachedLocated projectParseCache text
     Err e =>
       let (project, atDoc) = graphJudgement stdlibDir placement text
+      let judge other =
+        if isEmpty atDoc then
+          judgeDocument runtimeSrc coreSrc stdlibDir placement opens docs other
+        else
+          []
       Analysis
-        (project
-          ++ own (parseDiagnosticToDiag "" (parseErrorDiagnostic e) :: atDoc))
+        (project ++ own (errorsBeside judge "" text e ++ atDoc))
         omEmpty
         None
     Ok decls =>
@@ -2674,16 +2717,24 @@ shownJson : Docs -> String -> String -> List Diag -> List Json
 shownJson docs uri text ds = match docsSnapshot uri docs
   Some snapshot if any isSyntaxDiag ds => match parseLocatedResult text
     Err e =>
-      map
-        (d =>
-          parseDiagnosticJson
-            snapshot
-            (wholeDocRange text)
-            d
-            (parseErrorDiagnostic e))
-        (flatMap eachPlace ds)
+      let failures = parseFailures text e
+      flatMap
+        (d => match head (filter (saidBy d) failures)
+          Some failure =>
+            [parseDiagnosticJson snapshot (wholeDocRange text) d failure]
+          None => diagsToJson text [d])
+        ds
     Ok _ => diagsToJson text ds
   _ => diagsToJson text ds
+
+-- Whether [d] is the diagnostic of [failure].
+saidBy : Diag -> ParseDiagnostic -> Bool
+saidBy (Diag _ code _ at _ _ _) failure =
+  code == Coded (diagnosticCode failure)
+    && map startOf at == Some (startOf (diagnosticLoc failure))
+
+startOf : Loc -> (Int, Int)
+startOf (Loc _ line col _ _) = (line, col)
 
 isSyntaxDiag : Diag -> Bool
 isSyntaxDiag (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
@@ -2779,21 +2830,21 @@ codeActionsFor stdlibDir params docs = match requestUri params
         )
     _ => ([], docs)
 
--- The fixes of the parse error [e] of [text], when the request names the diagnostic
--- the server published for it.
+-- The fixes of the syntax errors of [text], the first being [e], whose diagnostics the
+-- request names as the server published them.
 parseErrorActions : Json -> SourceSnapshot -> String -> ParseError -> List Json
 parseErrorActions params snapshot text e =
-  let pd = parseErrorDiagnostic e
-  let range =
-    optionOr JNull (locToLspRange (indexSource text) (diagnosticLoc pd))
+  let index = indexSource text
   let context = fieldOr "context" params
   let diagnostics =
     fieldOr "diagnostics" context |> asArray |> map toList |> optionOr []
-  if kindAsked context "quickfix"
-    && any
+  let isNamed pd =
+    let range = optionOr JNull (locToLspRange index (diagnosticLoc pd))
+    any
       (actionDiagnosticMatches snapshot (codeText (diagnosticCode pd)) range)
-      diagnostics then
-    parseDiagnosticActions snapshot [pd]
+      diagnostics
+  if kindAsked context "quickfix" then
+    parseDiagnosticActions snapshot (filter isNamed (parseFailures text e))
   else
     []
 

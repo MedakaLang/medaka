@@ -59,6 +59,7 @@ import driver.loader.{
   noteStandIn, readTargetE, stdinPath
 }
 import driver.front_gate.{loadFailureDiags, loadFailureText}
+import driver.judge_text.{judgeText}
 import driver.diagnostics.{
   stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
   FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules,
@@ -663,7 +664,13 @@ prepareInvocation invocation sourcesMatch argv =
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
             if jsonMode then
-              let (file, src, ds) = loadFailureDiags stdlibDir tsrc target lerr
+              let (file, src, ds) =
+                loadFailureDiags
+                  (judgeText stdlibDir)
+                  stdlibDir
+                  tsrc
+                  target
+                  lerr
               runAbortJson [
                 (file, src, map (withModulesHelp stdlibDir lerr) ds),
               ]

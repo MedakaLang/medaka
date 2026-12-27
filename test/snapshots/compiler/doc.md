@@ -1,5 +1,5 @@
 # META
-source_lines=2202
+source_lines=2208
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -71,6 +71,7 @@ import support.util.{
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
+import driver.judge_text.{judgeText}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
 import driver.loader.{
   canonicalPathId, loadProgramFilesLocatedE, readSource, stdlibHolds
@@ -2201,7 +2202,12 @@ loadFailureText : String -> List String -> <IO> String
 loadFailureText filename roots =
   match loadProgramFilesLocatedE (_ => None) filename roots
     Err le =>
-      loadErrorText (last roots) (resultOr "" (readSource filename)) filename le
+      loadErrorText
+        (option (_ _ => []) judgeText (last roots))
+        (last roots)
+        (resultOr "" (readSource filename))
+        filename
+        le
     Ok _ =>
       "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"
 # DESUGAR
@@ -2216,6 +2222,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false) (mem "stdlibHolds" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
@@ -2749,7 +2756,7 @@ loadFailureText filename roots =
 (DTypeSig false "docSchemesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
 (DFunDef false "docSchemesFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "filename") (PVar "roots") (PVar "_rawUser")) (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "loadFailureText") (EVar "filename")) (EVar "roots")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit)))) (arm (PCon "Some" (PVar "schemes")) () (EApp (EVar "pubSchemes") (EVar "schemes")))))
 (DTypeSig false "loadFailureText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "last") (EVar "roots"))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
+(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EApp (EApp (EVar "option") (ELam (PWild PWild) (EListLit))) (EVar "judgeText")) (EApp (EVar "last") (EVar "roots")))) (EApp (EVar "last") (EVar "roots"))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false))))
@@ -2762,6 +2769,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false) (mem "stdlibHolds" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
@@ -3295,4 +3303,4 @@ loadFailureText filename roots =
 (DTypeSig false "docSchemesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
 (DFunDef false "docSchemesFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "filename") (PVar "roots") (PVar "_rawUser")) (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "loadFailureText") (EVar "filename")) (EVar "roots")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit)))) (arm (PCon "Some" (PVar "schemes")) () (EApp (EVar "pubSchemes") (EVar "schemes")))))
 (DTypeSig false "loadFailureText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "last") (EVar "roots"))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
+(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EApp (EApp (EVar "option") (ELam (PWild PWild) (EListLit))) (EVar "judgeText")) (EApp (EVar "last") (EVar "roots")))) (EApp (EVar "last") (EVar "roots"))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))

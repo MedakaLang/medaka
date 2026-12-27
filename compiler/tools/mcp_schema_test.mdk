@@ -1,0 +1,72 @@
+-- Sibling test module for `compiler/tools/mcp_schema.mdk` ([P-TEST-SIBLING]).
+import json.{Json(..), jArray, jObject}
+import test.{expectEach, expectEqual}
+import tools.mcp_schema.{argumentFault, objectSchema, property}
+
+schema : Json
+schema =
+  objectSchema
+    [
+      property "file" "string" "A file.",
+      property "dependents" "boolean" "Whether its dependents are checked.",
+      property "limit" "integer" "How many.",
+      (
+        "paths",
+        jObject [
+          ("type", JString "array"),
+          ("items", jObject [("type", JString "string")]),
+        ],
+      ),
+    ]
+    []
+
+test "an argument of another type than its schema's is a fault that names it" =
+  expectEach
+    (map
+      ((label, args, fault) =>
+        (label, expectEqual fault (argumentFault schema (jObject args))))
+      [
+        ("no argument", [], None),
+        (
+          "each of its type",
+          [
+            ("file", JString "a.mdk"),
+            ("dependents", JBool False),
+            ("limit", JInt 3),
+            ("paths", jArray [JString "a.mdk"]),
+          ],
+          None,
+        ),
+        ("a null is left to the tool", [("limit", JNull)], None),
+        ("a name the schema does not have", [("depth", JString "2")], None),
+        (
+          "a text for a boolean",
+          [("dependents", JString "false")],
+          Some "`dependents` takes a boolean, and was given \"false\"",
+        ),
+        (
+          "a text for an integer",
+          [("file", JString "a.mdk"), ("limit", JString "1")],
+          Some "`limit` takes an integer, and was given \"1\"",
+        ),
+        (
+          "a fraction for an integer",
+          [("limit", JFloat 1.5)],
+          Some "`limit` takes an integer, and was given 1.5",
+        ),
+        (
+          "a text for an array",
+          [("paths", JString "a.mdk")],
+          Some "`paths` takes an array of strings, and was given \"a.mdk\"",
+        ),
+        (
+          "an array with an element of another type",
+          [("paths", jArray [JString "a.mdk", JInt 1])],
+          Some "`paths` takes an array of strings, and was given [\"a.mdk\",1]",
+        ),
+        (
+          "an integer for a text",
+          [("file", JInt 1)],
+          Some "`file` takes a string, and was given 1",
+        ),
+      ])

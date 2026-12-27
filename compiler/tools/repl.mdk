@@ -320,7 +320,7 @@ export
 judgeReplProject : String -> <IO> Result String EntryTrust
 judgeReplProject stdlibDir =
   match packageFaultsOf replEntry (targetSearchRoots stdlibDir replEntry)
-    Some le => Err (loadErrorText (Some stdlibDir) "" replEntry le)
+    Some le => Err (loadErrorText (_ _ => []) (Some stdlibDir) "" replEntry le)
     None =>
       bestEffort
         "the package graph judged the manifest above"

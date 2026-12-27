@@ -323,7 +323,31 @@ test "foreign same-spelled truncation keeps its ordinary foreign call" =
   let call = mkApp (CVar "u32Truncate" AGlobal) [CLit (LInt 7)]
   let llvm =
     numericLlvm [fact] [] (CBinPrim "+" call (CLit (LInt 1)) "U32" noDeclLoc)
-  expectTextContainsAll ["call zeroext i32 @foreign_truncate("] llvm
+  expectTextContainsAll ["call i32 @foreign_truncate("] llvm
+
+-- `charIsAlpha` of 'a' as the runtime's own extern, and as a foreign function of the
+-- same name bound to `foreign_alpha`.
+charIsAlphaLlvm : ExternDeclFact -> String
+charIsAlphaLlvm fact =
+  numericLlvm [fact] [] (numericCall "charIsAlpha" [CLit (LChar "a")])
+
+test "a runtime extern's Bool is a full word, and a foreign one of the same name is one byte" =
+  let runtime = numericFact "charIsAlpha"
+  expectAll [
+    expectTextContainsAll
+      ["call i64 @mdk_char_is_alpha(i64 "]
+      (charIsAlphaLlvm runtime),
+    expectTextContainsAll
+      [
+        "declare i8 @foreign_alpha(i64)", "call i8 @foreign_alpha(i64 ",
+        "icmp ne i8 "
+      ]
+      (charIsAlphaLlvm { runtime |
+        originModule = "foreign",
+        bindingKind = ForeignBinding,
+        hostBindings = [("c", "foreign_alpha")],
+      }),
+  ]
 
 test "local same-spelled intToFloat without a runtime fact keeps its closure call" =
   let local = CVar "intToFloat" (ALocal 0 0)

@@ -459,7 +459,7 @@ backend-neutral runtime-type stamps #353 describes remain its scope.
 
 As built (N6): the contract is `compiler/FFI-ABI.md` §2.1b. A narrow argument
 is truncated to its C width with the extension written as LLVM's
-`zeroext`/`signext` attribute, a narrow result is read at its width and extended
+`zeroext`/`signext` parameter attribute, a narrow result is read at its width and extended
 in the emitted code, and `U64`/`I64` cross as their payloads. No check is needed
 at the boundary in either direction: the declared type is the range. The same
 work closed #3477: an `int64_t` returned into `Int` outside 63 bits used to lose
