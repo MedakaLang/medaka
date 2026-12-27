@@ -951,6 +951,30 @@ lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
   -- fail-open-by-design: no lld is the plain link, not an error.
   _ => None
 
+-- The linker of a link that is not ThinLTO's: the lld beside the clang when
+-- there is one, as the ThinLTO link takes it, and else the system's.  The
+-- probe of a compiler test is some 190 objects, and lld links it in a quarter
+-- of the CPU time GNU ld takes.  Darwin's linker is its own.  MEDAKA_NO_LLD
+-- (any non-empty value) keeps the system's.
+plainLinker : Option (List String) -> String -> <IO> List String
+plainLinker (Some _) _ = []
+plainLinker None cc = match ccVersion cc
+  Ok (0, out, _) =>
+    plainLinkFlags
+      (envOr "MEDAKA_NO_LLD" "" /= "")
+      (contains "clang" out && lldBeside out)
+      onDarwin
+  -- fail-open-by-design: a compiler that cannot report its version links as
+  -- it did before lld was asked for.
+  _ => []
+
+-- `plainLinker`, given whether the system's linker is asked for, whether an
+-- lld stands beside the clang, and the host's answer on being Darwin, asked
+-- only when the first two leave lld.
+plainLinkFlags : Bool -> Bool -> (Unit -> <e> Bool) -> <e> List String
+plainLinkFlags kept beside darwin =
+  if kept || not beside || darwin () then [] else lldLinkFlags
+
 -- The compile flag every ThinLTO input takes.
 ltoCflags : Option (List String) -> List String
 ltoCflags None = []
@@ -2849,10 +2873,12 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- Mach-O-only `-Wl,-stack_size` link flag is needed on either platform.
       -- `-pthread` (thread runtime) and `-lm` (math externs) go on every link.
       let sectionsLink = gcSectionsLinkFlag ()
+      let plainLd = plainLinker lto cc
       let argsWith =
         made process libs =>
           [optFlag, "-pthread"]
             ++ ltoLinkFlags lto
+            ++ plainLd
             ++ ltoCacheFlags lto cacheDir
             ++ gcSectionsCflags
             ++ gcCflags

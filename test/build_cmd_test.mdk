@@ -3599,6 +3599,108 @@ test "unit emit: a module read as its heads that the module store does not serve
           labelFail "the units" (sameUnits lost whole listed),
         ])
 
+-- `mid` of `fewSources` with another body for `pair`, which no module reads.
+fewChanged : List (String, String)
+fewChanged =
+  filterMap
+    ((name, text) =>
+      if name == "mid.mdk" then
+        Some (name, replaceAll "loud (Pair n n)" "loud (Pair n (n + 1))" text)
+      else
+        None)
+    fewSources
+
+-- `cutOver` with a body of `mid` changed between the two emissions in place
+-- of a module added: the second emits the part of the program that is `mid`.
+partOver : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+partOver work store spoil sets = do
+  _ <- writeTree work (fewSources ++ [("nums.mdk", guardedNums)])
+  _ <- emitSeeded work store "base" ["MEDAKA_STORE_CUTOFF=1"]
+  _ <- shDone spoil
+  _ <- writeTree work fewChanged
+  emitSeeded
+    work
+    store
+    "changed"
+    ("MEDAKA_STORE_CUTOFF=1" :: "MEDAKA_STAGE_COUNTS=1" :: sets)
+
+-- A part lowers its changed units alone, so its drive reads the other modules
+-- of their import closures as a drive of the whole program reads the modules
+-- a store holds: `boxes`, `files` and `nums` as their heads, and `named`,
+-- which declares an interface, whole.  What it leaves is what a part that
+-- reads every body leaves.
+test "unit emit: a part reads the modules it lowers no unit of as their heads, and leaves what one that reads every body leaves" = withScratchDir
+  (work =>
+    let heads = "\{work}/heads"
+    let whole = "\{work}/whole"
+    match (do
+      a <- partOver "\{work}/a" heads "true" []
+      b <- partOver "\{work}/a" whole "true" ["MEDAKA_HEADS_FIRST=0"]
+      Ok (a, b))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted allCode allOut allErr allListed) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+          labelFail
+            "both emit the part"
+            (expectEqual
+              (True, True)
+              (
+                contains "units: mid changed since the last emission" err,
+                contains "units: mid changed since the last emission" allErr,
+              )),
+          labelFail
+            "the modules read as their heads"
+            (expectEqual
+              (True, False)
+              (
+                contains "[stage]\temit.heads\t3\n" err,
+                contains "emit.heads" allErr,
+              )),
+          labelFail "the entry's IR" (expectEqual allOut out),
+          labelFail "the manifest" (expectEqual allListed listed),
+          labelFail
+            "the diagnostics"
+            (expectEqual (saidOf allErr) (saidOf err)),
+          labelFail "the units" (sameUnits heads whole listed),
+        ])
+
+-- The module store lost the facts of `boxes` after the first emission, so the
+-- part's drive would have to check a module it holds no body of.  The attempt
+-- ends before it does, and the run starts again with every body: it leaves
+-- what a run over a whole store leaves.
+test "unit emit: a part that reads a module as its heads which the module store does not serve starts the emission again" = withScratchDir
+  (work =>
+    let lost = "\{work}/lost"
+    let whole = "\{work}/whole"
+    match (do
+      a <- partOver
+        "\{work}/a"
+        lost
+        "find \{lost}.ms -name 'boxes.mdki' -delete"
+        []
+      b <- partOver "\{work}/a" whole "true" ["MEDAKA_HEADS_FIRST=0"]
+      Ok (a, b))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+          labelFail
+            "emitted again"
+            (expectEqual
+              True
+              (contains
+                "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
+                err)),
+          labelFail "the entry's IR" (expectEqual allOut out),
+          labelFail "the manifest" (expectEqual allListed listed),
+          labelFail "the units" (sameUnits lost whole listed),
+        ])
+
 -- `absolute` binds the C symbol `abs`, and the store holds its unit.  `clash`,
 -- which the second emission adds, binds the symbol at another signature and is
 -- loaded first, so the refusal is `absolute`'s to report.  A module that binds
@@ -3756,3 +3858,32 @@ test "unit emit: a tree's first emission reads the record another tree left" = w
     ),
     ("trees without one", treesRow work "bare" [] False),
   ])
+
+test "build_cmd: a program linked by the system's linker prints what one linked by the default prints" = withScratchDir
+  (work => match writeFile "\{work}/main.mdk" "main = println \"linked\"\n"
+    Err e => fail e
+    Ok _ =>
+      let plain = "\{work}/plain"
+      let system = "\{work}/system"
+      let builds = (
+        buildWith ["MEDAKA_NO_LTO=1"] "\{work}/main.mdk" plain,
+        buildWith
+          ["MEDAKA_NO_LTO=1", "MEDAKA_NO_LLD=1"]
+          "\{work}/main.mdk"
+          system,
+      )
+      match builds
+        (Ok (), Ok ()) => expectAll
+          [
+            expectEqual (Ok "linked\n") (printed plain),
+            expectEqual (Ok "linked\n") (printed system),
+            -- lld names itself in the `.comment` section of what it links.
+            match boundedVerbSeconds 60 "grep" ["-c", "Linker: LLD", system]
+              Ok (1, _, _) => pass
+              Ok (code, _, err) =>
+                fail
+                  "lld linked the program built under MEDAKA_NO_LLD (grep \{debug code}) \{err}"
+              Err e => fail "could not run grep: \{e}",
+          ]
+        (Err e, _) => fail e
+        (_, Err e) => fail e)

@@ -1,0 +1,84 @@
+=== compiler/types/tc_unify.mdk
+A: rc=0 13.11 G, 4.0 CPU-s
+units: types.tc_unify changed since the last emission, and no other unit is lowered again
+[stage]	desugar	71 [stage]	resolve	69 [stage]	typecheck.module	2 
+
+B: rc=0 10.51 G, 3.2 CPU-s
+units: types.tc_unify changed since the last emission, and no other unit is lowered again
+[stage]	desugar	71 [stage]	emit.heads	67 [stage]	resolve	69 [stage]	typecheck.module	2 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 13 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1
+=== compiler/backend/llvm_emit.mdk
+A: rc=0 21.24 G, 6.3 CPU-s
+units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+[stage]	desugar	142 [stage]	resolve	140 [stage]	typecheck.module	2 
+
+B: rc=0 17.11 G, 5.6 CPU-s
+units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+[stage]	desugar	142 [stage]	emit.heads	138 [stage]	resolve	140 [stage]	typecheck.module	2 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 13 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1
+=== compiler/frontend/parser.mdk
+A: rc=0 13.66 G, 4.3 CPU-s
+units: frontend.parser changed since the last emission, and no other unit is lowered again
+[stage]	desugar	44 [stage]	resolve	42 [stage]	typecheck.module	2 
+
+B: rc=0 12.69 G, 4.1 CPU-s
+units: frontend.parser changed since the last emission, and no other unit is lowered again
+[stage]	desugar	44 [stage]	emit.heads	40 [stage]	resolve	42 [stage]	typecheck.module	2 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 13 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1
+=== compiler/tools/fmt.mdk
+A: rc=0 9.51 G, 2.7 CPU-s
+units: tools.fmt changed since the last emission, and no other unit is lowered again
+[stage]	desugar	49 [stage]	resolve	47 [stage]	typecheck.module	2 
+
+B: rc=0 7.99 G, 2.2 CPU-s
+units: tools.fmt changed since the last emission, and no other unit is lowered again
+[stage]	desugar	49 [stage]	emit.heads	45 [stage]	resolve	47 [stage]	typecheck.module	2 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 13 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1
+=== compiler/types/tc_unify.mdk+compiler/frontend/desugar.mdk
+A: rc=0 14.35 G, 4.3 CPU-s
+units: frontend.desugar, types.tc_unify changed since the last emission, and no other unit is lowered again
+[stage]	desugar	72 [stage]	resolve	70 [stage]	typecheck.module	3 
+
+B: rc=0 12.55 G, 3.9 CPU-s
+units: frontend.desugar, types.tc_unify changed since the last emission, and no other unit is lowered again
+[stage]	desugar	72 [stage]	emit.heads	67 [stage]	resolve	70 [stage]	typecheck.module	3 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 21 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1
+=== stdlib/string.mdk
+A: rc=0 6.16 G, 1.6 CPU-s
+units: string changed since the last emission, and no other unit is lowered again
+[stage]	desugar	6 [stage]	resolve	4 [stage]	typecheck.module	2 
+
+B: rc=0 6.14 G, 1.9 CPU-s
+units: string changed since the last emission, and no other unit is lowered again
+[stage]	desugar	6 [stage]	emit.heads	2 [stage]	resolve	4 [stage]	typecheck.module	2 
+
+entry IR: same (1885230 bytes)
+manifest: same (507 lines)
+unit store files that differ: 0 of 13 new in B
+stderr: same (1 lines)
+exit codes and units lines: 1 1

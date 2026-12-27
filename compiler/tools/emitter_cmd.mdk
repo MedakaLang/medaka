@@ -53,6 +53,7 @@ import entries.entry_support.{
   emitPreludeSources,
   EmitHeads(..),
   FirstLook(..),
+  PartAsk(..),
 }
 import support.timer.{statsEnabled, emitStats, perfEnabled}
 import support.util.{filterList}
@@ -70,6 +71,8 @@ import tools.emit_units.{
   loadedDigests,
   nothingChanged,
   partEntryText,
+  partUnserved,
+  partWithout,
   partPlanOf,
   standsIn,
   unitStoreOfEnv,
@@ -104,7 +107,7 @@ emitModulesProgram () = driveEmitLocatedFirst emitFirst emitTail
 -- the modules `withoutBodiesOf` names.
 emitFirst : (String, String) ->
   List (String, String, List Decl) ->
-  (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
+  (PartAsk -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
   <IO, FFI "c"> FirstLook
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
@@ -127,7 +130,16 @@ emitFirst texts mods part =
       emitRecorded dir found
       True
     Some found => attemptPart dir found (wider =>
-      part (partEntryText wider) (partTail dir wider))
+      part
+        PartAsk {
+          paEntry = partEntryText wider,
+          paHeads = EmitHeads {
+            ehWithout = partWithout wider mods,
+            ehCaptured = [],
+            ehAgain = partUnserved dir,
+          },
+        }
+        (partTail dir wider))
   if emitted then
     EmittedAlready
   else

@@ -1,0 +1,26 @@
+#!/bin/sh
+# pa_round.sh FILE...: for each compiler/ or stdlib/ relative FILE, a private function is appended to it in the ld
+# tree, and the program is emitted over two copies of the populated private stores: arm A with MEDAKA_HEADS_FIRST=0,
+# arm B without. What the two arms leave is compared; the tree is restored.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+P=$S/small/pa; R=$S/ld
+cd "$R" || exit 1
+[ -z "$(git -C "$R" status --short)" ] || { echo "tree not clean"; exit 1; }
+[ -d "$P/ms0" ] || { echo "no populated stores"; exit 1; }
+for rels in "$@"; do
+  echo "=== $rels"
+  for rel in $(echo "$rels" | tr "+" " "); do if [ -n "$EDIT" ]; then perl -pi -e "$EDIT" "$rel"; else printf "${PROBE:-\\nemPartProbe : Int -> Int\\nemPartProbe n = n + 41\\n}" >> "$rel"; fi; done
+  rm -rf "$P/msA" "$P/usA" "$P/msB" "$P/usB"
+  cp -a "$P/ms0" "$P/msA"; cp -a "$P/us0" "$P/usA"; cp -a "$P/ms0" "$P/msB"; cp -a "$P/us0" "$P/usB"
+  sh "$S/imp/pa_emit.sh" "$P/msA" "$P/usA" A MEDAKA_HEADS_FIRST=0
+  sh "$S/imp/pa_emit.sh" "$P/msB" "$P/usB" B
+  cmp -s "$P/emit.A/out.ll" "$P/emit.B/out.ll" && echo "entry IR: same ($(wc -c < "$P/emit.A/out.ll") bytes)" || echo "entry IR: DIFFERS"
+  sed "s|$P/usA|US|" "$P/emit.A/units/manifest" > "$P/man.A"; sed "s|$P/usB|US|" "$P/emit.B/units/manifest" > "$P/man.B"
+  cmp -s "$P/man.A" "$P/man.B" && echo "manifest: same ($(wc -l < "$P/man.A") lines)" || echo "manifest: DIFFERS"
+  echo "unit store files that differ: $(diff -rq "$P/usA" "$P/usB" | wc -l) of $(find "$P/usB" -type f -newer "$P/emit.A/stat" | wc -l) new in B"
+  grep -av "^\[stage\]" "$P/emit.A/err" > "$P/err.A"; grep -av "^\[stage\]" "$P/emit.B/err" > "$P/err.B"
+  cmp -s "$P/err.A" "$P/err.B" && echo "stderr: same ($(wc -l < "$P/err.A") lines)" || { echo "stderr: DIFFERS"; diff "$P/err.A" "$P/err.B" | head -6 | cut -c1-200; }
+  for rel in $(echo "$rels" | tr "+" " "); do git -C "$R" checkout -q -- "$rel"; done
+  echo "exit codes and units lines: $(grep -ac "^units:" "$P/emit.A/err") $(grep -ac "^units:" "$P/emit.B/err")"
+done
+git -C "$R" status --short
