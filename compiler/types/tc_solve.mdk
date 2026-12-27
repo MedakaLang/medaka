@@ -137,7 +137,7 @@ import types.tc_unify.{
   atDepthOf,
   enterLevel,
   equateIndices,
-  equateWritten,
+  equateHead,
   exitLevel,
   freshVar,
   instantiateMethodTracked,
@@ -914,9 +914,7 @@ equateAnswered dyn scope goal = go selectionDepth goal
           each
             ((first, again) => equateIndices dyn first again)
             (repeatedGoalPairs (ieRowTys row) args)
-          each
-            ((written, arg) => equateWritten dyn written arg)
-            (zip (freshRowHeads dyn.dcModule row) args)
+          equateHead dyn (freshRowHeads dyn.dcModule row) args
           each
             ((below, vec) => go (depth - 1) (below, map normalize vec))
             (rowFollowUps (siteFor dyn.dcModule) row args)

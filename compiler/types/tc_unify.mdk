@@ -56,7 +56,6 @@ import types.tc_types.{
 import types.tc_mono.{
   monoClosed,
   matchEqRow,
-  peelQual,
   locSpanKey,
   authCellsIn,
   effectCells,
@@ -237,7 +236,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{head, drop, findMap, partition, replicate, somes, take}
+import list.{head, drop, findMap, partition, replicate, somes, take, zip}
 import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -844,24 +843,37 @@ unifyIndexRow dyn r1 r2 = unifyIndexRowN dyn (effrowNorm r1) (effrowNorm r2)
 -- Two types of one shape made one type in their effect rows and authority indices, each
 -- by a variable that inference may still solve: none a declaration quantifies, nor one
 -- whose scope has ended.  Two that differ with none are left as they are, for the check of
--- what asked for the equation.  A qualifier is an index where it stands in the argument of
--- a type constructor (`List (String @p)`), and none on a value itself.
+-- what asked for the equation.
 export
 equateIndices : DynCtx -> Mono -> Mono -> Unit
-equateIndices dyn a b = match (peelQual a, peelQual b)
-  (TApp f x, TApp g y) =>
-    equateIndices dyn f g
-    match (normalize x, normalize y)
-      (TQual _ p, TQual _ q) => equateAuthorities dyn.dcModule p q
+equateIndices dyn a b =
+  eachIndexPair (equateRows dyn) (equateAuthorities dyn.dcModule) a b
+
+-- [onRows] and [onAuthorities] of the rows and authorities that stand at one place in two
+-- types of one shape, a value's qualifier among them where both types have one.
+eachIndexPair : (EffRow -> EffRow -> Unit) ->
+  (Authority -> Authority -> Unit) ->
+  Mono ->
+  Mono ->
+  Unit
+eachIndexPair onRows onAuthorities a b = go a b
+  where
+    go s t = match (normalize s, normalize t)
+      (TQual x p, TQual y q) =>
+        onAuthorities p q
+        go x y
+      (TQual x _, y) => go x y
+      (x, TQual y _) => go x y
+      (TApp f x, TApp g y) =>
+        go f g
+        go x y
+      (TFun x r y, TFun z q w) =>
+        go x z
+        onRows r q
+        go y w
+      (TEff r, TEff q) => onRows r q
+      (TAuth p, TAuth q) => onAuthorities p q
       _ => ()
-    equateIndices dyn x y
-  (TFun x r y, TFun z s w) =>
-    equateIndices dyn x z
-    equateRows dyn r s
-    equateIndices dyn y w
-  (TEff r, TEff s) => equateRows dyn r s
-  (TAuth p, TAuth q) => equateAuthorities dyn.dcModule p q
-  _ => ()
 
 equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
 equateAuthorities mctx p q =
@@ -897,30 +909,38 @@ absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
       substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
   _ => ()
 
--- The rows and authorities that the instance head [written] writes out, given to the goal's
--- type [goal] where it has a variable there.  A row that already holds more than the head
--- writes is left as it is, for the check of the instance.
+-- The indices of the goal [args] made those of the instance head that answers it, [heads]
+-- with every variable of its own fresh.  A row or authority variable that the head writes
+-- alone at some place stands for the goal's term there, so the head's other rows and
+-- authorities are then in the goal's own terms.  One that the head writes only beside
+-- something else (`<Stdout | e>`) is not determined, and the check of the instance holds
+-- the goal to it.
 export
-equateWritten : DynCtx -> Mono -> Mono -> Unit
-equateWritten dyn written goal = match (peelQual written, peelQual goal)
-  (TApp f x, TApp g y) =>
-    equateWritten dyn f g
-    equateWritten dyn x y
-  (TFun x r y, TFun z s w) =>
-    equateWritten dyn x z
-    equateWrittenRow dyn r s
-    equateWritten dyn y w
-  (TEff r, TEff s) => equateWrittenRow dyn r s
-  (TAuth p, TAuth _) if not (authHasVars p) => equateIndices dyn written goal
-  _ => ()
-
-equateWrittenRow : DynCtx -> EffRow -> EffRow -> Unit
-equateWrittenRow dyn written goal =
-  let (atoms, tails) = rowFlat written
-  if isEmptyL tails
-    && not (anyList (a => authHasVars (atomAuth a)) atoms)
-    && isEmptyL (atomsDiff (fst (rowFlat goal)) atoms) then
-    equateRows dyn goal written
+equateHead : DynCtx -> List Mono -> List Mono -> Unit
+equateHead dyn heads args =
+  let rows = fold (acc t => effectCells t acc) IdMap.empty heads
+  let auths = fold (acc t => authCellsIn t acc) IdMap.empty heads
+  let ownsRow c = IdMap.has (effvarId c) rows
+  let ownsAuth c = IdMap.has (authvarId c) auths
+  let standRow written goal = match rowFlat written
+    ([], [cell]) if ownsRow cell => linkRow cell goal
+    _ => ()
+  let standAuth written goal = match authNorm written
+    AVar cell if ownsAuth cell => linkAuthvar cell goal
+    _ => ()
+  let determined authority = not (anyList ownsAuth (authVars authority))
+  let giveRow written goal =
+    let (atoms, tails) = rowFlat written
+    if not (anyList ownsRow tails)
+      && allList (a => determined (atomAuth a)) atoms
+      && (isNonEmptyL tails
+        || isEmptyL (atomsDiff (fst (rowFlat goal)) atoms)) then
+      equateRows dyn goal written
+  let giveAuth written goal =
+    if determined written then equateAuthorities dyn.dcModule goal written
+  let pairs = zip heads args
+  each ((written, goal) => eachIndexPair standRow standAuth written goal) pairs
+  each ((written, goal) => eachIndexPair giveRow giveAuth written goal) pairs
 
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
 equateRows dyn r s =

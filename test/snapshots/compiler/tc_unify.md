@@ -1,5 +1,5 @@
 # META
-source_lines=4263
+source_lines=4283
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -60,7 +60,6 @@ import types.tc_types.{
 import types.tc_mono.{
   monoClosed,
   matchEqRow,
-  peelQual,
   locSpanKey,
   authCellsIn,
   effectCells,
@@ -241,7 +240,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{head, drop, findMap, partition, replicate, somes, take}
+import list.{head, drop, findMap, partition, replicate, somes, take, zip}
 import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -848,24 +847,37 @@ unifyIndexRow dyn r1 r2 = unifyIndexRowN dyn (effrowNorm r1) (effrowNorm r2)
 -- Two types of one shape made one type in their effect rows and authority indices, each
 -- by a variable that inference may still solve: none a declaration quantifies, nor one
 -- whose scope has ended.  Two that differ with none are left as they are, for the check of
--- what asked for the equation.  A qualifier is an index where it stands in the argument of
--- a type constructor (`List (String @p)`), and none on a value itself.
+-- what asked for the equation.
 export
 equateIndices : DynCtx -> Mono -> Mono -> Unit
-equateIndices dyn a b = match (peelQual a, peelQual b)
-  (TApp f x, TApp g y) =>
-    equateIndices dyn f g
-    match (normalize x, normalize y)
-      (TQual _ p, TQual _ q) => equateAuthorities dyn.dcModule p q
+equateIndices dyn a b =
+  eachIndexPair (equateRows dyn) (equateAuthorities dyn.dcModule) a b
+
+-- [onRows] and [onAuthorities] of the rows and authorities that stand at one place in two
+-- types of one shape, a value's qualifier among them where both types have one.
+eachIndexPair : (EffRow -> EffRow -> Unit) ->
+  (Authority -> Authority -> Unit) ->
+  Mono ->
+  Mono ->
+  Unit
+eachIndexPair onRows onAuthorities a b = go a b
+  where
+    go s t = match (normalize s, normalize t)
+      (TQual x p, TQual y q) =>
+        onAuthorities p q
+        go x y
+      (TQual x _, y) => go x y
+      (x, TQual y _) => go x y
+      (TApp f x, TApp g y) =>
+        go f g
+        go x y
+      (TFun x r y, TFun z q w) =>
+        go x z
+        onRows r q
+        go y w
+      (TEff r, TEff q) => onRows r q
+      (TAuth p, TAuth q) => onAuthorities p q
       _ => ()
-    equateIndices dyn x y
-  (TFun x r y, TFun z s w) =>
-    equateIndices dyn x z
-    equateRows dyn r s
-    equateIndices dyn y w
-  (TEff r, TEff s) => equateRows dyn r s
-  (TAuth p, TAuth q) => equateAuthorities dyn.dcModule p q
-  _ => ()
 
 equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
 equateAuthorities mctx p q =
@@ -901,30 +913,38 @@ absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
       substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
   _ => ()
 
--- The rows and authorities that the instance head [written] writes out, given to the goal's
--- type [goal] where it has a variable there.  A row that already holds more than the head
--- writes is left as it is, for the check of the instance.
+-- The indices of the goal [args] made those of the instance head that answers it, [heads]
+-- with every variable of its own fresh.  A row or authority variable that the head writes
+-- alone at some place stands for the goal's term there, so the head's other rows and
+-- authorities are then in the goal's own terms.  One that the head writes only beside
+-- something else (`<Stdout | e>`) is not determined, and the check of the instance holds
+-- the goal to it.
 export
-equateWritten : DynCtx -> Mono -> Mono -> Unit
-equateWritten dyn written goal = match (peelQual written, peelQual goal)
-  (TApp f x, TApp g y) =>
-    equateWritten dyn f g
-    equateWritten dyn x y
-  (TFun x r y, TFun z s w) =>
-    equateWritten dyn x z
-    equateWrittenRow dyn r s
-    equateWritten dyn y w
-  (TEff r, TEff s) => equateWrittenRow dyn r s
-  (TAuth p, TAuth _) if not (authHasVars p) => equateIndices dyn written goal
-  _ => ()
-
-equateWrittenRow : DynCtx -> EffRow -> EffRow -> Unit
-equateWrittenRow dyn written goal =
-  let (atoms, tails) = rowFlat written
-  if isEmptyL tails
-    && not (anyList (a => authHasVars (atomAuth a)) atoms)
-    && isEmptyL (atomsDiff (fst (rowFlat goal)) atoms) then
-    equateRows dyn goal written
+equateHead : DynCtx -> List Mono -> List Mono -> Unit
+equateHead dyn heads args =
+  let rows = fold (acc t => effectCells t acc) IdMap.empty heads
+  let auths = fold (acc t => authCellsIn t acc) IdMap.empty heads
+  let ownsRow c = IdMap.has (effvarId c) rows
+  let ownsAuth c = IdMap.has (authvarId c) auths
+  let standRow written goal = match rowFlat written
+    ([], [cell]) if ownsRow cell => linkRow cell goal
+    _ => ()
+  let standAuth written goal = match authNorm written
+    AVar cell if ownsAuth cell => linkAuthvar cell goal
+    _ => ()
+  let determined authority = not (anyList ownsAuth (authVars authority))
+  let giveRow written goal =
+    let (atoms, tails) = rowFlat written
+    if not (anyList ownsRow tails)
+      && allList (a => determined (atomAuth a)) atoms
+      && (isNonEmptyL tails
+        || isEmptyL (atomsDiff (fst (rowFlat goal)) atoms)) then
+      equateRows dyn goal written
+  let giveAuth written goal =
+    if determined written then equateAuthorities dyn.dcModule goal written
+  let pairs = zip heads args
+  each ((written, goal) => eachIndexPair standRow standAuth written goal) pairs
+  each ((written, goal) => eachIndexPair giveRow giveAuth written goal) pairs
 
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
 equateRows dyn r s =
@@ -4269,7 +4289,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "matchEqRow" false) (mem "peelQual" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "effectCells" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "matchEqRow" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "effectCells" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
@@ -4291,7 +4311,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
@@ -4392,15 +4412,15 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "unifyIndexRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyIndexRow" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EApp (EApp (EApp (EVar "unifyIndexRowN") (EVar "dyn")) (EApp (EVar "effrowNorm") (EVar "r1"))) (EApp (EVar "effrowNorm") (EVar "r2"))))
 (DTypeSig true "equateIndices" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "equateIndices" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "f")) (EVar "g"))) (DoExpr (EMatch (ETuple (EApp (EVar "normalize") (EVar "x")) (EApp (EVar "normalize") (EVar "y"))) (arm (PTuple (PCon "TQual" PWild (PVar "p")) (PCon "TQual" PWild (PVar "q"))) () (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "s") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "r")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "s"))) () (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "r")) (EVar "s"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit))))
+(DFunDef false "equateIndices" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EApp (EVar "equateRows") (EVar "dyn"))) (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b")))
+(DTypeSig false "eachIndexPair" (TyFun (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "eachIndexPair" ((PVar "onRows") (PVar "onAuthorities") (PVar "a") (PVar "b")) (ELetGroup ((lgb "go" (clause ((PVar "s") (PVar "t")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "s")) (EApp (EVar "normalize") (EVar "t"))) (arm (PTuple (PCon "TQual" (PVar "x") (PVar "p")) (PCon "TQual" (PVar "y") (PVar "q"))) () (EBlock (DoExpr (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TQual" (PVar "x") PWild) (PVar "y")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PVar "x") (PCon "TQual" (PVar "y") PWild)) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "q") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "q"))) () (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))))) (EApp (EApp (EVar "go") (EVar "a")) (EVar "b"))))
 (DTypeSig false "equateAuthorities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "equateAuthorities" ((PVar "mctx") (PVar "p") (PVar "q")) (EBlock (DoLet false true (PVar "solves") (ELam ((PVar "term")) (ELam ((PVar "other")) (EMatch (EApp (EVar "authNorm") (EVar "term")) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "&&" (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "other")) (EApp (EVar "not") (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell")))))) (arm PWild () (EVar "False")))))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "solves") (EVar "p")) (EApp (EVar "authNorm") (EVar "q"))) (EApp (EApp (EVar "solves") (EVar "q")) (EApp (EVar "authNorm") (EVar "p")))) (EApp (EApp (EApp (EVar "unifyIndex") (EVar "mctx")) (EVar "p")) (EVar "q")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "absorbElements") (EVar "mctx")) (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EApp (EVar "absorbElements") (EVar "mctx")) (EVar "q")) (EVar "p"))))))))
 (DTypeSig false "absorbElements" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "absorbElements" ((PVar "mctx") (PVar "variable") (PVar "joined")) (EMatch (ETuple (EApp (EVar "authNorm") (EVar "variable")) (EApp (EVar "authNorm") (EVar "joined"))) (arm (PTuple (PCon "AVar" (PVar "cell")) (PCon "AJoin" (PVar "members"))) ((GBool (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authvarIsPattern") (EVar "cell"))))))) (EBlock (DoLet false true (PVar "isCell") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "AVar" (PVar "c")) () (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isCell") (EVar "m"))))) (EVar "members"))) (DoLet false false (PVar "rest") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "False")) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "anyList") (EVar "isCell")) (EVar "members")) (EApp (EVar "isNone") (EApp (EApp (EVar "indexOrders") (EVar "variable")) (EVar "joined")))) (EApp (EApp (EApp (EVar "substituteIndexLinked") (EVar "mctx")) (EVar "cell")) (EApp (EVar "authJoinAll") (EBinOp "::" (EApp (EVar "AVar") (EVar "rest")) (EVar "others")))) (ELit LUnit))))) (arm PWild () (ELit LUnit))))
-(DTypeSig true "equateWritten" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "equateWritten" ((PVar "dyn") (PVar "written") (PVar "goal")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "written")) (EApp (EVar "peelQual") (EVar "goal"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "s") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EApp (EVar "equateWrittenRow") (EVar "dyn")) (EVar "r")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "s"))) () (EApp (EApp (EApp (EVar "equateWrittenRow") (EVar "dyn")) (EVar "r")) (EVar "s"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" PWild)) ((GBool (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "p"))))) (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "written")) (EVar "goal"))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "equateWrittenRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
-(DFunDef false "equateWrittenRow" ((PVar "dyn") (PVar "written") (PVar "goal")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "written"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "tails")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "authHasVars") (EApp (EVar "atomAuth") (EVar "a"))))) (EVar "atoms")))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "goal")))) (EVar "atoms")))) (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "goal")) (EVar "written")) (ELit LUnit)))))
+(DTypeSig true "equateHead" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
+(DFunDef false "equateHead" ((PVar "dyn") (PVar "heads") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "effectCells") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "heads"))) (DoLet false false (PVar "auths") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "heads"))) (DoLet false true (PVar "ownsRow") (ELam ((PVar "c")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "c"))) (EVar "rows")))) (DoLet false true (PVar "ownsAuth") (ELam ((PVar "c")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "auths")))) (DoLet false true (PVar "standRow") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EMatch (EApp (EVar "rowFlat") (EVar "written")) (arm (PTuple (PList) (PList (PVar "cell"))) ((GBool (EApp (EVar "ownsRow") (EVar "cell")))) (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "goal"))) (arm PWild () (ELit LUnit)))))) (DoLet false true (PVar "standAuth") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EMatch (EApp (EVar "authNorm") (EVar "written")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "ownsAuth") (EVar "cell")))) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EVar "goal"))) (arm PWild () (ELit LUnit)))))) (DoLet false true (PVar "determined") (ELam ((PVar "authority")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "ownsAuth")) (EApp (EVar "authVars") (EVar "authority")))))) (DoLet false true (PVar "giveRow") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "written"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "ownsRow")) (EVar "tails"))) (EApp (EApp (EVar "allList") (ELam ((PVar "a")) (EApp (EVar "determined") (EApp (EVar "atomAuth") (EVar "a"))))) (EVar "atoms"))) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "tails")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "goal")))) (EVar "atoms"))))) (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "goal")) (EVar "written")) (ELit LUnit))))))) (DoLet false true (PVar "giveAuth") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EIf (EApp (EVar "determined") (EVar "written")) (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "goal")) (EVar "written")) (ELit LUnit))))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zip") (EVar "heads")) (EVar "args"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "written") (PVar "goal"))) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EVar "standRow")) (EVar "standAuth")) (EVar "written")) (EVar "goal")))) (EVar "pairs"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "written") (PVar "goal"))) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EVar "giveRow")) (EVar "giveAuth")) (EVar "written")) (EVar "goal")))) (EVar "pairs")))))
 (DTypeSig false "equateRows" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "equateRows" ((PVar "dyn") (PVar "r") (PVar "s")) (EBlock (DoLet false true (PVar "solvable") (ELam ((PVar "row")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isRigidCell") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "cell")) (EApp (EVar "isClosedLevel") (EApp (EVar "effvarLevel") (EVar "cell"))))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "matchEqRow") (EVar "r")) (EVar "s"))) (EBinOp "||" (EApp (EVar "solvable") (EVar "r")) (EApp (EVar "solvable") (EVar "s")))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r")) (EVar "s")) (ELit LUnit)))))
 (DTypeSig false "unifyIndexAtomAuthorities" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
@@ -4999,7 +5019,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "WholeLabelRead" true) (mem "QualTable" false) (mem "AbsorptionEvent" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "LitLocs" true) (mem "Kind" true) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ObligationSite" true) (mem "OblProjection" true) (mem "PendingJoin" true) (mem "Polarity" true) (mem "Predicate" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DoCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "PinWatch" true) (mem "ModuleCtx" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "matchEqRow" false) (mem "peelQual" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "effectCells" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoClosed" false) (mem "matchEqRow" false) (mem "locSpanKey" false) (mem "authCellsIn" false) (mem "effectCells" false) (mem "authRowCells" false) (mem "cellIdSet" false) (mem "containsI" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "effvarLevel" false) (mem "hasHeadTycon" false) (mem "headTyconMono" false) (mem "isUnshaped" false) (mem "joinCellOf" false) (mem "litLocList" false) (mem "minLevelOf" false) (mem "monoHasPackedArrow" false) (mem "monoHasQualifier" false) (mem "monoIsApp" false) (mem "monoSpineDepth" false) (mem "monoUnboundIds" false) (mem "newEffvarId" false) (mem "qualifierAuthIds" false) (mem "rowOfMembers" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "spineHead" false) (mem "spineHeadsClash" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "tconBuiltin" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "xmodOblArgId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "wAll" false) (mem "wPush" false) (mem "currentScopeStore" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declTopFnNames" false) (mem "domainHasPatterns" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
@@ -5021,7 +5041,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "drop" false) (mem "findMap" false) (mem "partition" false) (mem "replicate" false) (mem "somes" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
@@ -5122,15 +5142,15 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "unifyIndexRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyIndexRow" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EApp (EApp (EApp (EVar "unifyIndexRowN") (EVar "dyn")) (EApp (EVar "effrowNorm") (EVar "r1"))) (EApp (EVar "effrowNorm") (EVar "r2"))))
 (DTypeSig true "equateIndices" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "equateIndices" ((PVar "dyn") (PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "f")) (EVar "g"))) (DoExpr (EMatch (ETuple (EApp (EVar "normalize") (EVar "x")) (EApp (EVar "normalize") (EVar "y"))) (arm (PTuple (PCon "TQual" PWild (PVar "p")) (PCon "TQual" PWild (PVar "q"))) () (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "s") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "r")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "s"))) () (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "r")) (EVar "s"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit))))
+(DFunDef false "equateIndices" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EApp (EVar "equateRows") (EVar "dyn"))) (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule"))) (EVar "a")) (EVar "b")))
+(DTypeSig false "eachIndexPair" (TyFun (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "eachIndexPair" ((PVar "onRows") (PVar "onAuthorities") (PVar "a") (PVar "b")) (ELetGroup ((lgb "go" (clause ((PVar "s") (PVar "t")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "s")) (EApp (EVar "normalize") (EVar "t"))) (arm (PTuple (PCon "TQual" (PVar "x") (PVar "p")) (PCon "TQual" (PVar "y") (PVar "q"))) () (EBlock (DoExpr (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TQual" (PVar "x") PWild) (PVar "y")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PVar "x") (PCon "TQual" (PVar "y") PWild)) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "q") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "q"))) () (EApp (EApp (EVar "onRows") (EVar "r")) (EVar "q"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" (PVar "q"))) () (EApp (EApp (EVar "onAuthorities") (EVar "p")) (EVar "q"))) (arm PWild () (ELit LUnit)))))) (EApp (EApp (EVar "go") (EVar "a")) (EVar "b"))))
 (DTypeSig false "equateAuthorities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "equateAuthorities" ((PVar "mctx") (PVar "p") (PVar "q")) (EBlock (DoLet false true (PVar "solves") (ELam ((PVar "term")) (ELam ((PVar "other")) (EMatch (EApp (EVar "authNorm") (EVar "term")) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "&&" (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "other")) (EApp (EVar "not") (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell")))))) (arm PWild () (EVar "False")))))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "solves") (EVar "p")) (EApp (EVar "authNorm") (EVar "q"))) (EApp (EApp (EVar "solves") (EVar "q")) (EApp (EVar "authNorm") (EVar "p")))) (EApp (EApp (EApp (EVar "unifyIndex") (EVar "mctx")) (EVar "p")) (EVar "q")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "absorbElements") (EVar "mctx")) (EVar "p")) (EVar "q"))) (DoExpr (EApp (EApp (EApp (EVar "absorbElements") (EVar "mctx")) (EVar "q")) (EVar "p"))))))))
 (DTypeSig false "absorbElements" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "absorbElements" ((PVar "mctx") (PVar "variable") (PVar "joined")) (EMatch (ETuple (EApp (EVar "authNorm") (EVar "variable")) (EApp (EVar "authNorm") (EVar "joined"))) (arm (PTuple (PCon "AVar" (PVar "cell")) (PCon "AJoin" (PVar "members"))) ((GBool (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authvarIsPattern") (EVar "cell"))))))) (EBlock (DoLet false true (PVar "isCell") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "AVar" (PVar "c")) () (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isCell") (EVar "m"))))) (EVar "members"))) (DoLet false false (PVar "rest") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "False")) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "anyList") (EVar "isCell")) (EVar "members")) (EApp (EVar "isNone") (EApp (EApp (EVar "indexOrders") (EVar "variable")) (EVar "joined")))) (EApp (EApp (EApp (EVar "substituteIndexLinked") (EVar "mctx")) (EVar "cell")) (EApp (EVar "authJoinAll") (EBinOp "::" (EApp (EVar "AVar") (EVar "rest")) (EVar "others")))) (ELit LUnit))))) (arm PWild () (ELit LUnit))))
-(DTypeSig true "equateWritten" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "equateWritten" ((PVar "dyn") (PVar "written") (PVar "goal")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "written")) (EApp (EVar "peelQual") (EVar "goal"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "x")) (PCon "TApp" (PVar "g") (PVar "y"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "f")) (EVar "g"))) (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "x")) (EVar "y"))))) (arm (PTuple (PCon "TFun" (PVar "x") (PVar "r") (PVar "y")) (PCon "TFun" (PVar "z") (PVar "s") (PVar "w"))) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "x")) (EVar "z"))) (DoExpr (EApp (EApp (EApp (EVar "equateWrittenRow") (EVar "dyn")) (EVar "r")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "equateWritten") (EVar "dyn")) (EVar "y")) (EVar "w"))))) (arm (PTuple (PCon "TEff" (PVar "r")) (PCon "TEff" (PVar "s"))) () (EApp (EApp (EApp (EVar "equateWrittenRow") (EVar "dyn")) (EVar "r")) (EVar "s"))) (arm (PTuple (PCon "TAuth" (PVar "p")) (PCon "TAuth" PWild)) ((GBool (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "p"))))) (EApp (EApp (EApp (EVar "equateIndices") (EVar "dyn")) (EVar "written")) (EVar "goal"))) (arm PWild () (ELit LUnit))))
-(DTypeSig false "equateWrittenRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
-(DFunDef false "equateWrittenRow" ((PVar "dyn") (PVar "written") (PVar "goal")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "written"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "tails")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "authHasVars") (EApp (EVar "atomAuth") (EVar "a"))))) (EVar "atoms")))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "goal")))) (EVar "atoms")))) (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "goal")) (EVar "written")) (ELit LUnit)))))
+(DTypeSig true "equateHead" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
+(DFunDef false "equateHead" ((PVar "dyn") (PVar "heads") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "effectCells") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "heads"))) (DoLet false false (PVar "auths") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "t")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "acc")))) (EVar "IdMap.empty")) (EVar "heads"))) (DoLet false true (PVar "ownsRow") (ELam ((PVar "c")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "c"))) (EVar "rows")))) (DoLet false true (PVar "ownsAuth") (ELam ((PVar "c")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "auths")))) (DoLet false true (PVar "standRow") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EMatch (EApp (EVar "rowFlat") (EVar "written")) (arm (PTuple (PList) (PList (PVar "cell"))) ((GBool (EApp (EVar "ownsRow") (EVar "cell")))) (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "goal"))) (arm PWild () (ELit LUnit)))))) (DoLet false true (PVar "standAuth") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EMatch (EApp (EVar "authNorm") (EVar "written")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "ownsAuth") (EVar "cell")))) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EVar "goal"))) (arm PWild () (ELit LUnit)))))) (DoLet false true (PVar "determined") (ELam ((PVar "authority")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "ownsAuth")) (EApp (EVar "authVars") (EVar "authority")))))) (DoLet false true (PVar "giveRow") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "written"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "ownsRow")) (EVar "tails"))) (EApp (EApp (EVar "allList") (ELam ((PVar "a")) (EApp (EVar "determined") (EApp (EVar "atomAuth") (EVar "a"))))) (EVar "atoms"))) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "tails")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "goal")))) (EVar "atoms"))))) (EApp (EApp (EApp (EVar "equateRows") (EVar "dyn")) (EVar "goal")) (EVar "written")) (ELit LUnit))))))) (DoLet false true (PVar "giveAuth") (ELam ((PVar "written")) (ELam ((PVar "goal")) (EIf (EApp (EVar "determined") (EVar "written")) (EApp (EApp (EApp (EVar "equateAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "goal")) (EVar "written")) (ELit LUnit))))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zip") (EVar "heads")) (EVar "args"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "written") (PVar "goal"))) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EVar "standRow")) (EVar "standAuth")) (EVar "written")) (EVar "goal")))) (EVar "pairs"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "written") (PVar "goal"))) (EApp (EApp (EApp (EApp (EVar "eachIndexPair") (EVar "giveRow")) (EVar "giveAuth")) (EVar "written")) (EVar "goal")))) (EVar "pairs")))))
 (DTypeSig false "equateRows" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "equateRows" ((PVar "dyn") (PVar "r") (PVar "s")) (EBlock (DoLet false true (PVar "solvable") (ELam ((PVar "row")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isRigidCell") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "cell")) (EApp (EVar "isClosedLevel") (EApp (EVar "effvarLevel") (EVar "cell"))))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "matchEqRow") (EVar "r")) (EVar "s"))) (EBinOp "||" (EApp (EVar "solvable") (EVar "r")) (EApp (EVar "solvable") (EVar "s")))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r")) (EVar "s")) (ELit LUnit)))))
 (DTypeSig false "unifyIndexAtomAuthorities" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))

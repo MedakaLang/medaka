@@ -47,6 +47,7 @@ defaultSourcelessAuthorities : ModuleCtx -> Map Int Unit -> EffRow -> Mono -> Un
 deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 deferJoin : ModuleCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> List (Option Loc, Mono) -> Option Mono
 distinctVariables : List (Option Loc, Mono) -> Bool
+eachIndexPair : (EffRow -> EffRow -> Unit) -> (Authority -> Authority -> Unit) -> Mono -> Mono -> Unit
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
@@ -54,10 +55,9 @@ effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
 equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
+equateHead : DynCtx -> List Mono -> List Mono -> Unit
 equateIndices : DynCtx -> Mono -> Mono -> Unit
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
-equateWritten : DynCtx -> Mono -> Mono -> Unit
-equateWrittenRow : DynCtx -> EffRow -> EffRow -> Unit
 escapedVariables : ModuleCtx -> List (String, Mono) -> List String
 exitLevel : ModuleCtx -> Unit -> Unit
 fixesHeadRow : DynCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool

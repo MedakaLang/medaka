@@ -7905,6 +7905,49 @@ table = [
     pinned = "",
     codes = [Present "T-EFFECT-LEAK"],
   },
+  Row {
+    entry = "goal-head-row-twice.mdk",
+    label =
+      "EFFECTS §6.9: a row variable the head writes twice is one row. Hand-derived: 7 + 0 + 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "14\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-head-row-twice-rejected.mdk",
+    label = "EFFECTS §6.9: that row is the argument's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-value-authority.mdk",
+    label =
+      "EFFECTS §6.9: a value's authority is part of the type the head writes twice. Hand-derived: unset twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unsetunset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-value-authority-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the authority of a value passed on, outside the bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AUTHORITY"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7916,7 +7959,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 707
+tableRows = 711
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

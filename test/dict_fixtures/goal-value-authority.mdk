@@ -1,0 +1,16 @@
+-- EFFECTS §6.9: `conv` returns the type it is given, a value's authority included, in the
+-- local nothing calls as in the others.
+rd s = optionOr "unset" (getEnv s)
+two : a -> a -> a
+two x _ = x
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv k a a where
+  conv _ x = x
+go : (p : String) -> <Env p, Env "B"> String
+go p = f0 1 p p
+  where
+    f0 n x y = rd (conv 1 x) ++ (if n == 0 then "" else f2 (n - 1) "A" p)
+    f1 n x y = rd (conv 1 y) ++ (if n == 0 then "" else f2 (n - 1) (two y y) y)
+    f2 n x y = rd (conv 1 y) ++ (if n == 0 then "" else f0 (n - 1) y x)
+main = println (go "C")
