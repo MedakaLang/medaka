@@ -1,0 +1,167 @@
+-- Tests of `types.tc_lambda_hint`: which refusals say that a lambda parameter's type was
+-- inferred.  Each program is checked whole, since the parameters are read
+-- from the tree and the errors a module's check leaves.
+
+import driver.diagnostic_value.{Diag(..), Severity(..)}
+import driver.diagnostics.{
+  analyzeProjectReport, freshLoad, noStdlibExports, openQuery
+}
+import frontend.ast.{Loc(..)}
+import support.util.{joinNl}
+import list.{sort}
+import string.{contains}
+import test_process.{withScratchDir}
+import test.{Expectation, expectEqual, fail}
+
+-- The sentence the help of a refusal at the parameter [name] ends with.
+sentence : String -> String
+sentence name =
+  "`\{name}` is a lambda parameter with no type written, so its type comes from how it is used and from what it is given; write the type at the binder, as `(\{name} : T) =>`"
+
+-- [wanted] is, for each error of the program [ls] by line, whether its help says that
+-- `p` is a lambda parameter with no type written.
+hinted : List String -> List (Int, Bool) -> <IO> Expectation
+hinted ls wanted = withErrorsOf ls (errs =>
+  expectEqual
+    wanted
+    (map
+      ((line, help) => (line, contains (sentence "p") (optionOr "" help)))
+      errs))
+
+withErrorsOf : List String ->
+  (List (Int, Option String) -> Expectation) ->
+  <IO> Expectation
+withErrorsOf ls judge = withScratchDir (dir => match judgedIn dir ls judge
+  Err e => fail e
+  Ok expectation => expectation)
+
+judgedIn : String ->
+  List String ->
+  (List (Int, Option String) -> Expectation) ->
+  <IO> Result String Expectation
+judgedIn dir ls judge = do
+  writeFile "\{dir}/main.mdk" (joinNl ls)
+  runtime <- readFile "stdlib/runtime.mdk"
+  core <- readFile "stdlib/core.mdk"
+  let (_, results) =
+    analyzeProjectReport
+      noStdlibExports
+      (openQuery
+        (freshLoad (_ => None) "\{dir}/main.mdk" [dir, "stdlib"] runtime core))
+  Ok (judge (sort (map errorRow (filter isError (flatMap snd results)))))
+
+isError : Diag -> Bool
+isError (Diag severity _ _ _ _ _ _) = severity == SevError
+
+errorRow : Diag -> (Int, Option String)
+errorRow (Diag _ _ _ loc help _ _) = match loc
+  Some (Loc _ line _ _ _) => (line, help)
+  None => (0, help)
+
+-- A bounded string type and a function that takes one.
+bounded : List String
+bounded =
+  ["type C = String @FileRead \"cfg/*\"", "", "rc : C -> Int", "rc _ = 1", ""]
+
+-- A function whose effect names its argument.
+reader : List String
+reader = ["rd : (p : String) -> <FileRead p> Int", "rd _ = 1", ""]
+
+test "an effect leak at a use of the parameter says why" = hinted (bounded
+  ++ [
+    "o1 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
+    "o1 ps = each (p =>",
+    "  println \"reading \\{p}\"",
+    "  println (debug (readFile p))) ps",
+  ]) [
+  (9, True),
+]
+
+test "an authority refusal at a use of the parameter says why" = hinted (bounded
+  ++ [
+    "o3 : List C -> List Int",
+    "o3 ps = map (p => if p == \"\" then 0 else rc p) ps",
+  ]) [
+  (7, True),
+]
+
+test "a parameter of a lambda after a pipe is told the same" = hinted (reader
+  ++ [
+    "h : Unit -> <FileRead \"cfg/*\"> List Int",
+    "h _ = [\"cfg/a\"] |> map (p => rd p)",
+  ]) [
+  (5, True),
+]
+
+test "the sentence follows the help the refusal already has" = withErrorsOf
+  (reader
+    ++ [
+      "h : Unit -> <FileRead \"cfg/*\"> List Int",
+      "h _ = [\"cfg/a\"] |> map (p => rd p)",
+    ])
+  (errs =>
+    expectEqual
+      [
+        Some
+          "`h`'s signature declares <FileRead \"cfg/*\">, and a signature names every effect its body performs; \{sentence "p"}",
+      ]
+      (map snd errs))
+
+test "a written type at the binder is accepted" =
+  hinted
+    (bounded
+      ++ [
+        "o1 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
+        "o1 ps = each ((p : C) =>",
+        "  println (debug (readFile p))) ps",
+        "",
+        "o3 : List C -> List Int",
+        "o3 ps = map ((p : C) => if p == \"\" then 0 else rc p) ps",
+      ])
+    []
+
+test "a parameter with a written type that is refused is not told to write one" = hinted
+  (reader
+    ++ [
+      "h : Unit -> <FileRead \"cfg/*\"> List Int",
+      "h _ = map ((p : String) => rd p) [\"cfg/a\"]",
+    ])
+  [(5, False)]
+
+test "a named function's parameter is not a lambda parameter" = hinted (reader
+  ++ [
+    "f : String -> <FileRead \"cfg/*\"> Int",
+    "f p = rd p",
+  ]) [
+  (5, False),
+]
+
+test "a local function's parameter is not a lambda parameter" = hinted (reader
+  ++ [
+    "f : String -> <FileRead \"cfg/*\"> Int",
+    "f s =",
+    "  let go p = rd p",
+    "  go s",
+  ]) [
+  (6, False),
+]
+
+test "a name a do block binds is not a lambda parameter" = hinted (reader
+  ++ [
+    "f : String -> <FileRead \"cfg/*\"> Option Int",
+    "f s = do",
+    "  p <- Some s",
+    "  Some (rd p)",
+  ]) [
+  (7, False),
+]
+
+test "a name the lambda's body binds again is not the parameter" = hinted
+  (reader
+    ++ [
+      "f : List String -> <FileRead \"cfg/*\"> List Int",
+      "f ss = map (p =>",
+      "  let p = p ++ \"x\"",
+      "  rd p) ss",
+    ])
+  [(7, False)]

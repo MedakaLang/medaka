@@ -167,6 +167,7 @@ import types.tc_global.{
 }
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_error_causes.{importedInt, reportsByCause}
+import types.tc_lambda_hint.{lambdaParamHelps}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
   generalize, isPoisoned, qualConstraintKey, resolvePendingJoins, rowInto,
@@ -3290,11 +3291,13 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   (
     schemes,
     marked,
-    reportsByCause
-      (importedInt mctx seedVars)
-      mctx.mcCells.performingLocals.value
+    lambdaParamHelps
       marked
-      (reverseL mctx.mcCells.typeErrors.items.value),
+      (reportsByCause
+        (importedInt mctx seedVars)
+        mctx.mcCells.performingLocals.value
+        marked
+        (reverseL mctx.mcCells.typeErrors.items.value)),
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )
