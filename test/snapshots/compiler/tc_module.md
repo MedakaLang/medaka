@@ -1,5 +1,5 @@
 # META
-source_lines=3827
+source_lines=3865
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -36,11 +36,11 @@ import frontend.resolved_check.{
   refFaultMessage,
 }
 import frontend.ast.{
-  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), NameRef(..),
-  Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
-  Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..), UseMember(..),
-  UsePath(..), Variant(..), identModule, identityName, ifaceIdentity, mkIdent,
-  orElseLoc
+  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), EvId,
+  NameRef(..), Route, Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..),
+  Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..),
+  UseMember(..), UsePath(..), Variant(..), identModule, identityName,
+  ifaceIdentity, mkIdent, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -115,15 +115,18 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
+  lookupAssoc,
   orElseOpt,
   reverseL,
   zipL,
   preludeModuleId,
 }
 import types.tc_occurrence.{argDispatchIndicesById}
+import types.stored_reads.{valueOwner}
 import types.tc_init.{
-  InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
-  initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
+  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
+  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
+  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -211,6 +214,7 @@ import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
 import list.{findMap, last, partition, take, updateAt}
+import string.{splitOnce, stripPrefix}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
   leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
@@ -3623,22 +3627,6 @@ initStepOf rules key seed bindings marked mctx envs =
   let cross = mctx.mcGraph.crossRun
   let older = listLen cross.initOrdersRef.value
   cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
-  if bindsValue marked then
-    valueInitStep rules key older seed bindings marked mctx envs
-  else
-    _ => ([], identity)
-
--- `initStepOf` for a module that binds a value, whose order row has [older] rows below it.
-valueInitStep : InitRules ->
-  String ->
-  Int ->
-  ModuleSeed ->
-  ModuleBindings ->
-  List Decl ->
-  ModuleCtx ->
-  DeclEnvs ->
-  InitStep
-valueInitStep rules key older seed bindings marked mctx envs =
   let inputs =
     initInputsAt
       key
@@ -3649,6 +3637,55 @@ valueInitStep rules key older seed bindings marked mctx envs =
       envs
       binopDispatchMethod
       unopMethod
+      (calleeOwnerOf mctx key marked)
+  let defs = storedDefsOf inputs
+  let declarers = inputs.iiMethodIfaces
+  let facts table = storedFactsAt key declarers envs table
+  let store solved =
+    cross.storedReadsRef :=
+      storeRowsOf key solved (facts cross.storedReadsRef.value) defs
+  if bindsValue marked then
+    let decide = valueInitStep rules key older inputs mctx.mcLoc
+    solved =>
+      store solved
+      decide solved (facts cross.storedReadsRef.value)
+  else
+    solved =>
+      store solved
+      ([], identity)
+
+-- The owner the stored row of a constrained callee is under (`stored_reads.valueOwner`),
+-- by the name a call in module [mid] writes: an import's declaration, through a rename,
+-- a re-export or `import m as A`, or the prelude's own binding.
+export
+calleeOwnerOf : ModuleCtx -> String -> List Decl -> String -> Option String
+calleeOwnerOf mctx mid marked =
+  let aliases = aliasImports marked
+  let core = mctx.mcGraph.crossRun.coreSchemeObligationsRef.value
+  let aliased name = do
+    (alias, member) <- splitOnce "." name
+    source <- lookupAssoc alias aliases
+    if source == preludeModuleId then
+      Some (preludeModuleId, member)
+    else
+      lookupAssoc member (importerDefiners mctx.mcGraph mid source)
+  let prelude name =
+    let bare = optionOr name (stripPrefix "$core." name)
+    if omHasKey bare core then Some (preludeModuleId, bare) else None
+  let definition name =
+    orElse (orElse (qualConstraintKey mctx name) (aliased name)) (prelude name)
+  name => map ((definer, n) => valueOwner definer n) (definition name)
+
+-- `initStepOf` for a module that binds a value, whose order row has [older] rows below it.
+valueInitStep : InitRules ->
+  String ->
+  Int ->
+  InitInputs ->
+  Option Loc ->
+  (EvId -> Option (List Route)) ->
+  StoredFacts ->
+  (List TcDiag, List (String, List String) -> List (String, List String))
+valueInitStep rules key older inputs at =
   let graph = initValueGraphOf inputs
   let purity = { inputs |
     iiDecls = [],
@@ -3657,8 +3694,9 @@ valueInitStep rules key older seed bindings marked mctx envs =
     iiCalleeIfaces = omEmpty,
     iiImportedValues = omEmpty,
     iiConstrained = omEmpty,
+    iiCalleeOwner = _ => None,
+    iiMethodOrigin = identity,
   }
-  let at = mctx.mcLoc
   let decide g =
     let (violations, order) = match rules
       CheckRules => initRulesAndOrder purity g
@@ -3667,8 +3705,8 @@ valueInitStep rules key older seed bindings marked mctx envs =
   match narrowablePart graph
     None =>
       let decided = decide graph
-      _ => decided
-    Some part => solved => decide (narrowSolvedSites solved part)
+      _ _ => decided
+    Some part => solved facts => decide (narrowSolvedSites solved facts part)
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
@@ -3835,7 +3873,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "enterPass" false))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "EvId" false) (mem "NameRef" true) (mem "Route" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualPrepend" false) (mem "QualTable" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "AliasKeyBinding" true) (mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false))))
@@ -3851,9 +3889,10 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "loneAuthIds" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
+(DUse false (UseGroup ("types" "stored_reads") ((mem "valueOwner" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authVars" false))))
@@ -3878,6 +3917,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "usePathsOf" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "take" false) (mem "updateAt" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
@@ -4168,9 +4208,11 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "preludeStepOf" ((PVar "mid") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initStepOf") (EVar "OrderOnly")) (EVar "mid")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value"))) (EVar "None")))
 (DData Private "InitRules" () ((variant "CheckRules" (ConPos)) (variant "OrderOnly" (ConPos))) ())
 (DTypeSig false "initStepOf" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyCon "InitStep")))))))))
-(DFunDef false "initStepOf" ((PVar "rules") (PVar "key") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoLet false false (PVar "older") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "key") (EListLit)) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoExpr (EIf (EApp (EVar "bindsValue") (EVar "marked")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "valueInitStep") (EVar "rules")) (EVar "key")) (EVar "older")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (ELam (PWild) (ETuple (EListLit) (EVar "identity")))))))
-(DTypeSig false "valueInitStep" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyCon "InitStep"))))))))))
-(DFunDef false "valueInitStep" ((PVar "rules") (PVar "key") (PVar "older") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "key")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EVar "binopDispatchMethod")) (EVar "unopMethod"))) (DoLet false false (PVar "graph") (EApp (EVar "initValueGraphOf") (EVar "inputs"))) (DoLet false false (PVar "purity") (ERecordUpdate (EVar "inputs") ((fa "iiDecls" (EListLit)) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty"))))) (DoLet false false (PVar "at") (EFieldAccess (EVar "mctx") "mcLoc")) (DoLet false true (PVar "decide") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EMatch (EVar "rules") (arm (PCon "CheckRules") () (EApp (EApp (EVar "initRulesAndOrder") (EVar "purity")) (EVar "g"))) (arm (PCon "OrderOnly") () (ETuple (EListLit) (EApp (EVar "initOrder") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "initViolationDiag") (EVar "at"))) (EVar "violations")) (EApp (EApp (EVar "placeOrderRow") (EVar "older")) (ETuple (EVar "key") (EVar "order")))))))) (DoExpr (EMatch (EApp (EVar "narrowablePart") (EVar "graph")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decided") (EApp (EVar "decide") (EVar "graph"))) (DoExpr (ELam (PWild) (EVar "decided"))))) (arm (PCon "Some" (PVar "part")) () (ELam ((PVar "solved")) (EApp (EVar "decide") (EApp (EApp (EVar "narrowSolvedSites") (EVar "solved")) (EVar "part")))))))))
+(DFunDef false "initStepOf" ((PVar "rules") (PVar "key") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoLet false false (PVar "older") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "key") (EListLit)) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "key")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EApp (EApp (EApp (EVar "calleeOwnerOf") (EVar "mctx")) (EVar "key")) (EVar "marked")))) (DoLet false false (PVar "defs") (EApp (EVar "storedDefsOf") (EVar "inputs"))) (DoLet false false (PVar "declarers") (EFieldAccess (EVar "inputs") "iiMethodIfaces")) (DoLet false true (PVar "facts") (ELam ((PVar "table")) (EApp (EApp (EApp (EApp (EVar "storedFactsAt") (EVar "key")) (EVar "declarers")) (EVar "envs")) (EVar "table")))) (DoLet false true (PVar "store") (ELam ((PVar "solved")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "storedReadsRef")) (EApp (EApp (EApp (EApp (EVar "storeRowsOf") (EVar "key")) (EVar "solved")) (EApp (EVar "facts") (EFieldAccess (EFieldAccess (EVar "cross") "storedReadsRef") "value"))) (EVar "defs"))))) (DoExpr (EIf (EApp (EVar "bindsValue") (EVar "marked")) (EBlock (DoLet false false (PVar "decide") (EApp (EApp (EApp (EApp (EApp (EVar "valueInitStep") (EVar "rules")) (EVar "key")) (EVar "older")) (EVar "inputs")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (ELam ((PVar "solved")) (EBlock (DoExpr (EApp (EVar "store") (EVar "solved"))) (DoExpr (EApp (EApp (EVar "decide") (EVar "solved")) (EApp (EVar "facts") (EFieldAccess (EFieldAccess (EVar "cross") "storedReadsRef") "value")))))))) (ELam ((PVar "solved")) (EBlock (DoExpr (EApp (EVar "store") (EVar "solved"))) (DoExpr (ETuple (EListLit) (EVar "identity")))))))))
+(DTypeSig true "calleeOwnerOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "calleeOwnerOf" ((PVar "mctx") (PVar "mid") (PVar "marked")) (EBlock (DoLet false false (PVar "aliases") (EApp (EVar "aliasImports") (EVar "marked"))) (DoLet false false (PVar "core") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value")) (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "alias") (PVar "member")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EVar "aliases"))) (ELam ((PVar "source")) (EIf (EBinOp "==" (EVar "source") (EVar "preludeModuleId")) (EApp (EVar "Some") (ETuple (EVar "preludeModuleId") (EVar "member"))) (EApp (EApp (EVar "lookupAssoc") (EVar "member")) (EApp (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "source")))))))))))) (DoLet false true (PVar "prelude") (ELam ((PVar "name")) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "$core."))) (EVar "name")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "bare")) (EVar "core")) (EApp (EVar "Some") (ETuple (EVar "preludeModuleId") (EVar "bare"))) (EVar "None")))))) (DoLet false true (PVar "definition") (ELam ((PVar "name")) (EApp (EApp (EVar "orElse") (EApp (EApp (EVar "orElse") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (EApp (EVar "aliased") (EVar "name")))) (EApp (EVar "prelude") (EVar "name"))))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "definer") (PVar "n"))) (EApp (EApp (EVar "valueOwner") (EVar "definer")) (EVar "n")))) (EApp (EVar "definition") (EVar "name")))))))
+(DTypeSig false "valueInitStep" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "InitInputs") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "StoredFacts") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
+(DFunDef false "valueInitStep" ((PVar "rules") (PVar "key") (PVar "older") (PVar "inputs") (PVar "at")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "initValueGraphOf") (EVar "inputs"))) (DoLet false false (PVar "purity") (ERecordUpdate (EVar "inputs") ((fa "iiDecls" (EListLit)) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty")) (fa "iiCalleeOwner" (ELam (PWild) (EVar "None"))) (fa "iiMethodOrigin" (EVar "identity"))))) (DoLet false true (PVar "decide") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EMatch (EVar "rules") (arm (PCon "CheckRules") () (EApp (EApp (EVar "initRulesAndOrder") (EVar "purity")) (EVar "g"))) (arm (PCon "OrderOnly") () (ETuple (EListLit) (EApp (EVar "initOrder") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "initViolationDiag") (EVar "at"))) (EVar "violations")) (EApp (EApp (EVar "placeOrderRow") (EVar "older")) (ETuple (EVar "key") (EVar "order")))))))) (DoExpr (EMatch (EApp (EVar "narrowablePart") (EVar "graph")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decided") (EApp (EVar "decide") (EVar "graph"))) (DoExpr (ELam (PWild PWild) (EVar "decided"))))) (arm (PCon "Some" (PVar "part")) () (ELam ((PVar "solved") (PVar "facts")) (EApp (EVar "decide") (EApp (EApp (EApp (EVar "narrowSolvedSites") (EVar "solved")) (EVar "facts")) (EVar "part")))))))))
 (DTypeSig false "initViolationDiag" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "InitViolation") (TyCon "TcDiag"))))
 (DFunDef false "initViolationDiag" ((PVar "at") (PVar "violation")) (EBlock (DoLet false false (PTuple (PVar "code") (PVar "loc") (PVar "msg")) (EMatch (EVar "violation") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (ETuple (EVar "TToplevelEffect") (EVar "loc") (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (ETuple (EVar "TCyclicValue") (EVar "loc") (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EVar "at"))) (EVar "msg")) (EVar "None")) (EVar "None")) (EVar "TcAlone")))))
 (DTypeSig false "placeOrderRow" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -4209,7 +4251,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "enterPass" false))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "EvId" false) (mem "NameRef" true) (mem "Route" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualPrepend" false) (mem "QualTable" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "AliasKeyBinding" true) (mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false))))
@@ -4225,9 +4267,10 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "loneAuthIds" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
+(DUse false (UseGroup ("types" "stored_reads") ((mem "valueOwner" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authVars" false))))
@@ -4252,6 +4295,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "usePathsOf" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "take" false) (mem "updateAt" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
@@ -4542,9 +4586,11 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "preludeStepOf" ((PVar "mid") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx")) (EIf (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initStepOf") (EVar "OrderOnly")) (EVar "mid")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value"))) (EVar "None")))
 (DData Private "InitRules" () ((variant "CheckRules" (ConPos)) (variant "OrderOnly" (ConPos))) ())
 (DTypeSig false "initStepOf" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyCon "InitStep")))))))))
-(DFunDef false "initStepOf" ((PVar "rules") (PVar "key") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoLet false false (PVar "older") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "key") (EListLit)) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoExpr (EIf (EApp (EVar "bindsValue") (EVar "marked")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "valueInitStep") (EVar "rules")) (EVar "key")) (EVar "older")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (ELam (PWild) (ETuple (EListLit) (EVar "identity")))))))
-(DTypeSig false "valueInitStep" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DeclEnvs") (TyCon "InitStep"))))))))))
-(DFunDef false "valueInitStep" ((PVar "rules") (PVar "key") (PVar "older") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "key")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EVar "binopDispatchMethod")) (EVar "unopMethod"))) (DoLet false false (PVar "graph") (EApp (EVar "initValueGraphOf") (EVar "inputs"))) (DoLet false false (PVar "purity") (ERecordUpdate (EVar "inputs") ((fa "iiDecls" (EListLit)) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty"))))) (DoLet false false (PVar "at") (EFieldAccess (EVar "mctx") "mcLoc")) (DoLet false true (PVar "decide") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EMatch (EVar "rules") (arm (PCon "CheckRules") () (EApp (EApp (EVar "initRulesAndOrder") (EVar "purity")) (EVar "g"))) (arm (PCon "OrderOnly") () (ETuple (EListLit) (EApp (EVar "initOrder") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "initViolationDiag") (EVar "at"))) (EVar "violations")) (EApp (EApp (EVar "placeOrderRow") (EVar "older")) (ETuple (EVar "key") (EVar "order")))))))) (DoExpr (EMatch (EApp (EVar "narrowablePart") (EVar "graph")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decided") (EApp (EVar "decide") (EVar "graph"))) (DoExpr (ELam (PWild) (EVar "decided"))))) (arm (PCon "Some" (PVar "part")) () (ELam ((PVar "solved")) (EApp (EVar "decide") (EApp (EApp (EVar "narrowSolvedSites") (EVar "solved")) (EVar "part")))))))))
+(DFunDef false "initStepOf" ((PVar "rules") (PVar "key") (PVar "seed") (PVar "bindings") (PVar "marked") (PVar "mctx") (PVar "envs")) (EBlock (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun")) (DoLet false false (PVar "older") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EBinOp "::" (ETuple (EVar "key") (EListLit)) (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "initInputsAt") (EVar "key")) (EVar "seed")) (EVar "bindings")) (EVar "marked")) (EVar "mctx")) (EVar "envs")) (EVar "binopDispatchMethod")) (EVar "unopMethod")) (EApp (EApp (EApp (EVar "calleeOwnerOf") (EVar "mctx")) (EVar "key")) (EVar "marked")))) (DoLet false false (PVar "defs") (EApp (EVar "storedDefsOf") (EVar "inputs"))) (DoLet false false (PVar "declarers") (EFieldAccess (EVar "inputs") "iiMethodIfaces")) (DoLet false true (PVar "facts") (ELam ((PVar "table")) (EApp (EApp (EApp (EApp (EVar "storedFactsAt") (EVar "key")) (EVar "declarers")) (EVar "envs")) (EVar "table")))) (DoLet false true (PVar "store") (ELam ((PVar "solved")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "storedReadsRef")) (EApp (EApp (EApp (EApp (EVar "storeRowsOf") (EVar "key")) (EVar "solved")) (EApp (EVar "facts") (EFieldAccess (EFieldAccess (EVar "cross") "storedReadsRef") "value"))) (EVar "defs"))))) (DoExpr (EIf (EApp (EVar "bindsValue") (EVar "marked")) (EBlock (DoLet false false (PVar "decide") (EApp (EApp (EApp (EApp (EApp (EVar "valueInitStep") (EVar "rules")) (EVar "key")) (EVar "older")) (EVar "inputs")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (ELam ((PVar "solved")) (EBlock (DoExpr (EApp (EVar "store") (EVar "solved"))) (DoExpr (EApp (EApp (EVar "decide") (EVar "solved")) (EApp (EVar "facts") (EFieldAccess (EFieldAccess (EVar "cross") "storedReadsRef") "value")))))))) (ELam ((PVar "solved")) (EBlock (DoExpr (EApp (EVar "store") (EVar "solved"))) (DoExpr (ETuple (EListLit) (EVar "identity")))))))))
+(DTypeSig true "calleeOwnerOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "calleeOwnerOf" ((PVar "mctx") (PVar "mid") (PVar "marked")) (EBlock (DoLet false false (PVar "aliases") (EApp (EVar "aliasImports") (EVar "marked"))) (DoLet false false (PVar "core") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value")) (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString "."))) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "alias") (PVar "member")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "alias")) (EVar "aliases"))) (ELam ((PVar "source")) (EIf (EBinOp "==" (EVar "source") (EVar "preludeModuleId")) (EApp (EVar "Some") (ETuple (EVar "preludeModuleId") (EVar "member"))) (EApp (EApp (EVar "lookupAssoc") (EVar "member")) (EApp (EApp (EApp (EVar "importerDefiners") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")) (EVar "source")))))))))))) (DoLet false true (PVar "prelude") (ELam ((PVar "name")) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "$core."))) (EVar "name")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "bare")) (EVar "core")) (EApp (EVar "Some") (ETuple (EVar "preludeModuleId") (EVar "bare"))) (EVar "None")))))) (DoLet false true (PVar "definition") (ELam ((PVar "name")) (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (EApp (EVar "aliased") (EVar "name")))) (EApp (EVar "prelude") (EVar "name"))))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "definer") (PVar "n"))) (EApp (EApp (EVar "valueOwner") (EVar "definer")) (EVar "n")))) (EApp (EVar "definition") (EVar "name")))))))
+(DTypeSig false "valueInitStep" (TyFun (TyCon "InitRules") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "InitInputs") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "StoredFacts") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
+(DFunDef false "valueInitStep" ((PVar "rules") (PVar "key") (PVar "older") (PVar "inputs") (PVar "at")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "initValueGraphOf") (EVar "inputs"))) (DoLet false false (PVar "purity") (ERecordUpdate (EVar "inputs") ((fa "iiDecls" (EListLit)) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty")) (fa "iiCalleeOwner" (ELam (PWild) (EVar "None"))) (fa "iiMethodOrigin" (EVar "identity"))))) (DoLet false true (PVar "decide") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "violations") (PVar "order")) (EMatch (EVar "rules") (arm (PCon "CheckRules") () (EApp (EApp (EVar "initRulesAndOrder") (EVar "purity")) (EVar "g"))) (arm (PCon "OrderOnly") () (ETuple (EListLit) (EApp (EVar "initOrder") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "initViolationDiag") (EVar "at"))) (EVar "violations")) (EApp (EApp (EVar "placeOrderRow") (EVar "older")) (ETuple (EVar "key") (EVar "order")))))))) (DoExpr (EMatch (EApp (EVar "narrowablePart") (EVar "graph")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decided") (EApp (EVar "decide") (EVar "graph"))) (DoExpr (ELam (PWild PWild) (EVar "decided"))))) (arm (PCon "Some" (PVar "part")) () (ELam ((PVar "solved") (PVar "facts")) (EApp (EVar "decide") (EApp (EApp (EApp (EVar "narrowSolvedSites") (EVar "solved")) (EVar "facts")) (EVar "part")))))))))
 (DTypeSig false "initViolationDiag" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "InitViolation") (TyCon "TcDiag"))))
 (DFunDef false "initViolationDiag" ((PVar "at") (PVar "violation")) (EBlock (DoLet false false (PTuple (PVar "code") (PVar "loc") (PVar "msg")) (EMatch (EVar "violation") (arm (PCon "ImpureValue" (PVar "name") (PVar "row") (PVar "loc")) () (ETuple (EVar "TToplevelEffect") (EVar "loc") (EApp (EApp (EVar "topLevelEffectMsg") (EVar "name")) (EVar "row")))) (arm (PCon "CyclicValue" (PVar "name") (PVar "path") (PVar "loc")) () (ETuple (EVar "TCyclicValue") (EVar "loc") (EApp (EApp (EVar "cyclicValueMsg") (EVar "name")) (EVar "path")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EVar "at"))) (EVar "msg")) (EVar "None")) (EVar "None")) (EVar "TcAlone")))))
 (DTypeSig false "placeOrderRow" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))

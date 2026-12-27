@@ -67,6 +67,7 @@ frontend.decl_heads
 frontend.desugar
 frontend.desugar_cache
 frontend.exhaust
+frontend.exhaust_search
 frontend.import_qualifier
 frontend.let_order
 frontend.lex_layout
@@ -199,6 +200,7 @@ types.runtime_types
 types.scopes
 types.serve_policy
 types.solver_contract
+types.stored_reads
 types.superclass
 types.symbol_origins
 types.target_profile

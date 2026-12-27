@@ -52,7 +52,7 @@ import frontend.ast.{
 }
 import list.{indexed, last, span}
 import map as M
-import string.{nextChar, split, startCursor, stripPrefix}
+import string.{nextChar, split, splitOnce, startCursor, stripPrefix}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup,
   omMapValues, omSize
@@ -70,9 +70,14 @@ import types.effect_rows.{renderAtoms, rowFlat}
 import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.route_key.{implRouteKeyWord}
+import types.stored_reads.{
+  StoredDef(..), StoredRead(..), StoredRow(..), StoredTable, StoredUse(..),
+  DictReads(..), defaultOwner, defaultRowsOf, readsThrough, storeModule,
+  storedMethodReads, storedRowOf, valueOwner
+}
 import types.tc_env.{
   ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers, ieRowTriple, ieRowsRequiring,
-  ieScopedFor, methodRowIface, reachesOrd
+  ieScopedFor, methodRowIface, originMethodName, reachesOrd
 }
 import types.tc_types.{
   ClassEnv(..),
@@ -96,11 +101,15 @@ public export data InitInputs = InitInputs {
   iiSchemes : OrdMap Scheme,
   -- method spelling -> the interface keys that declare it, whole graph
   iiMethodIfaces : OrdMap (List String),
+  -- a method as the module spells it -> the name its interface declares
+  iiMethodOrigin : String -> String,
   -- interface key -> its reflexive-transitive dispatch closure: supers, the `requires` of
   -- every impl row of it, and the method-level constraints of its methods
   iiDispatchClosure : OrdMap (List String),
   -- constrained callee spelling -> its constraint interface keys (imported, then prelude)
   iiCalleeIfaces : OrdMap (List String),
+  -- constrained callee spelling -> the owner its stored row is under (`valueOwner`)
+  iiCalleeOwner : String -> Option String,
   -- the method a binary or unary operator dispatches through
   iiBinopMethod : String -> Option String,
   iiUnopMethod : String -> Option String,
@@ -141,17 +150,25 @@ public export data InitEdgeKind =
 
 -- [mentionSite] is the dispatch site whose edge this is, `None` for an edge no site with
 -- an id makes (a section, a sugar method, an id-less `EMethodRef` or `EDictApp`), which
--- `narrowSolvedSites` leaves as it is.  [mentionDef] is the method the mention names, ""
--- where it names the target itself or passes the target's dictionary.  [mentionTarget] is
--- a node, or a set of local impls (`igraphImplSets`) that `atNodes` reads as one mention
--- of each.
+-- `narrowSolvedSites` narrows by no route.  [mentionTarget] is a node, or a set of local
+-- impls (`igraphImplSets`) that `atNodes` reads as one mention of each.
 public export data InitMention = InitMention {
   mentionTarget : String,
   mentionKind : InitEdgeKind,
   mentionPosition : InitPosition,
   mentionSite : Option EvId,
-  mentionDef : String,
+  mentionUse : InitUse,
 }
+
+-- What a mention uses of its target when it stores it: the target itself; the method of
+-- it; or, before `narrowSolvedSites` reads the stored rows, a dictionary the binding of
+-- the owner is handed, `None` for a binding with no known owner.  `UseNothing` reaches
+-- the target and evaluates nothing of it.
+public export data InitUse =
+  | UseTarget
+  | UseMethod String
+  | UseCallee (Option String)
+  | UseNothing
 
 -- A function node's body runs when it is called and a constrained nullary binding is a
 -- function of its dictionaries (I6), so only a `ValueNode` is initialised.  A local
@@ -229,8 +246,10 @@ localCycles binds =
     iiDecls = [DLetGroup False binds],
     iiSchemes = omEmpty,
     iiMethodIfaces = omEmpty,
+    iiMethodOrigin = identity,
     iiDispatchClosure = omEmpty,
     iiCalleeIfaces = omEmpty,
+    iiCalleeOwner = _ => None,
     iiBinopMethod = _ => None,
     iiUnopMethod = _ => None,
     iiImportedValues = omEmpty,
@@ -310,12 +329,20 @@ readsAtInit reads readers m = match m.mentionPosition
   AtDeref => True
   AtStore =>
     omHasKey m.mentionTarget reads.irValues
-      || omHasKey (runKey m.mentionTarget m.mentionDef) readers
+      || option False (k => omHasKey k readers) (runOf m)
   AtGuard => False
   AtDelay => False
 
 runKey : String -> String -> String
 runKey node def = "\{node} \{def}"
+
+-- The definition [m] runs where it stores one without parameters.
+runOf : InitMention -> Option String
+runOf m = match m.mentionUse
+  UseTarget => Some (runKey m.mentionTarget "")
+  UseMethod def => Some (runKey m.mentionTarget def)
+  UseCallee _ => None
+  UseNothing => None
 
 -- The definitions (`runKey`) whose evaluation reads a node of their own node's component,
 -- through the definitions it stores in turn.  A definition that leads back to a component
@@ -324,37 +351,27 @@ runReaders : InitReads -> MayReach -> OrdMap Unit
 runReaders reads reach =
   let inOwn node m =
     omLookup m.mentionTarget reach.mrComp == omLookup node reach.mrComp
-  let runs = flatMap (runsOfNode inOwn) (M.entries reads.irRuns)
+  let runs =
+    flatMap
+      ((node, defs) =>
+        map
+          ((def, ms) => (runKey node def, filter (inOwn node) ms))
+          (M.entries defs))
+      (M.entries reads.irRuns)
   let direct = filter ((_, ms) => any (readsAtInit reads omEmpty) ms) runs
   let storedBy =
     fold
       (acc (key, ms) =>
         fold
-          (acc2 m =>
-            let used = runKey m.mentionTarget m.mentionDef
-            omInsert used (key :: optionOr [] (omLookup used acc2)) acc2)
+          (acc2 m => match runOf m
+            Some used =>
+              omInsert used (key :: optionOr [] (omLookup used acc2)) acc2
+            None => acc2)
           acc
           ms)
       omEmpty
       runs
   reachSet storedBy (map fst direct)
-
--- The definitions of one row of `irRuns` by `runKey`, each with the mentions [admit] lets
--- through.  A dictionary handed to an imported binding names no method, and an interface
--- does not say whether the binding has parameters: it may read any method without one when
--- it is stored, so "" stands for them all where nothing is named "".
-runsOfNode : (String -> InitMention -> Bool) ->
-  (String, OrdMap (List InitMention)) ->
-  List (String, List InitMention)
-runsOfNode admit (node, defs) =
-  let named =
-    map
-      ((def, ms) => (runKey node def, filter (admit node) ms))
-      (M.entries defs)
-  if omHasKey "" defs then
-    named
-  else
-    (runKey node "", flatMap snd named) :: named
 
 -- The may-reach components I3 reads, or `None` when every value is alone in its own.  A
 -- value that reads no node at initialisation, or that no other node mentions, is alone in
@@ -513,21 +530,29 @@ initInputsAt : String ->
   DeclEnvs ->
   (String -> Option String) ->
   (String -> Option String) ->
+  (String -> Option String) ->
   InitInputs
-initInputsAt mid seed bindings marked mctx envs binop unop =
+initInputsAt mid seed bindings marked mctx envs binop unop calleeOwner =
+  let constrained = constrainedOf mctx
   let dispatching = declaresImpl marked
   InitInputs {
     iiModule = mid,
     iiDecls = marked,
     iiSchemes = bindings.mbStandaloneSchemes,
-    iiMethodIfaces = if dispatching then methodIfacesOf envs mid else omEmpty,
+    iiMethodIfaces =
+      if dispatching || storesDefinition constrained marked then
+        methodIfacesOf envs mid
+      else
+        omEmpty,
+    iiMethodOrigin = originMethodName mctx,
     iiDispatchClosure =
       if dispatching then dispatchClosureOf envs mid else omEmpty,
     iiCalleeIfaces = if dispatching then calleeIfacesOf mctx else omEmpty,
+    iiCalleeOwner = calleeOwner,
     iiBinopMethod = binop,
     iiUnopMethod = unop,
     iiImportedValues = seed.msImportedNames,
-    iiConstrained = constrainedOf mctx,
+    iiConstrained = constrained,
     iiExempt = omInsert "main" () omEmpty,
   }
 
@@ -696,6 +721,10 @@ data InitWalk = InitWalk {
   iwImplSets : OrdMap (List String),
   iwSetOfKey : OrdMap String,
   iwLocalMethods : OrdMap Unit,
+  -- whether the walk reads a definition for the module's importers (`storedDefsOf`): it
+  -- keeps every use of a dictionary, whatever impls the module declares, and mentions no
+  -- node
+  iwForImporters : Bool,
 }
 
 -- The source-ordered raw nodes of [decls], a multi-clause function's run of `DFunDef`s
@@ -876,6 +905,7 @@ graphBy walkOver inputs =
         omEmpty
         impls,
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
+    iwForImporters = False,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
   let notInitialised =
@@ -939,6 +969,44 @@ nodeMentions sets m = match omLookup m.mentionTarget sets
   None => [m]
   Some impls => map (i => { m | mentionTarget = i }) impls
 
+-- What the stored rows of the modules a module reaches, its own among them, say to it:
+-- the table, which of its rows to read, and whether the interface of a dictionary word
+-- declares a method (`readsThrough`), by the module's `iiMethodIfaces`.
+public export data StoredFacts = StoredFacts {
+  sfTable : StoredTable,
+  sfAdmits : StoredRow -> Bool,
+  sfDeclares : String -> String -> Option Bool,
+}
+
+export
+storedFactsAt : String ->
+  OrdMap (List String) ->
+  DeclEnvs ->
+  StoredTable ->
+  StoredFacts
+storedFactsAt mid declarers envs table =
+  let ords = envs.deOrdIndex
+  StoredFacts {
+    sfTable = table,
+    sfAdmits =
+      row =>
+        option
+          (row.srModule == mid)
+          (reachesOrd mid envs)
+          (omLookup row.srModule ords),
+    sfDeclares = word method => declaresAt declarers word method,
+  }
+
+-- A dictionary word opens with its interface's key, up to its first `|`.
+declaresAt : OrdMap (List String) -> String -> String -> Option Bool
+declaresAt declarers word method =
+  let iface = option word fst (splitOnce "|" word)
+  match omLookup method declarers
+    None => None
+    Some keys if any (== iface) keys => Some True
+    Some keys if any (== "") keys => None
+    Some _ => Some False
+
 -- [g] with each solved dispatch site's edges narrowed to the local impls its dictionaries
 -- are built from: the impls the words of its routes name, which are the selected
 -- instance, the instances its `requires` and the method's own constraints select, and
@@ -946,10 +1014,15 @@ nodeMentions sets m = match omLookup m.mentionTarget sets
 -- (`atNodes`).  A site whose routes [solved]
 -- does not answer, or that hold a dictionary parameter, a projection or no route,
 -- keeps every edge.  The dispatch closure holds every interface a solved route can
--- name, so narrowing only removes edges.
+-- name, so narrowing only removes edges.  A mention that stores a dictionary's method, or
+-- a binding handed one, becomes a mention of each definition without parameters that this
+-- evaluates, by the rows of [facts].
 export
-narrowSolvedSites : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
-narrowSolvedSites solved g =
+narrowSolvedSites : (EvId -> Option (List Route)) ->
+  StoredFacts ->
+  InitGraph ->
+  InitGraph
+narrowSolvedSites solved facts g =
   if omSize g.igraphImplWords == 0 then
     g
   else
@@ -957,15 +1030,16 @@ narrowSolvedSites solved g =
       igraphNodes =
         map
           (n => { n |
-            inodeMentions = narrowMentions solved g n.inodeMentions,
-            inodeRuns = omMapValues (narrowMentions solved g) n.inodeRuns,
+            inodeMentions = narrowMentions solved facts g n.inodeMentions,
+            inodeRuns = omMapValues (narrowMentions solved facts g) n.inodeRuns,
           })
           g.igraphNodes,
     }
 
 -- The part of [g] that narrowing can change a verdict or the order through: the nodes an
 -- initialised value may reach over any mention, or `None` when none of them has an edge
--- a dispatch site makes, so that `narrowSolvedSites` keeps every edge they have.
+-- a dispatch site makes or stores a dictionary, so that `narrowSolvedSites` keeps every
+-- edge they have.
 -- Narrowing only removes edges, so a node no value may reach before it is reached by none
 -- after, and the verdicts and the order depend only on the nodes the values reach
 -- (`orderOf`, `valueReach`).
@@ -977,24 +1051,26 @@ narrowablePart g =
     None
   else
     let reached = reachedFrom (adjacency g) values g.igraphNodes
-    if any (n => any (m => isSome m.mentionSite) n.inodeMentions) reached then
+    let narrows m = isSome m.mentionSite || isSome (storedUseOf m)
+    if any (n => any narrows n.inodeMentions) reached then
       Some ({ g | igraphNodes = reached })
     else
       None
 
 -- A site's mentions are adjacent: one reference adds them all.
 narrowMentions : (EvId -> Option (List Route)) ->
+  StoredFacts ->
   InitGraph ->
   List InitMention ->
   List InitMention
-narrowMentions solved g ms0 = go ms0 []
+narrowMentions solved facts g ms0 = go ms0 []
   where
     go [] acc = reverseL acc
     go (m :: rest) acc = match m.mentionSite
-      None => go rest (m :: acc)
+      None => go rest (fold (a x => x :: a) acc (unsolvedUses facts m))
       Some ev =>
         let (run, after) = span (madeAt ev) (m :: rest)
-        go after (fold (a x => x :: a) acc (narrowRun solved g ev run))
+        go after (fold (a x => x :: a) acc (narrowRun solved facts g ev run))
 
 -- Whether [m] is an edge of site [ev].  `EvId` has no `Eq`; `tc_stamp.sameEvId` is the
 -- other comparison of two of them, and `tc_stamp` is above this module.
@@ -1004,17 +1080,93 @@ madeAt (EvId mod n) m = match m.mentionSite
   None => False
 
 narrowRun : (EvId -> Option (List Route)) ->
+  StoredFacts ->
   InitGraph ->
   EvId ->
   List InitMention ->
   List InitMention
-narrowRun solved g ev run = match solved ev
-  None => run
-  Some routes => match solvedRouteWords routes
-    None => run
-    Some ws =>
+narrowRun solved facts g ev run =
+  let routed = do
+    routes <- solved ev
+    words <- solvedRouteWords routes
+    Some (routes, words)
+  match routed
+    None => flatMap (unsolvedUses facts) run
+    Some (routes, ws) =>
       let impls = implsOfWords g.igraphImplWords ws
-      flatMap (narrowMention g.igraphImplSets impls) run
+      let edges = flatMap (narrowMention g.igraphImplSets impls) run
+      match filterMap storedUseOf edges
+        [] => flatMap (unsolvedUses facts) edges
+        use :: _ =>
+          let reads = usesByNode facts g use routes
+          flatMap (solvedUses reads) edges
+
+-- What a store mention of a dictionary uses, `None` for any other mention.
+storedUseOf : InitMention -> Option StoredUse
+storedUseOf m = match (m.mentionPosition, m.mentionUse)
+  (AtStore, UseMethod def) => Some (StoredMethod def)
+  (AtStore, UseCallee (Some owner)) => Some (StoredOf owner "")
+  _ => None
+
+-- The uses a solved site makes of each local impl's node by storing [use] over [routes].
+usesByNode : StoredFacts ->
+  InitGraph ->
+  StoredUse ->
+  List Route ->
+  OrdMap (List (InitPosition, InitUse))
+usesByNode facts g use routes =
+  let reads =
+    readsThrough facts.sfTable facts.sfAdmits facts.sfDeclares use routes
+  let nodes w =
+    map (i => i.limplName) (optionOr [] (omLookup w g.igraphImplWords))
+  let stored =
+    fold
+      (acc (w, def) =>
+        fold
+          (acc2 n => addSteps n [(AtStore, UseMethod def)] acc2)
+          acc
+          (nodes w))
+      omEmpty
+      reads.drAt
+  fold
+    (acc w =>
+      fold (acc2 n => addSteps n [(AtDeref, UseNothing)] acc2) acc (nodes w))
+    stored
+    reads.drOutright
+
+-- [m] as one mention for each use of its target in [uses], when it stores a dictionary.
+solvedUses : OrdMap (List (InitPosition, InitUse)) ->
+  InitMention ->
+  List InitMention
+solvedUses uses m = match storedUseOf m
+  None => [m]
+  Some _ => usesOf m (optionOr [] (omLookup m.mentionTarget uses))
+
+usesOf : InitMention -> List (InitPosition, InitUse) -> List InitMention
+usesOf m [] = [{ m | mentionUse = UseNothing }]
+usesOf m uses =
+  map ((pos, use) => { m | mentionPosition = pos, mentionUse = use }) uses
+
+-- [m] at a site whose dictionaries are not solved: whatever instance it is handed, it may
+-- read each method the stored one leads to through any of them.  A binding with no known
+-- owner may read its dictionaries anywhere.
+unsolvedUses : StoredFacts -> InitMention -> List InitMention
+unsolvedUses facts m = match (m.mentionPosition, m.mentionUse)
+  (AtStore, UseMethod def) => reading [def] False
+  (AtStore, UseCallee None) => reading [] True
+  (AtStore, UseCallee (Some owner)) => match storedRowOf owner "" facts.sfTable
+    Some row => reading row.srMethods row.srOutright
+    None => usesOf m []
+  _ => [m]
+  where
+    reading methods direct =
+      let (names, outright) =
+        storedMethodReads facts.sfTable facts.sfAdmits methods
+      let stored = map (n => (AtStore, UseMethod n)) names
+      usesOf m (if direct || outright then
+        (AtDeref, UseNothing) :: stored
+      else
+        stored)
 
 -- The local impls the dictionary words [ws] name, each once, in source order.
 implsOfWords : OrdMap (List LocalImpl) -> List String -> List LocalImpl
@@ -1137,17 +1289,179 @@ walkClauses w clauses =
 runsOf : InitWalk -> List RawClause -> OrdMap (List InitMention)
 runsOf w clauses =
   fold
-    (acc c => match filter evaluated (walkClauses w [c])
+    (acc c => match evaluatedMentions w c.rcBody
       [] => acc
       ms => omInsert c.rcName ms acc)
     omEmpty
     (filter (c => isEmptyL c.rcParams) clauses)
+
+-- What evaluating a definition with the body [body] reads.  The definition is evaluated
+-- where it is stored, so a body that is a bare name stores what it names.
+evaluatedMentions : InitWalk -> Expr -> List InitMention
+evaluatedMentions w body = filter evaluated (walk w CtxGuard omEmpty body [])
   where
     evaluated m = match m.mentionPosition
       AtDeref => True
       AtStore => True
       AtGuard => False
       AtDelay => False
+
+-- ── what a module's importers read by storing its definitions ───────────────
+
+-- A definition without parameters of the module, by owner and method, before its sites
+-- are solved; and each impl's word with its interface's key and the methods it defines.
+export data StoredDefs = StoredDefs {
+  sdsDefs : List (String, String, List InitMention),
+  sdsImpls : List (String, String, OrdMap Unit),
+}
+
+-- Whether [decls] hold a definition a use evaluates with no argument (I6), or an impl,
+-- which inherits its interface's default bodies.
+storesDefinition : OrdMap Unit -> List Decl -> Bool
+storesDefinition constrained = any storesHere
+  where
+    storesHere (DAttrib _ d) = storesHere d
+    storesHere (DFunDef _ n [] _ _ _) = omHasKey n constrained
+    storesHere (DLetGroup _ binds) =
+      any
+        (b => match b
+          LetBind n clauses _ _ =>
+            omHasKey n constrained && any isNullaryClause clauses)
+        binds
+    storesHere (DImpl { implOrigin = _ }) = True
+    storesHere (DInterface { methods, ifaceOrigin = _ }) =
+      any
+        (m => match m
+          IfaceMethod _ _ (Some (MethodDefault clauses)) _ =>
+            any isNullaryClause clauses
+          IfaceMethod _ _ None _ => False)
+        methods
+    storesHere _ = False
+
+-- The definitions of a module that its importers' initialisation can evaluate by storing
+-- them.
+export
+storedDefsOf : InitInputs -> StoredDefs
+storedDefsOf inputs =
+  let raw = rawNodes inputs.iiDecls
+  let w = InitWalk {
+    iwInputs = inputs,
+    iwTop = fold addTop omEmpty raw,
+    iwImplSets = omEmpty,
+    iwSetOfKey = omEmpty,
+    iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
+    iwForImporters = True,
+  }
+  let defs owner clauses =
+    flatMap
+      (c =>
+        if isEmptyL c.rcParams then
+          [(owner, c.rcName, evaluatedMentions w c.rcBody)]
+        else
+          [])
+      clauses
+  let impls = filter (n => n.rnodeKind == ImplNode) raw
+  let bindings =
+    filter
+      (n =>
+        n.rnodeKind /= ImplNode && omHasKey n.rnodeName inputs.iiConstrained)
+      raw
+  let written =
+    flatMap
+        (n => defs (valueOwner inputs.iiModule n.rnodeName) n.rnodeBodies)
+        bindings
+      ++ flatMap (n => defs n.rnodeWord n.rnodeBodies) impls
+      ++ flatMap
+        ((key, clauses) => defs (defaultOwner key) clauses)
+        (M.entries (localDefaults inputs.iiDecls omEmpty))
+  StoredDefs {
+    sdsDefs = filter ((_, _, ms) => isNonEmptyL ms) written,
+    sdsImpls =
+      map
+        (n => (
+          n.rnodeWord,
+          n.rnodeKey,
+          omFromNames (map (c => c.rcName) n.rnodeBodies) omEmpty,
+        ))
+        impls,
+  }
+  where
+    addTop acc n =
+      if n.rnodeKind == ImplNode then
+        acc
+      else
+        omInsert n.rnodeName n.rnodeArity acc
+
+-- [facts]' table with the rows of module [mid], whose definitions are [defs] and whose
+-- sites [solved] answers for.  An impl's row for a method it inherits is its interface's
+-- default's at the impl's own dictionary.
+export
+storeRowsOf : String ->
+  (EvId -> Option (List Route)) ->
+  StoredFacts ->
+  StoredDefs ->
+  StoredTable
+storeRowsOf mid solved facts defs =
+  let written =
+    map
+      ((owner, method, ms) => StoredDef {
+        sdOwner = owner,
+        sdMethod = method,
+        sdReads = map (storedReadOf solved) ms,
+      })
+      defs.sdsDefs
+  let defaults =
+    fold
+      (acc d => addSteps d.sdOwner [d.sdMethod] acc)
+      omEmpty
+      (filter (d => d.sdMethod /= "") written)
+  let inherited =
+    flatMap
+      ((word, key, defined) =>
+        let owner = defaultOwner key
+        let methods =
+          omFromNames
+            (optionOr [] (omLookup owner defaults)
+              ++ map (r => r.srMethod) (defaultRowsOf key facts.sfTable))
+            omEmpty
+        filterMap
+          (m =>
+            if omHasKey m defined then
+              None
+            else
+              Some StoredDef {
+                sdOwner = word,
+                sdMethod = m,
+                sdReads = [
+                  StoredRead {
+                    sdUse = StoredOf owner m,
+                    sdStored = True,
+                    sdRoutes = [RNone],
+                  },
+                ],
+              })
+          (M.keys methods))
+      defs.sdsImpls
+  match written ++ inherited
+    [] => facts.sfTable
+    all => storeModule mid facts.sfAdmits facts.sfDeclares all facts.sfTable
+
+storedReadOf : (EvId -> Option (List Route)) -> InitMention -> StoredRead
+storedReadOf solved m =
+  let (use, stored) = match (m.mentionPosition, m.mentionUse)
+    (AtStore, UseMethod def) => (StoredMethod def, True)
+    (AtStore, UseCallee (Some owner)) => (StoredOf owner "", True)
+    _ => (StoredMethod "", False)
+  StoredRead {
+    sdUse = use,
+    sdStored = stored,
+    sdRoutes =
+      optionOr
+        [RNone]
+        (do
+          ev <- m.mentionSite
+          solved ev),
+  }
 
 -- ── the walk ─────────────────────────────────────────────────────────────────
 
@@ -1579,7 +1893,7 @@ mention t k p = InitMention {
   mentionKind = k,
   mentionPosition = p,
   mentionSite = None,
-  mentionDef = "",
+  mentionUse = UseTarget,
 }
 
 -- A plain name: a local binder reaches nothing, a top-level binding is a node, and any
@@ -1592,18 +1906,38 @@ nameRef : InitWalk ->
   List InitMention
 nameRef w ctx bound n acc
   | omHasKey n bound = acc
-  | omHasKey n w.iwTop = mention n ByName (namePos ctx) :: acc
+  | omHasKey n w.iwTop = topRef w ctx n None acc
   | otherwise =
     let pos = namePos ctx
     let viaMethod = match methodKeys w n
       Some keys =>
         dispatchTo
           w
-          { prototype ByDispatch pos None | mentionDef = lastSegment n }
+          { prototype ByDispatch pos None |
+            mentionUse = UseMethod (methodOf w n),
+          }
           keys
           acc
       None => acc
     viaMethod
+
+-- The top-level binding [n] of the module.  For the module's importers it is a use of the
+-- dictionaries it is handed, and none when it takes none.
+topRef : InitWalk ->
+  WalkCtx ->
+  String ->
+  Option EvId ->
+  List InitMention ->
+  List InitMention
+topRef w ctx n site acc
+  | not w.iwForImporters = mention n ByName (namePos ctx) :: acc
+  | omHasKey n w.iwInputs.iiConstrained =
+    let owner = valueOwner w.iwInputs.iiModule n
+    { prototype ByDispatch (namePos ctx) site |
+        mentionUse = UseCallee (Some owner),
+      }
+      :: acc
+  | otherwise = acc
 
 -- A constrained call (`EDictAt`, or the id-less `EDictApp` with no [site]): a local
 -- callee is a node; another reaches the local impls of its constraints' dispatch
@@ -1617,10 +1951,14 @@ dictRef : InitWalk ->
   List InitMention
 dictRef w ctx bound n site acc
   | omHasKey n bound = acc
-  | omHasKey n w.iwTop = mention n ByName (namePos ctx) :: acc
+  | omHasKey n w.iwTop = topRef w ctx n site acc
   | otherwise =
     let pos = namePos ctx
-    let proto = prototype ByDispatch pos site
+    let proto = match pos
+      AtStore => { prototype ByDispatch pos site |
+        mentionUse = UseCallee (w.iwInputs.iiCalleeOwner n),
+      }
+      _ => prototype ByDispatch pos site
     let viaDict = match omLookup n w.iwInputs.iiCalleeIfaces
       Some keys => dispatchTo w proto keys acc
       None => toEvery w proto acc
@@ -1640,10 +1978,11 @@ methodRef w ctx bound m site acc =
   let pos = namePos ctx
   let asName =
     if omHasKey m w.iwTop && not (omHasKey m bound) then
-      mention m ByName pos :: acc
+      topRef w ctx m None acc
     else
       acc
-  let proto = { prototype ByDispatch pos site | mentionDef = lastSegment m }
+  let proto =
+    { prototype ByDispatch pos site | mentionUse = UseMethod (methodOf w m) }
   match methodKeys w m
     Some keys => dispatchTo w proto keys asName
     None => toEvery w proto asName
@@ -1674,10 +2013,14 @@ operatorRef w ctx site (Some m) acc = match methodKeys w m
     dispatchTo w (prototype ByOperator (namePos (evalCtx ctx)) site) keys acc
   None => acc
 
+-- The method the spelling [n] names, as its interface declares it.
+methodOf : InitWalk -> String -> String
+methodOf w n = lastSegment (w.iwInputs.iiMethodOrigin n)
+
 methodKeys : InitWalk -> String -> Option (List String)
 methodKeys w n =
   let table = w.iwInputs.iiMethodIfaces
-  let bare = bareSpelling n
+  let bare = bareSpelling (w.iwInputs.iiMethodOrigin n)
   match omLookup bare table
     Some keys => Some keys
     None => match last (split "." bare)
@@ -1692,7 +2035,7 @@ prototype kind pos site = InitMention {
   mentionKind = kind,
   mentionPosition = pos,
   mentionSite = site,
-  mentionDef = "",
+  mentionUse = UseNothing,
 }
 
 -- The local impls a site dispatching on [keys] reaches: for each key, the impls of every
@@ -1704,7 +2047,9 @@ dispatchTo : InitWalk ->
   List InitMention ->
   List InitMention
 dispatchTo w proto keys acc =
-  if omSize w.iwImplSets == 0 then
+  if w.iwForImporters then
+    proto :: acc
+  else if omSize w.iwImplSets == 0 then
     acc
   else
     fold (acc2 key => dispatchKey w proto key acc2) acc keys
@@ -1740,6 +2085,7 @@ dispatchKey w proto key acc = match knownIface key
 
 toEvery : InitWalk -> InitMention -> List InitMention -> List InitMention
 toEvery w proto acc
+  | w.iwForImporters = proto :: acc
   | omSize w.iwImplSets == 0 = acc
   | otherwise = { proto | mentionTarget = everyImpl } :: acc
 

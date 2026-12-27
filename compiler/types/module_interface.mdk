@@ -74,6 +74,7 @@ import types.effect_rows.{EffRow}
 import types.repr.{IfaceRef, Mono, VecObl}
 import types.route_key.{EvIndex, evidenceLookup, ifaceWordOf, replaceEntryIn}
 import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
+import types.stored_reads.{StoredRow, addStored, storedRowsOf}
 import types.tc_types.{
   qualRows, qualPrepend, GraphCtx(..), CrossRun(..), GraphRun(..),
   GrantState(..), ModuleCtx(..), ModuleCells(..), ExportBinding(..),
@@ -259,6 +260,9 @@ public export data ModuleInterface = ModuleInterface {
   miTopIds : List (String, List Int),
   miMethodGrants : List (String, MethodGrant),
   miSticky : List (String, TcDiag),
+  -- What storing the module's definitions without parameters reads of their
+  -- dictionaries, private ones' rows included: a re-export or an impl can carry them.
+  miStoredReads : List StoredRow,
   miInvocationView : PublishedInvocationView,
   miTrees : Option ModuleTrees,
 }
@@ -456,6 +460,8 @@ freezeModuleInterface key serial row exports private before mctx trees served =
     miMethodGrants =
       M.entries (M.difference after.mrMethodGrants before.mrMethodGrants),
     miSticky = newPrefix after.mrSticky before.mrSticky,
+    miStoredReads =
+      storedRowsOf key.mkModule mctx.mcGraph.crossRun.storedReadsRef.value,
     miInvocationView =
       if served then
         publishInvocationView (invocationViewOf mctx)
@@ -769,6 +775,7 @@ applyModuleInterface g mi =
     qualPrepend
       (zonkObls mi.miSchemeOblsQual)
       c.crossModuleSchemeOblsQualRef.value
+  c.storedReadsRef := addStored mi.miStoredReads c.storedReadsRef.value
   r.ctorExistentialsRef :=
     insertIds mi.miExistentials r.ctorExistentialsRef.value
   r.patternAuthIdsRef := insertIds mi.miPatternAuth r.patternAuthIdsRef.value
