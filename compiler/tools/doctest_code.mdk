@@ -8,7 +8,7 @@ import frontend.lexer.{collectComments}
 import frontend.ast.{Loc(..)}
 import list.{drop, sortOn, takeWhile, zip}
 import string.{
-  chars, contains, fromChars, join, lines, repeat, split, trimAscii
+  chars, contains, fromChars, indexOf, join, lines, repeat, split, trimAscii
 }
 import tools.doctest.{Example, exampleInput, exampleLine, extractExamples}
 import tools.name_places.{NamePlace, placedIdentifiers}
@@ -74,8 +74,29 @@ export
 doctestTokens : List String -> List Tok
 doctestTokens sources =
   flatMap
-    (source => filter (t => t.tkText /= doctestHost) (identifierTokens source))
+    (source =>
+      let (above, text) = belowBlank source
+      identifierTokens text
+        |> filter (t => t.tkText /= doctestHost)
+        |> map (lowerTok above))
     sources
+
+-- A source of `doctestSources` without the empty lines above its head, and how many
+-- they are.  Reading them for each example costs the examples times the lines.
+export
+belowBlank : String -> (Int, String)
+belowBlank source =
+  let above = optionOr 0 (indexOf doctestHost source)
+  (above, stringSlice above (stringLength source) source)
+
+-- A token [above] lines further down.
+export
+lowerTok : Int -> Tok -> Tok
+lowerTok above t = Tok { t | tkLoc = lowerLoc above t.tkLoc }
+
+lowerLoc : Int -> Loc -> Loc
+lowerLoc above (Loc file line col endLine endCol) =
+  Loc file (line + above) col (endLine + above) endCol
 
 {- | The identifiers of [src] that are code, in source order: its tokens, and those of
    its doctests. -}
@@ -89,14 +110,24 @@ export
 placedCode : String -> List (Tok, NamePlace)
 placedCode src =
   placedIdentifiers src
-    ++ filter
-      ((t, _) => t.tkText /= doctestHost)
-      (flatMap placedIdentifiers (doctestSources src))
+    ++ flatMap
+      (source =>
+        let (above, text) = belowBlank source
+        placedIdentifiers text
+          |> filter ((t, _) => t.tkText /= doctestHost)
+          |> map ((t, place) => (lowerTok above t, place)))
+      (doctestSources src)
 
 {- | `recordHeads` of [src] and of its doctests. -}
 export
 codeRecordHeads : String -> List (Loc, Loc)
-codeRecordHeads src = flatMap recordHeads (src :: doctestSources src)
+codeRecordHeads src =
+  let headsIn source =
+    let (above, text) = belowBlank source
+    map
+      ((label, head) => (lowerLoc above label, lowerLoc above head))
+      (recordHeads text)
+  recordHeads src ++ flatMap headsIn (doctestSources src)
 
 {- | The identifier tokens [tokens] of a source with those of its doctests, [examples],
    among them. -}
