@@ -16,7 +16,7 @@ import eval.eval.{
 }
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
-  exampleLine, synthBinderName
+  exampleLines, exampleNamed, synthBinderName
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
@@ -154,9 +154,17 @@ renderOneExample : ExampleEnv ->
   <IO> Result String String
 renderOneExample _ (Err synthMsg) _ _ = Err synthMsg
 renderOneExample env (Ok _) i ex =
-  match omLookup (intToString (exampleLine ex)) env.refused
-    Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
-    None => match lookupBinding (synthBinderName i) env.bindings
+  -- An error is under the line it is on, and an example of several lines has
+  -- one under any of them.
+  let refusals =
+    filterMap
+      (line => omLookup (intToString line) env.refused)
+      (exampleLines ex)
+  match refusals
+    msg :: _ =>
+      Err
+        "could not evaluate: \{exampleLabel ex}: \{exampleNamed (synthBinderName i) msg}"
+    [] => match lookupBinding (synthBinderName i) env.bindings
       None => Err ("could not evaluate: " ++ exampleLabel ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 

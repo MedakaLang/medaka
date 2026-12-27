@@ -23,6 +23,7 @@ import tools.agent_explain.{
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
 import tools.mcp_schema.{objectSchema, property}
+import tools.target_gate.{entryTargetRefusal}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
   ImplHead(..), InstanceFacts(..), InterfaceId(..), MethodBody(..),
@@ -91,7 +92,8 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
         Ok (match (answers, at)
           ([answer], _) => answer
           (_, ByColumn _) => missing file line at []
-          (_, BySymbol token) => several token columns answers)
+          (_, BySymbol token | Nearest token _) =>
+            several token columns answers)
   _ =>
     Err
       "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
@@ -106,12 +108,14 @@ saysWhere args = match (intField "col" args, fieldStr "symbol" args)
 
 -- Two ways to say where on a line, neither a failure of the other.
 -- lint-disable-next-line rule-clone-type
-data At = ByColumn Int | BySymbol String
+data At = ByColumn Int | BySymbol String | Nearest String Int
 
 atOf : Json -> Result String At
 atOf args = match (intField "col" args, fieldStr "symbol" args)
   (Some col, None | Some "") => Ok (ByColumn col)
   (None, Some token) if token /= "" => Ok (BySymbol token)
+  -- With both, the name decides and the column chooses among its places.
+  (Some col, Some token) => Ok (Nearest token col)
   _ =>
     Err
       "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"
@@ -147,7 +151,22 @@ tokensOnLine index tokens line =
 columnsAt : SourceIndex -> List Tok -> Int -> At -> List Int
 columnsAt index _ line (ByColumn col) =
   option [] (_ => [col]) (utf16PositionToOffset index line col)
-columnsAt index tokens line (BySymbol token) =
+columnsAt index tokens line (BySymbol token) = columnsOf index tokens line token
+columnsAt index tokens line (Nearest token col) =
+  let named = columnsOf index tokens line token
+  match sortOn (at => abs (at - col)) named
+    nearest :: _ => [nearest]
+    [] => option [] (_ => [col]) (utf16PositionToOffset index line col)
+
+-- Whether [token] is a token of line [line] of [src], a name or not.
+export
+isTokenOnLine : String -> Int -> String -> Bool
+isTokenOnLine src line token =
+  not (isEmpty (columnsOf (indexSource src) (tokensOf src) line token))
+
+-- The columns of the token [token] on a line.
+columnsOf : SourceIndex -> List Tok -> Int -> String -> List Int
+columnsOf index tokens line token =
   map fst (filter ((_, text) => text == token) (tokensOnLine index tokens line))
 
 -- The token at a column, or the one that ends there; a column in no token is itself.
@@ -170,6 +189,8 @@ data Checked = Checked {
   -- the errors of the file asked about, with its text
   ckErrors : List Diag,
   ckText : String,
+  -- the refusals of the project's target profile, of a program with no error
+  ckRefused : Int,
 }
 
 -- One check of [file] from source, traced, as `medaka check` runs it.
@@ -191,6 +212,11 @@ check runtimeSrc coreSrc stdlibDir file =
           let own = errorsOf triple
           (src, own, all - length own)
         None => ("", [], 0)
+  -- `medaka check` judges a program with no error by its target, and so does this.
+  let refused = match drive
+    Some judged if not rejected =>
+      length (entryTargetRefusal runtimeSrc coreSrc file judged.cdPaths judged)
+    _ => 0
   Checked {
     ckObserved = Observation {
       obSites = andThen entry (sitesOf !record),
@@ -202,6 +228,7 @@ check runtimeSrc coreSrc stdlibDir file =
           ++ option [] (d => d.cdPaths) drive,
     ckErrors = errors,
     ckText = text,
+    ckRefused = refused,
   }
 
 -- The dispatches of the module [id], or `None` where the check recorded nothing of it.
@@ -216,7 +243,7 @@ missing : String -> Int -> At -> List (Int, String) -> (String, Json)
 missing file line at tokens =
   let what = match at
     ByColumn col => "position \{line + 1}:\{col}"
-    BySymbol token => "token `\{token}` on line \{line + 1}"
+    BySymbol token | Nearest token _ => "token `\{token}` on line \{line + 1}"
   let reason = "'\{file}' has no \{what}"
   let onLine =
     joinedOr "none" ", " (map ((col, text) => "`\{text}` (col \{col})") tokens)
@@ -289,13 +316,16 @@ answerAt checked index tokens file line col =
         )
       NoDispatch =>
         let others = dispatchesOnLine checked index line
+        let (refusedLines, refusedFields) = refusalNote checked
         refusal
           "no_dispatch"
           "no interface method, operator or literal is dispatched at \{line + 1}:\{col}, in a program without errors"
-          ["On this line: \{joinedOr "none" ", " (map fst others)}."]
-          [("dispatchesOnLine", jArray (map snd others))]
+          ("On this line: \{joinedOr "none" ", " (map fst others)}."
+            :: refusedLines)
+          (("dispatchesOnLine", jArray (map snd others)) :: refusedFields)
       NotKnown beside count =>
         let sources = sourcesFor checked beside
+        let (refusedLines, refusedFields) = refusalNote checked
         let shown = match beside
           [] => []
           _ =>
@@ -304,8 +334,9 @@ answerAt checked index tokens file line col =
         refusal
           "not_known"
           "no dispatch was recorded at \{line + 1}:\{col} itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and \{counted count "use" "uses"} of this module may belong to this one"
-          shown
-          (listField "possible" (map (findingJson index sources) beside))
+          (shown ++ refusedLines)
+          (listField "possible" (map (findingJson index sources) beside)
+            ++ refusedFields)
       ErrorsHide =>
         let (lines, fields) = errorPart checked place
         refusal
@@ -390,11 +421,18 @@ dispatchTable stdlibDir checked index file line =
             ]
           else
             [])
+      let (errorLines, errorFields) = errorNote checked
+      let (refusalLines, refusalFields) = refusalNote checked
+      let decided =
+        if isEmpty errorLines then ", as the typechecker decided them" else ""
       (
         join
           "\n"
-          ("\{counted (length chosen) "dispatch" "dispatches"} \{scope}, as the typechecker decided them."
-            :: flatMap (findingLines index sources) shown ++ notes),
+          ("\{counted (length chosen) "dispatch" "dispatches"} \{scope}\{decided}."
+            :: errorLines
+              ++ refusalLines
+              ++ flatMap (findingLines index sources) shown
+              ++ notes),
         jObject
           ([
               ("answer", JString "dispatches"),
@@ -404,7 +442,9 @@ dispatchTable stdlibDir checked index file line =
             ++ (if isEmpty library then
               []
             else
-              [("libraryAlone", JInt (length library))])),
+              [("libraryAlone", JInt (length library))])
+            ++ errorFields
+            ++ refusalFields),
       )
 
 -- Whether the library alone answers a dispatch: an operation of the target, or a
@@ -466,22 +506,53 @@ listField : String -> List Json -> List (String, Json)
 listField _ [] = []
 listField name items = [(name, jArray items)]
 
--- What a program with errors adds to an answer: why evidence is held back, and the
--- errors reported over the place.
-errorPart : Checked -> Place -> (List String, List (String, Json))
-errorPart checked place =
+-- What a program with errors adds to any answer: that it has them, and why
+-- evidence is held back.  Nothing for a program that checks.
+errorNote : Checked -> (List String, List (String, Json))
+errorNote checked =
   if checked.ckObserved.obErrors == 0 then
     ([], [])
   else
     let reason =
       "the program has \{counted checked.ckObserved.obErrors "error" "errors"}, and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors"
+    (
+      ["Note: \{reason}."],
+      [
+        ("errorCount", JInt checked.ckObserved.obErrors),
+        ("withheldBecause", JString reason),
+      ],
+    )
+
+-- What a program the target profile refuses adds to any answer.  Its types and
+-- dispatches are those of a program with no error, so nothing is held back, and
+-- `medaka check` exits 1 on it all the same.
+refusalNote : Checked -> (List String, List (String, Json))
+refusalNote checked =
+  if checked.ckRefused == 0 then
+    ([], [])
+  else
+    let reason =
+      "the project's target profile refuses this program, so `medaka check` exits 1 on it with \{counted checked.ckRefused "error" "errors"} that medaka_check lists; what is given here is as the check decided it"
+    (
+      ["Note: \{reason}."],
+      [
+        ("targetRefusals", JInt checked.ckRefused),
+        ("refusedBecause", JString reason),
+      ],
+    )
+
+-- What a program with errors adds to an answer: why evidence is held back, and the
+-- errors reported over the place.
+errorPart : Checked -> Place -> (List String, List (String, Json))
+errorPart checked place =
+  if checked.ckObserved.obErrors == 0 then
+    refusalNote checked
+  else
+    let (note, fields) = errorNote checked
     let over = filter (errorCovers place) (flatMap eachPlace checked.ckErrors)
     (
-      "Note: \{reason}." :: map errorLine over,
-      [
-          ("errorCount", JInt checked.ckObserved.obErrors),
-          ("withheldBecause", JString reason),
-        ]
+      note ++ map errorLine over,
+      fields
         ++ (match over
           [] => []
           _ =>

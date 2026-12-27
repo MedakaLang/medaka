@@ -1761,6 +1761,135 @@ stdlibTypeAtReply dir request =
 test "mcp medaka_explain names a stdlib function for a server started in a project" =
   withScratchDir stdlibTypeAtRun
 
+-- What `medaka_explain` says of the place [place] of the `main.mdk` holding
+-- [source], in a project whose manifest is [manifest].
+explainSays : String ->
+  String ->
+  List (String, Json) ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+explainSays manifest source place needles dir =
+  let request = "\{dir}/refused.jsonl"
+  let main = "\{dir}/app/main.mdk"
+  let call =
+    coordinateCall
+      1
+      "medaka_explain"
+      (jObject (("file", JString main) :: place))
+  match (
+    makeDirAll "\{dir}/app",
+    writeOk "\{dir}/app/medaka.toml" manifest,
+    writeOk main source,
+    writeOk request (stringConcat [call, "\n"]),
+  )
+    (Ok _, Ok _, Ok _, Ok _) =>
+      let args =
+        ["-c", projectScript, "sh", "\{dir}/app", medakaBin (), request]
+      match boundedVerbSeconds 60 "sh" args
+        Err e => fail e
+        Ok (code, out, _) =>
+          if code /= 0 then
+            fail "medaka mcp exited \{intToString code}"
+          else
+            expectTextContainsAll
+              needles
+              (join "\n" (filterMap coordinateResponse (split "\n" out)))
+    _ => fail "could not stage the project"
+
+plainManifest : String
+plainManifest = "[package]\nname = \"app\"\n"
+
+-- `peek` does more than its row says, so `medaka check` refuses the file.
+overRow : String
+overRow =
+  """import fs.{readFile}
+
+peek : Unit -> <> Unit
+peek _ =
+  let _text = readFile "etc/x"
+  ()
+
+main = peek ()
+"""
+
+-- A type is read from an analysis that goes on past an error, so the tool has
+-- one for a file `medaka check` refuses.  The answer says the file is refused.
+test "mcp medaka_explain says so when the type it gives is of a file that does not check" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      overRow
+      [("line", JInt 8), ("symbol", JString "main")]
+      [
+        "main : Unit",
+        "the program has 1 error, so `medaka check` refuses it",
+      ])
+
+test "mcp medaka_explain says so as well when a name and a column name the place together" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      overRow
+      [("line", JInt 8), ("symbol", JString "peek"), ("col", JInt 7)]
+      [
+        "peek : Unit -> Unit",
+        "the program has 1 error, so `medaka check` refuses it",
+      ])
+
+-- An operator is not a name.  Asked about with a column, it is still the place:
+-- the column is not read as the name beside it, whose type would stand over the
+-- operator's dispatch.
+test "mcp medaka_explain gives an operator named with a column its dispatch, and no type of a name beside it" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      "main : <Stdout> Unit\nmain = println (1 + 2)\n"
+      [("line", JInt 2), ("symbol", JString "+"), ("col", JInt 8)]
+      ["{\"dispatch\":{\"answer\":\"dispatches\"", "\"name\":\"add\""])
+
+-- A program its target profile refuses has no error of its own: its types are
+-- those of the check, and `medaka check` exits 1 on it all the same.
+test "mcp medaka_explain says a program is refused by its target profile, beside a type or a dispatch" =
+  let source =
+    """import fs.{readFile}
+
+peek : Unit -> <FileRead> Int
+peek _ = match readFile "x"
+  Ok text => stringLength text
+  Err _ => 0
+
+main = println (peek ())
+"""
+  let manifest = "\{plainManifest}\n[target]\nprofile = \"wasmgc/edge\"\n"
+  let refused =
+    "the project's target profile refuses this program, so `medaka check` exits 1 on it with 1 error"
+  expectEach [
+    (
+      "a type alone",
+      withScratchDir
+        (explainSays
+          manifest
+          source
+          [("line", JInt 8), ("symbol", JString "peek")]
+          ["peek : Unit -> <FileRead> Int", refused]),
+    ),
+    (
+      "a dispatch",
+      withScratchDir
+        (explainSays
+          manifest
+          source
+          [("line", JInt 8), ("symbol", JString "println")]
+          ["Display Int", refused]),
+    ),
+    (
+      "every dispatch of the file",
+      withScratchDir
+        (explainSays manifest source [] ["\"answer\":\"dispatches\"", refused]),
+    ),
+  ]
+
 inlineHomeCalls : List (Int, String)
 inlineHomeCalls = [
   (2, """import util.{f}

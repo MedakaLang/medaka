@@ -61,7 +61,7 @@ import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, flushStores, newSession}
 import tools.mcp_dispatch.{
-  explainDescription, explainReply, explainSchema, saysWhere
+  explainDescription, explainReply, explainSchema, isTokenOnLine, saysWhere
 }
 import tools.change_check.{Toolchain(..)}
 import tools.agent_rename.{wordMentions}
@@ -1271,14 +1271,20 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
       (Some col, Some symbol) =>
         let nearest =
           head (sortOn (c => abs (c - col)) (symbolColumns src line symbol))
-        typeAtOneCol
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          path
-          src
-          line
-          (optionOr col nearest)
+        -- An operator or a literal of the line is the place asked about, and has
+        -- no type of a name: the column is not read as another place.
+        if isNone nearest && isTokenOnLine src line symbol then
+          NoNameThere
+            "`\{symbol}` on line \{intToString (line + 1)} of '\{path}' is not a name, so it has no type here."
+        else
+          typeAtOneCol
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            path
+            src
+            line
+            (optionOr col nearest)
       (None, None) =>
         TypeRefused
           (toolArgError
@@ -1411,10 +1417,24 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
   else match typeAt runtimeSrc coreSrc stdlibDir args
     TypeRefused reply => reply
     found =>
-      let dispatch = match explainReply runtimeSrc coreSrc stdlibDir args
+      let explained = explainReply runtimeSrc coreSrc stdlibDir args
+      let dispatch = match explained
         Ok (text, doc) if saysDispatch doc => Some (text, doc)
         _ => None
+      let (errors, refusals) = match explained
+        Ok (_, doc) => (countIn "errorCount" doc, countIn "targetRefusals" doc)
+        Err _ => (0, 0)
       match (found, dispatch)
+        -- The type is read from an analysis that goes on past an error, so it is
+        -- given for a file `medaka check` refuses: the answer says so.
+        (TypeIs ty, None) if errors > 0 =>
+          let note =
+            "Note: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, so `medaka check` refuses it, and a type given here is not one of a program that checks: an error can change a type anywhere. medaka_check lists the errors."
+          succeeded (PlainText "\{ty}\n\{note}")
+        (TypeIs ty, None) if refusals > 0 =>
+          let note =
+            "Note: the project's target profile refuses this program, so `medaka check` exits 1 on it with \{if refusals == 1 then "1 error" else "\{intToString refusals} errors"} that medaka_check lists. The type is as the check decided it."
+          succeeded (PlainText "\{ty}\n\{note}")
         (TypeIs ty, Some (text, doc)) =>
           succeeded
             (Worded
@@ -1423,12 +1443,32 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
         (TypeIs ty, None) => succeeded (PlainText ty)
         (NoNameThere _, Some (text, doc)) =>
           succeeded (Worded text (jObject [("dispatch", doc)]))
+        (NoNameThere why, None) if errors > 0 =>
+          succeeded
+            (PlainText
+              "\{why}\nNote: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, which medaka_check lists.")
+        (NoNameThere why, None) if refusals > 0 =>
+          succeeded
+            (PlainText
+              "\{why}\nNote: the project's target profile refuses this program, as medaka_check says.")
         (NoNameThere why, None) => succeeded (PlainText why)
         (TypeRefused reply, _) => reply
 
 -- What the type lookup found at a place.  [NoNameThere] says what names the line
 -- has: an operator or a literal is such a place, and may have a dispatch all the same.
 data TypeAt = TypeIs String | NoNameThere String | TypeRefused ToolReply
+
+-- The count a dispatch answer gives under [key], of the one place it is about
+-- or of the first of several.
+countIn : String -> Json -> Int
+countIn key doc =
+  let counted d = andThen (get key d) asInt
+  let places = option [] toList (andThen (get "matches" doc) asArray)
+  optionOr
+    0
+    (orElse
+      (counted doc)
+      (head (filterMap (place => andThen (get "result" place) counted) places)))
 
 saysDispatch : Json -> Bool
 saysDispatch doc =
