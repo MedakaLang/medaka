@@ -1879,6 +1879,44 @@ test "a container literal's entries take the type its one instance gives, before
       ["(1, 1, [1, 0])", "([\"cfg/x\"], [], [\"cfg/y\"])"],
   ]
 
+test "a container literal's entry that performs less than its slot's row, and an array literal's member, are stored at the slot wherever the literal is read against a type" = expectAll
+  [
+    expectCheckAccept (fixture "literal_function_slot_accept.mdk"),
+    expectVerbExitStartsWith
+      "run"
+      [fixture "literal_function_slot_accept.mdk"]
+      0
+      "called\nabsent\nSome (Ok \"cfg/x\")\n[Ok \"cfg/y\"]\n3\n[1, 1]\neach\n(3, 1, 2, 2)\ncalled\n",
+  ]
+
+test "a value that exists already and holds a function beside a cell meets a declared type whose function slot has a wider row" = expectAll
+  [
+    expectCheckAccept (fixture "function_slot_beside_cell_accept.mdk"),
+    expectVerbExitStartsWith
+      "run"
+      [fixture "function_slot_beside_cell_accept.mdk"]
+      0
+      "1\n1\n1\n2\nloud\nloud\n5\n42\n1\n",
+  ]
+
+test "an entry that performs more than its slot's row is not reported as a missing instance" =
+  expectRefusedWithout "no impl of" (fixture "literal_function_slot_reject.mdk")
+
+test "an entry that performs more than its slot's row, and an array literal's member outside its bound, are refused where they are written" = expectCheckReject
+  (fixture "literal_function_slot_reject.mdk")
+  [
+    "literal_function_slot_reject.mdk:18:49: performs <FileRead> where only <Stdout> is allowed",
+    "literal_function_slot_reject.mdk:21:15: performs <FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+    "literal_function_slot_reject.mdk:24:14: performs <FileRead> where only <FileRead \"cfg/*\"> is allowed",
+    "literal_function_slot_reject.mdk:27:21: `outside` reaches \"etc/x\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_function_slot_reject.mdk:30:12: `unbound` reaches the whole domain where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_function_slot_reject.mdk:33:23: `nested` reaches \"etc/b\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_function_slot_reject.mdk:36:10: performs <FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+    "literal_function_slot_reject.mdk:45:56: performs <FileRead> where only <Stdout> is allowed",
+    "literal_function_slot_reject.mdk:48:25: `given` reaches \"etc/x\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_function_slot_reject.mdk:51:21: performs <FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+  ]
+
 test "a container literal beside a variable with no type yet commits to no instance" =
   expectVerbExitStartsWith
     "run"

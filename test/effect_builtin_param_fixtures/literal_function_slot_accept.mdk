@@ -1,0 +1,89 @@
+-- A container literal whose declared slot is a function: an entry that
+-- performs less than the slot's row is stored at the slot's type, as a member
+-- of a list is.  An array literal gives its members their slot as a list does.
+-- Both hold wherever a new value is read against a type: a signature's
+-- result, an argument, a constructor's argument, a member, a branch.
+import map.{Map, get}
+
+type C = String @FileRead "cfg/*"
+
+type Loud = String -> <Stdout> Unit
+
+type Reader = String -> <FileRead "cfg/*"> Result String String
+
+quiet : String -> Unit
+quiet _ = ()
+
+still : String -> Result String String
+still s = Ok s
+
+handlers : Map Int Loud
+handlers = Map { 1 => quiet }
+
+mixed : Map Int Loud
+mixed = Map { 1 => quiet, 2 => println }
+
+readers : Map Int Reader
+readers = Map { 1 => still }
+
+listed : List Reader
+listed = [still]
+
+one : C
+one = "cfg/b"
+
+names : Array C
+names = [|"cfg/a", one, "cfg/" ++ "c"|]
+
+rows : Array (List C)
+rows = [|["cfg/a"], [one]|]
+
+loudly : Array Loud
+loudly = [|quiet, println|]
+
+hushed : Array Loud
+hushed = [|quiet|]
+
+asked : Array (C -> <FileRead "cfg/*"> Result String String)
+asked = [|s => readFile s|]
+
+count : Map Int Loud -> Int
+count _ = 1
+
+sized : Array C -> Int
+sized xs = length xs
+
+passed : Int
+passed = count Map { 1 => quiet } + sized [|"cfg/a", one|]
+
+wrapped : Option (Map Int Loud)
+wrapped = Some Map { 1 => quiet }
+
+paired : (Int, Map Int Loud, Array C)
+paired = (1, Map { 1 => quiet }, [|"cfg/a"|])
+
+members : List (Map Int Loud)
+members = [Map { 1 => quiet }, Map { 2 => println }]
+
+chosen : Bool -> Map Int Loud
+chosen yes = if yes then Map { 1 => quiet } else Map { 1 => println }
+
+deep : Array (Array C)
+deep = [|[|"cfg/a"|], [|one|]|]
+
+call : Option Loud -> <Stdout> Unit
+call (Some f) = f "called"
+call None = println "absent"
+
+main =
+  call (get 1 handlers)
+  call (get 2 mixed)
+  call (get 3 mixed)
+  println (debug (map (f => f "cfg/x") (get 1 readers)))
+  println (debug (map (f => f "cfg/y") listed))
+  println (debug (length names))
+  println (debug (map length (toList rows)))
+  each (f => f "each") loudly
+  each (f => f "hushed") hushed
+  println (debug (passed, length asked, length members, length deep))
+  call (get 1 (chosen False))

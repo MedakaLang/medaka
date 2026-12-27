@@ -65,6 +65,7 @@ flowTypedAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> (FieldAssign, 
 forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
 functionScheme : Scheme -> Bool
+givesSlots : Mono -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 headsLeaveRoom : Option (Option Int) -> Map String (List HeadRows) -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
@@ -88,6 +89,7 @@ inferArmGuards : TcEnv -> List Guard -> TcEnv
 inferArmOpening : TcEnv -> Option Mono -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArms : TcEnv -> Option Mono -> Expr -> Mono -> List Arm -> List (Option Loc, Mono)
 inferArrayLit : TcEnv -> List Expr -> Mono
+inferArrayLitAt : TcEnv -> List Expr -> Mono -> Mono
 inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
 inferBindingChecked : Bool -> TcEnv -> Option Mono -> List Pat -> Expr -> (Mono, EffRow)
 inferBinop : DynCtx -> String -> Mono -> Mono -> Mono

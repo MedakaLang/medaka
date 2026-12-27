@@ -891,7 +891,8 @@ quantified one would let that one out of its scheme
 
 **At a container literal.** `Name { … }` is `fromEntries [ … ]` pinned to the
 container `Name`. Where the literal is read against a type that writes a
-qualifier (`m : Map Int (String @"cfg/*")`), the container's type is known
+qualifier (`m : Map Int (String @"cfg/*")`) or has a function in a slot
+(`m : Map Int (String -> <Stdout> Unit)`), the container's type is known
 before the entries are, and determination runs there over the one goal the
 builder poses, `FromEntries (Map Int (String @"cfg/*")) e`. No commit binds a
 variable of the type the literal is read against, and `e`, which nothing else
