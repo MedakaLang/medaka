@@ -1,6 +1,6 @@
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
-import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.parse_failures.{parseFailureDiags}
 import backend.core_validate.{validateForEmission, coreDefectMessage}
 import backend.emit_target.{Backend(..)}
 import driver.main_autoprint.{executedMainInputs, executedMainRequirement}
@@ -91,7 +91,6 @@ import frontend.parser.{
   parseLocatedResult,
   parseLocated,
   ParseError,
-  parseErrorDiagnostic,
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
@@ -831,10 +830,7 @@ emitDiagnostics json =
 -- Parse error: single located diagnostic (mirrors medaka_cli runCheckJsonCmd).
 emitParseError : String -> String -> ParseError -> <IO> Unit
 emitParseError entry src pe =
-  emitDiagnostics
-    (cjAllToJson [
-      (entry, src, [parseDiagnosticToDiag entry (parseErrorDiagnostic pe)]),
-    ])
+  emitDiagnostics (cjAllToJson [(entry, src, parseFailureDiags entry src pe)])
 
 -- A failed stdlib read becomes a single diagnostic too (never a trap).
 emitLoadFail : String -> String -> <IO> Unit

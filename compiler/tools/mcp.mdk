@@ -14,6 +14,7 @@ import frontend.syntax_source.{syntaxSourceText}
 import tools.syntax_queries.{symbolsFromRecovered, jPosition}
 import tools.lsp_diagnostics.{diagnosticJsonOr}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.parse_failures.{parseFailureDiags}
 import frontend.recovery_result.{
   SourceExtent(..), InvalidReason(..), RecoveryStop(..),
   RecoveryCompleteness(..), invalidExtent, invalidReason, invalidRegions,
@@ -101,7 +102,6 @@ import driver.diagnostics.{
   messageText,
   cjAllToJson,
   cjFileEntry,
-  parseErrDiag,
   diagIsError,
   Diag(..),
 }
@@ -2411,7 +2411,8 @@ testFileReport : String ->
   <IO> Json
 testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
   let outcome = match parseResult tsrc
-    Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
+    Err err =>
+      Err (TestDiagnosticError [(path, tsrc, parseFailureDiags path tsrc err)])
     Ok decls =>
       let roots = targetSearchRoots stdlibDir path
       let moduleId = singleRootId roots path

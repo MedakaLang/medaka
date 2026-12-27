@@ -1,10 +1,11 @@
 # META
-source_lines=4435
+source_lines=4458
 stages=DESUGAR,MARK
 # SOURCE
 import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.parse_failures.{parseFailureDiags}
 import driver.main_autoprint.{executedMainInputs}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
@@ -1160,6 +1161,7 @@ rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
+rejectedCtorSpelling (AbstractCtorImport n _ _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
 rejectedCtorSpelling _ = []
@@ -1915,6 +1917,20 @@ loadErrorDiag _ tsrc target le = match loadErrorSite target le
     (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
   None => (target, tsrc, mkDiag SevError RModuleLoad (loadErrorMessage le) None)
 
+-- `loadErrorDiag` for a surface that lists every error of a file: a module that
+-- does not parse has one for each declaration that does not.
+export
+loadErrorDiags : Option String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> (String, String, List Diag)
+loadErrorDiags _ _ _ (LoadParseFailed mpath msrc pe) =
+  (mpath, msrc, parseFailureDiags mpath msrc pe)
+loadErrorDiags stdlibDir tsrc target le =
+  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
+  (file, src, [d])
+
 -- A target the entry read refused, as `readTargetE` gives the reason:
 -- `R-FILE-NOT-UTF8` for a file that exists but is not UTF-8 text, else
 -- `R-FILE-NOT-FOUND`.
@@ -1938,8 +1954,14 @@ ppDiagOrBare render d = render d
 export
 loadErrorText : Option String -> String -> String -> LoadError -> <IO> String
 loadErrorText stdlibDir tsrc target le =
-  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
-  ppDiagOrBare (ppDiagCliSrc src file) d
+  let (file, src, ds) = loadErrorDiags stdlibDir tsrc target le
+  ppDiagsOrBare src file ds
+
+-- The errors [ds] of one file as the command line prints them.
+export
+ppDiagsOrBare : String -> String -> List Diag -> String
+ppDiagsOrBare src file ds =
+  joinNl (map (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) file)) ds)
 
 -- ── project analysis ────────────────────────────────────────────────────────
 --
@@ -2198,8 +2220,9 @@ projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   <IO | e> ProjectAnalysis
 -- Dependency errors keep the destination file and the exact located parser error.
-projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
-  failedAnalysis (appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
+projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath msrc pe)) =
+  failedAnalysis
+    (appendStale staleRef [(mpath, parseFailureDiags mpath msrc pe)])
 -- Every other fault is `check`'s reading of it: a cycle or test-module import
 -- belongs to the importing module, as an unknown module does.
 -- The entry's source is the last one that parsed, which is what the loader read.
@@ -4095,12 +4118,12 @@ readFileSafe path =
     Some src => src
     None => resultOr "" (readFile path)
 
--- The single located parse-error diagnostic, as the {"files":[...]} JSON string.
+-- The located parse errors of a file, as the {"files":[...]} JSON string.
 -- Uses the same serializer as other diagnostics, including typed edits.
 export
 cjParseErrJson : String -> String -> ParseError -> String
 cjParseErrJson target src e =
-  cjAllToJson [(target, src, [parseErrDiag target e])]
+  cjAllToJson [(target, src, parseFailureDiags target src e)]
 
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
@@ -4442,6 +4465,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
+(DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
@@ -4639,6 +4663,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorImport" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
@@ -4730,6 +4755,9 @@ withModulesHelp _ _ d = d
 (DFunDef false "loadErrorDiag" (PWild PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (ETuple (EVar "mpath") (EVar "msrc") (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))
 (DFunDef false "loadErrorDiag" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PAs "err" (PCon "LoadUnknownModule" (PVar "mid") (PVar "importer") (PVar "site")))) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "loc")) (EMatch (EVar "site") (arm (PCon "Some" (PTuple (PVar "isrc") (PVar "iloc"))) () (ETuple (EVar "importer") (EVar "isrc") (EApp (EVar "Some") (EVar "iloc")))) (arm (PCon "None") () (ETuple (EVar "target") (EVar "tsrc") (EVar "None"))))) (DoLet false false (PVar "projectRoot") (EApp (EApp (EVar "map") (EVar "findProjectRootOrSelf")) (EApp (EVar "entryDirectory") (EVar "file")))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "toList") (EVar "projectRoot")) (EApp (EVar "toList") (EVar "stdlibDir")))) (DoLet false false (PVar "decls") (EApp (EVar "parseLocated") (EVar "src"))) (DoLet false false (PVar "note") (EApp (EApp (EApp (EVar "nestedImportNote") (EVar "roots")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "help") (EApp (EApp (EApp (EVar "missingModuleHelp") (EVar "projectRoot")) (EVar "stdlibDir")) (EApp (EApp (EVar "importWritten") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "hint") (EMatch (EVar "help") (arm (PCon "Some" (PVar "text")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "availableModulesHint")) (EVar "stdlibDir"))))) (DoExpr (ETuple (EVar "file") (EVar "src") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "loadErrorMessage") (EVar "err")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))) (EVar "loc"))))))
 (DFunDef false "loadErrorDiag" (PWild (PVar "tsrc") (PVar "target") (PVar "le")) (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "target")) (EVar "le")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "e") (PVar "file") (PVar "fsrc") (PVar "loc"))) () (ETuple (EVar "file") (EApp (EApp (EVar "optionOr") (EVar "tsrc")) (EVar "fsrc")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "code")) (EVar "e")) (EVar "loc")))) (arm (PCon "None") () (ETuple (EVar "target") (EVar "tsrc") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EApp (EVar "loadErrorMessage") (EVar "le"))) (EVar "None"))))))
+(DTypeSig true "loadErrorDiags" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "loadErrorDiags" (PWild PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (ETuple (EVar "mpath") (EVar "msrc") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "mpath")) (EVar "msrc")) (EVar "pe"))))
+(DFunDef false "loadErrorDiags" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))
 (DTypeSig true "sourceReadDiag" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Diag"))))
 (DFunDef false "sourceReadDiag" ((PVar "target") (PCon "Some" (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RFileNotFound")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read file `")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EVar "None")))
 (DFunDef false "sourceReadDiag" ((PVar "target") (PCon "None")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RFileNotUtf8")) (EApp (EVar "sourceNotUtf8Message") (EVar "target"))) (EVar "None")))
@@ -4739,7 +4767,9 @@ withModulesHelp _ _ d = d
 (DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RTestModuleImport")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
+(DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "ds")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagsOrBare") (EVar "src")) (EVar "file")) (EVar "ds")))))
+(DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
+(DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))
 (DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plOwnership" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))) (field "plRead" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
 (DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrust" (TyCon "QueryTrust"))))) ())
 (DData Public "QueryTrust" () ((variant "TrustEvery" (ConPos)) (variant "TrustJudged" (ConPos (TyCon "String"))) (variant "TrustNamed" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClass")))) ())
@@ -4779,7 +4809,7 @@ withModulesHelp _ _ d = d
 (DTypeSig false "keyedLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyTuple (TyCon "JudgedLoad") (TyCon "ProjectAnalysis"))))))
 (DFunDef false "keyedLoad" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "staleRef") (EApp (EVar "newStale") (ELit LUnit))) (DoLet false false (PVar "wread") (EApp (EApp (EVar "wrappedReadFor") (EVar "load")) (EVar "staleRef"))) (DoLet false false (PVar "loaded") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (EFieldAccess (EVar "load") "plParse")) (EFieldAccess (EVar "load") "plParseCache")) (EVar "wread")) (EFieldAccess (EVar "load") "plEntry")) (EFieldAccess (EVar "load") "plRoots"))) (DoExpr (ETuple (EVar "loaded") (EApp (EApp (EApp (EApp (EVar "projectKeyedFromLoad") (EVar "exportsFor")) (EVar "query")) (EVar "staleRef")) (EFieldAccess (EVar "loaded") "jlResult"))))))
 (DTypeSig false "projectKeyedFromLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyEffect ("IO") (Some "e") (TyCon "ProjectAnalysis")))))))
-(DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") PWild (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))))))
+(DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "mpath")) (EVar "msrc")) (EVar "pe")))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "query") (PVar "staleRef") (PCon "Err" (PVar "le"))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "entrySrc") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "load") "plEntry")) (EUnOp "!" (EFieldAccess (EVar "load") "plCache"))))) (DoLet false false (PTuple (PVar "file") PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "last") (EFieldAccess (EVar "load") "plRoots"))) (EVar "entrySrc")) (EFieldAccess (EVar "load") "plEntry")) (EVar "le"))) (DoExpr (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "file") (EListLit (EVar "d")))))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PTuple (PVar "allowInternal") (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EVar "queryTrust") (EFieldAccess (EVar "query") "pqTrust")) (EVar "load")) (EVar "mods"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EVar "ownedInputs") (EVar "load")) (EVar "mods")) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDrive" (EApp (EApp (EVar "map") (ELam ((PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "checkDriveOf") (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (EVar "mods")) (EVar "resolved")) (EFieldAccess (EVar "front") "foReport")) (EFieldAccess (EVar "front") "foOutputs")))) (EFieldAccess (EVar "front") "foDriven"))) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
 (DTypeSig false "ownedInputs" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "DriveInputs")))))
@@ -5154,7 +5184,7 @@ withModulesHelp _ _ d = d
 (DTypeSig true "readFileSafe" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readFileSafe" ((PVar "path")) (EMatch (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "loadedSourceOf") (EVar "path")) (EVar "None")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path"))))))
 (DTypeSig true "cjParseErrJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
-(DFunDef false "cjParseErrJson" ((PVar "target") (PVar "src") (PVar "e")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (EVar "src") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e")))))))
+(DFunDef false "cjParseErrJson" ((PVar "target") (PVar "src") (PVar "e")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (EVar "src") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "target")) (EVar "src")) (EVar "e"))))))
 (DData Public "CheckJson" () ((variant "CjRendered" (ConPos (TyCon "String"))) (variant "CjParts" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig true "ppCheckJson" (TyFun (TyCon "CheckJson") (TyCon "String")))
 (DFunDef false "ppCheckJson" ((PCon "CjRendered" (PVar "json"))) (EVar "json"))
@@ -5212,6 +5242,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
+(DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
@@ -5409,6 +5440,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorImport" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
@@ -5500,6 +5532,9 @@ withModulesHelp _ _ d = d
 (DFunDef false "loadErrorDiag" (PWild PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (ETuple (EVar "mpath") (EVar "msrc") (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))
 (DFunDef false "loadErrorDiag" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PAs "err" (PCon "LoadUnknownModule" (PVar "mid") (PVar "importer") (PVar "site")))) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "loc")) (EMatch (EVar "site") (arm (PCon "Some" (PTuple (PVar "isrc") (PVar "iloc"))) () (ETuple (EVar "importer") (EVar "isrc") (EApp (EVar "Some") (EVar "iloc")))) (arm (PCon "None") () (ETuple (EVar "target") (EVar "tsrc") (EVar "None"))))) (DoLet false false (PVar "projectRoot") (EApp (EApp (EMethodRef "map") (EVar "findProjectRootOrSelf")) (EApp (EVar "entryDirectory") (EVar "file")))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EMethodRef "toList") (EVar "projectRoot")) (EApp (EMethodRef "toList") (EVar "stdlibDir")))) (DoLet false false (PVar "decls") (EApp (EVar "parseLocated") (EVar "src"))) (DoLet false false (PVar "note") (EApp (EApp (EApp (EVar "nestedImportNote") (EVar "roots")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "help") (EApp (EApp (EApp (EVar "missingModuleHelp") (EVar "projectRoot")) (EVar "stdlibDir")) (EApp (EApp (EVar "importWritten") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "hint") (EMatch (EVar "help") (arm (PCon "Some" (PVar "text")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "availableModulesHint")) (EVar "stdlibDir"))))) (DoExpr (ETuple (EVar "file") (EVar "src") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "loadErrorMessage") (EVar "err")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))) (EVar "loc"))))))
 (DFunDef false "loadErrorDiag" (PWild (PVar "tsrc") (PVar "target") (PVar "le")) (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "target")) (EVar "le")) (arm (PCon "Some" (PTuple (PVar "code") (PVar "e") (PVar "file") (PVar "fsrc") (PVar "loc"))) () (ETuple (EVar "file") (EApp (EApp (EVar "optionOr") (EVar "tsrc")) (EVar "fsrc")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "code")) (EVar "e")) (EVar "loc")))) (arm (PCon "None") () (ETuple (EVar "target") (EVar "tsrc") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EApp (EVar "loadErrorMessage") (EVar "le"))) (EVar "None"))))))
+(DTypeSig true "loadErrorDiags" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "loadErrorDiags" (PWild PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (ETuple (EVar "mpath") (EVar "msrc") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "mpath")) (EVar "msrc")) (EVar "pe"))))
+(DFunDef false "loadErrorDiags" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))
 (DTypeSig true "sourceReadDiag" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Diag"))))
 (DFunDef false "sourceReadDiag" ((PVar "target") (PCon "Some" (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RFileNotFound")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read file `")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EVar "None")))
 (DFunDef false "sourceReadDiag" ((PVar "target") (PCon "None")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RFileNotUtf8")) (EApp (EVar "sourceNotUtf8Message") (EVar "target"))) (EVar "None")))
@@ -5509,7 +5544,9 @@ withModulesHelp _ _ d = d
 (DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RTestModuleImport")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
+(DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "ds")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagsOrBare") (EVar "src")) (EVar "file")) (EVar "ds")))))
+(DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
+(DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))
 (DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plOwnership" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))) (field "plRead" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
 (DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrust" (TyCon "QueryTrust"))))) ())
 (DData Public "QueryTrust" () ((variant "TrustEvery" (ConPos)) (variant "TrustJudged" (ConPos (TyCon "String"))) (variant "TrustNamed" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClass")))) ())
@@ -5549,7 +5586,7 @@ withModulesHelp _ _ d = d
 (DTypeSig false "keyedLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyTuple (TyCon "JudgedLoad") (TyCon "ProjectAnalysis"))))))
 (DFunDef false "keyedLoad" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "staleRef") (EApp (EVar "newStale") (ELit LUnit))) (DoLet false false (PVar "wread") (EApp (EApp (EVar "wrappedReadFor") (EVar "load")) (EVar "staleRef"))) (DoLet false false (PVar "loaded") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (EFieldAccess (EVar "load") "plParse")) (EFieldAccess (EVar "load") "plParseCache")) (EVar "wread")) (EFieldAccess (EVar "load") "plEntry")) (EFieldAccess (EVar "load") "plRoots"))) (DoExpr (ETuple (EVar "loaded") (EApp (EApp (EApp (EApp (EVar "projectKeyedFromLoad") (EVar "exportsFor")) (EVar "query")) (EVar "staleRef")) (EFieldAccess (EVar "loaded") "jlResult"))))))
 (DTypeSig false "projectKeyedFromLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyEffect ("IO") (Some "e") (TyCon "ProjectAnalysis")))))))
-(DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") PWild (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))))))
+(DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "mpath")) (EVar "msrc")) (EVar "pe")))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "query") (PVar "staleRef") (PCon "Err" (PVar "le"))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "entrySrc") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "load") "plEntry")) (EUnOp "!" (EFieldAccess (EVar "load") "plCache"))))) (DoLet false false (PTuple (PVar "file") PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "last") (EFieldAccess (EVar "load") "plRoots"))) (EVar "entrySrc")) (EFieldAccess (EVar "load") "plEntry")) (EVar "le"))) (DoExpr (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "file") (EListLit (EVar "d")))))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PTuple (PVar "allowInternal") (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EVar "queryTrust") (EFieldAccess (EVar "query") "pqTrust")) (EVar "load")) (EVar "mods"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EVar "ownedInputs") (EVar "load")) (EVar "mods")) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDrive" (EApp (EApp (EMethodRef "map") (ELam ((PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "checkDriveOf") (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (EVar "mods")) (EVar "resolved")) (EFieldAccess (EVar "front") "foReport")) (EFieldAccess (EVar "front") "foOutputs")))) (EFieldAccess (EVar "front") "foDriven"))) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
 (DTypeSig false "ownedInputs" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "DriveInputs")))))
@@ -5924,7 +5961,7 @@ withModulesHelp _ _ d = d
 (DTypeSig true "readFileSafe" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readFileSafe" ((PVar "path")) (EMatch (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "loadedSourceOf") (EVar "path")) (EVar "None")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path"))))))
 (DTypeSig true "cjParseErrJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
-(DFunDef false "cjParseErrJson" ((PVar "target") (PVar "src") (PVar "e")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (EVar "src") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e")))))))
+(DFunDef false "cjParseErrJson" ((PVar "target") (PVar "src") (PVar "e")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (EVar "src") (EApp (EApp (EApp (EVar "parseFailureDiags") (EVar "target")) (EVar "src")) (EVar "e"))))))
 (DData Public "CheckJson" () ((variant "CjRendered" (ConPos (TyCon "String"))) (variant "CjParts" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
 (DTypeSig true "ppCheckJson" (TyFun (TyCon "CheckJson") (TyCon "String")))
 (DFunDef false "ppCheckJson" ((PCon "CjRendered" (PVar "json"))) (EVar "json"))

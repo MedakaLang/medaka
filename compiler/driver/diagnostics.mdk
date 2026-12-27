@@ -1,6 +1,7 @@
 import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.parse_failures.{parseFailureDiags}
 import driver.main_autoprint.{executedMainInputs}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
@@ -1156,8 +1157,8 @@ rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
-rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AbstractCtorImport n _ _ _) = [n]
+rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
 rejectedCtorSpelling _ = []
 
@@ -1912,6 +1913,20 @@ loadErrorDiag _ tsrc target le = match loadErrorSite target le
     (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
   None => (target, tsrc, mkDiag SevError RModuleLoad (loadErrorMessage le) None)
 
+-- `loadErrorDiag` for a surface that lists every error of a file: a module that
+-- does not parse has one for each declaration that does not.
+export
+loadErrorDiags : Option String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> (String, String, List Diag)
+loadErrorDiags _ _ _ (LoadParseFailed mpath msrc pe) =
+  (mpath, msrc, parseFailureDiags mpath msrc pe)
+loadErrorDiags stdlibDir tsrc target le =
+  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
+  (file, src, [d])
+
 -- A target the entry read refused, as `readTargetE` gives the reason:
 -- `R-FILE-NOT-UTF8` for a file that exists but is not UTF-8 text, else
 -- `R-FILE-NOT-FOUND`.
@@ -1935,8 +1950,14 @@ ppDiagOrBare render d = render d
 export
 loadErrorText : Option String -> String -> String -> LoadError -> <IO> String
 loadErrorText stdlibDir tsrc target le =
-  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
-  ppDiagOrBare (ppDiagCliSrc src file) d
+  let (file, src, ds) = loadErrorDiags stdlibDir tsrc target le
+  ppDiagsOrBare src file ds
+
+-- The errors [ds] of one file as the command line prints them.
+export
+ppDiagsOrBare : String -> String -> List Diag -> String
+ppDiagsOrBare src file ds =
+  joinNl (map (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) file)) ds)
 
 -- ── project analysis ────────────────────────────────────────────────────────
 --
@@ -2195,8 +2216,9 @@ projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote) ->
   <IO | e> ProjectAnalysis
 -- Dependency errors keep the destination file and the exact located parser error.
-projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
-  failedAnalysis (appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
+projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath msrc pe)) =
+  failedAnalysis
+    (appendStale staleRef [(mpath, parseFailureDiags mpath msrc pe)])
 -- Every other fault is `check`'s reading of it: a cycle or test-module import
 -- belongs to the importing module, as an unknown module does.
 -- The entry's source is the last one that parsed, which is what the loader read.
@@ -4092,12 +4114,12 @@ readFileSafe path =
     Some src => src
     None => resultOr "" (readFile path)
 
--- The single located parse-error diagnostic, as the {"files":[...]} JSON string.
+-- The located parse errors of a file, as the {"files":[...]} JSON string.
 -- Uses the same serializer as other diagnostics, including typed edits.
 export
 cjParseErrJson : String -> String -> ParseError -> String
 cjParseErrJson target src e =
-  cjAllToJson [(target, src, [parseErrDiag target e])]
+  cjAllToJson [(target, src, parseFailureDiags target src e)]
 
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
