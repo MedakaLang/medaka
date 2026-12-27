@@ -1,5 +1,5 @@
 # META
-source_lines=1361
+source_lines=1380
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -80,12 +80,16 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    entered, so a path given to it freely would say, under `Exec` alone,
    whether that path exists and is a directory.
 
-   A `WorkDir` holds the directory's path with every link resolved, as it
-   was when the value was made. A launch enters the directory at that path
-   and follows no link on it: where a name on the path has become a link
-   since, the launch fails at `Chdir` and starts nothing. A directory moved
-   into that same path in between is the one entered. -}
-export data WorkDir = WorkDir String deriving (Eq, Debug)
+   A `WorkDir` from `workDirAt` holds the directory's path with every link
+   resolved, as it was when the value was made. A launch enters the directory
+   at that path and follows no link on it: where a name on the path has become
+   a link since, the launch fails at `Chdir` and starts nothing. A directory
+   moved into that same path in between is the one entered. A `WorkDir` from
+   `ownDir` is this program's own directory itself, whatever its path. -}
+-- Neither constructor is a failure: one holds a resolved path, the other the
+-- path this program's own directory reads as.
+-- lint-disable-next-line rule-clone-type
+export data WorkDir = WorkDir String | OwnDir String deriving (Eq, Debug)
 
 {- | The root directory, which every child can start in.
 
@@ -96,11 +100,19 @@ rootDir : WorkDir
 rootDir = WorkDir "/"
 
 {- | This program's own current directory, or the root when it cannot be
-   read, for instance because it has been removed. -}
+   read, for instance because it has been removed.
+
+   A launch enters the directory this program is in, and reads no path to
+   find it: where that directory has been removed since, the child starts in
+   the removed directory. `workDirPath` gives the path as text, in which a
+   byte that is not valid UTF-8 reads as U+FFFD.
+
+   The value equals another answer of `ownDir` for the same path, and no
+   `rootDir` or answer of `workDirAt`, which are paths. -}
 export
 ownDir : Unit -> <Env> WorkDir
 ownDir _ = match currentDir ()
-  Ok dir => WorkDir dir
+  Ok dir => OwnDir dir
   Err _ => rootDir
 
 {- | The directory at `dir`, an absolute path, for a child to start in.
@@ -129,7 +141,7 @@ workDirAt dir =
             (IoError.newAt
               dir
               IoError.InvalidData
-              "the path it resolves to is not valid UTF-8")
+              "the path it resolves to holds a byte that is not valid UTF-8, or U+FFFD, and is not the path as written")
         else
           Ok (WorkDir resolved)
       Err host => Err (IoError.fromHostTextAt dir host)
@@ -143,6 +155,13 @@ workDirAt dir =
 export
 workDirPath : WorkDir -> String
 workDirPath (WorkDir dir) = dir
+workDirPath (OwnDir dir) = dir
+
+-- What a launch is handed for its directory: a resolved path, or `.` for this
+-- program's own directory, which the launch opens as the directory it is.
+launchDir : WorkDir -> String
+launchDir (WorkDir dir) = dir
+launchDir (OwnDir _) = "."
 
 {- | How to start a child.
 
@@ -511,7 +530,7 @@ submit program opts =
     (processSubmitRaw
       program
       opts.arguments
-      (workDirPath opts.workDir)
+      (launchDir opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
@@ -550,7 +569,7 @@ launch reading program opts =
     (processStartRaw
       program
       opts.arguments
-      (workDirPath opts.workDir)
+      (launchDir opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
@@ -1379,17 +1398,21 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "ProcessSignal" () ((variant "Terminate" (ConPos)) (variant "Kill" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProcessSignal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Terminate") (PCon "Terminate")) () (EVar "True")) (arm (PTuple (PCon "Kill") (PCon "Kill")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProcessSignal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Terminate") () (ELit (LString "Terminate"))) (arm (PCon "Kill") () (ELit (LString "Kill")))))))
-(DData Abstract "WorkDir" () ((variant "WorkDir" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "WorkDir")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "WorkDir" (PVar "$der$a0")) (PCon "WorkDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "WorkDir")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "WorkDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WorkDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Abstract "WorkDir" () ((variant "WorkDir" (ConPos (TyCon "String"))) (variant "OwnDir" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "WorkDir")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "WorkDir" (PVar "$der$a0")) (PCon "WorkDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnDir" (PVar "$der$a0")) (PCon "OwnDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WorkDir")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "WorkDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WorkDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OwnDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OwnDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "rootDir" (TyCon "WorkDir"))
 (DFunDef false "rootDir" () (EApp (EVar "WorkDir") (ELit (LString "/"))))
 (DTypeSig true "ownDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "WorkDir"))))
-(DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "WorkDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
+(DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "OwnDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
 (DTypeSig true "workDirAt" (TyFun (TyNamed "dir" (TyCon "String")) (TyEffect ((atom "FileRead" (name "dir"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "WorkDir")))))
-(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "resolved") (EVar "dir")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "resolved")))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidData")) (ELit (LString "the path it resolves to is not valid UTF-8")))) (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
+(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "resolved") (EVar "dir")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "resolved")))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidData")) (ELit (LString "the path it resolves to holds a byte that is not valid UTF-8, or U+FFFD, and is not the path as written")))) (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
 (DTypeSig true "workDirPath" (TyFun (TyCon "WorkDir") (TyCon "String")))
 (DFunDef false "workDirPath" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
+(DFunDef false "workDirPath" ((PCon "OwnDir" (PVar "dir"))) (EVar "dir"))
+(DTypeSig false "launchDir" (TyFun (TyCon "WorkDir") (TyCon "String")))
+(DFunDef false "launchDir" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
+(DFunDef false "launchDir" ((PCon "OwnDir" PWild)) (ELit (LString ".")))
 (DData Public "SpawnOptions" () ((variant "SpawnOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "WorkDir")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "stdin" (TyCon "PipeChoice")) (field "stdout" (TyCon "PipeChoice")) (field "stderr" (TyCon "PipeChoice")) (field "group" (TyCon "GroupChoice"))))) ())
 (DImpl true "Eq" ((TyCon "SpawnOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "stdin" (PVar "$der$a3")) (rf "stdout" (PVar "$der$a4")) (rf "stderr" (PVar "$der$a5")) (rf "group" (PVar "$der$a6"))) false) (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "stdin" (PVar "$der$b3")) (rf "stdout" (PVar "$der$b4")) (rf "stderr" (PVar "$der$b5")) (rf "group" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DImpl true "Debug" ((TyCon "SpawnOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "stdin" (PVar "$der$a3")) (rf "stdout" (PVar "$der$a4")) (rf "stderr" (PVar "$der$a5")) (rf "group" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", stdin = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", stdout = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", stderr = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", group = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
@@ -1524,7 +1547,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "progressResult" ((PCon "Ok" (PTuple (PLit (LInt 3)) (PCon "None") (PCon "None")))) (EApp (EVar "Ok") (EVar "LaunchAborted")))
 (DFunDef false "progressResult" (PWild) (EApp (EVar "panic") (ELit (LString "process: invalid launch progress ABI"))))
 (DTypeSig true "submit" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchTicket") (TyVar "program")))))))
-(DFunDef false "submit" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processSubmitRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "workDirPath") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")))))
+(DFunDef false "submit" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processSubmitRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "launchDir") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")))))
 (DTypeSig true "start" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "program")))) (TyApp (TyCon "Process") (TyVar "program")))))))
 (DFunDef false "start" ((PVar "program") (PVar "opts")) (EApp (EApp (EApp (EVar "launch") (EVar "absoluteOnly")) (EVar "program")) (EVar "opts")))
 (DTypeSig false "absoluteOnly" (TyCon "Int"))
@@ -1532,7 +1555,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "nameOrAbsolute" (TyCon "Int"))
 (DFunDef false "nameOrAbsolute" () (ELit (LInt 2)))
 (DTypeSig false "launch" (TyFun (TyCon "Int") (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "program")))) (TyApp (TyCon "Process") (TyVar "program"))))))))
-(DFunDef false "launch" ((PVar "reading") (PVar "program") (PVar "opts")) (EApp (EApp (EVar "startResult") (EApp (EApp (EVar "launchPaths") (EVar "program")) (EVar "opts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processStartRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "workDirPath") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EBinOp "+" (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")) (EVar "reading")))))
+(DFunDef false "launch" ((PVar "reading") (PVar "program") (PVar "opts")) (EApp (EApp (EVar "startResult") (EApp (EApp (EVar "launchPaths") (EVar "program")) (EVar "opts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processStartRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "launchDir") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EBinOp "+" (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")) (EVar "reading")))))
 (DTypeSig true "retryStart" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "p")))) (TyApp (TyCon "Process") (TyVar "p"))))))
 (DFunDef false "retryStart" ((PVar "ticket")) (EApp (EApp (EVar "startResult") (EVar "identity")) (EApp (EVar "processRetryStartRaw") (EVar "ticket"))))
 (DTypeSig true "checkStart" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p")))))))
@@ -1683,17 +1706,21 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DData Public "ProcessSignal" () ((variant "Terminate" (ConPos)) (variant "Kill" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProcessSignal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Terminate") (PCon "Terminate")) () (EVar "True")) (arm (PTuple (PCon "Kill") (PCon "Kill")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProcessSignal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Terminate") () (ELit (LString "Terminate"))) (arm (PCon "Kill") () (ELit (LString "Kill")))))))
-(DData Abstract "WorkDir" () ((variant "WorkDir" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "WorkDir")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "WorkDir" (PVar "$der$a0")) (PCon "WorkDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "WorkDir")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "WorkDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WorkDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Abstract "WorkDir" () ((variant "WorkDir" (ConPos (TyCon "String"))) (variant "OwnDir" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "WorkDir")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "WorkDir" (PVar "$der$a0")) (PCon "WorkDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnDir" (PVar "$der$a0")) (PCon "OwnDir" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "WorkDir")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "WorkDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "WorkDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OwnDir" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OwnDir ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "rootDir" (TyCon "WorkDir"))
 (DFunDef false "rootDir" () (EApp (EVar "WorkDir") (ELit (LString "/"))))
 (DTypeSig true "ownDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "WorkDir"))))
-(DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "WorkDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
+(DFunDef false "ownDir" (PWild) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "OwnDir") (EVar "dir"))) (arm (PCon "Err" PWild) () (EVar "rootDir"))))
 (DTypeSig true "workDirAt" (TyFun (TyNamed "dir" (TyCon "String")) (TyEffect ((atom "FileRead" (name "dir"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "WorkDir")))))
-(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "resolved") (EVar "dir")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "resolved")))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidData")) (ELit (LString "the path it resolves to is not valid UTF-8")))) (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
+(DFunDef false "workDirAt" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "dir"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidInput")) (ELit (LString "a working directory is an absolute path")))) (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PCon "True") PWild PWild)) () (EMatch (EApp (EVar "canonicalizePath") (EVar "dir")) (arm (PCon "Ok" (PVar "resolved")) () (EIf (EBinOp "&&" (EBinOp "/=" (EVar "resolved") (EVar "dir")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "�"))) (EVar "resolved")))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.InvalidData")) (ELit (LString "the path it resolves to holds a byte that is not valid UTF-8, or U+FFFD, and is not the path as written")))) (EApp (EVar "Ok") (EApp (EVar "WorkDir") (EVar "resolved"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "IoError.newAt") (EVar "dir")) (EVar "IoError.NotADirectory")) (ELit (LString "not a directory"))))) (arm (PCon "Err" (PVar "host")) () (EApp (EVar "Err") (EApp (EApp (EVar "IoError.fromHostTextAt") (EVar "dir")) (EVar "host")))))))
 (DTypeSig true "workDirPath" (TyFun (TyCon "WorkDir") (TyCon "String")))
 (DFunDef false "workDirPath" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
+(DFunDef false "workDirPath" ((PCon "OwnDir" (PVar "dir"))) (EVar "dir"))
+(DTypeSig false "launchDir" (TyFun (TyCon "WorkDir") (TyCon "String")))
+(DFunDef false "launchDir" ((PCon "WorkDir" (PVar "dir"))) (EVar "dir"))
+(DFunDef false "launchDir" ((PCon "OwnDir" PWild)) (ELit (LString ".")))
 (DData Public "SpawnOptions" () ((variant "SpawnOptions" (ConNamed (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "workDir" (TyCon "WorkDir")) (field "environment" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "stdin" (TyCon "PipeChoice")) (field "stdout" (TyCon "PipeChoice")) (field "stderr" (TyCon "PipeChoice")) (field "group" (TyCon "GroupChoice"))))) ())
 (DImpl true "Eq" ((TyCon "SpawnOptions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "stdin" (PVar "$der$a3")) (rf "stdout" (PVar "$der$a4")) (rf "stderr" (PVar "$der$a5")) (rf "group" (PVar "$der$a6"))) false) (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$b0")) (rf "workDir" (PVar "$der$b1")) (rf "environment" (PVar "$der$b2")) (rf "stdin" (PVar "$der$b3")) (rf "stdout" (PVar "$der$b4")) (rf "stderr" (PVar "$der$b5")) (rf "group" (PVar "$der$b6"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DImpl true "Debug" ((TyCon "SpawnOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "SpawnOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "stdin" (PVar "$der$a3")) (rf "stdout" (PVar "$der$a4")) (rf "stderr" (PVar "$der$a5")) (rf "group" (PVar "$der$a6"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SpawnOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", stdin = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", stdout = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", stderr = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", group = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString " }"))))))))
@@ -1828,7 +1855,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DFunDef false "progressResult" ((PCon "Ok" (PTuple (PLit (LInt 3)) (PCon "None") (PCon "None")))) (EApp (EVar "Ok") (EVar "LaunchAborted")))
 (DFunDef false "progressResult" (PWild) (EApp (EVar "panic") (ELit (LString "process: invalid launch progress ABI"))))
 (DTypeSig true "submit" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchTicket") (TyVar "program")))))))
-(DFunDef false "submit" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processSubmitRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "workDirPath") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")))))
+(DFunDef false "submit" ((PVar "program") (PVar "opts")) (EApp (EApp (EVar "mapErr") (EVar "rawError")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processSubmitRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "launchDir") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")))))
 (DTypeSig true "start" (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "program")))) (TyApp (TyCon "Process") (TyVar "program")))))))
 (DFunDef false "start" ((PVar "program") (PVar "opts")) (EApp (EApp (EApp (EVar "launch") (EVar "absoluteOnly")) (EVar "program")) (EVar "opts")))
 (DTypeSig false "absoluteOnly" (TyCon "Int"))
@@ -1836,7 +1863,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "nameOrAbsolute" (TyCon "Int"))
 (DFunDef false "nameOrAbsolute" () (ELit (LInt 2)))
 (DTypeSig false "launch" (TyFun (TyCon "Int") (TyFun (TyNamed "program" (TyCon "String")) (TyFun (TyCon "SpawnOptions") (TyEffect ((atom "Exec" (name "program"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "program")))) (TyApp (TyCon "Process") (TyVar "program"))))))))
-(DFunDef false "launch" ((PVar "reading") (PVar "program") (PVar "opts")) (EApp (EApp (EVar "startResult") (EApp (EApp (EVar "launchPaths") (EVar "program")) (EVar "opts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processStartRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "workDirPath") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EBinOp "+" (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")) (EVar "reading")))))
+(DFunDef false "launch" ((PVar "reading") (PVar "program") (PVar "opts")) (EApp (EApp (EVar "startResult") (EApp (EApp (EVar "launchPaths") (EVar "program")) (EVar "opts"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "processStartRaw") (EVar "program")) (EFieldAccess (EVar "opts") "arguments")) (EApp (EVar "launchDir") (EFieldAccess (EVar "opts") "workDir"))) (EFieldAccess (EVar "opts") "environment")) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdin"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stdout"))) (EApp (EVar "choice") (EFieldAccess (EVar "opts") "stderr"))) (EBinOp "+" (EApp (EVar "groupCode") (EFieldAccess (EVar "opts") "group")) (EVar "reading")))))
 (DTypeSig true "retryStart" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "StartError") (TyApp (TyCon "LaunchTicket") (TyVar "p")))) (TyApp (TyCon "Process") (TyVar "p"))))))
 (DFunDef false "retryStart" ((PVar "ticket")) (EApp (EApp (EVar "startResult") (EVar "identity")) (EApp (EVar "processRetryStartRaw") (EVar "ticket"))))
 (DTypeSig true "checkStart" (TyFun (TyApp (TyCon "LaunchTicket") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "LaunchProgress") (TyApp (TyCon "Process") (TyVar "p")))))))
