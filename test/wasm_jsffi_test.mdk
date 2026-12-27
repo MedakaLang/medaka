@@ -12,7 +12,8 @@
    `Int` cannot hold, a binding that throws, a binding the host was not given,
    a `String` result with a lone surrogate, externs whose names differ by
    a `w_` prefix, and a `Unit` binding that answers with a promise, which the
-   real host refuses as the stub does.  The last two tests build the programs in
+   real host refuses as the stub does, and a binding that detaches its array
+   argument.  The last two tests build the programs in
    `test/two_host_fixtures` native and for wasm and check both outputs.
 
    Runs under `medaka test --native`: it spawns the compiler and node. -}
@@ -116,6 +117,30 @@ test "jsffi: a Unit binding returning a thenable is a JsBindingError on both hos
       ])
     (msg => fail msg)
 
+-- An `Array Int` argument's elements are copied back after the call, so a binding
+-- that gives the buffer away leaves none to copy.
+test "jsffi: a binding that detaches its array argument is a JsBindingError on both hosts" =
+  inFreshDirOf
+    (scratch =>
+      let want = (
+        1,
+        "before\n",
+        "runtime error: js binding `jsDetach` detached the buffer of an Array Int argument, whose elements are copied back after the call: transfer a copy of it\n",
+      )
+      match stubRun scratch "detach"
+        Err e => fail e
+        Ok stub => expectAll [
+          expectEqual want stub,
+          expectEqual
+            (Ok want)
+            (boundedVerbSeconds 60 "node" [
+              "\{medakaRoot ()}/test/wasm/run.js",
+              "\{scratch}/detach.wasm",
+              "\{corpus ()}/bindings.mjs",
+            ]),
+        ])
+    (msg => fail msg)
+
 -- # The two-host cell: one declaration set, `bind c` and `bind js`.
 --
 -- test/two_host_fixtures/two_host.mdk built native (stub.c linked in) and built
@@ -127,7 +152,7 @@ twoHostDir () = "\{medakaRoot ()}/test/two_host_fixtures"
 
 expectTwoHost : String
 expectTwoHost =
-  "42\n4611686018427387903\n-4611686018427387904\n6.0\nTrue\nTrue\nTrue\nTrue\nTrue\nFalse\nTrue\nb\n𝄞\n[!]\n[héllo ✓ 𝄞!]\n0\n15\n6\n[|2, 4, 6|]\n9\n5.5\n"
+  "42\n4611686018427387903\n-4611686018427387904\n6.0\nTrue\nTrue\nTrue\nTrue\nTrue\nFalse\nTrue\nb\n𝄞\n[!]\n[héllo ✓ 𝄞!]\n0\n15\n6\n[|2, 4, 6|]\n9\n5.5\n[|2, 4, 6|]\n103\n[|103, 4, 6|]\n[|15|]\n214\n[|214, 4, 6|]\n"
 
 -- A spawn that must exit 0: its stdout, else the failure.
 mustRun : String -> Result String (Int, String, String) -> Result String String

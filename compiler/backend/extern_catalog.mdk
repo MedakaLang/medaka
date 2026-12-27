@@ -661,7 +661,10 @@ policyHeld = [
 -- profile grants their effect, and the tree evaluator has no binding for them.
 export
 vmBound : List String
-vmBound = ["ioPoll", "signalWatchRaw", "signalPendingRaw", "signalUnwatchRaw"]
+vmBound = [
+  "ioPoll", "ioWatch", "ioWatchEnd", "signalWatchRaw", "signalPendingRaw",
+  "signalUnwatchRaw"
+]
 
 vmBoundOnly : Disposition Unit
 vmBoundOnly =
@@ -694,6 +697,12 @@ hostFactsWasmUnavailable =
 signalWasmUnavailable : Disposition WasmFamily
 signalWasmUnavailable =
   NotProvided GapPermanent "a wasm module receives no process signals"
+
+readinessWasmTrap : Disposition WasmFamily
+readinessWasmTrap =
+  TrapStub
+    WasmLeaf
+    "bound to a coded runtime trap, not a value: E-WASM-NO-BINDING after evaluating its arguments; the Net/Stdin readiness bindings are #3666"
 
 noWasmTerminal : String
 noWasmTerminal =
@@ -1357,9 +1366,17 @@ catalogRows = [
   ExternRow
     "ioPoll"
     (CSymbol LlvmNet "mdk_io_poll")
-    (TrapStub
-      WasmLeaf
-      "bound to a coded runtime trap, not a value: E-WASM-NO-BINDING after evaluating its arguments; the Net/Stdin readiness bindings are #3666")
+    readinessWasmTrap
+    vmBoundOnly,
+  ExternRow
+    "ioWatch"
+    (CSymbol LlvmNet "mdk_io_watch")
+    readinessWasmTrap
+    vmBoundOnly,
+  ExternRow
+    "ioWatchEnd"
+    (CSymbol LlvmNet "mdk_io_watch_end")
+    readinessWasmTrap
     vmBoundOnly,
   ExternRow
     "netSetNonblock"

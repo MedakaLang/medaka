@@ -134,6 +134,8 @@ refusedOnRun = [
   ("signalPendingRaw", vmOnlyReason),
   ("signalUnwatchRaw", vmOnlyReason),
   ("ioPoll", vmOnlyReason),
+  ("ioWatch", vmOnlyReason),
+  ("ioWatchEnd", vmOnlyReason),
   ("netSetNonblock", netReason),
   ("netSetNonblockListener", netReason),
   ("netTryAccept", netReason),
