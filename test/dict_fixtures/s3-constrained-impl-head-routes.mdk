@@ -1,7 +1,7 @@
 -- §3 head projection + §7 single-evaluator law at a CONSTRAINED impl head whose
 -- body is HEADED — the #1630 fix. Third member of the `headTyconTy` `_ => None`
 -- arm set, after `s3-fn-typed-impl-heads-discriminated.mdk` (#1617, `TyFun`) and
--- `s3-effect-carrying-impl-head-routes.mdk` (#1618, `TyEffect`).
+-- `s3-effect-carrying-impl-head-rejected.mdk` (a row, since refused).
 --
 -- WAS: the two head projections DISAGREED, exactly as in #1618 but behind a
 -- different wrapper. `eval.headTycon` has peeled `TyConstrained` since long before
@@ -51,8 +51,8 @@
 -- ⚠️ ONE IMPL BLOCK, so Section 4 derives no permutation pair for this file —
 -- correctly. Unlike #1617, this defect's signature was NOT declaration-order
 -- dependence: there is one impl, one interface and one call, and nothing to be
--- ambiguous about. Its sibling `s3-constrained-effect-impl-head-routes.mdk` pins
--- the composed wrapper; the arrow-under-constraint spelling
+-- ambiguous about. `s3-constrained-effect-impl-head-rejected.mdk` is the wrapper
+-- over a row, refused since; the arrow-under-constraint spelling
 -- (`impl Sz (Eq a => Int -> Int)`, measured check 0 / run 4 / build 1 before the
 -- fix and 4 on every cell after) rides the same one-line peel and is deliberately
 -- not given a third file.

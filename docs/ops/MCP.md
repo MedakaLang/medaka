@@ -40,6 +40,15 @@ A client that has to know which compiler answered can ask for it: see the
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.
 Full argument schemas are self-described over `tools/list`; this is the short version.
 
+`medaka_check` and `medaka_find` are marked in that list (`"_meta":
+{"anthropic/alwaysLoad": true}`), so Claude Code gives a session their
+descriptions and schemas from its start. It gives only the names of the others,
+among the names of every other deferred tool, and a call of one takes a search
+for it first. In the sessions of 2026-12-22 to 2026-12-27 that had the server no
+agent made that search, in 11,500 tool calls. The mark costs every session and
+subagent the two descriptors, 3.9 KB. Whether it brings calls is read with
+`scripts/agent_usage.py` (§6).
+
 | Tool | Args | What it does |
 |------|------|---------------|
 | `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |

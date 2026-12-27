@@ -1,0 +1,29 @@
+-- A constraint at another authority than its goal's is passed over where an
+-- instance has the goal's types, and is no evidence where the goal's authority
+-- is not the body's to choose (DICT-SEMANTICS §3, `assum`).
+interface Rx a where
+  rx : a -> Int
+
+interface Ry a where
+  ry : a -> Int
+
+data R a = R a
+
+data Cell a = Cell (Ref a)
+
+impl Rx (R a) requires Rx a where
+  rx (R x) = rx x
+
+-- `impl Rx (R a)` has the goal's types and asks for `Rx String`.
+passedOver : Rx (R (String @FileRead "cfg/*")) =>
+  R (String @FileRead "cfg/a") ->
+  Int
+passedOver q = rx q
+
+-- `Ref` holds the goal at `"cfg/a"`, and nothing is stated there.
+fixedAuthority : Ry (Cell (String @FileRead "cfg/*")) =>
+  Cell (String @FileRead "cfg/a") ->
+  Int
+fixedAuthority q = ry q
+
+main = println "unreached"

@@ -492,13 +492,28 @@ renamedTools = [
   ("medaka_lint", "medaka_check, with `lint`"),
 ]
 
--- The `tools/list` descriptor for one tool: { name, description, inputSchema }.
+-- The `tools/list` descriptor for one tool: { name, description, inputSchema },
+-- and the mark of a tool a client is to load with the session.
 toolDescriptor : McpTool -> Json
-toolDescriptor (McpTool name desc schema _) = jObject [
-  ("name", JString name),
-  ("description", JString desc),
-  ("inputSchema", schema),
-]
+toolDescriptor (McpTool name desc schema _) =
+  jObject
+    ([
+        ("name", JString name),
+        ("description", JString desc),
+        ("inputSchema", schema),
+      ]
+      ++ (if elem name loadedUpFront then
+        [("_meta", jObject [("anthropic/alwaysLoad", JBool True)])]
+      else
+        []))
+
+-- The tools a client has from the start of a session, description and schema.
+-- Claude Code gives a session only the names of the others, and a call of one
+-- takes a search for it first: no session made that search for a tool of this
+-- server. Each name here costs every session, and every subagent, the size of
+-- its descriptor.
+loadedUpFront : List String
+loadedUpFront = ["medaka_check", "medaka_find"]
 
 navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
 navigated body (Ok json) = succeeded (body json)

@@ -1,0 +1,16 @@
+-- §3 head projection at an impl head that leads with a row. The row is on no
+-- arrow, so it gives no method a row to perform, and it is refused where it
+-- is written (EFFECTS-SEMANTICS, "a written row is read in two places").
+-- Hand-derived: REJECT on all three verbs, T-EFFECT-KIND-MISMATCH, and no
+-- second report: the rest of the program is read with the impl at `Int`.
+--
+-- This head was once transparent, and the three engines then had to agree on
+-- the tag the impl is filed under. `s3-constrained-impl-head-routes.mdk`
+-- keeps that agreement for the wrapper that is still accepted, a context.
+interface Sz a where
+  sz : a -> Int
+
+impl Sz (<Stdout> Int) where
+  sz _ = 2
+
+main = println (sz 0)
