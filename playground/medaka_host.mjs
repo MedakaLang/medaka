@@ -880,15 +880,27 @@ const wholeGrant = (grant) => grant !== null && (grant.length === 0 || grant.inc
 // The URL `fetch` requests for `text`, or `text` when it is none.
 const parsedUrl = (text) => { try { return new URL(text).href; } catch (_) { return text; } };
 
-// Whether a `Net` grant admits `url`.  An exact element is compared as text.  A
-// pattern must begin the text and also the URL `fetch` makes of it, which resolves
-// `..`, its escaped spellings and `\` and so can name a place outside the pattern;
-// the pattern is read there as written, or as `fetch` would write it.
+// The URL `fetch` requests for a URL whose path holds a dot segment, or `null` when
+// it holds none.  `fetch` resolves `.` and `..` and their escaped spellings (`%2e`),
+// and for http and https it reads `\` as `/` and drops tabs and line breaks first, so
+// the request goes to another path than the text names.
+export function resolvedElsewhere(url) {
+  const path = url.replace(/[\t\n\r]/g, '').split(/[?#]/)[0];
+  if (!path.split(/[\/\\]/).some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) return null;
+  try { return new URL(url).href; } catch (_) { return null; }
+}
+
+// Whether a `Net` grant admits `url`.  An exact element is compared as text, and
+// admits no URL whose path `fetch` resolves to another: the element names the text,
+// and the request would go elsewhere.  A pattern must begin the text and also the URL
+// `fetch` makes of it, which resolves `..`, its escaped spellings and `\` and so can
+// name a place outside the pattern; the pattern is read there as written, or as
+// `fetch` would write it.
 const urlWithin = (url, grant) => {
   const parsed = parsedUrl(url);
   return wholeGrant(grant) || grant.some((g) => {
     if (g === '' || g.includes('\0')) return false;
-    if (!g.endsWith('*')) return url === g;
+    if (!g.endsWith('*')) return url === g && resolvedElsewhere(url) === null;
     const start = g.slice(0, -1);
     return url.startsWith(start) && (parsed.startsWith(start) || parsed.startsWith(parsedUrl(start)));
   });
@@ -1020,7 +1032,11 @@ export function createHost(profile, opts = {}) {
     const held = host.bounds.filter((b) => b.active && b.kind === NET_BOUND).map((b) => b.grant);
     for (const g of [grant, ...held.reverse()]) {
       if (g === null) return `${url} is outside the granted authority: no grant was given`;
-      if (!urlWithin(url, g)) return `${url} is outside the granted authority [${quotedElements(g)}]`;
+      if (!urlWithin(url, g)) {
+        const elsewhere = resolvedElsewhere(url);
+        const requested = elsewhere === null ? '' : `, which is requested as ${elsewhere},`;
+        return `${url}${requested} is outside the granted authority [${quotedElements(g)}]`;
+      }
     }
     return null;
   };

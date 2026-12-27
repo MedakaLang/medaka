@@ -42,6 +42,7 @@ import frontend.ast.{
 import types.ffi_bindings.{
   FfiDiag(..),
   ffiDeclarationDiags,
+  ffiEarlyRowDiag,
   ffiNonCrossableMsg,
   ffiSymbolSignatureMsg,
 }
@@ -98,8 +99,10 @@ ffiStampModeOwned : GraphCtx -> String -> Bool
 ffiStampModeOwned gctx "__user__" = not gctx.config.value.tcFlatEntryIsStdlib
 ffiStampModeOwned gctx mid = not (omHasKey mid gctx.config.value.tcStdlibOwned)
 
--- The row a full call of a user extern performs: the atoms of every row on
--- its arrow spine, so `Int -> <FFI "c"> Int -> <FFI "js"> Int` declares both.
+-- The row a full call of a user extern performs.  It is written on the last
+-- arrow, and a row on an earlier one is refused (`ffiRowBeforeLastArrow`); the
+-- atoms of every row on the spine are gathered all the same, so the other
+-- rules judge such a declaration by all it wrote.
 -- It is read as elaboration reads
 -- it: each step of the arrow spine expands an alias at its head, so `type Eff r
 -- = <FFI "c"> r; extern f : Int -> Eff Int` declares `<FFI "c">`, and `type CFn
@@ -302,9 +305,27 @@ ffiCheckExternsLabelled mctx True ds = ffiCheckLabelsGo mctx (externDecls ds)
 ffiCheckLabelsGo : ModuleCtx -> List Decl -> Unit
 ffiCheckLabelsGo _mctx [] = ()
 ffiCheckLabelsGo mctx ((DExtern d) :: rest) =
+  if ffiRowBeforeLastArrow mctx d.edTy then pushFfiDiag mctx (ffiEarlyRowDiag d)
   each (pushFfiDiag mctx) (ffiDeclarationDiags d (ffiDeclaredRow mctx d.edTy))
   ffiCheckLabelsGo mctx rest
 ffiCheckLabelsGo mctx (_ :: rest) = ffiCheckLabelsGo mctx rest
+
+-- Whether an arrow before the last of the spine of [t] carries a row.  The
+-- foreign function is called when its last argument is given.  A row on an
+-- earlier arrow would be performed by a partial application, which calls
+-- nothing, and the application that makes the call would perform no row.
+ffiRowBeforeLastArrow : ModuleCtx -> Ty -> Bool
+ffiRowBeforeLastArrow mctx t = match expandAliasHeadTy mctx t
+  TyConstrained _ inner => ffiRowBeforeLastArrow mctx inner
+  TyFun _ r => match expandAliasHeadTy mctx r
+    TyEffect atoms tails inner => match expandAliasHeadTy mctx inner
+      TyFun _ _ =>
+        not (isEmpty atoms)
+          || not (isEmpty tails)
+          || ffiRowBeforeLastArrow mctx inner
+      _ => False
+    later => ffiRowBeforeLastArrow mctx later
+  _ => False
 
 -- One C symbol is one C function, so every extern of the program that binds it
 -- declares one signature, compared by the heads the marshalling reads.  The first

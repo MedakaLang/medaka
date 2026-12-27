@@ -244,6 +244,15 @@ isJsIdentChar c = isJsIdentStart c || isDigit c
 
 -- ── messages ─────────────────────────────────────────────────────────────
 
+-- The refusal of a row on an arrow before the last of [d]'s signature.
+export
+ffiEarlyRowDiag : ExternDecl -> FfiDiag
+ffiEarlyRowDiag d =
+  FfiDiag
+    TFfiEarlyRow
+    (firstTyLoc d.edTy)
+    "foreign declaration `\{d.edName}` writes a row on an arrow before its last; the foreign function is called when its last argument is given, so a partial application performs nothing: write the row once, on the last arrow, as in `Int -> Int -> <FFI \"c\"> Int`"
+
 ffiNullaryMsg : String -> String
 ffiNullaryMsg n =
   "foreign declaration `\{n}` has no arrow in its signature, so it declares a foreign value rather than a foreign call; declare a call instead, `extern \{n} : Unit -> <FFI \"c\"> T`, invoked as `\{n} ()`"

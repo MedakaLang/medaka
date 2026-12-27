@@ -17,6 +17,7 @@ ffiCrossableTy : ModuleCtx -> Ty -> Bool
 ffiDeclaredRow : ModuleCtx -> Ty -> Option (List EffAtomTy)
 ffiExternTypeRowsWith : List (TabKey, (List String, Ty)) -> List Decl -> List (String, (List (String, String), (List String, String)))
 ffiResultRow : ModuleCtx -> Ty -> List EffAtomTy
+ffiRowBeforeLastArrow : ModuleCtx -> Ty -> Bool
 ffiSigArgHeadsWith : AliasTable -> Ty -> List String
 ffiSigRetHeadWith : AliasTable -> Ty -> String
 ffiStampMode : GraphCtx -> String -> Bool

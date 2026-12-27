@@ -270,6 +270,8 @@ main =
   let _ = println (below "../ok")
   let _ = println (below "%2e%2E/ok")
   let _ = println (below "..\\ok")
+  let _ = println (show (fetchText "https://a.test/exact/%2e%2E/pub/ok"))
+  let _ = println (show (fetchText "https://a.test/exact/a..b/.c?next=/../x"))
   let _ = println (below "last")
   let _ = println (below "ok")
   println (whole "https://b.test/ok")
@@ -1197,14 +1199,20 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
   const redirected = (u) => `err: ENOTCAPABLE: ${u} redirects, and the granted authority does not cover where to\n`;
   const outside = (u, bound) => `err: ENOTCAPABLE: ${u} is outside the granted authority ["${bound}"]\n`;
-  const climbs = ['../ok', '%2e%2E/ok', '..\\ok'].map((rest) => outside('https://a.test/pub/' + rest, 'https://a.test/pub/*'));
-  check('(v2) fetchText: a bounded request follows no redirect, an unbounded one is made as before, and a bound around the call refuses it before fetch',
+  const moved = (u, to, bound) => `err: ENOTCAPABLE: ${u}, which is requested as ${to}, is outside the granted authority ["${bound}"]\n`;
+  const climbs = ['../ok', '%2e%2E/ok', '..\\ok'].map((rest) => moved('https://a.test/pub/' + rest, 'https://a.test/ok', 'https://a.test/pub/*'));
+  // An exact element names its text: a literal whose path the request would resolve
+  // to another is refused under the grant that is that literal.
+  const literal = 'https://a.test/exact/%2e%2E/pub/ok';
+  check('(v2) fetchText: a bounded request follows no redirect, an unbounded one is made as before, a bound around the call refuses it before fetch, and a literal the request would resolve to another path is not its own grant',
     got.kind === 'done'
       && got.out === 'ok: hello\nok: hello\n' + redirected('https://a.test/pub/moved') + redirected('https://a.test/exact/moved')
         + 'ok: hello\nok: hello\n' + climbs.join('')
+        + moved(literal, 'https://a.test/pub/ok', literal) + 'ok: hello\n'
         + 'ok: hello\n' + outside('https://a.test/pub/ok', 'https://c.test/*') + outside('https://b.test/ok', 'https://c.test/*')
       && JSON.stringify(got.calls) === JSON.stringify(['https://b.test/moved default', 'https://a.test/pub/ok manual',
-        'https://a.test/pub/moved manual', 'https://a.test/exact/moved manual', 'https://A.test/Pub/ok manual', 'https://a.test/pub/a/../ok manual', 'https://a.test/pub/last manual']),
+        'https://a.test/pub/moved manual', 'https://a.test/exact/moved manual', 'https://A.test/Pub/ok manual', 'https://a.test/pub/a/../ok manual',
+        'https://a.test/exact/a..b/.c?next=/../x manual', 'https://a.test/pub/last manual']),
     JSON.stringify(got));
 }
 
