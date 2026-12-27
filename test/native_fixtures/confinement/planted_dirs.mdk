@@ -20,6 +20,16 @@ innerDirectory () =
   println "inner link: \{said (createSymlink "../outdir/sub" "data/in")}"
   println "inner read: \{said (readFile "data/in/a.txt")}"
 
+-- A link at a name above the bound's directory, whose target does not hold
+-- the next name. It is refused all the same: an answer that turned on what
+-- the target holds would tell the program of names outside its bound.
+aboveDirectory : Unit ->
+  <FileWrite "data/*", FileRead "data/up/in/*", FileLink, Stdout> Unit
+aboveDirectory () =
+  println "above link: \{said (createSymlink "../outdir" "data/up")}"
+  println "above read: \{said (readFile "data/up/in/a.txt")}"
+
 main =
   ownDirectory ()
   innerDirectory ()
+  aboveDirectory ()

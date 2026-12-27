@@ -332,8 +332,8 @@ if [ -f "$PLAYGROUND" ]; then
 else bad "playground compiler missing for the FFI-wall case"; fi
 # A declared bound builds in both products and is enforced when the program
 # runs: the host refuses the callback's read of a path that leaves `cfg/*`,
-# with the native runtime's text for a path through a directory that is not
-# there.  The formal callback shadows a live pure global.
+# with the native runtime's text for a path that climbs out of its bound.
+# The formal callback shadows a live pure global.
 cat > "$WORK/input.mdk" <<'EOF2'
 cb _ = "pure"
 readCfg : (String -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
@@ -342,7 +342,7 @@ main =
   println (cb ())
   println (readCfg (name => readFile ("cfg/" ++ name)))
 EOF2
-printf '%s\n' pure 'Err (ENOTCAPABLE: cfg/../data.txt cannot be resolved to a real path, so the granted authority ["cfg/*"] cannot admit it)' > "$WORK/expected"
+printf '%s\n' pure 'Err (ENOTCAPABLE: cfg/../data.txt is outside the granted authority ["cfg/*"])' > "$WORK/expected"
 if "$MODULES" "$RUNTIME" "$CORE" "$WORK/input.mdk" "$WORK" >"$WORK/modules-file.wat" 2>"$WORK/modules-file.err"; then check_wat modules-file "$WORK/modules-file.wat"; else bad "modules refused a declared bound"; cat "$WORK/modules-file.err"; fi
 if node "$ROOT/playground/dev_compile_node.mjs" "$PLAYGROUND" "$RUNTIME" "$CORE" "$WORK/input.mdk" >"$WORK/playground-file.wat" 2>"$WORK/playground-file.err"; then check_wat playground-file "$WORK/playground-file.wat"; else bad "playground refused a declared bound"; cat "$WORK/playground-file.err"; fi
 # A pure function using a point-free prelude helper needs no host confinement.

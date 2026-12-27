@@ -217,10 +217,14 @@ enum mdk_bound_kind {
 
 /* One element of a bound as the file system read it when the bound was entered,
    or, for `Net`, the normal form of its text;
-   the last of an array has kind -1. */
+   the last of an array has kind -1.  A file element also has `written`, the
+   absolute text of its directory (a pattern) or of itself (an exact element)
+   with no link read; a pattern has `dir`, its directory's canonical path, and
+   `stem`.  Any of the texts is absent when it could not be read. */
 struct mdk_fixed_element {
   int kind;
   const char *followed, *named;
+  const char *written, *dir, *stem;
 };
 
 struct mdk_file_bound {

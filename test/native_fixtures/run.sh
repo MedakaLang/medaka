@@ -245,6 +245,63 @@ confine_tree() {
   printf 'top secret' > "$1/lossy/$ff/secret.txt"
   ln -s "../$fe" "$1/lossy/w/g"
   ln -s "../$ff" "$1/lossy/w/s"
+  # In lossy/in, a link `t` to a link named by the byte FE, which leads out,
+  # beside a directory named U+FFFD, the text that name has to an engine that
+  # reads a link's target as UTF-8 (lossy_link).
+  fffd="$(printf '\357\277\275')"
+  mkdir -p "$1/lossy/in/$fffd"
+  ln -s ../../cfg/sub "$1/lossy/in/$fe"
+  ln -s "$fe" "$1/lossy/in/t"
+}
+# long_tree <dir>: a tree where a short path names a place whose own path is
+# longer than the system reads (long_place).  In <dir>/in each `h` is a link
+# three long-named directories down, and six of them lead to a file `kept`
+# and a link `out` to <dir>/secret.txt.  <dir>/s is a link to a directory
+# whose path is 196 bytes short of the limit, where a 254-byte name, a link to
+# that file too, has a longer one.  <dir>/in/long is a link to in/d whose
+# target, padded with `./`, is 60 bytes short of the limit.  perl makes it: a
+# shell's `cd` refuses a directory that deep.
+long_tree() {
+  mkdir -p "$1/in"
+  printf 'long secret' > "$1/secret.txt"
+  perl -e '
+    use Cwd;
+    my ($root, $limit) = @ARGV;
+    my $d = "0" x 250;
+    chdir "$root/in" or die "in: $!";
+    my $up = "..";
+    for (1 .. 6) {
+      mkdir $_ or die "mkdir: $!" for $d, "$d/$d", "$d/$d/$d";
+      symlink "$d/$d/$d", "h" or die "link: $!";
+      chdir "$d/$d/$d" or die "chdir: $!";
+      $up .= "/../../..";
+    }
+    open my $kept, ">", "kept" or die "kept: $!";
+    print $kept "kept";
+    close $kept;
+    symlink "$up/secret.txt", "out" or die "out: $!";
+    chdir $root or die "root: $!";
+    mkdir $_ or die "mkdir: $!" for "in/d", "in/d/e";
+    open my $g, ">", "in/d/g" or die "g: $!";
+    print $g "g";
+    close $g;
+    symlink "./" x (($limit - 62) / 2) . "d", "in/long" or die "long: $!";
+    my $left = $limit - 196 - length(Cwd::realpath("."));
+    my ($chain, $back) = ("", "");
+    while ($left > 0) {
+      my $n = $left > 201 ? 200 : $left - 1;
+      $n-- if $left - $n - 1 == 1;
+      my $name = "0" x $n;
+      mkdir $name or die "mkdir: $!";
+      chdir $name or die "chdir: $!";
+      $chain .= "$name/";
+      $back .= "../";
+      $left -= $n + 1;
+    }
+    symlink "${back}secret.txt", "app-$d" or die "app: $!";
+    chdir $root or die "root: $!";
+    symlink $chain, "s" or die "s: $!";
+  ' "$1" "$(getconf PATH_MAX /)"
 }
 confine_untouched() {
   for f in newsecret.txt new.txt pwned.txt x.txt outdir/stolen.txt outdir/sub/stolen.txt cfg/stolen.txt; do
@@ -259,7 +316,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -273,9 +330,11 @@ fi
 wasm_build() {
   (cd "$FIX" && MEDAKA_WASM_EMITTER="$WASM_EMIT" perl -e 'alarm 180; exec @ARGV or die qq(exec: $!)' -- "$M" build --target wasmgc/node "$1" -o "$2" >/dev/null 2>&1)
 }
-# confine_case <fixture> <dir to run from, relative to the tree> <stdout> [panic|native|interp]
+# confine_case <fixture> <dir to run from, relative to the tree> <stdout> [panic|native|interp] [stdout by text]
 # A multi-module fixture is named by its entry, `<dir>/main`.
 # With `interp`, the tree evaluator runs the fixture too.
+# The fifth argument, when given, is what the engines that know a place by its
+# text print, the tree evaluator and the wasm host.
 # With `panic`, the run must exit nonzero with stderr naming the refusal of
 # cfg/../secret.txt.
 confine_case() {
@@ -293,6 +352,9 @@ confine_case() {
   case "$engines" in *wasm*) wasm_build "$CONFINE/$1.mdk" "$bin.wasm" ;; esac
   for engine in $engines; do
     confine_tree "$tree"
+    [ "$1" = long_place ] && long_tree "$tree/long"
+    want="$3"
+    case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
     if [ "$engine" = run ]; then
       out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = interp ]; then
@@ -304,7 +366,7 @@ confine_case() {
     fi
     status=$?
     err="$(cat "$tree.err")"
-    [ "$out" = "$3" ] || detail="$detail $engine printed [$out];"
+    [ "$out" = "$want" ] || detail="$detail $engine printed [$out];"
     if [ "${4:-}" = panic ]; then
       [ "$status" -ne 0 ] || detail="$detail $engine exited 0;"
       case "$err" in
@@ -404,7 +466,7 @@ delay: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 delay alias: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 packed: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 method: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
-union: Ok
+union: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\", \"outdir/*\"]
 explicit link: Ok
 restored: Ok"
 # The wasm engine runs it too: a non-tail call at this depth overflows its stack.
@@ -419,7 +481,7 @@ list absent: Err (host)
 list file: Err (host)
 stat file: Ok size=7 isDir=False isFile=True
 stat dir: Ok size=- isDir=True isFile=False
-stat inside link: Ok size=7 isDir=False isFile=True
+stat inside link: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 stat up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 stat link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
 stat absent: Err (host)
@@ -427,7 +489,7 @@ write new: Ok
 write inside: Ok
 write up: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
 write link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-write dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+write dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 write dir: Err (host)
 move: Ok
 move back: Ok
@@ -453,7 +515,7 @@ new read: Ok +x
 sub: Ok
 up: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
 link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 dir: Err (host)
 absent dir: Err (host)
 bound append: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -495,7 +557,7 @@ confine_case fsync . "flush file: Ok
 flush dir: Ok
 flush up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 flush link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-flush dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+flush dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 flush absent: Err (host)
 flush through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 bound flush: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -503,10 +565,10 @@ bound flush: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 # umask's, so a success prints only that they lie in 0 to 4095.
 confine_case file_mode . "mode file: Ok in range
 mode dir: Ok in range
-mode inside link: Ok in range
+mode inside link: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 mode up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 mode link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-mode dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+mode dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 mode absent: Err (host)
 mode through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 bound mode: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
@@ -518,7 +580,7 @@ overwrite mode: Ok 420
 inside sub: Ok
 up: Err ENOTCAPABLE: cfg/../new2.txt $outside [\"cfg/*\"]
 link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 dir: Err (host)
 absent dir: Err (host)
 through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
@@ -549,18 +611,18 @@ for fixture in nested_value nested_widen aggregate_widen compose recursive_aggre
   done
   if [ -z "$detail" ]; then ok "confine_reject_$fixture"; else bad "confine_reject_$fixture" "$detail"; fi
 done
-confine_case paths . "dotdot first: Ok
+confine_case paths . "dotdot first: Err ENOTCAPABLE: cfg/../cfg/a.txt $outside [\"cfg/*\"]
 dotdot middle in: Ok
 dotdot middle out: Err ENOTCAPABLE: cfg/sub/../../secret.txt $outside [\"cfg/*\"]
 dotdot last out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 symlink out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-symlink in: Ok
+symlink in: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 new file: Ok
 new file read: Ok
 new dir: Ok
 new file out: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
-dangling: Err ENOTCAPABLE: cfg/dangling $unresolved [\"cfg/*\"] cannot admit it
-dotdot in absent tail: Err ENOTCAPABLE: cfg/nodir/../../x.txt $unresolved [\"cfg/*\"] cannot admit it
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+dotdot in absent tail: Err ENOTCAPABLE: cfg/nodir/../../x.txt $outside [\"cfg/*\"]
 remove outside link: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 remove inside link: Ok
 rename dst out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
@@ -569,7 +631,7 @@ rename inside: Ok
 absolute in: Ok
 absolute out: Err ENOTCAPABLE: /dev/../etc/passwd $outside [\"/dev/*\"]
 absent element in: Err (host)
-absent element out: Err ENOTCAPABLE: nowhere/../secret.txt $unresolved [\"nowhere/*\"] cannot admit it
+absent element out: Err ENOTCAPABLE: nowhere/../secret.txt $outside [\"nowhere/*\"]
 element symlink in: Ok
 element symlink out: Err ENOTCAPABLE: link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
@@ -675,17 +737,36 @@ entry beneath: Err ENOTCAPABLE: data/d/a.txt $outside [\"data/d\", \"data/d/a.tx
 confine_case planted_dirs . "own link: Ok
 own write: Err ENOTCAPABLE: fresh/stolen.txt $outside [\"fresh/*\"]
 inner link: Ok
-inner read: Err ENOTCAPABLE: data/in/a.txt $outside [\"data/in/*\"]" interp
-# Entering a bound that is already in force changes nothing, so the call made
-# under it reads through the link's first target.  The same bound entered with
-# no such bound in force names what the link names then.
+inner read: Err ENOTCAPABLE: data/in/a.txt $outside [\"data/in/*\"]
+above link: Ok
+above read: Err ENOTCAPABLE: data/up/in/a.txt $outside [\"data/up/in/*\"]" interp
+# A link at a name a stem admits is an entry the pattern admits and is never
+# followed, so other.txt, which the link leads to, is neither read nor written.
+confine_case stem_place . "build: [Ok, Ok, Ok, Ok, Ok, Ok]
+beneath a name: Ok
+absent name: Err (host)
+through a link: Err ENOTCAPABLE: data/app-current/log.txt $outside [\"data/app-*\"]
+a link to a file: Err ENOTCAPABLE: data/app-alias $outside [\"data/app-*\"]
+the link itself: Ok
+leaves the name: Err ENOTCAPABLE: data/app-1/../other.txt $outside [\"data/app-*\"]
+leaves and returns: Err ENOTCAPABLE: data/app-1/../app-1/log.txt $outside [\"data/app-*\"]
+stays beneath: Ok
+new name: Ok
+write at a link: Err ENOTCAPABLE: data/app-alias $outside [\"data/app-*\"]
+remove the link: Ok
+a name too long, before a refusal: Err (host)
+other.txt holds: other" interp
+# Entering a bound that is already in force changes nothing: it still names the
+# directory its link led to first, so a path through the link, which leads
+# elsewhere by now, is refused by that bound.  The same bound entered with no
+# such bound in force names what the link names then and admits the path, and
+# the refusal is then `main`'s, whose bound is as old as the run.
 confine_case reentered_bound . "main reads: Ok
 before: Ok
 unlink: Ok
 relink: Ok
-way back: Ok
-in force: Ok
-entered again: Err ENOTCAPABLE: cfg/link/up/a.txt $outside [\"cfg/link/*\"]" interp
+in force: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/link/*\"]
+entered again: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/a.txt\", \"cfg/link/*\"]" interp
 # The entry is bounded by its manifest's file elements whatever `main`'s shape:
 # a row written with an open tail, and an `Async` whose helpers have an open
 # index, are held as a closed `main` is.
@@ -804,7 +885,8 @@ confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"
 next entry: Ok" native
 confine_case descriptor_text . "refused
 Ok
-refused" interp
+refused
+ENOTCAPABLE: cfg/hanging $unresolved [\"cfg/*\"] cannot admit it" interp
 # Another process's file tree is reached by a path whose text names a place in
 # this one.  Making such a process takes a mount namespace, which a machine may
 # refuse; the arm is then NOT RUN.
@@ -902,22 +984,57 @@ confine_case lossy_names lossy/w "inside: Ok granted
 escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 True
 True"
-# The tree evaluator's confinePath (compiler/eval/eval.mdk) compares
-# canonicalizePath's text, in which both names read U+FFFD, so it admits neither
-# path: a grant never reaches the file beside the one it names.
+# The tree evaluator (compiler/eval/file_place.mdk) reads a directory's
+# canonical path as canonicalizePath's text, in which both names read U+FFFD,
+# so it admits no path under either: a grant never reaches the file beside the
+# one it names.  The path that climbs out is refused by its text alone.
+# lossy_eval_case <fixture> <dir to run from, relative to the tree> <stdout>
 lossy_eval_case() {
   tree="${TMPDIR:-/tmp}/medaka_confine_$$"
-  inexact='resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["g/*"] cannot admit it'
   confine_tree "$tree"
-  out="$(cd "$tree/lossy/w" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/lossy_names.mdk" 2>&1)"
+  out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/$1.mdk" 2>&1)"
   rm -rf "$tree"
-  want="inside: Err ENOTCAPABLE: g/ok.txt $inexact
-escape: Err ENOTCAPABLE: g/../w/s/secret.txt $inexact
+  if [ "$out" = "$3" ]; then ok "confine_$1_eval"; else bad "confine_$1_eval" "eval printed [$out]"; fi
+}
+inexact='resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority'
+lossy_eval_case lossy_names lossy/w "inside: Err ENOTCAPABLE: g/ok.txt $inexact [\"g/*\"] cannot admit it
+escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 False
 False"
-  if [ "$out" = "$want" ]; then ok confine_lossy_names_eval; else bad confine_lossy_names_eval "eval printed [$out]"; fi
-}
-lossy_eval_case
+# A link's target is bytes too.  `t` leads to a link named by the byte FE and
+# through it out of in/, and an engine that took the target for the directory
+# named U+FFFD beside it would read cfg/a.txt.  The tree evaluator reads a
+# target as text, so it refuses one that holds U+FFFD.
+confine_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $outside [\"in/*\"]"
+lossy_eval_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $inexact [\"in/*\"] cannot admit it"
+# A place can lie deeper than the longest path the system reads.  The runtime
+# holds directories, so it judges such a place as any other: the file is read
+# and each link out refused.  An engine that knows a place by its text cannot
+# look at it, so cannot tell the file from the links, and fails each call.
+confine_case long_place long "a file there: Ok kept
+a link out, read: Err refused
+a link out, written: Err refused
+under a stem: Err refused
+a target too long: Err (host)
+secret.txt holds: long secret" interp "a file there: Err (host)
+a link out, read: Err (host)
+a link out, written: Err (host)
+under a stem: Err (host)
+a target too long: Err (host)
+secret.txt holds: long secret"
+# A pattern's own directory, as a directory and as an entry.
+confine_case own_directory . "the directory: no link, Ok, True
+made and removed: [Ok, Ok, Ok, Ok]
+as an entry: no link, True, [Ok, Ok]
+the link at its name: Err ENOTCAPABLE: link $outside [\"link/*\"]
+a link to a file, read: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+a link to a file, written: Err ENOTCAPABLE: cfg/out $outside [\"cfg/out/*\"]
+a write to a directory: EISDIR
+a write to an absent one: Err (host)
+a write to a file as one: EISDIR
+a write through \`.\`: ENOTDIR, ENOENT
+cfg/a.txt holds: granted
+cfg/absent exists: False" interp
 # A binding's grants follow its identity, never its spelling: a helper named like
 # an interface method or a foreign function anywhere in the graph, an instance
 # head index named like a method's binder, an imported redeclaration of a file

@@ -323,16 +323,27 @@ without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned
 
 **Confinement (EFFECTS-SEMANTICS §7).** The host confines every file operation
 the way `runtime/medaka_rt.c` does: `confine` in `playground/medaka_host.mjs`
-ports `mdk_canon_path`, `mdk_element_admits` and `mdk_confine_bounds`. A path's
-canonical form is the `realpath` of its longest prefix that resolves, then the
-rest, which may hold no `..` and whose first component must be absent; each
-element is canonicalized the same way, and the operation's grant and then each
-active bound of its mode must admit the path. A refusal is the native text:
+ports `mdk_judge` and the functions under it. A path is read by its text, each
+element's directory is taken by its canonical form, and the rest of the path
+is walked beneath that directory over the vfs (EFFECTS-SEMANTICS §2.3); the
+operation's grant and then each active bound of its mode must admit the path,
+and those that name a place must name the same one. A canonical form, which an
+element is taken by and which judges a path under `/proc` or one of `/dev/fd`,
+`/dev/stdin`, `/dev/stdout` and `/dev/stderr`, is the
+`realpath` of the path's longest prefix that resolves, then the
+rest, which may hold no `..` and whose first component must be absent. The
+host holds nothing between its check and its call, so a place is a canonical
+path's text, and a walk the vfs fails is the call's own error: no call is
+made by a name the walk did not reach. A name the vfs cannot look at is not
+known to be absent, and fails the walk; a place whose text is longer than
+the system reads is such a name, where native, which holds directories,
+judges it. A refusal is the native text:
 an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
 authority ["e1", "e2"]`, and a panic from `fileExists` or `pathEntryExists` is the same text without
 the token. The vfs
-supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
-`MemoryVfs`: no symbolic links). Both take and return byte strings, one char
+supplies `realpath`, `lexists`, `lstatKind` and `readlinkBytes` (`run.js`:
+`fs.realpathSync.native`, `lstat`, `readlink`;
+`MemoryVfs`: no symbolic links). All take and return byte strings, one char
 per byte, and every comparison and length is over those bytes, as `strcmp`,
 `strncmp` and `strlen` are in the C runtime: two directories whose names are
 not UTF-8 stay distinct, where text decoded with U+FFFD would make them equal.
@@ -341,9 +352,10 @@ ill-formed subpart as U+FFFD, as native's `mdk_str_lossy` does. A bound entered
 with no grant pushed refuses every path of its mode, as an operation with no
 grant does. A path holding a NUL byte is refused with `Err "EINVAL: …"` before
 the grant is judged (`fileExists` and `pathEntryExists` answer `False`), as native does. The known
-differences from native are two. The worker's vfs has no symbolic links. The
+differences from native are three. The worker's vfs has no symbolic links. The
 host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
-build on macOS has 1024.
+build on macOS has 1024. A place whose text reaches that length fails the
+call (above).
 The modes follow `runtime/medaka_rt.c`
 (`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,

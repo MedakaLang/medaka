@@ -10,7 +10,7 @@
 // run.js, worker.js or compile.mjs, which is how a probe is shown red against an older
 // host.
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -609,9 +609,10 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   check('(j) KEY_EXTERN agrees with SLICES externs', bad.length === 0, bad.join('; '));
 }
 
-// (k) Confinement (mdk_confine's port) over a real tree, through the host's import
+// (k) Confinement (mdk_judge's port) over a real tree, through the host's import
 // surface as a guest calls it: a symlink in the existing prefix, `..` after a
-// symlink, a dangling symlink, two directory names that are not UTF-8, the whole
+// symlink, a dangling symlink that leaves the element and one that stays in it,
+// two directory names that are not UTF-8, the whole
 // domain `[]`, a bound frame, and a grant left by a previous call, which the next call
 // must not inherit.  The vfs's confinement primitives are run.js's.
 {
@@ -622,6 +623,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   writeFileSync(join(t, 'cfg', 'a.txt'), 'granted');
   symlinkSync('../outdir', join(t, 'cfg', 'link'));
   symlinkSync('../nowhere.txt', join(t, 'cfg', 'dangling'));
+  symlinkSync('absent.txt', join(t, 'cfg', 'hanging'));
   // Two directories named by the bytes FE and FF, which are not UTF-8, and a symlink to each.
   for (const b of [0xfe, 0xff]) {
     mkdirSync(Buffer.concat([Buffer.from(`${t}/`), Buffer.from([b])]));
@@ -631,6 +633,11 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     readFile: (p) => readFileSync(p), exists: (p) => existsSync(p), writeFile: (p, b) => writeFileSync(p, b),
     realpath: (b) => realpathSync.native(Buffer.from(b, 'latin1'), { encoding: 'buffer' }).toString('latin1'),
     lexists: (b) => { try { lstatSync(Buffer.from(b, 'latin1')); return true; } catch (e) { return false; } },
+    lstatKind: (b) => {
+      const st = lstatSync(Buffer.from(b, 'latin1'));
+      return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : 'other';
+    },
+    readlinkBytes: (b) => readlinkSync(Buffer.from(b, 'latin1'), { encoding: 'buffer' }).toString('latin1'),
   };
   const cfg = [`${t}/cfg/*`];
   const out = (p) => `${p} is outside the granted authority ["${t}/cfg/*"]`;
@@ -645,13 +652,14 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     ['a new file inside', `${t}/cfg/new.txt`, cfg, null],
     ['a symlink in the prefix', `${t}/cfg/link/x.txt`, cfg, out(`${t}/cfg/link/x.txt`)],
     ['`..` after a symlink', `${t}/cfg/link/../a.txt`, cfg, out(`${t}/cfg/link/../a.txt`)],
-    ['a dangling symlink', `${t}/cfg/dangling`, cfg, unresolved(`${t}/cfg/dangling`)],
+    ['a dangling symlink that leaves', `${t}/cfg/dangling`, cfg, out(`${t}/cfg/dangling`)],
+    ['a dangling symlink that stays', `${t}/cfg/hanging`, cfg, unresolved(`${t}/cfg/hanging`)],
     ['`..` out of the grant', `${t}/cfg/../secret.txt`, cfg, out(`${t}/cfg/../secret.txt`)],
     ['the whole domain', `${t}/secret.txt`, [], null],
   ];
   const bad = cases.filter(([, p, g, want]) => confine(vfs, p, g, false) !== want)
     .map(([name, p, g]) => `${name}: ${confine(vfs, p, g, false)}`);
-  check('(k) confine: canonical paths, as medaka_rt.c mdk_confine', bad.length === 0, bad.join('; '));
+  check('(k) confine: a place under an element, as medaka_rt.c mdk_judge', bad.length === 0, bad.join('; '));
 
   const host = createHost('wasmgc/node', { vfs });
   const env = host.imports.env;

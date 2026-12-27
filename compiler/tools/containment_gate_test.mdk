@@ -13,8 +13,10 @@
                                 the row's order, with `\xHH` for a control
                                 byte or a backslash; `+` in place of `=` when
                                 the text was cut
-     refused                    the call before it was refused by a granted
-                                authority, so it performed nothing
+     refused                    the call before it was not made, so it
+                                performed nothing: a granted authority
+                                refused it, or the system failed the walk of
+                                its path
      begin / end                the VM or the tree evaluator ran a program
                                 between them; the lines outside are the
                                 compiler's own calls

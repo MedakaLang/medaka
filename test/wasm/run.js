@@ -129,6 +129,12 @@ const vfs = {
     return name.toString('latin1');
   },
   lexists: (b) => { try { fs.lstatSync(Buffer.from(b, 'latin1')); return true; } catch (e) { return false; } },
+  // lstat(2) and readlink(2) over byte strings, for the host's walk.
+  lstatKind: (b) => {
+    const st = fs.lstatSync(Buffer.from(b, 'latin1'));
+    return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : 'other';
+  },
+  readlinkBytes: (b) => fs.readlinkSync(Buffer.from(b, 'latin1'), { encoding: 'buffer' }).toString('latin1'),
 };
 // fd 0, blocking: a read that would block (EAGAIN on a non-blocking pipe) is retried,
 // and zero bytes is end of input.
