@@ -921,10 +921,7 @@ f x =
   let y = x + 1 in if y > 0 then y else "n"
 main = println (f 1)
 """,
-    [
-      "let_in_if_body.mdk:3:40: type mismatch: Int vs String",
-      "let_in_if_body.mdk:3:19: type mismatch: String vs Int",
-    ],
+    ["let_in_if_body.mdk:3:19: type mismatch: String vs Int"],
     [
       "\"message\":\"type mismatch: String vs Int\",\"range\":{\"end\":{\"character\":43,\"line\":2},\"start\":{\"character\":19,\"line\":2}}",
     ],

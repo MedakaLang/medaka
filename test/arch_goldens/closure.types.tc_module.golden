@@ -50,6 +50,7 @@ types.prelude_interface
 types.private_mangle
 types.publish
 types.registry
+types.report_sites
 types.repr
 types.route_key
 types.runtime_abi
@@ -71,6 +72,7 @@ types.tc_diag_text
 types.tc_effects
 types.tc_elab
 types.tc_env
+types.tc_error_causes
 types.tc_foreign
 types.tc_global
 types.tc_grants

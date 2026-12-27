@@ -1,5 +1,5 @@
 # META
-source_lines=1474
+source_lines=1464
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -667,18 +667,8 @@ export
 dedupeNamesLoc : List (String, Option Loc) -> List (String, Option Loc)
 dedupeNamesLoc xs = dedupBy fst xs
 
-export
-clausesOf : String -> List Decl -> List (List Pat, Expr)
-clausesOf _ [] = []
-clausesOf name ((DAttrib _ d) :: rest) = clausesOf name (d :: rest)
-clausesOf name ((DFunDef _ n ps body _ _) :: rest)
-  | n == name = (ps, body) :: clausesOf name rest
-  | otherwise = clausesOf name rest
-clausesOf name (_ :: rest) = clausesOf name rest
-
 -- Every top-level `DFunDef` clause keyed by function name, in source order:
--- one pass, so a rule that asks about each name does not rescan the file per
--- name (`clausesOf` is O(file) per call).
+-- one pass, so a rule that asks about each name does not rescan the file for it.
 export
 clauseTable : List Decl -> M.Map String (List (List Pat, Expr))
 clauseTable prog =
@@ -1727,11 +1717,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "topDefNameL" (PWild) (EListLit))
 (DTypeSig true "dedupeNamesLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "dedupeNamesLoc" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EVar "xs")))
-(DTypeSig true "clausesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "clausesOf" (PWild (PList)) (EListLit))
-(DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "ps") (EVar "body")) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "clausesOf" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")))
 (DTypeSig true "clauseTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "clauseTable" ((PVar "prog")) (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "cs")) (EApp (EVar "reverse") (EVar "cs")))) (EApp (EApp (EApp (EVar "fold") (EVar "clauseTableAdd")) (EApp (EVar "M.fromList") (EListLit))) (EVar "prog"))))
 (DTypeSig false "clauseTableAdd" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))
@@ -2205,11 +2190,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "topDefNameL" (PWild) (EListLit))
 (DTypeSig true "dedupeNamesLoc" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "dedupeNamesLoc" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "fst")) (EVar "xs")))
-(DTypeSig true "clausesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "clausesOf" (PWild (PList)) (EListLit))
-(DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "clausesOf" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "ps") (EVar "body")) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "clausesOf" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesOf") (EVar "name")) (EVar "rest")))
 (DTypeSig true "clauseTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "clauseTable" ((PVar "prog")) (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "cs")) (EApp (EVar "reverse") (EVar "cs")))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "clauseTableAdd")) (EApp (EVar "M.fromList") (EListLit))) (EVar "prog"))))
 (DTypeSig false "clauseTableAdd" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Decl") (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))

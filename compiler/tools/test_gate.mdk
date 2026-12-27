@@ -149,4 +149,4 @@ namesAlone (TestDiagnosticError triples) =
     errors => all isNameDiag errors
 
 isNameDiag : Diag -> Bool
-isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
+isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"

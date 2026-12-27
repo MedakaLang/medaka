@@ -38,7 +38,7 @@
 // (`args` and `exit` carry no effect label in stdlib/runtime.mdk).
 const PATH_KEYS = ['mdk_path_reset', 'mdk_path_push'];
 const GRANT_KEYS = ['mdk_grant_reset', 'mdk_grant_push'];
-const RESULT_KEYS = ['mdk_result_len', 'mdk_result_byte'];
+const RESULT_KEYS = ['mdk_result_len', 'mdk_result_word'];
 const MATH_KEYS = [
   'mdk_cbrt', 'mdk_exp', 'mdk_log', 'mdk_log2', 'mdk_log10',
   'mdk_sin', 'mdk_cos', 'mdk_tan', 'mdk_asin', 'mdk_acos', 'mdk_atan',
@@ -47,7 +47,7 @@ const MATH_KEYS = [
 // `externs` names the stdlib/runtime.mdk externs a slice that a profile can withhold
 // serves, keyless slices included: the names a program calls to reach it.
 export const SLICES = {
-  stdout: { needs: ['Stdout'], keys: ['mdk_write_byte'], externs: ['putStr'] },
+  stdout: { needs: ['Stdout'], keys: ['mdk_write_byte', 'mdk_write_words'], externs: ['putStr'] },
   stderr: { needs: ['Stderr'], keys: ['mdk_write_err_byte'], externs: ['ePutStr'] },
   floatfmt: { needs: [], keys: ['mdk_float_fmt', 'mdk_float_fmt_byte', 'mdk_float_fixed', 'mdk_float_fixed_byte', 'mdk_float_sig', 'mdk_float_sig_byte'] },
   math: { needs: [], keys: MATH_KEYS },
@@ -159,7 +159,7 @@ export const WASM_GAP_EXTERNS = [];
 // The extern a key serves, for a withheld slice's message.  medaka_host_test.mjs asserts
 // every key of a withholdable slice has a row naming one of that slice's `externs`.
 export const KEY_EXTERN = {
-  mdk_write_byte: 'putStr', mdk_write_err_byte: 'ePutStr',
+  mdk_write_byte: 'putStr', mdk_write_words: 'putStr', mdk_write_err_byte: 'ePutStr',
   mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_path_entry_exists: 'pathEntryExists', mdk_canonicalize_path: 'canonicalizePath',
   mdk_write_file_reset: 'writeFileBytes', mdk_write_file_push: 'writeFileBytes',
   mdk_write_file_commit: 'writeFileBytes', mdk_write_file: 'writeFile', mdk_append_file: 'appendFile',
@@ -174,7 +174,7 @@ export const KEY_EXTERN = {
   mdk_args_count: 'args', mdk_arg_len: 'args', mdk_arg_byte: 'args', mdk_exit: 'exit',
   mdk_wall_time_sec: 'wallTimeSec', mdk_monotonic_sec: 'monotonicSec', mdk_sleep_ms: 'sleepMs',
   mdk_fetch_text: 'fetchText',
-  mdk_result_len: 'readFile/getEnv result', mdk_result_byte: 'readFile/getEnv result',
+  mdk_result_len: 'readFile/getEnv result', mdk_result_word: 'readFile/getEnv result',
 };
 
 // The IPv4 address a URL's host is read as when the URL does not spell that address:
@@ -233,10 +233,38 @@ export class ExitSignal extends Error {
 // meanwhile.  That needs both halves of the API, and an entry called through
 // `WebAssembly.promising`: V8 traps (SuspendError) on any call to a Suspending import
 // from an entry that was not, whatever the import returns.  So only runProgram, whose
-// entry is promising whenever JSPI is present, installs the Suspending forms
+// entry is promising for a module that `maySuspend`, installs the Suspending forms
 // (`host.importsFor`); every other caller of `mdk_main` gets the synchronous ones.
 export function jspiAvailable() {
   return typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+}
+
+// A limit of the engine, not of the program's own checks, that ended a run: the message
+// is the coded line native code prints for it, and `cause` the engine's error.
+export class EngineLimitError extends Error {
+  constructor(message, cause) { super(message, { cause }); this.name = 'EngineLimitError'; }
+}
+
+// What ended a run, with the engine's own words for its stack or array-length limit
+// replaced.  V8 and JavaScriptCore say "Maximum call stack size exceeded", Firefox "too
+// much recursion"; an array longer than the engine allows is a RuntimeError in every one.
+function codedLimit(e) {
+  const text = e instanceof Error ? e.message : '';
+  if (e instanceof RangeError || e?.name === 'InternalError') {
+    if (/call stack|too much recursion/i.test(text))
+      return new EngineLimitError('runtime error [E-STACK-OVERFLOW]: stack overflow (recursion too deep)', e);
+  }
+  if (e instanceof WebAssembly.RuntimeError && /array.*too (large|big|many)|too many array elements/i.test(text))
+    return new EngineLimitError('runtime error [E-OUT-OF-MEMORY]: out of memory (an array is longer than this engine allows)', e);
+  return e;
+}
+
+// Whether `module` imports one of the Suspending forms in `imports`.  A module that does
+// not is entered as an ordinary export: under a promising entry the guest is on a stack of
+// its own, and each host call pays for a switch to the engine's and back.
+function maySuspend(module, imports) {
+  return WebAssembly.Module.imports(module)
+    .some((i) => imports[i.module]?.[i.name] instanceof WebAssembly.Suspending);
 }
 
 // The import for host key `key` of slice `capability` whose JS side `fn` answers with a
@@ -907,6 +935,38 @@ export function bufferSink() {
   return sink;
 }
 
+// The bytes one stream holds until they are delivered.
+class ByteBuffer {
+  constructor() { this.bytes = new Uint8Array(256); this.length = 0; }
+  room(n) {
+    if (this.length + n <= this.bytes.length) return;
+    const grown = new Uint8Array(Math.max(this.bytes.length * 2, this.length + n));
+    grown.set(this.bytes);
+    this.bytes = grown;
+  }
+  push(b) { this.room(1); this.bytes[this.length++] = b; }
+  // The first `n` bytes, at most sixteen, of four words, low byte first; whether one
+  // is a newline.
+  pushWords(n, a, b, c, d) {
+    const count = Math.min(n, 16);
+    this.room(16);
+    const to = this.bytes;
+    const at = this.length;
+    to[at] = a; to[at + 1] = a >> 8; to[at + 2] = a >> 16; to[at + 3] = a >> 24;
+    to[at + 4] = b; to[at + 5] = b >> 8; to[at + 6] = b >> 16; to[at + 7] = b >> 24;
+    if (count > 8) {
+      to[at + 8] = c; to[at + 9] = c >> 8; to[at + 10] = c >> 16; to[at + 11] = c >> 24;
+      to[at + 12] = d; to[at + 13] = d >> 8; to[at + 14] = d >> 16; to[at + 15] = d >> 24;
+    }
+    this.length = at + count;
+  }
+  hasNewlineFrom(at) {
+    for (let i = at; i < this.length; i++) if (this.bytes[i] === 10) return true;
+    return false;
+  }
+  view() { return this.bytes.subarray(0, this.length); }
+}
+
 // ── the host ─────────────────────────────────────────────────────────────────
 // The import closures read the host's fields at call time, so a caller may swap
 // `vfs`, `args`, `getEnv` and `sink` between runs of one instance (compile.mjs keeps
@@ -943,7 +1003,7 @@ export function createHost(profile, opts = {}) {
     isolated: opts.isolated,
     // The `fetch` the net slice calls: injectable so a gate can answer without a network.
     fetch: opts.fetch,
-    stdoutBuf: [], stderrBuf: [],
+    stdoutBuf: new ByteBuffer(), stderrBuf: new ByteBuffer(),
     pathBuf: [], resultBuf: new Uint8Array(0), writeBuf: [],
     floatFmtBuf: new Uint8Array(0), floatFixedBuf: new Uint8Array(0), floatSigBuf: new Uint8Array(0), strToFloatOk: 0,
     argBytes: null, waitCell: null,
@@ -955,7 +1015,7 @@ export function createHost(profile, opts = {}) {
     grant: null, grantElem: [], grantFirst: null, stat: null, bounds: [],
   };
   host.reset = () => {
-    host.stdoutBuf = []; host.stderrBuf = [];
+    host.stdoutBuf = new ByteBuffer(); host.stderrBuf = new ByteBuffer();
     host.pathBuf = []; host.resultBuf = new Uint8Array(0); host.writeBuf = [];
     host.stdinBuf = new Uint8Array(0); host.stdinPos = 0; host.stdinEof = false;
     host.floatFmtBuf = new Uint8Array(0); host.floatFixedBuf = new Uint8Array(0); host.floatSigBuf = new Uint8Array(0); host.strToFloatOk = 0; host.argBytes = null;
@@ -964,8 +1024,8 @@ export function createHost(profile, opts = {}) {
   host.deliver = (stream) => {
     const buf = stream === 'stdout' ? host.stdoutBuf : host.stderrBuf;
     if (buf.length === 0) return;
-    if (stream === 'stdout') host.stdoutBuf = []; else host.stderrBuf = [];
-    host.sink.write(stream, buf);
+    if (stream === 'stdout') host.stdoutBuf = new ByteBuffer(); else host.stderrBuf = new ByteBuffer();
+    host.sink.write(stream, buf.view());
   };
   host.deliverAll = () => {
     host.deliver('stdout');
@@ -975,16 +1035,24 @@ export function createHost(profile, opts = {}) {
     host.deliverAll();
     if (host.sink.sync) host.sink.sync();
   };
-  // Append the source's next bytes to the buffer, dropping what was consumed; false
-  // once the source answers with none.
+  // Append the source's next bytes to the buffer; false once the source answers with
+  // none.  The buffer is a view of a longer store: when the store is full, what is left
+  // unread moves to one of twice the size, so a long input is copied a constant number
+  // of times rather than once a chunk.
   const stdinMore = () => {
     if (host.stdinEof) return false;
     const c = host.stdin();
     if (!c || c.length === 0) { host.stdinEof = true; return false; }
+    const { buffer, byteOffset, length } = host.stdinBuf;
+    if (byteOffset + length + c.length <= buffer.byteLength) {
+      host.stdinBuf = new Uint8Array(buffer, byteOffset, length + c.length);
+      host.stdinBuf.set(c, length);
+      return true;
+    }
     const rest = host.stdinBuf.subarray(host.stdinPos);
-    const nb = new Uint8Array(rest.length + c.length);
-    nb.set(rest); nb.set(c, rest.length);
-    host.stdinBuf = nb; host.stdinPos = 0;
+    const store = new Uint8Array(2 * (rest.length + c.length));
+    store.set(rest); store.set(c, rest.length);
+    host.stdinBuf = store.subarray(0, rest.length + c.length); host.stdinPos = 0;
     return true;
   };
   const takePath = () => { const s = dec(host.pathBuf); host.pathBuf = []; return s; };
@@ -1078,11 +1146,19 @@ export function createHost(profile, opts = {}) {
   };
   const real = {
     mdk_write_byte: (b) => {
-      host.stdoutBuf.push(b & 0xff);
+      host.stdoutBuf.push(b);
       if (host.streaming && (b & 0xff) === 10) host.deliverAll();
     },
+    // `n` bytes are left to write; four i32 words hold the first sixteen of them, low
+    // byte first.  A streaming host delivers after a call that wrote a newline.
+    mdk_write_words: (n, a, b, c, d) => {
+      const buf = host.stdoutBuf;
+      const at = buf.length;
+      buf.pushWords(n, a, b, c, d);
+      if (host.streaming && buf.hasNewlineFrom(at)) host.deliverAll();
+    },
     mdk_write_err_byte: (b) => {
-      host.stderrBuf.push(b & 0xff);
+      host.stderrBuf.push(b);
       if (host.streaming && (b & 0xff) === 10) host.deliverAll();
     },
     // floatToString: format the double, cache its bytes, return the byte length; the
@@ -1110,11 +1186,17 @@ export function createHost(profile, opts = {}) {
     mdk_str_to_float: () => { const r = mdkStrToFloat(takePath()); host.strToFloatOk = r.ok; return r.value; },
     mdk_str_to_float_ok: () => host.strToFloatOk,
     // The byte channels (WH5): the guest pushes a path or name one byte at a time; the
-    // host caches a result's bytes and exposes (length, byte-at-i).
+    // host caches a result's bytes and exposes (length, the four bytes from i on as an
+    // i32, low byte first, a byte past the end 0).
     mdk_path_reset: () => { host.pathBuf = []; },
     mdk_path_push: (b) => { host.pathBuf.push(b & 0xff); },
     mdk_result_len: () => host.resultBuf.length,
-    mdk_result_byte: (i) => host.resultBuf[i] & 0xff,
+    mdk_result_word: (i) => {
+      const r = host.resultBuf;
+      return i + 4 <= r.length
+        ? r[i] | (r[i + 1] << 8) | (r[i + 2] << 16) | (r[i + 3] << 24)
+        : (r[i] ?? 0) | ((r[i + 1] ?? 0) << 8) | ((r[i + 2] ?? 0) << 16);
+    },
     // The grant channel: each element's bytes, each ended by -1; reset starts a grant.
     // A -2 ends the grant pushed so far and starts the next (rename's second).
     mdk_grant_reset: () => { host.grant = []; host.grantElem = []; host.grantFirst = null; },
@@ -1346,7 +1428,7 @@ export function createHost(profile, opts = {}) {
           host.stdinPos = host.stdinBuf.length;
           return host.resultBuf.length > 0 ? 1 : 0;
         }
-        from = scanned;
+        from = host.stdinPos + scanned;
       }
     },
     mdk_read_all: () => {
@@ -1677,8 +1759,9 @@ export function makeImports(profile, opts) { return createHost(profile, opts).im
 
 // Initialization failures reject creation; invocation failures use runProgram's
 // outcomes. A refused overlapping entry has not entered the guest.
-// With JSPI present the entry is `WebAssembly.promising(mdk_main)`, awaited, so the
-// imports from `host.importsFor(true)` may suspend it.  A suspended run settles the
+// With JSPI present the entry of a module that may suspend is
+// `WebAssembly.promising(mdk_main)`, awaited, so the imports from
+// `host.importsFor(true)` may suspend it.  A suspended run settles the
 // same ways a synchronous one ends: an `exit` after a resumption rejects with its
 // ExitSignal and a trap with its RuntimeError, both caught below after a flush.  The
 // start function runs during instantiation and is never promising, but it runs only
@@ -1693,7 +1776,7 @@ export async function createProgramSession(wasm, host, opts = {}) {
       throw new OldEntryShape(opts.oldEntryMessage
         || 'this module was built by an older compiler: its start function runs main itself; rebuild it');
     checkImportKeys(module, host);
-    const promising = jspiAvailable();
+    const promising = jspiAvailable() && maySuspend(module, host.importsFor(true));
     const instance = await WebAssembly.instantiate(module, host.importsFor(promising));
     const main = instance.exports.mdk_main;
     entry = typeof main === 'function' ? (promising ? WebAssembly.promising(main) : main) : () => {};
@@ -1724,7 +1807,7 @@ export async function createProgramSession(wasm, host, opts = {}) {
         poisoned = true;
         invocationHost.flush();
         if (e instanceof ExitSignal) return { kind: 'exit', code: e.code };
-        return { kind: 'error', error: e, inProgram: true };
+        return { kind: 'error', error: codedLimit(e), inProgram: true };
       } finally {
         active = false;
       }
@@ -1746,7 +1829,7 @@ export async function runProgram(wasm, host, opts = {}) {
     return await session.invokeMain();
   } catch (e) {
     if (e instanceof ExitSignal) return { kind: 'exit', code: e.code };
-    return { kind: 'error', error: e, inProgram: false };
+    return { kind: 'error', error: codedLimit(e), inProgram: false };
   } finally {
     session?.dispose();
   }

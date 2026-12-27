@@ -137,6 +137,7 @@ lowerRowLevels : Int -> EffRow -> Unit
 lowerToCurrent : ModuleCtx -> Mono -> Unit
 lowerTyvarLevel : Int -> Mono -> Unit
 mentionsOpened : ModuleCtx -> Authority -> Bool
+mismatchDiag : DynCtx -> Mono -> Mono -> String -> Option String -> Option (Loc, String) -> TcDiag
 mismatchHere : ModuleCtx -> Mono -> Mono -> String
 monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
@@ -144,6 +145,7 @@ monoUnboundVarLevels : Mono -> List (Int, Int)
 moveOpenLits : ModuleCtx -> Int -> Mono -> Unit
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
 newTyvarId : GraphCtx -> Unit -> Int
+nextSlot : Option (List Polarity) -> SlotVariance
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 notePin : DynCtx -> Ref Tyvar -> Mono -> Unit
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
@@ -157,7 +159,7 @@ operandSlot : DynCtx -> Mono -> Mono -> Mono
 optionOrFresh : ModuleCtx -> Option Mono -> Mono
 ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> String
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
-paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
+paramVarianceGuard : DynCtx -> Option (List Polarity) -> Mono -> Mono -> Unit
 pathReading : (Authority, Authority) -> List (Authority, Authority)
 patternExtendAdvice : Authority -> String
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
@@ -171,6 +173,8 @@ predicateSlotCSlot : PredicateSlot -> CSlot
 predicateSlotCSlots : List PredicateSlot -> List CSlot
 producedSlotCovariants : ModuleCtx -> Mono -> List Bool
 propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit
+pushMismatch : DynCtx -> Mono -> Mono -> Option String -> Option String -> Unit
+pushMismatchOncePerExpr : DynCtx -> Mono -> Mono -> Option String -> Option (Loc, String) -> Unit
 qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
 qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
@@ -232,13 +236,14 @@ tagAllLitLocs : ModuleCtx -> Mono -> JoinContext -> Unit
 tagNumlitCtxIf : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 takeJoinsShapedBy : ModuleCtx -> Ref Tyvar -> Mono -> List PendingJoin
 typeMismatch : DynCtx -> Mono -> Mono -> Unit
-typeMismatchInDo : ModuleCtx -> Mono -> Mono -> DoCtx -> Unit
+typeMismatchInDo : DynCtx -> Mono -> Mono -> DoCtx -> Unit
 typeMismatchReport : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportJoin : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit
 tyvarLevel : Ref Tyvar -> Int
 unify : ModuleCtx -> Mono -> Mono -> Unit
 unifyAll : DynCtx -> Mono -> List Mono -> Unit
+unifyHeads : DynCtx -> Mono -> Mono -> Option (List Polarity)
 unifyIn : DynCtx -> Mono -> Mono -> Unit
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
 unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit

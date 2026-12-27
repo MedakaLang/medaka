@@ -42,6 +42,7 @@ backend.package_plan
 backend.runtime_c_abi
 backend.runtime_layout
 backend.trmc_analysis
+backend.wasm_closures
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names
@@ -84,6 +85,7 @@ frontend.parse_positions
 frontend.parse_result
 frontend.parser
 frontend.resolve
+frontend.resolve_repeats
 frontend.resolved_check
 frontend.route
 frontend.runtime_constructors
@@ -183,6 +185,7 @@ types.private_mangle
 types.program_facts
 types.publish
 types.registry
+types.report_sites
 types.repr
 types.route_key
 types.runtime_abi
@@ -205,6 +208,7 @@ types.tc_diag_text
 types.tc_effects
 types.tc_elab
 types.tc_env
+types.tc_error_causes
 types.tc_foreign
 types.tc_global
 types.tc_grants

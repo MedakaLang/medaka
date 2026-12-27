@@ -15,12 +15,12 @@ import test.{
 import frontend.ast.{Loc(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import list.{replicate, reverse, sort}
-import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
+import types.publish.{Behind(..), Clash(..), TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.tc_diag.{
   erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
-  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt,
-  pushTypeErrorHelpOnceAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
-  pushTypeErrorOncePerSite, recordTypeError, typeErrorsArmed, wholeExprOf
+  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordOncePerHelp,
+  pushTypeErrorOnce, pushTypeErrorOnceAt, pushTypeErrorOncePerSite,
+  recordTypeError, typeErrorsArmed, wholeExprOf
 }
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
@@ -135,10 +135,11 @@ test "erredDuring is False over a region that pushes nothing and True over one t
 test "a warning in the warning channel never arms the sticky flag or counts as an error" =
   let g = probeGraphCtx ()
   let m = blankModuleCtx g "probe"
-  m.mcCells.matchWarnings := [TcDiag WNonexhaustive 2 None "warned" None None]
+  m.mcCells.matchWarnings :=
+    [TcDiag WNonexhaustive 2 None "warned" None None TcAlone]
   let (erred, _) = erredDuring m (_ => 0)
   let armedByWarning = typeErrorsArmed g ()
-  recordTypeError m (TcDiag WNonexhaustive 2 None "demoted" None None)
+  recordTypeError m (TcDiag WNonexhaustive 2 None "demoted" None None TcAlone)
   expectAll [
     expectFalse erred,
     expectFalse armedByWarning,
@@ -159,15 +160,21 @@ test "an error arms the sticky flag of its graph record, and a fresh record is u
 
 test "recordTypeError stores the written form" =
   let m = freshCtx ()
-  recordTypeError m (TcDiag TTypeMismatch 1 None "z$m$d$1$lb unbound" None None)
+  recordTypeError
+    m
+    (TcDiag TTypeMismatch 1 None "z$m$d$1$lb unbound" None None TcAlone)
   expectEqual [("T-TYPE-MISMATCH", "z unbound")] (stored m)
 
 test "an ambiguity is one diagnostic per span, and the goal-naming message wins" =
   let m = freshCtx ()
-  pushAmbiguityAt m False siteA "ambiguous Tag"
-  pushAmbiguityAt m False siteA "ambiguous Tag, again"
-  pushAmbiguityAt m True siteA "ambiguous Tag for Int among a, b"
-  pushAmbiguityAt m False siteB "ambiguous Tag"
+  pushAmbiguityAt m None siteA "ambiguous Tag"
+  pushAmbiguityAt m None siteA "ambiguous Tag, again"
+  pushAmbiguityAt
+    m
+    (Some (AmbiguousGoal "Tag" []))
+    siteA
+    "ambiguous Tag for Int among a, b"
+  pushAmbiguityAt m None siteB "ambiguous Tag"
   expectEqual
     [
       ("T-AMBIGUOUS-INSTANCE", "ambiguous Tag for Int among a, b"),
@@ -205,9 +212,11 @@ test "spans noted as parts of one expression report once, and any other apart" =
 
 test "a push once per program folds across sites, and keeps two helps apart" =
   let m = freshCtx ()
-  pushTypeErrorHelpOnceAt m TTypeMismatch siteA "text" "try this"
-  pushTypeErrorHelpOnceAt m TTypeMismatch siteB "text" "try this"
-  pushTypeErrorHelpOnceAt m TTypeMismatch siteB "text" "or this"
+  let helped site help =
+    TcDiag TTypeMismatch 1 site "text" (Some help) None TcAlone
+  recordOncePerHelp m (helped siteA "try this")
+  recordOncePerHelp m (helped siteB "try this")
+  recordOncePerHelp m (helped siteB "or this")
   expectAll [
     expectEqual 2 (storedCount m),
     expectEqual
@@ -215,7 +224,7 @@ test "a push once per program folds across sites, and keeps two helps apart" =
       (sort
         (map
           (d => match d
-            TcDiag _ _ _ _ help _ => optionOr "" help)
+            TcDiag _ _ _ _ help _ _ => optionOr "" help)
           (wAll m.mcCells.typeErrors))),
   ]
 

@@ -1,5 +1,5 @@
 # META
-source_lines=3371
+source_lines=3373
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -1709,13 +1709,15 @@ mapKvDoc k v =
   Cat kD (Cat (text " => ") (printExpr precTop v))
 
 -- An interpolated expression breaks only where its own syntax does: a `match`
--- keeps its arms on their lines, and everything else stays on the literal's.
+-- keeps its arms on their lines, and everything else stays on the literal's.  The
+-- outermost one flattens those nested in it.
 interpPartDoc : InterpPart -> Doc
 interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
   let saved = !inHoleRef
   inHoleRef := True
-  let d = flatDoc (printExpr precTop e)
+  let printed = printExpr precTop e
+  let d = if saved then printed else flatDoc printed
   inHoleRef := saved
   Cat (text "\\{") (Cat d (text "}"))
 
@@ -4036,7 +4038,7 @@ effAxesDoc axes =
 (DFunDef false "mapKvDoc" ((PVar "k") (PVar "v")) (EBlock (DoLet false false (PVar "kD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "k"))))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "kD")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " => ")))) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "v")))))))
 (DTypeSig false "interpPartDoc" (TyFun (TyCon "InterpPart") (TyCon "Doc")))
 (DFunDef false "interpPartDoc" ((PCon "InterpStr" (PVar "s"))) (EApp (EVar "text") (EApp (EVar "stringEscaped") (EVar "s"))))
-(DFunDef false "interpPartDoc" ((PCon "InterpExpr" (PVar "e"))) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "inHoleRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "True"))) (DoLet false false (PVar "d") (EApp (EVar "flatDoc") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "\\{")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString "}"))))))))
+(DFunDef false "interpPartDoc" ((PCon "InterpExpr" (PVar "e"))) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "inHoleRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "True"))) (DoLet false false (PVar "printed") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e"))) (DoLet false false (PVar "d") (EIf (EVar "saved") (EVar "printed") (EApp (EVar "flatDoc") (EVar "printed")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "\\{")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString "}"))))))))
 (DTypeSig false "stringEscaped" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stringEscaped" ((PVar "s")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "escSChars") (EVar "hiddenInSource")) (EApp (EVar "stringToChars") (EVar "s")))))
 (DTypeSig false "sepBody" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))
@@ -5117,7 +5119,7 @@ effAxesDoc axes =
 (DFunDef false "mapKvDoc" ((PVar "k") (PVar "v")) (EBlock (DoLet false false (PVar "kD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "k"))))) (DoExpr (EApp (EApp (EVar "Cat") (EVar "kD")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " => ")))) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "v")))))))
 (DTypeSig false "interpPartDoc" (TyFun (TyCon "InterpPart") (TyCon "Doc")))
 (DFunDef false "interpPartDoc" ((PCon "InterpStr" (PVar "s"))) (EApp (EVar "text") (EApp (EVar "stringEscaped") (EVar "s"))))
-(DFunDef false "interpPartDoc" ((PCon "InterpExpr" (PVar "e"))) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "inHoleRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "True"))) (DoLet false false (PVar "d") (EApp (EVar "flatDoc") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "\\{")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString "}"))))))))
+(DFunDef false "interpPartDoc" ((PCon "InterpExpr" (PVar "e"))) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "inHoleRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "True"))) (DoLet false false (PVar "printed") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "e"))) (DoLet false false (PVar "d") (EIf (EVar "saved") (EVar "printed") (EApp (EVar "flatDoc") (EVar "printed")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "inHoleRef")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "\\{")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString "}"))))))))
 (DTypeSig false "stringEscaped" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stringEscaped" ((PVar "s")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "escSChars") (EVar "hiddenInSource")) (EApp (EVar "stringToChars") (EVar "s")))))
 (DTypeSig false "sepBody" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))

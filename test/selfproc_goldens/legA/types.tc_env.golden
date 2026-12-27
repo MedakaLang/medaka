@@ -19,7 +19,7 @@ bindingDeclared : TcEnv -> String -> Option CDeclared
 bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : String -> List Decl -> ImplEnv
-buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
+buildImplEnvGo : ClassEnv -> List DeclEnvModule -> ImplAcc -> ImplAcc
 buildImplUniverse : String -> List Decl -> ImplUniverse
 builtinClassName : BuiltinClass -> String
 builtinClassOfMethod : String -> Option BuiltinClass
@@ -49,6 +49,7 @@ ceRowKey : CeRow -> RegKey
 ceRowLoc : CeRow -> Option Loc
 ceRowMethodNames : CeRow -> List String
 ceRowMethods : CeRow -> List (String, Ty, List (String, List Kind))
+ceRowOfIface : ClassEnv -> IfaceRef -> Option CeRow
 ceRowOrd : CeRow -> Int
 ceRowParamKinds : CeRow -> List (List Kind)
 ceRowRequired : CeRow -> List String
@@ -169,6 +170,7 @@ ieRowRequires : ImplRow -> List Require
 ieRowTriple : ImplRow -> (IfaceRef, List Ty, List Require)
 ieRowTys : ImplRow -> List Ty
 ieRowWithSeq : List ImplRow -> Int -> Option ImplRow
+ieRowWrongCount : ClassEnv -> ImplRow -> Bool
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 ieRowsRequiring : ImplEnv -> List ImplRow

@@ -25,6 +25,7 @@ types.evidence_coverage
 types.manifest_publish
 types.publish
 types.registry
+types.report_sites
 types.repr
 types.route_key
 types.runtime_types

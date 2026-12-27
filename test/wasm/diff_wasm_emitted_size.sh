@@ -181,7 +181,7 @@ FIXDIR_MODULES="test/wasm/fixtures_modules"
 # function is in the string-leaf group every modules fixture carries, so the
 # corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
 # added, so the counts and the ratio stand.
-MODULES_BYTES_CEIL=660000   # measured 644108 B; relative trap paths, the same in every checkout
+MODULES_BYTES_CEIL=530000   # measured 514378 B; relative trap paths, the same in every checkout
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -223,19 +223,19 @@ MODULES_BYTES_CEIL=660000   # measured 644108 B; relative trap paths, the same i
 # that narrows an `Int` to i32 (`$mdk_int_i32`), or the three that check one
 # (`argCheckRuntimeLines`): 3791 -> 3803 funcs (+12) and 647651 B.  The F1-floor ratio
 # goes 2497 -> 2505 (3803 * 1000 / 1518 = 2505.3).
-MODULES_FUNCS_CEIL=3803   # measured, exact
+MODULES_FUNCS_CEIL=3307     # exact
 MODULES_RATIO_CEIL_X1000=30   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # The fixtures without `-- prelude: core`.  Four RNG fixtures carry one
 # mdk_rng_ensure each, and `$mdk_write_err_word` is one function in each module that
 # writes a trap text.
-PLAIN_BYTES_CEIL=460000   # measured 448931 B
-PLAIN_FUNCS_CEIL=3308   # measured, exact
+PLAIN_BYTES_CEIL=420000     # measured 407871 B
+PLAIN_FUNCS_CEIL=3451       # exact
 
 # The three sentinel_param_* fixtures (a user binder spelled like a generated
 # sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
 # both ceilings count them.
-TYPED_BYTES_CEIL=31000   # measured 30350 B
+TYPED_BYTES_CEIL=25000      # measured 23996 B
 TYPED_FUNCS_CEIL=237   # measured, exact
 
 # ── exact per-corpus fixture-count floors (F2/S1-2 closure) ────────────────

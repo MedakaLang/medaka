@@ -10,7 +10,9 @@ import frontend.parse_diagnostic.{
 import test.{expectEach, expectEqual}
 import json.{Json(..), jObject, jArray, get}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
-import driver.diagnostic_value.{Diag(..), DiagId(..), Fix(..), Severity(..)}
+import driver.diagnostic_value.{
+  Diag(..), Places(..), DiagId(..), Fix(..), Severity(..)
+}
 
 test "parse actions require expected text and machine applicability" =
   let snapshot = makeSnapshot "file:///a.mdk" None 1 "x != y"
@@ -137,7 +139,7 @@ test "adapter selects the first machine edit" =
   let second = ParseEdit loc "!=" "second" MachineApplicable
   let selected edits =
     match parseDiagnosticToDiag "a.mdk" (ParseDiagnostic BadNeq loc edits)
-      Diag _ _ _ _ _ fix =>
+      Diag _ _ _ _ _ fix _ =>
         map
           ((Fix (Loc path sl sc el ec) replacement) =>
             (path, (sl, sc), (el, ec), replacement))
@@ -156,7 +158,7 @@ test "adapter selects the first machine edit" =
 test "a located diagnostic that does not fit its text takes the fallback range" =
   let index = indexSource "ab\ncd\n"
   let fallback = jRange 0 0 2 0
-  let diagnostic loc = Diag SevError (LintRule "r") "m" loc None None
+  let diagnostic loc = Diag SevError (LintRule "r") "m" loc None None Alone
   let expected range = jObject [
     ("range", range),
     ("severity", JInt 1),
@@ -200,7 +202,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
     diagnosticJsonOr
       index
       fallback
-      (Diag SevError (LintRule "r") "m" None None fix)
+      (Diag SevError (LintRule "r") "m" None None fix Alone)
   let fixOf = get "fix"
   expectEach [
     (
@@ -261,7 +263,7 @@ test "a diagnostic's help follows its message in the message editors show, and k
     diagnosticJsonOr
       index
       (jRange 0 0 2 0)
-      (Diag SevError (LintRule "r") "m" None help None)
+      (Diag SevError (LintRule "r") "m" None help None Alone)
   expectEach [
     (
       "help",
@@ -293,6 +295,7 @@ test "a diagnostic's help follows its message in the message editors show, and k
               "m; did you mean `x`?"
               None
               (Some "did you mean `x`?")
-              None))),
+              None
+              Alone))),
     ),
   ]

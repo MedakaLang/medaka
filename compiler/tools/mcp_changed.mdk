@@ -31,7 +31,7 @@ import tools.agent_symbols.{
 import tools.change_check.{
   ScopeCheck(..), Toolchain(..), checkScope, packageReaders, reachingPackages
 }
-import tools.diagnostic_delta.{Finding(..)}
+import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.import_hints.{withImportHints}
 import tools.mcp_edits.{findingFiles, profileText}
 import tools.mcp_summary.{counted, fileLines, items}
@@ -323,7 +323,7 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
   let errors = filter (f => diagIsError f.fdDiag) check.skFindings
   let warnings =
     filter (f => not (diagIsError f.fdDiag) && isAsked f) check.skFindings
-  let leftOut = length check.skFindings - length errors - length warnings
+  let leftOut = mistakes check.skFindings - mistakes errors - mistakes warnings
   let reader path = match sourceText snap path
     Some text => text
     None => optionOr "" (sourceText snap "./\{path}")
@@ -334,7 +334,7 @@ projectReport session toolchain limit (within, mayStart) root reading manifestCh
         (f => { f | fdFile = shown f.fdFile })
         (filter (f => diagIsError f.fdDiag || isAsked f) check.skFindings))
   let tests = filter (endsWith "_test.mdk") (subjects ++ check.skDependents)
-  let found = match (length errors, length warnings)
+  let found = match (mistakes errors, mistakes warnings)
     (0, 0) => "no errors"
     (e, 0) => counted e "error"
     (0, w) => "no errors, \{counted w "warning"}"

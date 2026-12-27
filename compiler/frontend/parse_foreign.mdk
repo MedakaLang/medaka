@@ -42,7 +42,10 @@ foreignSyntax toks offs pos kind =
   let message = renderParseProblem kind
   let rules =
     if startsWith "expected " message || startsWith "unexpected " message then
-      [headRule, typeRule, lineRule, spellingRule, bracketRule, layoutRule]
+      [
+        headRule, typeRule, lineRule, operatorRule, spellingRule, bracketRule,
+        layoutRule
+      ]
     else if message == recordNeedsCtorMsg then
       [headRule, bracketRule]
     else
@@ -379,30 +382,46 @@ inGuard site = between site.siteToks site.siteLine site.sitePos TFatArrow
 
 -- ── Operators and other spellings at the failure ────────────────────────────
 
+-- An operator of two tokens that Medaka does not have, the failure at one of the two: a
+-- parse that takes the first for an operator stops at the second, where its operand
+-- should be.
+operatorRule : Site -> Option (Int, ParseDiagnosticKind)
+operatorRule site =
+  findMap
+    (row => foreignOperator site row)
+    [
+      (TEqEq, TEqual, 2, "Medaka has no `===`; write `==`"),
+      (TLt, TGt, 1, "Medaka has no `<>`; write `++`"),
+      (TLt, TPipe, 1, "Medaka has no `<|`; write `f (g x)`"),
+      (
+        TSlash,
+        TSlash,
+        1,
+        if site.sitePos == site.siteLine then
+          "Medaka has no `//` comments; write `--`"
+        else
+          "Medaka has no `//`; `/` between two `Int`s drops the remainder, and a comment starts with `--`",
+      ),
+    ]
+
+-- [first] and [second] are the tokens of an operator, and [width] the first one's length.
+foreignOperator : Site ->
+  (Token, Token, Int, String) ->
+  Option (Int, ParseDiagnosticKind)
+foreignOperator site (first, second, width, message) = map (i => (i, said message)) (find startsAt [site.sitePos, site.sitePos - 1])
+  where
+    startsAt i =
+      peekTok site.siteToks i == first
+        && peekTok site.siteToks (i + 1) == second
+        && glued site (i + 1) width
+
 spellingRule : Site -> Option (Int, ParseDiagnosticKind)
 spellingRule site =
   let toks = site.siteToks
   let pos = site.sitePos
   let at i = peekTok toks i
-  let pair a b = at pos == a && at (pos + 1) == b && glued site (pos + 1) 1
-  let ended a b = at (pos - 1) == a && at pos == b && glued site pos 1
-  if at pos == TEqEq && at (pos - 1) == TEqual && glued site pos 1
-    || at pos == TEqEq && at (pos + 1) == TEqual && glued site (pos + 1) 2
-    || at pos == TEqual && at (pos - 1) == TEqEq && glued site pos 2 then
+  if at pos == TEqEq && at (pos - 1) == TEqual && glued site pos 1 then
     Some (pos, said "Medaka has no `===`; write `==`")
-  else if pair TSlash TSlash || ended TSlash TSlash then
-    Some (
-      if at (pos - 1) == TSlash then pos - 1 else pos,
-      if pos == site.siteLine then
-        said "Medaka has no `//` comments; write `--`"
-      else
-        said
-          "Medaka has no `//`; `/` between two `Int`s drops the remainder, and a comment starts with `--`",
-    )
-  else if pair TLt TGt then
-    Some (pos, said "Medaka has no `<>`; write `++`")
-  else if pair TLt TPipe then
-    Some (pos, said "Medaka has no `<|`; write `f (g x)`")
   else if isArith (at pos)
     && at (pos + 1) == TEqual
     && glued site (pos + 1) 1 then
@@ -511,9 +530,8 @@ bracketRule site = do
 
 listRule : Site -> Option (Int, ParseDiagnosticKind)
 listRule site
-  | peekTok site.siteToks site.sitePos == TRBracket
-    && peekTok site.siteToks (site.sitePos - 1) == TColon = Some (
-    site.sitePos - 1,
+  | (Some i) <- find openEnded [site.sitePos, site.sitePos - 1] = Some (
+    i,
     said "a slice is written `xs.[lo..hi]`, with both ends",
   )
   | isRangeTok (peekTok site.siteToks site.sitePos)
@@ -533,6 +551,11 @@ listRule site
       "Medaka has no list comprehensions; write `map (x => ...) xs`, and `filter` for a condition",
   )
   | otherwise = None
+  where
+    -- the `:` of `xs[1:]`
+    openEnded i =
+      peekTok site.siteToks i == TColon
+        && peekTok site.siteToks (i + 1) == TRBracket
 
 isRangeTok : Token -> Bool
 isRangeTok TDotDot = True

@@ -12,6 +12,7 @@ import frontend.ast.{
   Ns,
   SiblingPair(..),
   Ty(..),
+  UsePath,
   TyConOrigin(..),
   Ident(..),
   Route(..),
@@ -105,6 +106,7 @@ import types.scopes.{
   ScopeCursor(..),
   ScopeStore,
 }
+import types.report_sites.{ReportSites}
 import types.publish.{
   TcDiag(..),
   ModDiags,
@@ -657,6 +659,10 @@ public export data ImplEnv = ImplEnv {
   -- whether some head holds an alias applied to the wrong number of arguments
   -- (`openMalformedHead`)
   ieMalformedHeads : Bool,
+  -- The impls that give their interface another number of types than it has parameters,
+  -- in no order.  No goal can match one, and each is refused where it is written, so
+  -- `ieRows` and the indexes hold none of them.
+  ieWrongCount : List ImplRow,
 }
 
 -- The impls a reader may see (DICT-SEMANTICS §8 I5).  `ScopeAll` is the whole
@@ -2404,7 +2410,7 @@ public export data ModuleCells = ModuleCells {
   bodyImplEnvRef : Ref ImplEnv,
   malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)
   methodAliasEntriesRef : Ref (NameIndex MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
-  methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
+  methodScopeCtxRef : Ref (Option (List Decl, List UsePath, Int)),  -- #2563: this module's decls, its imports and its ordinal, the inputs `methodScopeHere` reads at
   methodScopeMemoRef : Ref (Option (String, MethodScope), HM.HashMap String MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
   aliasMethodOriginsRef : Ref (NameIndex String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
@@ -2417,7 +2423,7 @@ public export data ModuleCells = ModuleCells {
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
-  numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` needs the complete list
+  numlitVarLocs : Ref (Map (List Int) Unit),  -- the span of every literal (`locSpanKey`), for `numlitReframeLoc`
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
@@ -2428,7 +2434,7 @@ public export data ModuleCells = ModuleCells {
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
   numlitOpen : Ref (Map Int LitLocs),  -- the literals whose type is still an unbound variable and that no arithmetic operator has reached, filed under that variable's root id; `bindVar` moves or drops a class as it binds its root (`moveOpenLits`)
-  numlitOpLocs : Ref (List Loc),
+  numlitOpLocs : Ref (Map (List Int) Unit),
   numlitCtxTags : Ref (Map (List Int) JoinContext),  -- by `locSpanKey`, the last join to reach the literal
   localBindRefs : Ref (List LocalBinder),
   localSchemesOut : Ref (List (String, PubScheme, Option Loc)),  -- each local with the context its binder generalized under; not frozen
@@ -2461,7 +2467,7 @@ public export data ModuleCells = ModuleCells {
   fieldOwnerReachRef : Ref (OrdMap Unit),  -- #1597: the module ids THIS module can reach through DUse — see declEnvSeedDataUniverse
   typeErrors : Windowed TcDiag,  -- issue 1146: the diagnostic OUTPUT channel, on the Windowed discipline
   typeErrorMsgSetRef : Ref (OrdMap Unit),  -- #2068: membership INDEX over typeErrors' rendered messages and message-at-site keys — see recordTypeError
-  typeErrorSitesRef : Ref (OrdMap (List (Option (Loc, Loc)))),  -- the spans each message was reported at, each with its whole expression's (`wholeExprOf`), by message and help (`helpedKey`) — see recordTypeError
+  typeErrorSitesRef : Ref (OrdMap ReportSites),  -- where each message was reported, by message and help (`helpedKey`) — see recordTypeError
   exprPartsRef : Ref (Map Int (List (Loc, Loc))),  -- a span that poses one goal with others of its expression, by where it starts, with a span that stands for them all — see noteExprPart
   ambiguitySitesRef : Ref (OrdMap Bool),  -- the spans holding a `T-AMBIGUOUS-INSTANCE`, each with whether its message names the goal (`pushAmbiguityAt`)
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
@@ -2658,10 +2664,7 @@ public export data TcEnv = TcEnv {
 --     spelling of the application's head when that head is not a body-local
 --     binder; a mismatch there can name a selectively imported head as the cause.
 --   dcArgument — while unifying one argument of an application with the slot it
---     fills: the slot's type and the argument's, in that order.  A mismatch found
---     inside them names both whole types.  The argument's type is absent while a
---     part of an argument that builds a value is held to its slot, before the
---     whole argument has a type.
+--     fills, or a part of one with the slot of that part (`ArgumentRead`).
 --   dcBuilding — while reading an argument that builds a value against the type
 --     its parameter declares: the application's head, as `dcCallee` has it, and
 --     that type.
@@ -2751,13 +2754,20 @@ public export data PinWatch = PinWatch {
 
 -- [dcForcing]: the expression is evaluated while a top-level value is forced,
 -- with no function around it.
+-- What is unified against the type a parameter declares: a whole argument, with its
+-- application, the slot's type and the argument's, all of which a mismatch inside them
+-- names; or a part of an argument that builds a value, before the argument has a type.
+public export data ArgumentRead =
+  | WholeArgument Expr Mono Mono
+  | PartOfArgument Mono
+
 public export data DynCtx = DynCtx {
   dcJoin : Option JoinContext,
   dcNonCovariant : Bool,
   dcDo : Option DoCtx,
   dcMethodMismatch : Option String,
   dcCallee : Option String,
-  dcArgument : Option (Mono, Option Mono),
+  dcArgument : Option ArgumentRead,
   dcBuilding : Option (Option String, Mono),
   dcTupleCall : Option (String, Option (Loc, String)),
   dcBlame : Option (Mono -> Mono -> Option Loc),

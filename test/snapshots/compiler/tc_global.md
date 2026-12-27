@@ -1,5 +1,5 @@
 # META
-source_lines=3327
+source_lines=3339
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -301,7 +301,7 @@ import support.ordmap.{
   OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import support.util.{
   preludeModuleId,
   allList,
@@ -804,25 +804,36 @@ cohStrictlyMoreSpecific a b = cohSubsumes b a && not (cohSubsumes a b)
 -- [impls] are paired with each other; each is also paired with every one of [fixed]
 -- (the prelude's impls), which are never paired with one another.
 -- [ranked] says of two incomparable impls that another impl ranks them (`cohRanked`).
+-- An impl with the heads of an earlier one of its module conflicts with that one and
+-- with every other impl as that one does, so it is paired with none after it.
 cohScan : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   List CohImpl ->
   List CohImpl ->
   CohScan
-cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) (CohScan None None)
+cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) IdMap.empty (CohScan None None)
   where
     entries = map cohEntryOf (indexed impls)
     fixedIndex = cohIndexOf (map cohEntryOf (indexed fixed))
-    go [] _ acc = acc
-    go (e :: rest) later acc
+    go [] _ _ acc = acc
+    go (e :: rest) later twins acc
       | cohScanDone acc = acc
+      | IdMap.has e.cePlace twins = go rest (cohIndexDrop e later) twins acc
       | otherwise =
         let after = cohIndexDrop e later
-        let own = cohScanInner sweep ranked e.ceImpl (cohCandidates e after) acc
-        go
-          rest
-          after
-          (cohScanInner sweep ranked e.ceImpl (cohCandidates e fixedIndex) own)
+        let (moreTwins, own) = cohScanInner sweep ranked e.ceImpl (cohCandidates
+          e
+          after) (
+          twins,
+          acc,
+        )
+        let (_, scanned) = cohScanInner sweep ranked e.ceImpl (cohCandidates
+          e
+          fixedIndex) (
+          IdMap.empty,
+          own,
+        )
+        go rest after moreTwins scanned
 
 -- An impl with what the index files it under: its place in the scan, its interface's
 -- spelling, and the head of its first argument, `None` for one that may overlap any
@@ -898,15 +909,12 @@ cohFileFor iface index =
     (omLookup iface index)
 
 -- The impls of [index] that [e] may overlap, in scan order.
-cohCandidates : CohEntry -> OrdMap CohFile -> List CohImpl
+cohCandidates : CohEntry -> OrdMap CohFile -> List CohEntry
 cohCandidates e index =
   let file = cohFileFor e.ceIface index
   match e.ceHead
-    None => map (c => c.ceImpl) file.cfAll
-    Some h =>
-      map
-        (c => c.ceImpl)
-        (cohMerge (optionOr [] (omLookup h file.cfByHead)) file.cfHeadless)
+    None => file.cfAll
+    Some h => cohMerge (optionOr [] (omLookup h file.cfByHead)) file.cfHeadless
 
 -- Two lists in scan order as one.
 cohMerge : List CohEntry -> List CohEntry -> List CohEntry
@@ -946,20 +954,30 @@ cohScanDone _ = False
 cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohSameIface a b = sameTyConHead a.irName a.irOrigin b.irName b.irOrigin
 
+-- Also adds to [twins] the place of each of [l0] with the heads and the module of [e1].
 cohScanInner : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   CohImpl ->
-  List CohImpl ->
-  CohScan ->
-  CohScan
-cohScanInner sweep ranked (e1@(CohImpl if1 xs _ _)) l0 acc0 = go l0 acc0
+  List CohEntry ->
+  (Map Int Unit, CohScan) ->
+  (Map Int Unit, CohScan)
+cohScanInner sweep ranked (e1@(CohImpl if1 xs mid1 _)) l0 (twins0, acc0) = go l0 twins0 acc0
   where
-    go [] acc = acc
-    go ((e2@(CohImpl if2 ys _ _)) :: rest) acc
-      | cohScanDone acc = acc
-      | cohSameIface if1 if2 && cohOverlap xs ys =
-        go rest (cohClassify sweep ranked e1 e2 acc)
-      | otherwise = go rest acc
+    go [] twins acc = (twins, acc)
+    go (c :: rest) twins acc =
+      let e2 = c.ceImpl
+      let (CohImpl if2 ys mid2 _) = e2
+      if cohScanDone acc then
+        (twins, acc)
+      else if not (cohSameIface if1 if2 && cohOverlap xs ys) then
+        go rest twins acc
+      else if cohMutuallySubsumes xs ys then
+        go
+          rest
+          (if mid1 == mid2 then IdMap.insert c.cePlace () twins else twins)
+          (cohKeepHard sweep e1 e2 acc)
+      else
+        go rest twins (cohClassify sweep ranked e1 e2 acc)
 
 -- Whether an impl at the two heads' common instance is in scope wherever both of
 -- [e1] and [e2] are.  It is then more specific than both at every goal that matches
@@ -982,12 +1000,7 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
             CohImpl _ zs _ _ => cohMutuallySubsumes common zs)
       any ranks (ieRowsAll (ieScopedFor reader envs env))
 
--- classify ONE overlapping pair.  A strict specialization either way is coherent
--- (most-specific-wins ranks it) and contributes nothing.  The remaining two cases
--- are exhaustive and disjoint: `cohStrictlyMoreSpecific a b = cohSubsumes b a && not
--- (cohSubsumes a b)`, so if neither direction is strict then `cohSubsumes` holds
--- BOTH ways (mutual ⇒ HARD) or NEITHER way (incomparable ⇒ SOFT, unless [ranked]).
--- Keep-first per class mirrors the old "first conflict wins" reporting.
+-- The HARD pair [e1], [e2]: each one's heads are an instance of the other's.
 --
 -- Why the hard arm cannot simply move to the goal site, stated because "then fix
 -- it there" is the obvious review question and the answer is not "we didn't try".
@@ -1010,6 +1023,17 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
 -- sweep pairs each program impl with the prelude's impls (DICT-SEMANTICS §6.1), so a
 -- user `impl Display String` is rejected at the program's impl.  A strictly more
 -- specific program impl is coherent and wins on every engine.
+cohKeepHard : CohSweep -> CohImpl -> CohImpl -> CohScan -> CohScan
+cohKeepHard sweep (e1@(CohImpl _ xs mid1 _)) (CohImpl _ ys mid2 _) (scan@(CohScan hard soft))
+  -- A pair the sweep does not own contributes nothing: it is not incomparable either.
+  | isSome hard || not (cohHardInScope sweep mid1 mid2) = scan
+  | otherwise =
+    CohScan (Some (cohHardMsg e1 xs ys mid1 mid2, cohImplLoc e1)) soft
+
+-- Classify an overlapping pair that is not HARD.  A strict specialization either way is
+-- coherent (most-specific-wins ranks it) and contributes nothing.  With neither, the two
+-- are incomparable, which is SOFT unless they are [ranked].  The first of a class is
+-- the one reported.
 cohClassify : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   CohImpl ->
@@ -1019,16 +1043,6 @@ cohClassify : CohSweep ->
 cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (CohScan hard soft)
   | cohStrictlyMoreSpecific xs ys = CohScan hard soft
   | cohStrictlyMoreSpecific ys xs = CohScan hard soft
-  | cohMutuallySubsumes xs ys && cohHardInScope sweep mid1 mid2 =
-    CohScan
-      (cohKeepFirst hard (Some (cohHardMsg e1 xs ys mid1 mid2, cohImplLoc e1)))
-      soft
-  -- A mutually-subsuming pair the sweep does NOT own contributes nothing at all --
-  -- it must not fall through to the soft arm below, because HARD and SOFT are
-  -- disjoint classes (mutual subsumption is the exact complement of
-  -- ⊑-incomparability here), and reporting it as `W-INCOMPARABLE-IMPLS`
-  -- would be a wrong classification, not a quieter one.
-  | cohMutuallySubsumes xs ys = CohScan hard soft
   | not (cohSoftInScope sweep mid1 mid2) = CohScan hard soft
   | cohUnrelated sweep mid1 mid2 =
     CohScan
@@ -1211,6 +1225,7 @@ pushCoherenceWarning mctx loc msg =
       msg
       (Some cohIncomparableHelp)
       None
+      TcAlone
   mctx.mcCells.matchWarnings := warning :: mctx.mcCells.matchWarnings.value
 
 -- run coherence over USER decls; push at most one HARD conflict into typeErrors and
@@ -1377,19 +1392,17 @@ checkSuperInstanceContext : ModuleCtx ->
   Unit
 checkSuperInstanceContext mctx sc sup supArgs covered
   | anyList (givenAnswers sup supArgs) sc.scGivens = ()
-  | otherwise =
-    match declaredHeadInstance (siteFor mctx) sc.scHeadIds sup supArgs
-      DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
-      DeclaredNoMatch =>
-        if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
-      DeclaredContext ctx =>
-        let walk = reqWalkStart ()
-        let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
-        fold
-          (_ leaf => reportSuperContextLeaf mctx sc sup supArgs leaf)
-          ()
-          leaves
+  | otherwise = match declaredHeadInstance site sc.scHeadIds sup supArgs
+    DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
+    DeclaredNoMatch =>
+      if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
+    DeclaredContext ctx =>
+      let walk = reqWalkStart ()
+      let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
+      fold (_ leaf => reportSuperContextLeaf mctx sc sup supArgs leaf) () leaves
   where
+    site = { siteFor mctx | sxSite = sc.scLoc }
+
     superContextLeaves walk iface args
       | anyList (givenAnswers iface args) sc.scGivens = []
       | not (anyConcreteHead args) = [(iface, args)]
@@ -1401,11 +1414,10 @@ checkSuperInstanceContext mctx sc sup supArgs covered
             next
             iface
             args
-            (_ =>
-              match declaredHeadInstance (siteFor mctx) sc.scHeadIds iface args
-                DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
-                DeclaredContext ctx =>
-                  flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
+            (_ => match declaredHeadInstance site sc.scHeadIds iface args
+              DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
+              DeclaredContext ctx =>
+                flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
 
 -- Whether some impl row of the super covers the super goal at the impl's head
 -- (`superHeadCovers`).  Rows are graph-wide, so a super impl declared downstream
@@ -3357,7 +3369,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3434,7 +3446,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohStrictlyMoreSpecific" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohStrictlyMoreSpecific" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "cohSubsumes") (EVar "b")) (EVar "a")) (EApp (EVar "not") (EApp (EApp (EVar "cohSubsumes") (EVar "a")) (EVar "b")))))
 (DTypeSig false "cohScan" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyCon "CohScan"))))))
-(DFunDef false "cohScan" ((PVar "sweep") (PVar "ranked") (PVar "impls") (PVar "fixed")) (ELetGroup ((lgb "entries" (clause () (EApp (EApp (EVar "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "impls"))))) (lgb "fixedIndex" (clause () (EApp (EVar "cohIndexOf") (EApp (EApp (EVar "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "fixed")))))) (lgb "go" (clause ((PList) PWild (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest")) (PVar "later") (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "after"))) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "fixedIndex"))) (EVar "own"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "entries")) (EApp (EVar "cohIndexOf") (EVar "entries"))) (EApp (EApp (EVar "CohScan") (EVar "None")) (EVar "None")))))
+(DFunDef false "cohScan" ((PVar "sweep") (PVar "ranked") (PVar "impls") (PVar "fixed")) (ELetGroup ((lgb "entries" (clause () (EApp (EApp (EVar "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "impls"))))) (lgb "fixedIndex" (clause () (EApp (EVar "cohIndexOf") (EApp (EApp (EVar "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "fixed")))))) (lgb "go" (clause ((PList) PWild PWild (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest")) (PVar "later") (PVar "twins") (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EApp (EApp (EVar "IdMap.has") (EFieldAccess (EVar "e") "cePlace")) (EVar "twins")) (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (EVar "twins")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (DoLet false false (PTuple (PVar "moreTwins") (PVar "own")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "after"))) (ETuple (EVar "twins") (EVar "acc")))) (DoLet false false (PTuple PWild (PVar "scanned")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "fixedIndex"))) (ETuple (EVar "IdMap.empty") (EVar "own")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after")) (EVar "moreTwins")) (EVar "scanned")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "entries")) (EApp (EVar "cohIndexOf") (EVar "entries"))) (EVar "IdMap.empty")) (EApp (EApp (EVar "CohScan") (EVar "None")) (EVar "None")))))
 (DData Private "CohEntry" () ((variant "CohEntry" (ConNamed (field "cePlace" (TyCon "Int")) (field "ceIface" (TyCon "String")) (field "ceHead" (TyApp (TyCon "Option") (TyCon "String"))) (field "ceImpl" (TyCon "CohImpl"))))) ())
 (DData Private "CohFile" () ((variant "CohFile" (ConNamed (field "cfAll" (TyApp (TyCon "List") (TyCon "CohEntry"))) (field "cfHeadless" (TyApp (TyCon "List") (TyCon "CohEntry"))) (field "cfByHead" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CohEntry"))))))) ())
 (DTypeSig false "cohEntryOf" (TyFun (TyTuple (TyCon "Int") (TyCon "CohImpl")) (TyCon "CohEntry")))
@@ -3450,8 +3462,8 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohRefile" ((PVar "f") (PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EVar "index"))) (DoLet false false (PVar "filed") (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EVariantUpdate "CohFile" (EVar "file") ((fa "cfAll" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfAll"))) (fa "cfHeadless" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfHeadless")))))) (arm (PCon "Some" (PVar "h")) () (EVariantUpdate "CohFile" (EVar "file") ((fa "cfAll" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfAll"))) (fa "cfByHead" (EApp (EApp (EApp (EVar "omInsert") (EVar "h")) (EApp (EVar "f") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead"))))) (EFieldAccess (EVar "file") "cfByHead")))))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "e") "ceIface")) (EVar "filed")) (EVar "index")))))
 (DTypeSig false "cohFileFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyCon "CohFile"))))
 (DFunDef false "cohFileFor" ((PVar "iface") (PVar "index")) (EApp (EApp (EVar "optionOr") (ERecordCreate "CohFile" ((fa "cfAll" (EListLit)) (fa "cfHeadless" (EListLit)) (fa "cfByHead" (EVar "omEmpty"))))) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "index"))))
-(DTypeSig false "cohCandidates" (TyFun (TyCon "CohEntry") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyApp (TyCon "List") (TyCon "CohImpl")))))
-(DFunDef false "cohCandidates" ((PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EVar "index"))) (DoExpr (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "ceImpl"))) (EFieldAccess (EVar "file") "cfAll"))) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "ceImpl"))) (EApp (EApp (EVar "cohMerge") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead")))) (EFieldAccess (EVar "file") "cfHeadless"))))))))
+(DTypeSig false "cohCandidates" (TyFun (TyCon "CohEntry") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyApp (TyCon "List") (TyCon "CohEntry")))))
+(DFunDef false "cohCandidates" ((PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EVar "index"))) (DoExpr (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EFieldAccess (EVar "file") "cfAll")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "cohMerge") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead")))) (EFieldAccess (EVar "file") "cfHeadless")))))))
 (DTypeSig false "cohMerge" (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyApp (TyCon "List") (TyCon "CohEntry")))))
 (DFunDef false "cohMerge" ((PList) (PVar "ys")) (EVar "ys"))
 (DFunDef false "cohMerge" ((PVar "xs") (PList)) (EVar "xs"))
@@ -3461,12 +3473,14 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohScanDone" (PWild) (EVar "False"))
 (DTypeSig false "cohSameIface" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "cohSameIface" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "a") "irName")) (EFieldAccess (EVar "a") "irOrigin")) (EFieldAccess (EVar "b") "irName")) (EFieldAccess (EVar "b") "irOrigin")))
-(DTypeSig false "cohScanInner" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyFun (TyCon "CohScan") (TyCon "CohScan")))))))
-(DFunDef false "cohScanInner" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" (PVar "if1") (PVar "xs") PWild PWild)) (PVar "l0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PAs "e2" (PCon "CohImpl" (PVar "if2") (PVar "ys") PWild PWild)) (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "if1")) (EVar "if2")) (EApp (EApp (EVar "cohOverlap") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "cohClassify") (EVar "sweep")) (EVar "ranked")) (EVar "e1")) (EVar "e2")) (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "l0")) (EVar "acc0"))))
+(DTypeSig false "cohScanInner" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyFun (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "CohScan")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "CohScan"))))))))
+(DFunDef false "cohScanInner" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" (PVar "if1") (PVar "xs") (PVar "mid1") PWild)) (PVar "l0") (PTuple (PVar "twins0") (PVar "acc0"))) (ELetGroup ((lgb "go" (clause ((PList) (PVar "twins") (PVar "acc")) (ETuple (EVar "twins") (EVar "acc"))) (clause ((PCons (PVar "c") (PVar "rest")) (PVar "twins") (PVar "acc")) (EBlock (DoLet false false (PVar "e2") (EFieldAccess (EVar "c") "ceImpl")) (DoLet false false (PCon "CohImpl" (PVar "if2") (PVar "ys") (PVar "mid2") PWild) (EVar "e2")) (DoExpr (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (ETuple (EVar "twins") (EVar "acc")) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "if1")) (EVar "if2")) (EApp (EApp (EVar "cohOverlap") (EVar "xs")) (EVar "ys")))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "twins")) (EVar "acc")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EIf (EBinOp "==" (EVar "mid1") (EVar "mid2")) (EApp (EApp (EApp (EVar "IdMap.insert") (EFieldAccess (EVar "c") "cePlace")) (ELit LUnit)) (EVar "twins")) (EVar "twins"))) (EApp (EApp (EApp (EApp (EVar "cohKeepHard") (EVar "sweep")) (EVar "e1")) (EVar "e2")) (EVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "twins")) (EApp (EApp (EApp (EApp (EApp (EVar "cohClassify") (EVar "sweep")) (EVar "ranked")) (EVar "e1")) (EVar "e2")) (EVar "acc"))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "l0")) (EVar "twins0")) (EVar "acc0"))))
 (DTypeSig false "cohRanked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))))))
 (DFunDef false "cohRanked" ((PVar "mctx") (PVar "env") (PCon "CohImpl" (PVar "iface") (PVar "xs") (PVar "mid1") PWild) (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (EMatch (EApp (EApp (EVar "cohCommonInstance") (EVar "xs")) (EVar "ys")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "common")) () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "reader") (EIf (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "mid2")) (EApp (EApp (EApp (EVar "moduleReaches") (EFieldAccess (EVar "envs") "deReach")) (EVar "mid1")) (EVar "mid2"))) (EVar "mid1") (EVar "mid2"))) (DoLet false true (PVar "ranks") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "iface")) (EApp (EVar "ieRowIface") (EVar "row"))) (EMatch (EApp (EApp (EVar "cohImplOfRow") (EVar "mctx")) (EVar "row")) (arm (PCon "CohImpl" PWild (PVar "zs") PWild PWild) () (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "common")) (EVar "zs"))))))) (DoExpr (EApp (EApp (EVar "any") (EVar "ranks")) (EApp (EVar "ieRowsAll") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "reader")) (EVar "envs")) (EVar "env")))))))))
+(DTypeSig false "cohKeepHard" (TyFun (TyCon "CohSweep") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohScan") (TyCon "CohScan"))))))
+(DFunDef false "cohKeepHard" ((PVar "sweep") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild) (PAs "scan" (PCon "CohScan" (PVar "hard") (PVar "soft")))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EVar "hard")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")))) (EVar "scan") (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1"))))) (EVar "soft")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "cohClassify" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohScan") (TyCon "CohScan")))))))
-(DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EBinOp "&&" (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "cohSoftInScope" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepOwn") PWild PWild) (EVar "True"))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PVar "mid1") (PVar "mid2")) (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")))
@@ -3497,7 +3511,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohImplLoc" (TyFun (TyCon "CohImpl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "cohImplLoc" ((PCon "CohImpl" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "pushCoherenceWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
+(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None")) (EVar "TcAlone"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
 (DTypeSig true "checkCoherence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "checkCoherence" ((PVar "mctx") (PVar "env") (PVar "cur")) (ELetGroup ((lgb "own" (clause () (EApp (EApp (EVar "cohRowsOwnedBy") (EVar "cur")) (EVar "env")))) (lgb "ifaces" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName"))) (EVar "own"))) (EVar "omEmpty")))) (lgb "sharesIface" (clause ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName")) (EVar "ifaces"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "cohScan") (EVar "CohSweepOwn")) (EApp (EApp (EVar "cohRanked") (EVar "mctx")) (EVar "env"))) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EVar "own")))) (EApp (EApp (EVar "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EApp (EApp (EVar "filterList") (EVar "sharesIface")) (EApp (EVar "cohPreludeRows") (EVar "env"))))) (arm (PCon "CohScan" (PVar "hard") (PVar "soft")) () (EBlock (DoExpr (EApp (EApp (EVar "cohPushHard") (EVar "mctx")) (EVar "hard"))) (DoExpr (EApp (EApp (EVar "cohPushSoft") (EVar "mctx")) (EVar "soft"))))))))
 (DTypeSig false "cohPushHard" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit"))))
@@ -3523,7 +3537,7 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "declNameLocs" (PWild) (EListLit))
 (DData Private "SuperCheck" () ((variant "SuperCheck" (ConNamed (field "scSubject" (TyCon "String")) (field "scRoots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "scHeadIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "scGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "scDerived" (TyCon "Bool"))))) ())
 (DTypeSig false "checkSuperInstanceContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SuperCheck") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyCon "Unit")))))))
-(DFunDef false "checkSuperInstanceContext" ((PVar "mctx") (PVar "sc") (PVar "sup") (PVar "supArgs") (PVar "covered")) (ELetGroup ((lgb "superContextLeaves" (clause ((PVar "walk") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args"))) (EFieldAccess (EVar "sc") "scGivens")) (EListLit) (EIf (EApp (EVar "not") (EApp (EVar "anyConcreteHead") (EVar "args"))) (EListLit (ETuple (EVar "iface") (EVar "args"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "reqWalkReported") (EVar "mctx")) (EFieldAccess (EVar "sc") "scLoc")) (EApp (EApp (EApp (EVar "reqWalkEnter") (EVar "walk")) (EVar "iface")) (EVar "args"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EApp (EApp (EVar "solvedOnWalk") (EVar "mctx")) (EVar "next")) (EVar "iface")) (EVar "args")) (ELam (PWild) (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EApp (EVar "siteFor") (EVar "mctx"))) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "iface")) (EVar "args")) (arm (POr (PCon "DeclaredRowsDiffer") (PCon "DeclaredNoMatch")) () (EListLit (ETuple (EVar "iface") (EVar "args")))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "next")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "sup")) (EVar "supArgs"))) (EFieldAccess (EVar "sc") "scGivens")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EApp (EVar "siteFor") (EVar "mctx"))) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "sup")) (EVar "supArgs")) (arm (PCon "DeclaredRowsDiffer") () (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs"))) (arm (PCon "DeclaredNoMatch") () (EIf (EApp (EVar "not") (EApp (EVar "covered") (ELit LUnit))) (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (ELit LUnit))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EBlock (DoLet false false (PVar "walk") (EApp (EVar "reqWalkStart") (ELit LUnit))) (DoLet false false (PVar "leaves") (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "walk")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "leaf")) (EApp (EApp (EApp (EApp (EApp (EVar "reportSuperContextLeaf") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (EVar "leaf")))) (ELit LUnit)) (EVar "leaves")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "checkSuperInstanceContext" ((PVar "mctx") (PVar "sc") (PVar "sup") (PVar "supArgs") (PVar "covered")) (ELetGroup ((lgb "site" (clause () (ERecordUpdate (EApp (EVar "siteFor") (EVar "mctx")) ((fa "sxSite" (EFieldAccess (EVar "sc") "scLoc")))))) (lgb "superContextLeaves" (clause ((PVar "walk") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args"))) (EFieldAccess (EVar "sc") "scGivens")) (EListLit) (EIf (EApp (EVar "not") (EApp (EVar "anyConcreteHead") (EVar "args"))) (EListLit (ETuple (EVar "iface") (EVar "args"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "reqWalkReported") (EVar "mctx")) (EFieldAccess (EVar "sc") "scLoc")) (EApp (EApp (EApp (EVar "reqWalkEnter") (EVar "walk")) (EVar "iface")) (EVar "args"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EApp (EApp (EVar "solvedOnWalk") (EVar "mctx")) (EVar "next")) (EVar "iface")) (EVar "args")) (ELam (PWild) (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EVar "site")) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "iface")) (EVar "args")) (arm (POr (PCon "DeclaredRowsDiffer") (PCon "DeclaredNoMatch")) () (EListLit (ETuple (EVar "iface") (EVar "args")))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "next")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "sup")) (EVar "supArgs"))) (EFieldAccess (EVar "sc") "scGivens")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EVar "site")) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "sup")) (EVar "supArgs")) (arm (PCon "DeclaredRowsDiffer") () (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs"))) (arm (PCon "DeclaredNoMatch") () (EIf (EApp (EVar "not") (EApp (EVar "covered") (ELit LUnit))) (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (ELit LUnit))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EBlock (DoLet false false (PVar "walk") (EApp (EVar "reqWalkStart") (ELit LUnit))) (DoLet false false (PVar "leaves") (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "walk")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "leaf")) (EApp (EApp (EApp (EApp (EApp (EVar "reportSuperContextLeaf") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (EVar "leaf")))) (ELit LUnit)) (EVar "leaves")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "superRowExists" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Super") (TyCon "Bool")))))
 (DFunDef false "superRowExists" ((PVar "rows") (PVar "subst") (PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps")) (rf "superOrigin" (PVar "so"))) false)) (EBlock (DoLet false false (PVar "tys") (EApp (EApp (EVar "substParams") (EVar "ps")) (EVar "subst"))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EApp (EVar "listLen") (EVar "ps"))) (EApp (EApp (EApp (EApp (EVar "superImplExists") (EVar "rows")) (EApp (EApp (EVar "ifaceTabKey") (EVar "so")) (EVar "n"))) (EVar "n")) (EVar "tys"))))))
 (DTypeSig false "superNamed" (TyFun (TyCon "SuperCheck") (TyApp (TyCon "Ref") (TyCon "TypeNames"))))
@@ -3734,7 +3748,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3811,7 +3825,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohStrictlyMoreSpecific" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohStrictlyMoreSpecific" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "cohSubsumes") (EVar "b")) (EVar "a")) (EApp (EVar "not") (EApp (EApp (EVar "cohSubsumes") (EVar "a")) (EVar "b")))))
 (DTypeSig false "cohScan" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyCon "CohScan"))))))
-(DFunDef false "cohScan" ((PVar "sweep") (PVar "ranked") (PVar "impls") (PVar "fixed")) (ELetGroup ((lgb "entries" (clause () (EApp (EApp (EMethodRef "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "impls"))))) (lgb "fixedIndex" (clause () (EApp (EVar "cohIndexOf") (EApp (EApp (EMethodRef "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "fixed")))))) (lgb "go" (clause ((PList) PWild (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest")) (PVar "later") (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "after"))) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "fixedIndex"))) (EVar "own"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "entries")) (EApp (EVar "cohIndexOf") (EVar "entries"))) (EApp (EApp (EVar "CohScan") (EVar "None")) (EVar "None")))))
+(DFunDef false "cohScan" ((PVar "sweep") (PVar "ranked") (PVar "impls") (PVar "fixed")) (ELetGroup ((lgb "entries" (clause () (EApp (EApp (EMethodRef "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "impls"))))) (lgb "fixedIndex" (clause () (EApp (EVar "cohIndexOf") (EApp (EApp (EMethodRef "map") (EVar "cohEntryOf")) (EApp (EVar "indexed") (EVar "fixed")))))) (lgb "go" (clause ((PList) PWild PWild (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest")) (PVar "later") (PVar "twins") (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EApp (EApp (EVar "IdMap.has") (EFieldAccess (EVar "e") "cePlace")) (EVar "twins")) (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (EVar "twins")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "cohIndexDrop") (EVar "e")) (EVar "later"))) (DoLet false false (PTuple (PVar "moreTwins") (PVar "own")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "after"))) (ETuple (EVar "twins") (EVar "acc")))) (DoLet false false (PTuple PWild (PVar "scanned")) (EApp (EApp (EApp (EApp (EApp (EVar "cohScanInner") (EVar "sweep")) (EVar "ranked")) (EFieldAccess (EVar "e") "ceImpl")) (EApp (EApp (EVar "cohCandidates") (EVar "e")) (EVar "fixedIndex"))) (ETuple (EVar "IdMap.empty") (EVar "own")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after")) (EVar "moreTwins")) (EVar "scanned")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "entries")) (EApp (EVar "cohIndexOf") (EVar "entries"))) (EVar "IdMap.empty")) (EApp (EApp (EVar "CohScan") (EVar "None")) (EVar "None")))))
 (DData Private "CohEntry" () ((variant "CohEntry" (ConNamed (field "cePlace" (TyCon "Int")) (field "ceIface" (TyCon "String")) (field "ceHead" (TyApp (TyCon "Option") (TyCon "String"))) (field "ceImpl" (TyCon "CohImpl"))))) ())
 (DData Private "CohFile" () ((variant "CohFile" (ConNamed (field "cfAll" (TyApp (TyCon "List") (TyCon "CohEntry"))) (field "cfHeadless" (TyApp (TyCon "List") (TyCon "CohEntry"))) (field "cfByHead" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CohEntry"))))))) ())
 (DTypeSig false "cohEntryOf" (TyFun (TyTuple (TyCon "Int") (TyCon "CohImpl")) (TyCon "CohEntry")))
@@ -3827,8 +3841,8 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohRefile" ((PVar "f") (PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EMethodRef "index"))) (DoLet false false (PVar "filed") (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EVariantUpdate "CohFile" (EVar "file") ((fa "cfAll" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfAll"))) (fa "cfHeadless" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfHeadless")))))) (arm (PCon "Some" (PVar "h")) () (EVariantUpdate "CohFile" (EVar "file") ((fa "cfAll" (EApp (EVar "f") (EFieldAccess (EVar "file") "cfAll"))) (fa "cfByHead" (EApp (EApp (EApp (EVar "omInsert") (EVar "h")) (EApp (EVar "f") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead"))))) (EFieldAccess (EVar "file") "cfByHead")))))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "e") "ceIface")) (EVar "filed")) (EMethodRef "index")))))
 (DTypeSig false "cohFileFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyCon "CohFile"))))
 (DFunDef false "cohFileFor" ((PVar "iface") (PVar "index")) (EApp (EApp (EVar "optionOr") (ERecordCreate "CohFile" ((fa "cfAll" (EListLit)) (fa "cfHeadless" (EListLit)) (fa "cfByHead" (EVar "omEmpty"))))) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EMethodRef "index"))))
-(DTypeSig false "cohCandidates" (TyFun (TyCon "CohEntry") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyApp (TyCon "List") (TyCon "CohImpl")))))
-(DFunDef false "cohCandidates" ((PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EMethodRef "index"))) (DoExpr (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "ceImpl"))) (EFieldAccess (EVar "file") "cfAll"))) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "ceImpl"))) (EApp (EApp (EVar "cohMerge") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead")))) (EFieldAccess (EVar "file") "cfHeadless"))))))))
+(DTypeSig false "cohCandidates" (TyFun (TyCon "CohEntry") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CohFile")) (TyApp (TyCon "List") (TyCon "CohEntry")))))
+(DFunDef false "cohCandidates" ((PVar "e") (PVar "index")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "cohFileFor") (EFieldAccess (EVar "e") "ceIface")) (EMethodRef "index"))) (DoExpr (EMatch (EFieldAccess (EVar "e") "ceHead") (arm (PCon "None") () (EFieldAccess (EVar "file") "cfAll")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "cohMerge") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "h")) (EFieldAccess (EVar "file") "cfByHead")))) (EFieldAccess (EVar "file") "cfHeadless")))))))
 (DTypeSig false "cohMerge" (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyApp (TyCon "List") (TyCon "CohEntry")))))
 (DFunDef false "cohMerge" ((PList) (PVar "ys")) (EVar "ys"))
 (DFunDef false "cohMerge" ((PVar "xs") (PList)) (EVar "xs"))
@@ -3838,12 +3852,14 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohScanDone" (PWild) (EVar "False"))
 (DTypeSig false "cohSameIface" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "cohSameIface" ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "a") "irName")) (EFieldAccess (EVar "a") "irOrigin")) (EFieldAccess (EVar "b") "irName")) (EFieldAccess (EVar "b") "irOrigin")))
-(DTypeSig false "cohScanInner" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "CohImpl")) (TyFun (TyCon "CohScan") (TyCon "CohScan")))))))
-(DFunDef false "cohScanInner" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" (PVar "if1") (PVar "xs") PWild PWild)) (PVar "l0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PAs "e2" (PCon "CohImpl" (PVar "if2") (PVar "ys") PWild PWild)) (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (EVar "acc") (EIf (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "if1")) (EVar "if2")) (EApp (EApp (EVar "cohOverlap") (EVar "xs")) (EVar "ys"))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "cohClassify") (EVar "sweep")) (EVar "ranked")) (EVar "e1")) (EVar "e2")) (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "l0")) (EVar "acc0"))))
+(DTypeSig false "cohScanInner" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyApp (TyCon "List") (TyCon "CohEntry")) (TyFun (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "CohScan")) (TyTuple (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "CohScan"))))))))
+(DFunDef false "cohScanInner" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" (PVar "if1") (PVar "xs") (PVar "mid1") PWild)) (PVar "l0") (PTuple (PVar "twins0") (PVar "acc0"))) (ELetGroup ((lgb "go" (clause ((PList) (PVar "twins") (PVar "acc")) (ETuple (EVar "twins") (EVar "acc"))) (clause ((PCons (PVar "c") (PVar "rest")) (PVar "twins") (PVar "acc")) (EBlock (DoLet false false (PVar "e2") (EFieldAccess (EVar "c") "ceImpl")) (DoLet false false (PCon "CohImpl" (PVar "if2") (PVar "ys") (PVar "mid2") PWild) (EVar "e2")) (DoExpr (EIf (EApp (EVar "cohScanDone") (EVar "acc")) (ETuple (EVar "twins") (EVar "acc")) (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "if1")) (EVar "if2")) (EApp (EApp (EVar "cohOverlap") (EVar "xs")) (EVar "ys")))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "twins")) (EVar "acc")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EIf (EBinOp "==" (EVar "mid1") (EVar "mid2")) (EApp (EApp (EApp (EVar "IdMap.insert") (EFieldAccess (EVar "c") "cePlace")) (ELit LUnit)) (EVar "twins")) (EVar "twins"))) (EApp (EApp (EApp (EApp (EVar "cohKeepHard") (EVar "sweep")) (EVar "e1")) (EVar "e2")) (EVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "twins")) (EApp (EApp (EApp (EApp (EApp (EVar "cohClassify") (EVar "sweep")) (EVar "ranked")) (EVar "e1")) (EVar "e2")) (EVar "acc"))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "l0")) (EVar "twins0")) (EVar "acc0"))))
 (DTypeSig false "cohRanked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))))))
 (DFunDef false "cohRanked" ((PVar "mctx") (PVar "env") (PCon "CohImpl" (PVar "iface") (PVar "xs") (PVar "mid1") PWild) (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (EMatch (EApp (EApp (EVar "cohCommonInstance") (EVar "xs")) (EVar "ys")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "common")) () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "reader") (EIf (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "mid2")) (EApp (EApp (EApp (EVar "moduleReaches") (EFieldAccess (EVar "envs") "deReach")) (EVar "mid1")) (EVar "mid2"))) (EVar "mid1") (EVar "mid2"))) (DoLet false true (PVar "ranks") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "cohSameIface") (EVar "iface")) (EApp (EVar "ieRowIface") (EVar "row"))) (EMatch (EApp (EApp (EVar "cohImplOfRow") (EVar "mctx")) (EVar "row")) (arm (PCon "CohImpl" PWild (PVar "zs") PWild PWild) () (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "common")) (EVar "zs"))))))) (DoExpr (EApp (EApp (EDictApp "any") (EVar "ranks")) (EApp (EVar "ieRowsAll") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "reader")) (EVar "envs")) (EVar "env")))))))))
+(DTypeSig false "cohKeepHard" (TyFun (TyCon "CohSweep") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohScan") (TyCon "CohScan"))))))
+(DFunDef false "cohKeepHard" ((PVar "sweep") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild) (PAs "scan" (PCon "CohScan" (PVar "hard") (PVar "soft")))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EVar "hard")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")))) (EVar "scan") (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1"))))) (EVar "soft")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "cohClassify" (TyFun (TyCon "CohSweep") (TyFun (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyCon "Bool"))) (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohImpl") (TyFun (TyCon "CohScan") (TyCon "CohScan")))))))
-(DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EBinOp "&&" (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
+(DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "cohSoftInScope" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepOwn") PWild PWild) (EVar "True"))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PVar "mid1") (PVar "mid2")) (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")))
@@ -3874,7 +3890,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohImplLoc" (TyFun (TyCon "CohImpl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "cohImplLoc" ((PCon "CohImpl" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "pushCoherenceWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
+(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None")) (EVar "TcAlone"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
 (DTypeSig true "checkCoherence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "checkCoherence" ((PVar "mctx") (PVar "env") (PVar "cur")) (ELetGroup ((lgb "own" (clause () (EApp (EApp (EVar "cohRowsOwnedBy") (EVar "cur")) (EVar "env")))) (lgb "ifaces" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName"))) (EVar "own"))) (EVar "omEmpty")))) (lgb "sharesIface" (clause ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName")) (EVar "ifaces"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "cohScan") (EVar "CohSweepOwn")) (EApp (EApp (EVar "cohRanked") (EVar "mctx")) (EVar "env"))) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EVar "own")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EApp (EApp (EVar "filterList") (EVar "sharesIface")) (EApp (EVar "cohPreludeRows") (EVar "env"))))) (arm (PCon "CohScan" (PVar "hard") (PVar "soft")) () (EBlock (DoExpr (EApp (EApp (EVar "cohPushHard") (EVar "mctx")) (EVar "hard"))) (DoExpr (EApp (EApp (EVar "cohPushSoft") (EVar "mctx")) (EVar "soft"))))))))
 (DTypeSig false "cohPushHard" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit"))))
@@ -3900,7 +3916,7 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "declNameLocs" (PWild) (EListLit))
 (DData Private "SuperCheck" () ((variant "SuperCheck" (ConNamed (field "scSubject" (TyCon "String")) (field "scRoots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "scHeadIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "scGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "scLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "scDerived" (TyCon "Bool"))))) ())
 (DTypeSig false "checkSuperInstanceContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SuperCheck") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyCon "Unit")))))))
-(DFunDef false "checkSuperInstanceContext" ((PVar "mctx") (PVar "sc") (PVar "sup") (PVar "supArgs") (PVar "covered")) (ELetGroup ((lgb "superContextLeaves" (clause ((PVar "walk") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args"))) (EFieldAccess (EVar "sc") "scGivens")) (EListLit) (EIf (EApp (EVar "not") (EApp (EVar "anyConcreteHead") (EVar "args"))) (EListLit (ETuple (EVar "iface") (EVar "args"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "reqWalkReported") (EVar "mctx")) (EFieldAccess (EVar "sc") "scLoc")) (EApp (EApp (EApp (EVar "reqWalkEnter") (EVar "walk")) (EVar "iface")) (EVar "args"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EApp (EApp (EVar "solvedOnWalk") (EVar "mctx")) (EVar "next")) (EVar "iface")) (EVar "args")) (ELam (PWild) (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EApp (EVar "siteFor") (EVar "mctx"))) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "iface")) (EVar "args")) (arm (POr (PCon "DeclaredRowsDiffer") (PCon "DeclaredNoMatch")) () (EListLit (ETuple (EVar "iface") (EVar "args")))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "next")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "sup")) (EVar "supArgs"))) (EFieldAccess (EVar "sc") "scGivens")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EApp (EVar "siteFor") (EVar "mctx"))) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "sup")) (EVar "supArgs")) (arm (PCon "DeclaredRowsDiffer") () (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs"))) (arm (PCon "DeclaredNoMatch") () (EIf (EApp (EVar "not") (EApp (EVar "covered") (ELit LUnit))) (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (ELit LUnit))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EBlock (DoLet false false (PVar "walk") (EApp (EVar "reqWalkStart") (ELit LUnit))) (DoLet false false (PVar "leaves") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "walk")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "leaf")) (EApp (EApp (EApp (EApp (EApp (EVar "reportSuperContextLeaf") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (EVar "leaf")))) (ELit LUnit)) (EVar "leaves")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "checkSuperInstanceContext" ((PVar "mctx") (PVar "sc") (PVar "sup") (PVar "supArgs") (PVar "covered")) (ELetGroup ((lgb "site" (clause () (ERecordUpdate (EApp (EVar "siteFor") (EVar "mctx")) ((fa "sxSite" (EFieldAccess (EVar "sc") "scLoc")))))) (lgb "superContextLeaves" (clause ((PVar "walk") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "iface")) (EVar "args"))) (EFieldAccess (EVar "sc") "scGivens")) (EListLit) (EIf (EApp (EVar "not") (EApp (EVar "anyConcreteHead") (EVar "args"))) (EListLit (ETuple (EVar "iface") (EVar "args"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "reqWalkReported") (EVar "mctx")) (EFieldAccess (EVar "sc") "scLoc")) (EApp (EApp (EApp (EVar "reqWalkEnter") (EVar "walk")) (EVar "iface")) (EVar "args"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EApp (EApp (EVar "solvedOnWalk") (EVar "mctx")) (EVar "next")) (EVar "iface")) (EVar "args")) (ELam (PWild) (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EVar "site")) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "iface")) (EVar "args")) (arm (POr (PCon "DeclaredRowsDiffer") (PCon "DeclaredNoMatch")) () (EListLit (ETuple (EVar "iface") (EVar "args")))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "next")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "givenAnswers") (EVar "sup")) (EVar "supArgs"))) (EFieldAccess (EVar "sc") "scGivens")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "declaredHeadInstance") (EVar "site")) (EFieldAccess (EVar "sc") "scHeadIds")) (EVar "sup")) (EVar "supArgs")) (arm (PCon "DeclaredRowsDiffer") () (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs"))) (arm (PCon "DeclaredNoMatch") () (EIf (EApp (EVar "not") (EApp (EVar "covered") (ELit LUnit))) (EApp (EApp (EApp (EApp (EVar "reportMissingSuperImpl") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (ELit LUnit))) (arm (PCon "DeclaredContext" (PVar "ctx")) () (EBlock (DoLet false false (PVar "walk") (EApp (EVar "reqWalkStart") (ELit LUnit))) (DoLet false false (PVar "leaves") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EApp (EApp (EApp (EVar "superContextLeaves") (EVar "walk")) (EApp (EVar "fst") (EVar "g"))) (EApp (EVar "snd") (EVar "g"))))) (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "leaf")) (EApp (EApp (EApp (EApp (EApp (EVar "reportSuperContextLeaf") (EVar "mctx")) (EVar "sc")) (EVar "sup")) (EVar "supArgs")) (EVar "leaf")))) (ELit LUnit)) (EVar "leaves")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "superRowExists" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Super") (TyCon "Bool")))))
 (DFunDef false "superRowExists" ((PVar "rows") (PVar "subst") (PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps")) (rf "superOrigin" (PVar "so"))) false)) (EBlock (DoLet false false (PVar "tys") (EApp (EApp (EVar "substParams") (EVar "ps")) (EVar "subst"))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EApp (EVar "listLen") (EVar "ps"))) (EApp (EApp (EApp (EApp (EVar "superImplExists") (EVar "rows")) (EApp (EApp (EVar "ifaceTabKey") (EVar "so")) (EVar "n"))) (EVar "n")) (EVar "tys"))))))
 (DTypeSig false "superNamed" (TyFun (TyCon "SuperCheck") (TyApp (TyCon "Ref") (TyCon "TypeNames"))))

@@ -663,18 +663,8 @@ export
 dedupeNamesLoc : List (String, Option Loc) -> List (String, Option Loc)
 dedupeNamesLoc xs = dedupBy fst xs
 
-export
-clausesOf : String -> List Decl -> List (List Pat, Expr)
-clausesOf _ [] = []
-clausesOf name ((DAttrib _ d) :: rest) = clausesOf name (d :: rest)
-clausesOf name ((DFunDef _ n ps body _ _) :: rest)
-  | n == name = (ps, body) :: clausesOf name rest
-  | otherwise = clausesOf name rest
-clausesOf name (_ :: rest) = clausesOf name rest
-
 -- Every top-level `DFunDef` clause keyed by function name, in source order:
--- one pass, so a rule that asks about each name does not rescan the file per
--- name (`clausesOf` is O(file) per call).
+-- one pass, so a rule that asks about each name does not rescan the file for it.
 export
 clauseTable : List Decl -> M.Map String (List (List Pat, Expr))
 clauseTable prog =

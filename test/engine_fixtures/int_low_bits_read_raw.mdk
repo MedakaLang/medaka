@@ -1,0 +1,24 @@
+import u64 as U64
+
+-- An `Int` whose bits past bit 62 were dropped (`shiftLeft`, `U64.toIntTruncating`),
+-- read by an operator, a condition, a conversion and a range, none of which needs
+-- it boxed.  `one` is no literal, so nothing folds.
+one : Int
+one = length [()]
+
+main =
+  println (shiftLeft one 62 < 0)
+  println (shiftLeft one 62 == intMinBound)
+  println (shiftLeft one 62 + 1)
+  println (shiftLeft (-5 * one) 61 / 2)
+  println (if shiftLeft (5 * one) 61 > 0 then "above" else "not above")
+  println (intToFloat (shiftLeft one 62) < 0.0)
+  println (shiftRight (shiftLeft (7 * one) 61) 61)
+  println (bitOr (shiftLeft one 62) 1)
+  println (shiftLeft one 62 % 10)
+  println [shiftLeft one 62..=shiftLeft one 62 + 2]
+  println (U64.toIntTruncating (4611686018427387904 : U64) + 1)
+  println (U64.toIntTruncating (18446744073709551615 : U64) * 3)
+  println (U64.toIntTruncating (9223372036854775808 : U64))
+  println (U64.toIntTruncating (13835058055282163711 : U64) + 0)
+  println (intMinBound / (-1 * one + 2))

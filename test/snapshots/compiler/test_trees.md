@@ -42,7 +42,7 @@ import types.typecheck.{
   elaborateModulesWithReport
 }
 import types.tc_types.{DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)}
-import types.publish.{TcReport}
+import types.publish.{TcReport, eachReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
@@ -843,9 +843,9 @@ exampleDiagLines perMod = match reverseL perMod
     firstMessagePerLine
       (flatMap
         (d => match d
-          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ => [(line, msg)]
+          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ _ => [(line, msg)]
           _ => [])
-        errs)
+        (flatMap eachReport errs))
   [] => omEmpty
 
 -- The first message of [lineMsgs] on each line, keyed by the line's decimal text.
@@ -1074,7 +1074,7 @@ perfRow label ops work =
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false) (mem "eachReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
@@ -1189,7 +1189,7 @@ perfRow label ops work =
 (DTypeSig true "injectedExampleDiags" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "injectedExampleDiags" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig true "exampleDiagLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
-(DFunDef false "exampleDiagLines" ((PVar "perMod")) (EMatch (EApp (EVar "reverseL") (EVar "perMod")) (arm (PCons (PTuple PWild (PTuple (PVar "errs") PWild)) PWild) () (EApp (EVar "firstMessagePerLine") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "TcDiag" PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (PVar "msg") PWild PWild) () (EListLit (ETuple (EVar "line") (EVar "msg")))) (arm PWild () (EListLit))))) (EVar "errs")))) (arm (PList) () (EVar "omEmpty"))))
+(DFunDef false "exampleDiagLines" ((PVar "perMod")) (EMatch (EApp (EVar "reverseL") (EVar "perMod")) (arm (PCons (PTuple PWild (PTuple (PVar "errs") PWild)) PWild) () (EApp (EVar "firstMessagePerLine") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "TcDiag" PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (PVar "msg") PWild PWild PWild) () (EListLit (ETuple (EVar "line") (EVar "msg")))) (arm PWild () (EListLit))))) (EApp (EApp (EVar "flatMap") (EVar "eachReport")) (EVar "errs"))))) (arm (PList) () (EVar "omEmpty"))))
 (DTypeSig false "firstMessagePerLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "firstMessagePerLine" ((PVar "lineMsgs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "line") (PVar "msg"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "line"))) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "line"))) (EVar "msg")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "lineMsgs")))
 (DTypeSig false "forceInjected" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "GraphScope") (TyFun (TyCon "TestTreeDrive") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "Option") (TyCon "ResolvedProgram")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))))))))))
@@ -1239,7 +1239,7 @@ perfRow label ops work =
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false) (mem "eachReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
@@ -1354,7 +1354,7 @@ perfRow label ops work =
 (DTypeSig true "injectedExampleDiags" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "injectedExampleDiags" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig true "exampleDiagLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
-(DFunDef false "exampleDiagLines" ((PVar "perMod")) (EMatch (EApp (EVar "reverseL") (EVar "perMod")) (arm (PCons (PTuple PWild (PTuple (PVar "errs") PWild)) PWild) () (EApp (EVar "firstMessagePerLine") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "TcDiag" PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (PVar "msg") PWild PWild) () (EListLit (ETuple (EVar "line") (EVar "msg")))) (arm PWild () (EListLit))))) (EVar "errs")))) (arm (PList) () (EVar "omEmpty"))))
+(DFunDef false "exampleDiagLines" ((PVar "perMod")) (EMatch (EApp (EVar "reverseL") (EVar "perMod")) (arm (PCons (PTuple PWild (PTuple (PVar "errs") PWild)) PWild) () (EApp (EVar "firstMessagePerLine") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "TcDiag" PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) (PVar "msg") PWild PWild PWild) () (EListLit (ETuple (EVar "line") (EVar "msg")))) (arm PWild () (EListLit))))) (EApp (EApp (EDictApp "flatMap") (EVar "eachReport")) (EVar "errs"))))) (arm (PList) () (EVar "omEmpty"))))
 (DTypeSig false "firstMessagePerLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "firstMessagePerLine" ((PVar "lineMsgs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "line") (PVar "msg"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "line"))) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "line"))) (EVar "msg")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "lineMsgs")))
 (DTypeSig false "forceInjected" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "GraphScope") (TyFun (TyCon "TestTreeDrive") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "Option") (TyCon "ResolvedProgram")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))))))))))

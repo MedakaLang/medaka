@@ -1,5 +1,5 @@
 # META
-source_lines=1405
+source_lines=1406
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -96,7 +96,7 @@ import support.util.{
   anyList,
   contains,
   dedupBy,
-  typoDistance,
+  typoWithin,
   filterList,
   isEmptyL,
   isNonEmptyL,
@@ -1266,8 +1266,9 @@ bestFieldCandidate fname lim xs0 acc0 = go xs0 acc0
     go [] acc = acc
     go (c :: cs) acc
       | c == fname = go cs acc
-      | typoDistance fname c > lim = go cs acc
-      | otherwise = go cs (keepBetterField c (typoDistance fname c) acc)
+      | otherwise = match typoWithin lim fname c
+        Some d => go cs (keepBetterField c d acc)
+        None => go cs acc
 
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBetterField c d None = Some (c, d)
@@ -1425,7 +1426,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "typoDistance" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "typoWithin" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "head" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "isReservedCtor" false) (mem "mangledName" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
@@ -1591,7 +1592,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "suggestField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestField" ((PVar "fname") (PVar "declared")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "bestFieldCandidate") (EVar "fname")) (ELit (LInt 2))) (EVar "declared")) (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bestFieldCandidate" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "bestFieldCandidate" ((PVar "fname") (PVar "lim") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "c") (PVar "cs")) (PVar "acc")) (EIf (EBinOp "==" (EVar "c") (EVar "fname")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EBinOp ">" (EApp (EApp (EVar "typoDistance") (EVar "fname")) (EVar "c")) (EVar "lim")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "cs")) (EApp (EApp (EApp (EVar "keepBetterField") (EVar "c")) (EApp (EApp (EVar "typoDistance") (EVar "fname")) (EVar "c"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
+(DFunDef false "bestFieldCandidate" ((PVar "fname") (PVar "lim") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "c") (PVar "cs")) (PVar "acc")) (EIf (EBinOp "==" (EVar "c") (EVar "fname")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typoWithin") (EVar "lim")) (EVar "fname")) (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EVar "go") (EVar "cs")) (EApp (EApp (EApp (EVar "keepBetterField") (EVar "c")) (EVar "d")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
 (DTypeSig false "keepBetterField" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
 (DFunDef false "keepBetterField" ((PVar "c") (PVar "d") (PCon "None")) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))))
 (DFunDef false "keepBetterField" ((PVar "c") (PVar "d") (PCon "Some" (PTuple (PVar "bc") (PVar "bd")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "d") (EVar "bd")) (EBinOp "&&" (EBinOp "==" (EVar "d") (EVar "bd")) (EBinOp "<" (EVar "c") (EVar "bc")))) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))) (EApp (EVar "Some") (ETuple (EVar "bc") (EVar "bd")))))
@@ -1637,7 +1638,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "typoDistance" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "typoWithin" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "head" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "isReservedCtor" false) (mem "mangledName" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
@@ -1803,7 +1804,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "suggestField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestField" ((PVar "fname") (PVar "declared")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "fname")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "bestFieldCandidate") (EVar "fname")) (ELit (LInt 2))) (EVar "declared")) (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bestFieldCandidate" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "bestFieldCandidate" ((PVar "fname") (PVar "lim") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "c") (PVar "cs")) (PVar "acc")) (EIf (EBinOp "==" (EVar "c") (EVar "fname")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EBinOp ">" (EApp (EApp (EVar "typoDistance") (EVar "fname")) (EVar "c")) (EVar "lim")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "cs")) (EApp (EApp (EApp (EVar "keepBetterField") (EVar "c")) (EApp (EApp (EVar "typoDistance") (EVar "fname")) (EVar "c"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
+(DFunDef false "bestFieldCandidate" ((PVar "fname") (PVar "lim") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "c") (PVar "cs")) (PVar "acc")) (EIf (EBinOp "==" (EVar "c") (EVar "fname")) (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "typoWithin") (EVar "lim")) (EVar "fname")) (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EVar "go") (EVar "cs")) (EApp (EApp (EApp (EVar "keepBetterField") (EVar "c")) (EVar "d")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "cs")) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
 (DTypeSig false "keepBetterField" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
 (DFunDef false "keepBetterField" ((PVar "c") (PVar "d") (PCon "None")) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))))
 (DFunDef false "keepBetterField" ((PVar "c") (PVar "d") (PCon "Some" (PTuple (PVar "bc") (PVar "bd")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "d") (EVar "bd")) (EBinOp "&&" (EBinOp "==" (EVar "d") (EVar "bd")) (EBinOp "<" (EVar "c") (EVar "bc")))) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))) (EApp (EVar "Some") (ETuple (EVar "bc") (EVar "bd")))))

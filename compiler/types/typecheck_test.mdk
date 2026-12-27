@@ -1735,7 +1735,7 @@ methodBodyCheck name source =
   map (diag => (codeText (tcCode diag), methodBodyDiagLocated diag)) errors
 
 methodBodyDiagLocated : TcDiag -> Bool
-methodBodyDiagLocated (TcDiag _ _ loc _ _ _) = isSome loc
+methodBodyDiagLocated (TcDiag _ _ loc _ _ _ _) = isSome loc
 
 test "explicit and generic method bodies locate unanchored goals" = expectAll [
   expectEqual
@@ -3460,14 +3460,14 @@ ioJoinErrorsShown results = flatMap (moduleIoJoinErrorsAs shownDiag) results
 
 -- A diagnostic as a reader sees it: the message, then its help on a line of its own.
 shownDiag : TcDiag -> String
-shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
-shownDiag (TcDiag _ _ _ msg None _) = msg
+shownDiag (TcDiag _ _ _ msg (Some help) _ _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _ _) = msg
 
 diagHelp : TcDiag -> Option String
-diagHelp (TcDiag _ _ _ _ help _) = help
+diagHelp (TcDiag _ _ _ _ help _ _) = help
 
 diagLine : TcDiag -> Int
-diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _) = line
+diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _ _) = line
 diagLine _ = 0
 
 ioJoinCheck : Option String ->
@@ -4949,9 +4949,9 @@ closedGoalOutcome prelude lines =
   let modules = elab.erModules
   let residual = elab.erResidual
   let first = match residual
-    (_, TcDiag code _ (Some (Loc _ line col _ _)) _ _ _) :: _ =>
+    (_, TcDiag code _ (Some (Loc _ line col _ _)) _ _ _ _) :: _ =>
       (codeText code, line, col)
-    (_, TcDiag code _ None _ _ _) :: _ => (codeText code, 0, 0)
+    (_, TcDiag code _ None _ _ _ _) :: _ => (codeText code, 0, 0)
     [] => ("", 0, 0)
   let sexp =
     cprogramToSexp

@@ -578,7 +578,7 @@ test "an operator reaches every literal unified with its operand, once" =
       expectEqual
         (2, 1)
         (
-          listLen m.mcCells.numlitOpLocs.value,
+          size m.mcCells.numlitOpLocs.value,
           size m.mcCells.numlitOpen.value,
         )
     vs => expectEqual 3 (listLen vs)

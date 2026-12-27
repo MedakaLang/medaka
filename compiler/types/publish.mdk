@@ -51,19 +51,67 @@ import types.manifest_publish.{
 -- would cycle.  `fix` is a plain (Loc span, replacement) pair, converted to a
 -- real `Fix` on the diagnostics side.
 public export data TcDiag =
-  TcDiag DiagCode Int (Option Loc) String (Option String) (Option (Loc, String))
+  TcDiag DiagCode Int (Option Loc) String (Option String) (Option (Loc, String)) Behind
+
+-- What a report says of the mistake behind it.  A module's check folds the reports of one
+-- mistake (`types.tc_error_causes`): a report enters with the types it says clash and
+-- leaves alone or with the reports it stands for.
+public export data Behind =
+  | TcAlone
+  | TcClash Clash
+  -- the clause that names the other places in text, and the reports there
+  | TcAlsoAt String (List TcDiag)
+
+-- [d] and the reports it stands for.
+export
+eachReport : TcDiag -> List TcDiag
+eachReport (d@(TcDiag _ _ _ _ _ _ (TcAlsoAt _ others))) = d :: others
+eachReport d = [d]
+
+-- What a type error says cannot be, with its types as they were when it was made: a type
+-- wanted and one given that are not one, no impl of an interface for the types, or a goal
+-- that several impls match.
+public export data Clash =
+  | Mismatched Mono Mono (Option ArgumentPlace)
+  | MissingImpl String (List Mono)
+  | AmbiguousGoal String (List Mono)
+
+-- The argument a mismatch is in: where its call starts, the type its place wants and the
+-- type it has.
+public export data ArgumentPlace = ArgumentPlace {
+  apCall : Option Loc,
+  apWanted : Mono,
+  apGiven : Mono,
+}
+
+-- [clash] in types that no later unification changes.
+export
+frozenClash : Clash -> Clash
+frozenClash (Mismatched wanted given place) =
+  Mismatched
+    (frozen wanted)
+    (frozen given)
+    (map
+      (p => { p | apWanted = frozen p.apWanted, apGiven = frozen p.apGiven })
+      place)
+frozenClash (MissingImpl iface args) = MissingImpl iface (map frozen args)
+frozenClash (AmbiguousGoal iface args) = AmbiguousGoal iface (map frozen args)
+
+frozen : Mono -> Mono
+frozen t = snd (zonkMono emptyZonk t)
 
 export
 tcCode : TcDiag -> DiagCode
-tcCode (TcDiag c _ _ _ _ _) = c
+tcCode (TcDiag c _ _ _ _ _ _) = c
 
 export
 tcMsg : TcDiag -> String
-tcMsg (TcDiag _ _ _ m _ _) = m
+tcMsg (TcDiag _ _ _ m _ _ (TcAlsoAt clause _)) = "\{m}\{clause}"
+tcMsg (TcDiag _ _ _ m _ _ _) = m
 
 export
 tcLoc : TcDiag -> Option Loc
-tcLoc (TcDiag _ _ l _ _ _) = l
+tcLoc (TcDiag _ _ l _ _ _ _) = l
 
 -- One module's row in a graph drive's per-module diagnostics: its own value
 -- schemes, each with the context its module recorded for it, its isolated errors
@@ -235,7 +283,8 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
                 None
                 "no checked Async driver selected for executed main"
                 None
-                None,
+                None
+                TcAlone,
             ]
           else
             [])
@@ -254,7 +303,8 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
                 None
                 ("no '" ++ request.entry.binding ++ "' entry found")
                 None
-                None,
+                None
+                TcAlone,
             ])
         resolved
   match publishManifests domains resolveOps inputs
@@ -265,7 +315,7 @@ publishSelected domains resolveOps selectors perMod core outcome executes valueM
       missing
         ++ map
           ((ManifestDefect message) =>
-            TcDiag TManifestInvalid 1 None message None None)
+            TcDiag TManifestInvalid 1 None message None None TcAlone)
           defects,
     )
 

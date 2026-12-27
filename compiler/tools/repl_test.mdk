@@ -104,7 +104,7 @@ let y = 5
   let expected =
     "medaka repl (:quit to exit, :reset to clear session)\n> > > > 5 : Int\n> "
   let errors =
-    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break: a `let` inside an expression needs `in` before its body, as in `let x = 1 in x + 2`; a `let` that starts a line of an indented block needs none\n"
+    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break; a `let` in the middle of a line needs `in` and a value after its binding, as in `let x = 1 in x + 2`; one that starts a line of a block does not\n"
   expectEqual (Ok (0, expected, errors)) (prompt source)
 
 test "a trailing vertical tab or form feed does not hide a block-opening keyword" = expectAll

@@ -56,7 +56,8 @@ import types.tc_diag_text.{
 import types.tc_state.{dynAtIfSome, envAtIfSome}
 import types.tc_env.{lookupCtor, lookupHeadRecord}
 import types.tc_diag.{
-  erredDuring, pushTypeError, pushTypeErrorAt, recordTypeError, typeScopeHere
+  erredDuring, pushTypeError, pushTypeErrorAt, recordOncePerBinding,
+  recordTypeError, typeScopeHere
 }
 import types.tc_unify.{
   bindFrom,
@@ -95,7 +96,7 @@ import frontend.ast.{
 import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
 import types.tc_diag_text.{mismatchSides}
-import types.publish.{TcDiag(..)}
+import types.publish.{Behind(..), Clash(..), TcDiag(..)}
 import support.util.{
   allList, anyList, filterList, i64HalvesLiteral, listLen, lookupAssoc,
   reverseL, u64HalvesHex, zipL
@@ -464,11 +465,16 @@ inferPatRng mctx at (LInt lo) (LInt hi) =
 inferPatRng _mctx _ (LByte _) (LByte _) = (tconBuiltin "U8", [])
 inferPatRng _mctx _ (LChar _) (LChar _) = (tconBuiltin "Char", [])
 inferPatRng mctx at lo hi =
-  pushTypeErrorAt
+  recordOncePerBinding
     mctx
-    TTypeMismatch
-    (orElseLoc at mctx.mcLoc)
-    "type mismatch: \{ppMono (litType lo)} vs \{ppMono (litType hi)}"
+    (TcDiag
+      TTypeMismatch
+      1
+      (orElseLoc at mctx.mcLoc)
+      "type mismatch: \{ppMono (litType lo)} vs \{ppMono (litType hi)}"
+      None
+      None
+      (TcClash (Mismatched (litType lo) (litType hi) None)))
   (tconBuiltin "Int", [])
 
 inferPatRec : TcEnv ->
@@ -687,7 +693,8 @@ refuseBoxedLitPat mctx tag lit loc =
       (orElseLoc loc mctx.mcLoc)
       (boxedLitPatMsg tag lit)
       (Some (boxedLitPatHelp lit))
-      None)
+      None
+      TcAlone)
 
 inferU64LitPat : ModuleCtx ->
   Option Loc ->

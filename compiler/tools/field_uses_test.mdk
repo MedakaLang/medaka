@@ -2,7 +2,7 @@
 -- a field over a project, with the compiler's own errors, is in
 -- compiler/tools/agent_rename_test.mdk.
 
-import driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}
+import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
 import frontend.ast.{Loc(..)}
 import test.{expectEqual}
 import tools.agent_symbols.{Site(..)}
@@ -23,7 +23,8 @@ errorAt file (sl, sc) (el, ec) message = Finding {
       message
       (Some (Loc "" sl sc el ec))
       None
-      None,
+      None
+      Alone,
 }
 
 unknown : String -> (Int, Int) -> (Int, Int) -> Finding

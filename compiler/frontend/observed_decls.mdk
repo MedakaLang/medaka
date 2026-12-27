@@ -122,6 +122,7 @@ importsRead brought decls =
         _ => Some decl)
       decls
 
+export
 isImport : Decl -> Bool
 isImport decl = match bareDecl decl
   DUse _ _ _ => True

@@ -48,12 +48,12 @@ backend.llvm_symbol_names llvmName "mdk_runtime_abi_" spellable	1
 backend.package_identity kindName "file" spellable	1
 backend.package_identity kindName "type" spellable	1
 backend.trmc_analysis ctorTailName "Cons" unspellable	1
+backend.wasm_closures slotTypeName "slot" spellable	1
 backend.wasm_demand intOpName "add" spellable	1
 backend.wasm_demand intOpName "div" spellable	1
 backend.wasm_demand intOpName "mul" spellable	1
 backend.wasm_demand intOpName "sub" spellable	1
 backend.wasm_demand reservedTypeRootName "T_" unspellable	1
-backend.wasm_demand slotTypeName "slot" spellable	1
 backend.wasm_emit dictLocalName "$ev$\{intToString i}" unspellable	1
 backend.wasm_emit headCtorStructName "C_Cons" unspellable	1
 backend.wasm_emit headCtorStructName "C_Nil" unspellable	1
@@ -85,6 +85,7 @@ backend.wasm_symbol_names wasmName "f.user." unspellable	1
 backend.wasm_symbol_names wasmName "g.dispatch.dest." unspellable	1
 backend.wasm_symbol_names wasmName "g.dispatch.first." unspellable	1
 backend.wasm_symbol_names wasmName "g.dispatch.head." unspellable	1
+backend.wasm_symbol_names wasmName "g.string." unspellable	1
 backend.wasm_symbol_names wasmName "g.user." unspellable	1
 backend.wasm_symbol_names wasmName "t.ctor." unspellable	1
 backend.wasm_symbol_names wasmName "t.user." unspellable	1

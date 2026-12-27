@@ -42,6 +42,7 @@ types.manifest_publish
 types.program_facts
 types.publish
 types.registry
+types.report_sites
 types.repr
 types.route_key
 types.runtime_abi

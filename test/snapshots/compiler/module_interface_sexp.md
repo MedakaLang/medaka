@@ -1,5 +1,5 @@
 # META
-source_lines=965
+source_lines=986
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -97,7 +97,7 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, PubScheme, TcDiag(..)}
+import types.publish.{ModDiags, PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -172,14 +172,25 @@ locNode (Loc file a b c d) =
   tagged "loc" [SAtom file, intNode a, intNode b, intNode c, intNode d]
 
 diagNode : TcDiag -> SExp
-diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
-  SAtom (codeText code),
-  intNode severity,
-  optionSExp locNode loc,
-  SAtom message,
-  optionSExp SAtom help,
-  optionSExp (pairSExp locNode SAtom) fix,
-]
+diagNode (TcDiag code severity loc message help fix behind) =
+  tagged
+    "tcdiag"
+    ([
+        SAtom (codeText code),
+        intNode severity,
+        optionSExp locNode loc,
+        SAtom message,
+        optionSExp SAtom help,
+        optionSExp (pairSExp locNode SAtom) fix,
+      ]
+      ++ placesNodes behind)
+
+-- The other places of a folded report.  The types of a clash are for the fold of the
+-- module's own check, which is over, so they are not kept.
+placesNodes : Behind -> List SExp
+placesNodes (TcAlsoAt clause others) = [SAtom clause, listSExp diagNode others]
+placesNodes (TcClash _) = []
+placesNodes TcAlone = []
 
 -- The carried block's line: none for no diagnostics.
 export
@@ -302,7 +313,7 @@ observedInterfaceText mi =
       ]))
 
 stickyNode : TcDiag -> SExp
-stickyNode (TcDiag code severity _ message _ _) =
+stickyNode (TcDiag code severity _ message _ _ _) =
   SList [SAtom (codeText code), intNode severity, SAtom message]
 
 -- The identity of a module whose declarations as an importer reads them have
@@ -419,17 +430,27 @@ decLoc path (SList [SAtom "loc", f, a, b, c, d]) = do
 decLoc path node = misfit path [("loc", 5)] node
 
 decDiag : Reader TcDiag
-decDiag path (SList [SAtom "tcdiag", c, s, l, m, h, f]) = do
-  name <- expectAtom (at path "tcdiag" 1) c
-  code <- match codeOfText name
-    Some known => Ok known
-    None => refuse (at path "tcdiag" 1) c "not a live diagnostic code"
-  severity <- atomInt (at path "tcdiag" 2) s
-  loc <- optionOfSExp decLoc (at path "tcdiag" 3) l
-  message <- expectAtom (at path "tcdiag" 4) m
-  help <- optionOfSExp expectAtom (at path "tcdiag" 5) h
-  fix <- optionOfSExp (pairOfSExp decLoc expectAtom) (at path "tcdiag" 6) f
-  Ok (TcDiag code severity loc message help fix)
+decDiag path (SList ((SAtom "tcdiag") :: c :: s :: l :: m :: h :: f :: places)) =
+  do
+    name <- expectAtom (at path "tcdiag" 1) c
+    code <- match codeOfText name
+      Some known => Ok known
+      None => refuse (at path "tcdiag" 1) c "not a live diagnostic code"
+    severity <- atomInt (at path "tcdiag" 2) s
+    loc <- optionOfSExp decLoc (at path "tcdiag" 3) l
+    message <- expectAtom (at path "tcdiag" 4) m
+    help <- optionOfSExp expectAtom (at path "tcdiag" 5) h
+    fix <- optionOfSExp (pairOfSExp decLoc expectAtom) (at path "tcdiag" 6) f
+    behind <- match places
+      [] => Ok TcAlone
+      [clause, others] =>
+        map2
+          TcAlsoAt
+          (expectAtom (at path "tcdiag" 7) clause)
+          (listOfSExp decDiag (at path "tcdiag" 8) others)
+      _ =>
+        refuse path (SList places) "expected no places, or a clause and a list"
+    Ok (TcDiag code severity loc message help fix behind)
 decDiag path node = misfit path [("tcdiag", 6)] node
 
 decModDiags : Reader ModDiags
@@ -982,7 +1003,7 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "Reader" false) (mem "at" false) (mem "atomSExp" false) (mem "decCtorPop" false) (mem "decDataCtors" false) (mem "decDeclared" false) (mem "decDeclaredQual" false) (mem "decDispatch" false) (mem "decFunSlots" false) (mem "decFunSlotsQual" false) (mem "decJoins" false) (mem "decMethodSlots" false) (mem "decMethodSlotsQual" false) (mem "decPairAtoms" false) (mem "decRecordPop" false) (mem "pairAtoms" false) (mem "boolNode" false) (mem "bindingUnder" false) (mem "bindingSExp" false) (mem "cDeclaredPrefixSExp" false) (mem "dataVisSExp" false) (mem "ifaceRefSExp" false) (mem "intNode" false) (mem "listOfSExp" false) (mem "listSExp" false) (mem "methodPredicateSlotSExp" false) (mem "misfit" false) (mem "optionOfSExp" false) (mem "optionSExp" false) (mem "pairOfSExp" false) (mem "pairSExp" false) (mem "predicateSlotSExp" false) (mem "pubSchemeUnder" false) (mem "pubSchemeSExp" false) (mem "recordInfoSExp" false) (mem "refuse" false) (mem "spellingPopSExp" false) (mem "tabKeySExp" false) (mem "tagged" false) (mem "tripleSExp" false) (mem "variantSExp" false) (mem "vecOblUnder" false) (mem "vecOblSExp" false) (mem "withoutPaths" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "FrozenExport" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "freshModuleSerial" false) (mem "moduleKeyText" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
@@ -1003,7 +1024,11 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig false "locNode" (TyFun (TyCon "Loc") (TyCon "SExp")))
 (DFunDef false "locNode" ((PCon "Loc" (PVar "file") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EApp (EVar "tagged") (ELit (LString "loc"))) (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "intNode") (EVar "a")) (EApp (EVar "intNode") (EVar "b")) (EApp (EVar "intNode") (EVar "c")) (EApp (EVar "intNode") (EVar "d")))))
 (DTypeSig false "diagNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
-(DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix")))))
+(DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix"))) (EApp (EVar "placesNodes") (EVar "behind")))))
+(DTypeSig false "placesNodes" (TyFun (TyCon "Behind") (TyApp (TyCon "List") (TyCon "SExp"))))
+(DFunDef false "placesNodes" ((PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EListLit (EApp (EVar "SAtom") (EVar "clause")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "others"))))
+(DFunDef false "placesNodes" ((PCon "TcClash" PWild)) (EListLit))
+(DFunDef false "placesNodes" ((PCon "TcAlone")) (EListLit))
 (DTypeSig true "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
 (DFunDef false "carriedText" ((PList)) (ELit (LString "")))
 (DFunDef false "carriedText" ((PVar "diags")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "diags"))))) (ELit (LString "\n"))))
@@ -1026,7 +1051,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "observedInterfaceText" (TyFun (TyCon "ModuleInterface") (TyCon "String")))
 (DFunDef false "observedInterfaceText" ((PVar "mi")) (EBlock (DoLet false false (PTuple (PVar "mid") PWild) (EFieldAccess (EVar "mi") "miRow")) (DoLet false false (PVar "effIds") (ELam ((PVar "ids")) (EApp (EApp (EVar "tagged") (EVar "effIdsTag")) (EListLit (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "ids")))))) (DoExpr (EApp (EVar "renderSExp") (EApp (EVar "canonicalIds") (EApp (EApp (EVar "tagged") (ELit (LString "observed"))) (EListLit (EApp (EVar "interfaceNode") (ERecordUpdate (EVar "mi") ((fa "miRow" (ETuple (EVar "mid") (ETuple (EListLit) (EListLit) (EListLit)))) (fa "miBinders" (EListLit)) (fa "miExistentials" (EListLit)) (fa "miPatternAuth" (EListLit)) (fa "miTopIds" (EListLit)) (fa "miSticky" (EListLit))))) (EApp (EVar "effIds") (EFieldAccess (EVar "mi") "miExistentials")) (EApp (EVar "effIds") (EFieldAccess (EVar "mi") "miPatternAuth")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "effIds"))) (EFieldAccess (EVar "mi") "miTopIds")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "stickyNode"))) (EFieldAccess (EVar "mi") "miSticky")))))))))
 (DTypeSig false "stickyNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
-(DFunDef false "stickyNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") PWild (PVar "message") PWild PWild)) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EVar "SAtom") (EVar "message")))))
+(DFunDef false "stickyNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") PWild (PVar "message") PWild PWild PWild)) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EVar "SAtom") (EVar "message")))))
 (DTypeSig true "observedIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "observedIdentity" ((PVar "decls") (PVar "observed") (PVar "imports")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "S.join") (ELit (LString "\n"))) (EBinOp "::" (ELit (LString "mdk-observed-1")) (EBinOp "::" (EVar "decls") (EBinOp "::" (EApp (EVar "sha256Hex") (EVar "observed")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "i") (PVar "ident"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString ""))))) (EVar "imports"))))))))
 (DTypeSig false "sectionBody" (TyFun (TyCon "ModuleInterface") (TyCon "String")))
@@ -1049,7 +1074,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decLoc" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "loc"))) (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 1)))) (EVar "f"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "a1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 3)))) (EVar "b"))) (ELam ((PVar "b1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 4)))) (EVar "c"))) (ELam ((PVar "c1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 5)))) (EVar "d"))) (ELam ((PVar "d1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "a1")) (EVar "b1")) (EVar "c1")) (EVar "d1"))))))))))))))
 (DFunDef false "decLoc" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "loc")) (ELit (LInt 5))))) (EVar "node")))
 (DTypeSig false "decDiag" (TyApp (TyCon "Reader") (TyCon "TcDiag")))
-(DFunDef false "decDiag" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "tcdiag"))) (PVar "c") (PVar "s") (PVar "l") (PVar "m") (PVar "h") (PVar "f")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "codeOfText") (EVar "name")) (arm (PCon "Some" (PVar "known")) () (EApp (EVar "Ok") (EVar "known"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c")) (ELit (LString "not a live diagnostic code")))))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 2)))) (EVar "s"))) (ELam ((PVar "severity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decLoc")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 3)))) (EVar "l"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 4)))) (EVar "m"))) (ELam ((PVar "message")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 5)))) (EVar "h"))) (ELam ((PVar "help")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decLoc")) (EVar "expectAtom"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 6)))) (EVar "f"))) (ELam ((PVar "fix")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "severity")) (EVar "loc")) (EVar "message")) (EVar "help")) (EVar "fix"))))))))))))))))))
+(DFunDef false "decDiag" ((PVar "path") (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "tcdiag"))) (PCons (PVar "c") (PCons (PVar "s") (PCons (PVar "l") (PCons (PVar "m") (PCons (PVar "h") (PCons (PVar "f") (PVar "places")))))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "codeOfText") (EVar "name")) (arm (PCon "Some" (PVar "known")) () (EApp (EVar "Ok") (EVar "known"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c")) (ELit (LString "not a live diagnostic code")))))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 2)))) (EVar "s"))) (ELam ((PVar "severity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decLoc")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 3)))) (EVar "l"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 4)))) (EVar "m"))) (ELam ((PVar "message")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 5)))) (EVar "h"))) (ELam ((PVar "help")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decLoc")) (EVar "expectAtom"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 6)))) (EVar "f"))) (ELam ((PVar "fix")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "places") (arm (PList) () (EApp (EVar "Ok") (EVar "TcAlone"))) (arm (PList (PVar "clause") (PVar "others")) () (EApp (EApp (EApp (EVar "map2") (EVar "TcAlsoAt")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 7)))) (EVar "clause"))) (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 8)))) (EVar "others")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EApp (EVar "SList") (EVar "places"))) (ELit (LString "expected no places, or a clause and a list")))))) (ELam ((PVar "behind")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "severity")) (EVar "loc")) (EVar "message")) (EVar "help")) (EVar "fix")) (EVar "behind"))))))))))))))))))))
 (DFunDef false "decDiag" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "tcdiag")) (ELit (LInt 6))))) (EVar "node")))
 (DTypeSig false "decModDiags" (TyApp (TyCon "Reader") (TyCon "ModDiags")))
 (DFunDef false "decModDiags" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "moddiags"))) (PVar "m") (PVar "ss") (PVar "es") (PVar "ws")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "mid")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "bindingUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 2)))) (EVar "ss"))) (ELam ((PVar "schemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 3)))) (EVar "es"))) (ELam ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 4)))) (EVar "ws"))) (ELam ((PVar "warns")) (EApp (EVar "Ok") (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))))))))))
@@ -1153,7 +1178,7 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "Reader" false) (mem "at" false) (mem "atomSExp" false) (mem "decCtorPop" false) (mem "decDataCtors" false) (mem "decDeclared" false) (mem "decDeclaredQual" false) (mem "decDispatch" false) (mem "decFunSlots" false) (mem "decFunSlotsQual" false) (mem "decJoins" false) (mem "decMethodSlots" false) (mem "decMethodSlotsQual" false) (mem "decPairAtoms" false) (mem "decRecordPop" false) (mem "pairAtoms" false) (mem "boolNode" false) (mem "bindingUnder" false) (mem "bindingSExp" false) (mem "cDeclaredPrefixSExp" false) (mem "dataVisSExp" false) (mem "ifaceRefSExp" false) (mem "intNode" false) (mem "listOfSExp" false) (mem "listSExp" false) (mem "methodPredicateSlotSExp" false) (mem "misfit" false) (mem "optionOfSExp" false) (mem "optionSExp" false) (mem "pairOfSExp" false) (mem "pairSExp" false) (mem "predicateSlotSExp" false) (mem "pubSchemeUnder" false) (mem "pubSchemeSExp" false) (mem "recordInfoSExp" false) (mem "refuse" false) (mem "spellingPopSExp" false) (mem "tabKeySExp" false) (mem "tagged" false) (mem "tripleSExp" false) (mem "variantSExp" false) (mem "vecOblUnder" false) (mem "vecOblSExp" false) (mem "withoutPaths" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "FrozenExport" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "freshModuleSerial" false) (mem "moduleKeyText" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
@@ -1174,7 +1199,11 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig false "locNode" (TyFun (TyCon "Loc") (TyCon "SExp")))
 (DFunDef false "locNode" ((PCon "Loc" (PVar "file") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EApp (EVar "tagged") (ELit (LString "loc"))) (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "intNode") (EVar "a")) (EApp (EVar "intNode") (EVar "b")) (EApp (EVar "intNode") (EVar "c")) (EApp (EVar "intNode") (EVar "d")))))
 (DTypeSig false "diagNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
-(DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix")))))
+(DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix"))) (EApp (EVar "placesNodes") (EVar "behind")))))
+(DTypeSig false "placesNodes" (TyFun (TyCon "Behind") (TyApp (TyCon "List") (TyCon "SExp"))))
+(DFunDef false "placesNodes" ((PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EListLit (EApp (EVar "SAtom") (EVar "clause")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "others"))))
+(DFunDef false "placesNodes" ((PCon "TcClash" PWild)) (EListLit))
+(DFunDef false "placesNodes" ((PCon "TcAlone")) (EListLit))
 (DTypeSig true "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
 (DFunDef false "carriedText" ((PList)) (ELit (LString "")))
 (DFunDef false "carriedText" ((PVar "diags")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "diags"))))) (ELit (LString "\n"))))
@@ -1197,7 +1226,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "observedInterfaceText" (TyFun (TyCon "ModuleInterface") (TyCon "String")))
 (DFunDef false "observedInterfaceText" ((PVar "mi")) (EBlock (DoLet false false (PTuple (PVar "mid") PWild) (EFieldAccess (EVar "mi") "miRow")) (DoLet false false (PVar "effIds") (ELam ((PVar "ids")) (EApp (EApp (EVar "tagged") (EVar "effIdsTag")) (EListLit (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "ids")))))) (DoExpr (EApp (EVar "renderSExp") (EApp (EVar "canonicalIds") (EApp (EApp (EVar "tagged") (ELit (LString "observed"))) (EListLit (EApp (EVar "interfaceNode") (ERecordUpdate (EVar "mi") ((fa "miRow" (ETuple (EVar "mid") (ETuple (EListLit) (EListLit) (EListLit)))) (fa "miBinders" (EListLit)) (fa "miExistentials" (EListLit)) (fa "miPatternAuth" (EListLit)) (fa "miTopIds" (EListLit)) (fa "miSticky" (EListLit))))) (EApp (EVar "effIds") (EFieldAccess (EVar "mi") "miExistentials")) (EApp (EVar "effIds") (EFieldAccess (EVar "mi") "miPatternAuth")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "effIds"))) (EFieldAccess (EVar "mi") "miTopIds")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "stickyNode"))) (EFieldAccess (EVar "mi") "miSticky")))))))))
 (DTypeSig false "stickyNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
-(DFunDef false "stickyNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") PWild (PVar "message") PWild PWild)) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EVar "SAtom") (EVar "message")))))
+(DFunDef false "stickyNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") PWild (PVar "message") PWild PWild PWild)) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EVar "SAtom") (EVar "message")))))
 (DTypeSig true "observedIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "observedIdentity" ((PVar "decls") (PVar "observed") (PVar "imports")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "S.join") (ELit (LString "\n"))) (EBinOp "::" (ELit (LString "mdk-observed-1")) (EBinOp "::" (EVar "decls") (EBinOp "::" (EApp (EVar "sha256Hex") (EVar "observed")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "i") (PVar "ident"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString ""))))) (EVar "imports"))))))))
 (DTypeSig false "sectionBody" (TyFun (TyCon "ModuleInterface") (TyCon "String")))
@@ -1220,7 +1249,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decLoc" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "loc"))) (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 1)))) (EVar "f"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "a1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 3)))) (EVar "b"))) (ELam ((PVar "b1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 4)))) (EVar "c"))) (ELam ((PVar "c1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 5)))) (EVar "d"))) (ELam ((PVar "d1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "a1")) (EVar "b1")) (EVar "c1")) (EVar "d1"))))))))))))))
 (DFunDef false "decLoc" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "loc")) (ELit (LInt 5))))) (EVar "node")))
 (DTypeSig false "decDiag" (TyApp (TyCon "Reader") (TyCon "TcDiag")))
-(DFunDef false "decDiag" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "tcdiag"))) (PVar "c") (PVar "s") (PVar "l") (PVar "m") (PVar "h") (PVar "f")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "codeOfText") (EVar "name")) (arm (PCon "Some" (PVar "known")) () (EApp (EVar "Ok") (EVar "known"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c")) (ELit (LString "not a live diagnostic code")))))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 2)))) (EVar "s"))) (ELam ((PVar "severity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decLoc")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 3)))) (EVar "l"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 4)))) (EVar "m"))) (ELam ((PVar "message")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 5)))) (EVar "h"))) (ELam ((PVar "help")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decLoc")) (EVar "expectAtom"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 6)))) (EVar "f"))) (ELam ((PVar "fix")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "severity")) (EVar "loc")) (EVar "message")) (EVar "help")) (EVar "fix"))))))))))))))))))
+(DFunDef false "decDiag" ((PVar "path") (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "tcdiag"))) (PCons (PVar "c") (PCons (PVar "s") (PCons (PVar "l") (PCons (PVar "m") (PCons (PVar "h") (PCons (PVar "f") (PVar "places")))))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "codeOfText") (EVar "name")) (arm (PCon "Some" (PVar "known")) () (EApp (EVar "Ok") (EVar "known"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 1)))) (EVar "c")) (ELit (LString "not a live diagnostic code")))))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 2)))) (EVar "s"))) (ELam ((PVar "severity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decLoc")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 3)))) (EVar "l"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 4)))) (EVar "m"))) (ELam ((PVar "message")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 5)))) (EVar "h"))) (ELam ((PVar "help")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EApp (EApp (EVar "pairOfSExp") (EVar "decLoc")) (EVar "expectAtom"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 6)))) (EVar "f"))) (ELam ((PVar "fix")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "places") (arm (PList) () (EApp (EVar "Ok") (EVar "TcAlone"))) (arm (PList (PVar "clause") (PVar "others")) () (EApp (EApp (EApp (EDictApp "map2") (EVar "TcAlsoAt")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 7)))) (EVar "clause"))) (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "tcdiag"))) (ELit (LInt 8)))) (EVar "others")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EApp (EVar "SList") (EVar "places"))) (ELit (LString "expected no places, or a clause and a list")))))) (ELam ((PVar "behind")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "severity")) (EVar "loc")) (EVar "message")) (EVar "help")) (EVar "fix")) (EVar "behind"))))))))))))))))))))
 (DFunDef false "decDiag" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "tcdiag")) (ELit (LInt 6))))) (EVar "node")))
 (DTypeSig false "decModDiags" (TyApp (TyCon "Reader") (TyCon "ModDiags")))
 (DFunDef false "decModDiags" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "moddiags"))) (PVar "m") (PVar "ss") (PVar "es") (PVar "ws")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "mid")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "bindingUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 2)))) (EVar "ss"))) (ELam ((PVar "schemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 3)))) (EVar "es"))) (ELam ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 4)))) (EVar "ws"))) (ELam ((PVar "warns")) (EApp (EVar "Ok") (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))))))))))

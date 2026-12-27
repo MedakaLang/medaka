@@ -107,12 +107,17 @@ cleanScope files = " in \{length files} files"
 export
 severityCounts : List Json -> String
 severityCounts diagnostics =
-  let errors = count isErrorDiagnostic diagnostics
-  let warnings = length diagnostics - errors
+  let mistakes = filter (not << isRepeat) diagnostics
+  let errors = count isErrorDiagnostic mistakes
+  let warnings = length mistakes - errors
   match (errors, warnings)
     (_, 0) => counted errors "error"
     (0, _) => counted warnings "warning"
     _ => "\{counted errors "error"}, \{counted warnings "warning"}"
+
+-- Whether [d] is another place of the mistake that a diagnostic before it reports.
+isRepeat : Json -> Bool
+isRepeat d = isSome (get "repeatOf" d)
 
 isErrorDiagnostic : Json -> Bool
 isErrorDiagnostic d = intField "severity" d == Some 1
@@ -129,9 +134,12 @@ diagnosticLines path d =
   let severity = if isErrorDiagnostic d then "error" else "warning"
   let message = textOr "" "message" d
   let help = match textField "help" d
-    Some text if not (contains text message) => ["  help: \{indented text}"]
+    Some text if not (isRepeat d || contains text message) =>
+      ["  help: \{indented text}"]
     _ => []
-  "\{place} \{severity} \{textOr "?" "code" d}: \{indented message}"
+  let again =
+    option "" (at => " (the mistake at \{at} again)") (startOf "repeatOf" d)
+  "\{place} \{severity} \{textOr "?" "code" d}: \{indented message}\{again}"
     :: help ++ option [] (fix => [fixLine fix]) (get "fix" d)
 
 -- A fix is one `{range, replacement}` or an `edits` list of them that apply

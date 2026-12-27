@@ -5,7 +5,7 @@
 -- The language server does not publish lint findings, so an action of one names its
 -- rule in its title and refers to no diagnostic.
 
-import driver.diagnostic_value.{Diag(..), Fix(..)}
+import driver.diagnostic_value.{Diag(..), Fix(..), eachPlace}
 import driver.loader.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 import frontend.ast.{Loc(..)}
@@ -82,7 +82,7 @@ documentActions kept snapshot path diags range context =
   let result = optionOr noLint (map (k => k.klResult) linted)
   let quick = match requestSpan snapshot range
     Some span if quickAsked =>
-      flatMap (diagnosticAction snapshot span) diags
+      flatMap (diagnosticAction snapshot span) (flatMap eachPlace diags)
         ++ flatMap (findingAction snapshot span) result.lrFindings
     _ => []
   let all = match path
@@ -107,7 +107,7 @@ touches index (SourceSpan lo hi) loc = match locSpan index loc
   None => False
 
 diagnosticAction : SourceSnapshot -> SourceSpan -> Diag -> List Json
-diagnosticAction (snapshot@(SourceSnapshot _ _ _ _ index)) span (diag@(Diag _ _ _ loc _ (Some (Fix fixLoc replacement)))) =
+diagnosticAction (snapshot@(SourceSnapshot _ _ _ _ index)) span (diag@(Diag _ _ _ loc _ (Some (Fix fixLoc replacement)) _)) =
   if any (touches index span) (fixLoc :: toList loc) then
     let title =
       if replacement == "" then

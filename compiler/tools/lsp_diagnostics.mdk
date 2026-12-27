@@ -1,6 +1,6 @@
 import driver.diagnostics.{fixEditsJson}
 import driver.diagnostic_value.{
-  Diag(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
+  Diag(..), Places(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }
 import support.source_index.{SourceIndex, sourcePositionToOffset}
 import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
@@ -29,7 +29,7 @@ lspMessage msg None = msg
 
 fields : Json -> Diag -> List (String, Json)
 fields range diag = match shownDiag diag
-  Diag sev code msg _ help _ =>
+  Diag sev code msg _ help _ _ =>
     [
         ("range", range),
         ("severity", JInt (severityCode sev)),
@@ -71,11 +71,11 @@ fixJson index (FixEdits applicability edits) =
 
 export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
-diagnosticJsonOr index fallback (Diag sev code msg loc help fix) =
+diagnosticJsonOr index fallback (Diag sev code msg loc help fix _) =
   let range = match loc
     Some l => optionOr fallback (locToLspRange index l)
     None => fallback
-  let d = Diag sev code msg loc help fix
+  let d = Diag sev code msg loc help fix Alone
   jObject (fields range d ++ fixField index fix)
 
 export
@@ -90,7 +90,7 @@ export
 parseDiagnosticJson : SourceSnapshot -> Json -> Diag -> ParseDiagnostic -> Json
 parseDiagnosticJson snapshot fallback d pd = match snapshot
   SourceSnapshot _ _ _ _ index => match d
-    Diag _ code _ loc _ _ =>
+    Diag _ code _ loc _ _ _ =>
       let base = diagnosticJsonOr index fallback d
       let matching =
         code == Coded (diagnosticCode pd)

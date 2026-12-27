@@ -26,7 +26,7 @@ import tools.agent_symbols.{
   snapshotRoot, sourceText
 }
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
-import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
+import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
 import tools.field_uses.{FieldCheck(..)}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -207,7 +207,7 @@ deltaReport snap edits check isExported listsKept =
       [
           ("new", added),
           ("gone", gone),
-          ("unchangedCount", JInt (length kept)),
+          ("unchangedCount", JInt (mistakes kept)),
           ("unchanged", keptFiles),
         ]
         ++ (if isEmpty unclear then
@@ -322,11 +322,13 @@ keptTitle False True = "After the change, the first \{intToString mostKept}"
 
 deltaHeadline : Delta -> List Finding -> String
 deltaHeadline delta kept =
-  let added = map (f => f.fdDiag) delta.dlNew
-  let errors = count diagIsError added
+  let isError f = diagIsError f.fdDiag
+  let errors = mistakes (filter isError delta.dlNew)
+  let warnings = mistakes (filter (not << isError) delta.dlNew)
+  let added = errors + warnings
   let possible =
-    count (f => diagIsError f.fdDiag) (flatMap (u => u.ucAfter) delta.dlUnclear)
-  let news = match (length added, errors)
+    mistakes (filter isError (flatMap (u => u.ucAfter) delta.dlUnclear))
+  let news = match (added, errors)
     (0, _) if possible > 0 =>
       "\{counted possible "ERROR"} THAT MAY BE NEW, on the edited text"
     (0, _) => "No new diagnostics"
@@ -335,10 +337,10 @@ deltaHeadline delta kept =
     (n, e) => "\{counted e "NEW ERROR"}, \{counted (n - e) "new warning"}"
   let unclear = match length delta.dlUnclear
     0 => ""
-    n if possible > 0 && not (isEmpty added) =>
+    n if possible > 0 && added > 0 =>
       ", \{counted n "group"} unclear with \{counted possible "ERROR"} THAT MAY BE NEW"
     n => ", \{counted n "group"} unclear"
-  "\{news}, \{length delta.dlGone} gone, \{length kept} unchanged\{unclear}."
+  "\{news}, \{mistakes delta.dlGone} gone, \{mistakes kept} unchanged\{unclear}."
 
 section : String -> Json -> List String
 -- The programs and tests the checks loaded, by name while they are few.
@@ -525,7 +527,7 @@ fieldCheck check =
       None
     else
       Some
-        "the project has \{counted (length before) "error"} now, so the errors of a check would not tell: correct them and call again"
+        "the project has \{counted (mistakes before) "error"} now, so the errors of a check would not tell: correct them and call again"
   FieldCheck {
     fcErrors = errors,
     fcWhyNot = whyNot,

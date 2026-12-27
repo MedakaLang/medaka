@@ -177,7 +177,7 @@ import driver.diagnostics.{
   errorsOfRows, FrontProgram(..), FrontInput(..), FrontPolicy(..),
   FrontOutput(..), StoredModules(..), noStoredModules, FrontDriveIn(..),
   ppDiagCliSrc, ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe,
-  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
+  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), Places(..), DiagId(..),
   diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
   siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
@@ -1511,7 +1511,7 @@ runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
 -- compiler/DIAGNOSTIC-CODES-DESIGN.md.
 cjBuildFailedJson : String -> String -> String
 cjBuildFailedJson target msg = cjAllToJson [
-  (target, "", [Diag SevError (Coded RBuildFailed) msg None None None]),
+  (target, "", [Diag SevError (Coded RBuildFailed) msg None None None Alone]),
 ]
 
 -- `medaka build --json`: one typecheck, in the emitter child, whose front-end
@@ -3808,7 +3808,7 @@ lintBaselineParseFailures (path, src, diags) =
   map (ppDiagCliSrc src path) (filter isLintParseDiagnostic diags)
 
 isLintParseDiagnostic : Diag -> Bool
-isLintParseDiagnostic (Diag _ code _ _ _ _) = diagIdIsSyntax code
+isLintParseDiagnostic (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
 
 -- #1173 rejected the SPACE form of `--disable`/`--only`/`--deny` outright,
 -- because a target scan that skips any `--`-prefixed token without

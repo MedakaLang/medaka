@@ -297,7 +297,7 @@ import support.ordmap.{
   OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import support.util.{
   preludeModuleId,
   allList,
@@ -800,25 +800,36 @@ cohStrictlyMoreSpecific a b = cohSubsumes b a && not (cohSubsumes a b)
 -- [impls] are paired with each other; each is also paired with every one of [fixed]
 -- (the prelude's impls), which are never paired with one another.
 -- [ranked] says of two incomparable impls that another impl ranks them (`cohRanked`).
+-- An impl with the heads of an earlier one of its module conflicts with that one and
+-- with every other impl as that one does, so it is paired with none after it.
 cohScan : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   List CohImpl ->
   List CohImpl ->
   CohScan
-cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) (CohScan None None)
+cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) IdMap.empty (CohScan None None)
   where
     entries = map cohEntryOf (indexed impls)
     fixedIndex = cohIndexOf (map cohEntryOf (indexed fixed))
-    go [] _ acc = acc
-    go (e :: rest) later acc
+    go [] _ _ acc = acc
+    go (e :: rest) later twins acc
       | cohScanDone acc = acc
+      | IdMap.has e.cePlace twins = go rest (cohIndexDrop e later) twins acc
       | otherwise =
         let after = cohIndexDrop e later
-        let own = cohScanInner sweep ranked e.ceImpl (cohCandidates e after) acc
-        go
-          rest
-          after
-          (cohScanInner sweep ranked e.ceImpl (cohCandidates e fixedIndex) own)
+        let (moreTwins, own) = cohScanInner sweep ranked e.ceImpl (cohCandidates
+          e
+          after) (
+          twins,
+          acc,
+        )
+        let (_, scanned) = cohScanInner sweep ranked e.ceImpl (cohCandidates
+          e
+          fixedIndex) (
+          IdMap.empty,
+          own,
+        )
+        go rest after moreTwins scanned
 
 -- An impl with what the index files it under: its place in the scan, its interface's
 -- spelling, and the head of its first argument, `None` for one that may overlap any
@@ -894,15 +905,12 @@ cohFileFor iface index =
     (omLookup iface index)
 
 -- The impls of [index] that [e] may overlap, in scan order.
-cohCandidates : CohEntry -> OrdMap CohFile -> List CohImpl
+cohCandidates : CohEntry -> OrdMap CohFile -> List CohEntry
 cohCandidates e index =
   let file = cohFileFor e.ceIface index
   match e.ceHead
-    None => map (c => c.ceImpl) file.cfAll
-    Some h =>
-      map
-        (c => c.ceImpl)
-        (cohMerge (optionOr [] (omLookup h file.cfByHead)) file.cfHeadless)
+    None => file.cfAll
+    Some h => cohMerge (optionOr [] (omLookup h file.cfByHead)) file.cfHeadless
 
 -- Two lists in scan order as one.
 cohMerge : List CohEntry -> List CohEntry -> List CohEntry
@@ -942,20 +950,30 @@ cohScanDone _ = False
 cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohSameIface a b = sameTyConHead a.irName a.irOrigin b.irName b.irOrigin
 
+-- Also adds to [twins] the place of each of [l0] with the heads and the module of [e1].
 cohScanInner : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   CohImpl ->
-  List CohImpl ->
-  CohScan ->
-  CohScan
-cohScanInner sweep ranked (e1@(CohImpl if1 xs _ _)) l0 acc0 = go l0 acc0
+  List CohEntry ->
+  (Map Int Unit, CohScan) ->
+  (Map Int Unit, CohScan)
+cohScanInner sweep ranked (e1@(CohImpl if1 xs mid1 _)) l0 (twins0, acc0) = go l0 twins0 acc0
   where
-    go [] acc = acc
-    go ((e2@(CohImpl if2 ys _ _)) :: rest) acc
-      | cohScanDone acc = acc
-      | cohSameIface if1 if2 && cohOverlap xs ys =
-        go rest (cohClassify sweep ranked e1 e2 acc)
-      | otherwise = go rest acc
+    go [] twins acc = (twins, acc)
+    go (c :: rest) twins acc =
+      let e2 = c.ceImpl
+      let (CohImpl if2 ys mid2 _) = e2
+      if cohScanDone acc then
+        (twins, acc)
+      else if not (cohSameIface if1 if2 && cohOverlap xs ys) then
+        go rest twins acc
+      else if cohMutuallySubsumes xs ys then
+        go
+          rest
+          (if mid1 == mid2 then IdMap.insert c.cePlace () twins else twins)
+          (cohKeepHard sweep e1 e2 acc)
+      else
+        go rest twins (cohClassify sweep ranked e1 e2 acc)
 
 -- Whether an impl at the two heads' common instance is in scope wherever both of
 -- [e1] and [e2] are.  It is then more specific than both at every goal that matches
@@ -978,12 +996,7 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
             CohImpl _ zs _ _ => cohMutuallySubsumes common zs)
       any ranks (ieRowsAll (ieScopedFor reader envs env))
 
--- classify ONE overlapping pair.  A strict specialization either way is coherent
--- (most-specific-wins ranks it) and contributes nothing.  The remaining two cases
--- are exhaustive and disjoint: `cohStrictlyMoreSpecific a b = cohSubsumes b a && not
--- (cohSubsumes a b)`, so if neither direction is strict then `cohSubsumes` holds
--- BOTH ways (mutual ⇒ HARD) or NEITHER way (incomparable ⇒ SOFT, unless [ranked]).
--- Keep-first per class mirrors the old "first conflict wins" reporting.
+-- The HARD pair [e1], [e2]: each one's heads are an instance of the other's.
 --
 -- Why the hard arm cannot simply move to the goal site, stated because "then fix
 -- it there" is the obvious review question and the answer is not "we didn't try".
@@ -1006,6 +1019,17 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
 -- sweep pairs each program impl with the prelude's impls (DICT-SEMANTICS §6.1), so a
 -- user `impl Display String` is rejected at the program's impl.  A strictly more
 -- specific program impl is coherent and wins on every engine.
+cohKeepHard : CohSweep -> CohImpl -> CohImpl -> CohScan -> CohScan
+cohKeepHard sweep (e1@(CohImpl _ xs mid1 _)) (CohImpl _ ys mid2 _) (scan@(CohScan hard soft))
+  -- A pair the sweep does not own contributes nothing: it is not incomparable either.
+  | isSome hard || not (cohHardInScope sweep mid1 mid2) = scan
+  | otherwise =
+    CohScan (Some (cohHardMsg e1 xs ys mid1 mid2, cohImplLoc e1)) soft
+
+-- Classify an overlapping pair that is not HARD.  A strict specialization either way is
+-- coherent (most-specific-wins ranks it) and contributes nothing.  With neither, the two
+-- are incomparable, which is SOFT unless they are [ranked].  The first of a class is
+-- the one reported.
 cohClassify : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
   CohImpl ->
@@ -1015,16 +1039,6 @@ cohClassify : CohSweep ->
 cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (CohScan hard soft)
   | cohStrictlyMoreSpecific xs ys = CohScan hard soft
   | cohStrictlyMoreSpecific ys xs = CohScan hard soft
-  | cohMutuallySubsumes xs ys && cohHardInScope sweep mid1 mid2 =
-    CohScan
-      (cohKeepFirst hard (Some (cohHardMsg e1 xs ys mid1 mid2, cohImplLoc e1)))
-      soft
-  -- A mutually-subsuming pair the sweep does NOT own contributes nothing at all --
-  -- it must not fall through to the soft arm below, because HARD and SOFT are
-  -- disjoint classes (mutual subsumption is the exact complement of
-  -- ⊑-incomparability here), and reporting it as `W-INCOMPARABLE-IMPLS`
-  -- would be a wrong classification, not a quieter one.
-  | cohMutuallySubsumes xs ys = CohScan hard soft
   | not (cohSoftInScope sweep mid1 mid2) = CohScan hard soft
   | cohUnrelated sweep mid1 mid2 =
     CohScan
@@ -1207,6 +1221,7 @@ pushCoherenceWarning mctx loc msg =
       msg
       (Some cohIncomparableHelp)
       None
+      TcAlone
   mctx.mcCells.matchWarnings := warning :: mctx.mcCells.matchWarnings.value
 
 -- run coherence over USER decls; push at most one HARD conflict into typeErrors and
@@ -1373,19 +1388,17 @@ checkSuperInstanceContext : ModuleCtx ->
   Unit
 checkSuperInstanceContext mctx sc sup supArgs covered
   | anyList (givenAnswers sup supArgs) sc.scGivens = ()
-  | otherwise =
-    match declaredHeadInstance (siteFor mctx) sc.scHeadIds sup supArgs
-      DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
-      DeclaredNoMatch =>
-        if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
-      DeclaredContext ctx =>
-        let walk = reqWalkStart ()
-        let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
-        fold
-          (_ leaf => reportSuperContextLeaf mctx sc sup supArgs leaf)
-          ()
-          leaves
+  | otherwise = match declaredHeadInstance site sc.scHeadIds sup supArgs
+    DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
+    DeclaredNoMatch =>
+      if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
+    DeclaredContext ctx =>
+      let walk = reqWalkStart ()
+      let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
+      fold (_ leaf => reportSuperContextLeaf mctx sc sup supArgs leaf) () leaves
   where
+    site = { siteFor mctx | sxSite = sc.scLoc }
+
     superContextLeaves walk iface args
       | anyList (givenAnswers iface args) sc.scGivens = []
       | not (anyConcreteHead args) = [(iface, args)]
@@ -1397,11 +1410,10 @@ checkSuperInstanceContext mctx sc sup supArgs covered
             next
             iface
             args
-            (_ =>
-              match declaredHeadInstance (siteFor mctx) sc.scHeadIds iface args
-                DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
-                DeclaredContext ctx =>
-                  flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
+            (_ => match declaredHeadInstance site sc.scHeadIds iface args
+              DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
+              DeclaredContext ctx =>
+                flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
 
 -- Whether some impl row of the super covers the super goal at the impl's head
 -- (`superHeadCovers`).  Rows are graph-wide, so a super impl declared downstream

@@ -35,8 +35,40 @@ public export data Fix =
 public export data DiagId = Coded DiagCode | LintRule String deriving (Eq)
 
 public export data Diag =
-  Diag Severity DiagId String (Option Loc) (Option String) (Option Fix)
+  Diag Severity DiagId String (Option Loc) (Option String) (Option Fix) Places
   deriving (Eq)
+
+-- The other places of the mistake that a diagnostic reports.  One mistake is one `Diag`,
+-- so a count of them is a count of mistakes.  A reader of text gets a clause that names
+-- the other places; a reader that marks or edits each place asks for `eachPlace`.
+public export data Places =
+  | Alone
+  -- the clause, which follows the message, and a diagnostic for each other place
+  | AlsoAt String (List Diag)
+  -- what `eachPlace` gives for another place: where the mistake is reported first
+  | SameAs Loc
+  deriving (Eq)
+
+-- [d] as one diagnostic for each place of its mistake, the reported one first.
+export
+eachPlace : Diag -> List Diag
+eachPlace (Diag sev code msg loc help fix (AlsoAt _ others)) =
+  let same = option Alone SameAs loc
+  Diag sev code msg loc help fix Alone
+    :: map ((Diag s c m l h f _) => Diag s c m l h f same) others
+eachPlace d = [d]
+
+-- Where the mistake of [d] is reported first, for a place that repeats it.
+export
+repeatOf : Diag -> Option Loc
+repeatOf (Diag _ _ _ _ _ _ (SameAs first)) = Some first
+repeatOf _ = None
+
+-- What a reader of text is told: the message, and the other places.
+export
+messageText : Diag -> String
+messageText (Diag _ _ msg _ _ _ (AlsoAt clause _)) = "\{msg}\{clause}"
+messageText (Diag _ _ msg _ _ _ _) = msg
 
 -- The text of [i] as `--json`, the LSP and the baselines carry it.
 export
@@ -60,7 +92,7 @@ diagIdKind (LintRule _) = "lint"
 -- case) — keeps the ~15 plain construction sites terse.
 export
 mkDiag : Severity -> DiagCode -> String -> Option Loc -> Diag
-mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
+mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None Alone
 
 -- [d] as every face prints it: its message and help with each character a
 -- reader cannot see escaped.  A fix is text to write into a file and keeps its
@@ -68,6 +100,9 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 -- as it is.
 export
 shownDiag : Diag -> Diag
-shownDiag (panicked@(Diag _ (Coded EPanic) _ _ _ _)) = panicked
-shownDiag (Diag sev code msg loc help fix) =
-  Diag sev code (displayText msg) loc (map displayText help) fix
+shownDiag (panicked@(Diag _ (Coded EPanic) _ _ _ _ _)) = panicked
+shownDiag (Diag sev code msg loc help fix places) =
+  let shown = match places
+    AlsoAt clause others => AlsoAt (displayText clause) (map shownDiag others)
+    _ => places
+  Diag sev code (displayText msg) loc (map displayText help) fix shown

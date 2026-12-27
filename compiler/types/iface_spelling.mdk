@@ -46,9 +46,8 @@ ifaceHome iface = match identOriginOf iface.irOrigin
   None => ""
 
 export
-writtenIface : IfaceView -> List Decl -> String -> WrittenIface
-writtenIface view decls name =
-  let paths = usePathsOf decls
+writtenIface : IfaceView -> List UsePath -> String -> WrittenIface
+writtenIface view paths name =
   let bare = bareReading view paths name
   match (bare, qualifierOf view paths)
     (Means, _) => WrittenIface { wiName = name, wiImport = None }
@@ -82,6 +81,8 @@ freeQualifier taken q = go q 2
     go candidate n =
       if elem (Some candidate) taken then go "\{q}\{n}" (n + 1) else candidate
 
+-- What the module of [decls] imports.
+export
 usePathsOf : List Decl -> List UsePath
 usePathsOf [] = []
 usePathsOf ((DAttrib _ d) :: rest) = usePathsOf (d :: rest)

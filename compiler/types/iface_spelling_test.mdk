@@ -5,9 +5,6 @@ import test.{expectEach, expectEqual}
 import frontend.ast.{Decl(..), Loc(..), UseMember(..), UsePath(..)}
 import types.iface_spelling.{IfaceView(..), WrittenIface(..), writtenIface}
 
-decl : UsePath -> Decl
-decl path = DUse False path (Loc "" 1 0 1 0)
-
 member : String -> UseMember
 member name = UseMember name False (Loc "" 1 0 1 0) None
 
@@ -22,7 +19,7 @@ imported = IfaceView {
 
 spelled : IfaceView -> List UsePath -> (String, Option String)
 spelled view paths =
-  let w = writtenIface view (map decl paths) "Sized"
+  let w = writtenIface view paths "Sized"
   (w.wiName, w.wiImport)
 
 test "an interface is written by the name the module's imports give it" = expectEach

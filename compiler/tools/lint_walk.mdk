@@ -70,6 +70,7 @@ import driver.diagnostics.{
   sourceReadDiag,
   Severity(..),
   Diag(..),
+  Places(..),
   DiagId(..),
   ppSeverity,
   readFileSafe,
@@ -966,7 +967,14 @@ packageFaultOf sdir path =
           path = file,
           source = "",
           diagnostic =
-            Diag SevError (Coded code) (loadErrorMessage fault) loc None None,
+            Diag
+              SevError
+              (Coded code)
+              (loadErrorMessage fault)
+              loc
+              None
+              None
+              Alone,
         },
       ]
 
@@ -1708,6 +1716,7 @@ findingToDiag f =
     f.loc
     None
     (map fixToDiagFix (findingFixOf f))
+    Alone
 
 -- Run the full lint pipeline (all rules, inline `-- lint-disable-*` suppression,
 -- then the `--disable`/`--only`/`--deny` CLI-flag-style filters) over ONE file

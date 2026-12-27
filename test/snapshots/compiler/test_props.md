@@ -1,5 +1,5 @@
 # META
-source_lines=492
+source_lines=504
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Decl, Loc(..)}
 import tools.target_parse.{TestTarget}
-import types.typecheck.{TcDiag(..)}
+import types.publish.{TcDiag(..), eachReport}
 import tools.doctest.{Engine(..), engineName}
 import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
@@ -240,14 +240,26 @@ helperDiagFailures : OrdMap String ->
   OrdMap String ->
   Bool ->
   (OrdMap String, Bool)
-helperDiagFailures _ [] bad unexpected = (bad, unexpected)
-helperDiagFailures files ((_, TcDiag _ _ loc message _ _) :: rest) bad unexpected =
+helperDiagFailures files diags bad unexpected =
+  placedHelperFailures
+    files
+    (flatMap ((mid, d) => map (r => (mid, r)) (eachReport d)) diags)
+    bad
+    unexpected
+
+placedHelperFailures : OrdMap String ->
+  List (String, TcDiag) ->
+  OrdMap String ->
+  Bool ->
+  (OrdMap String, Bool)
+placedHelperFailures _ [] bad unexpected = (bad, unexpected)
+placedHelperFailures files ((_, TcDiag _ _ loc message _ _ _) :: rest) bad unexpected =
   match loc
     Some (Loc file _ _ _ _) => match omLookup file files
       Some word =>
-        helperDiagFailures files rest (omInsert word message bad) unexpected
-      None => helperDiagFailures files rest bad True
-    None => helperDiagFailures files rest bad True
+        placedHelperFailures files rest (omInsert word message bad) unexpected
+      None => placedHelperFailures files rest bad True
+    None => placedHelperFailures files rest bad True
 
 mergeHelperFailures : OrdMap String -> OrdMap String -> OrdMap String
 mergeHelperFailures prior next = mergeHelperFailureKeys (omKeys next) prior next
@@ -498,7 +510,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
@@ -551,8 +563,10 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
 (DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
-(DFunDef false "helperDiagFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
-(DFunDef false "helperDiagFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
+(DFunDef false "helperDiagFailures" ((PVar "files") (PVar "diags") (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "mid") (EVar "r")))) (EApp (EVar "eachReport") (EVar "d"))))) (EVar "diags"))) (EVar "bad")) (EVar "unexpected")))
+(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DFunDef false "placedHelperFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
+(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
 (DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
 (DFunDef false "mergeHelperFailures" ((PVar "prior") (PVar "next")) (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EApp (EVar "omKeys") (EVar "next"))) (EVar "prior")) (EVar "next")))
 (DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
@@ -619,7 +633,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
@@ -672,8 +686,10 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
 (DTypeSig false "helperDiagFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
-(DFunDef false "helperDiagFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
-(DFunDef false "helperDiagFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
+(DFunDef false "helperDiagFailures" ((PVar "files") (PVar "diags") (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "mid") (EVar "r")))) (EApp (EVar "eachReport") (EVar "d"))))) (EVar "diags"))) (EVar "bad")) (EVar "unexpected")))
+(DTypeSig false "placedHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "Bool")))))))
+(DFunDef false "placedHelperFailures" (PWild (PList) (PVar "bad") (PVar "unexpected")) (ETuple (EVar "bad") (EVar "unexpected")))
+(DFunDef false "placedHelperFailures" ((PVar "files") (PCons (PTuple PWild (PCon "TcDiag" PWild PWild (PVar "loc") (PVar "message") PWild PWild PWild)) (PVar "rest")) (PVar "bad") (PVar "unexpected")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" (PVar "file") PWild PWild PWild PWild)) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "files")) (arm (PCon "Some" (PVar "word")) () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "message")) (EVar "bad"))) (EVar "unexpected"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "placedHelperFailures") (EVar "files")) (EVar "rest")) (EVar "bad")) (EVar "True")))))
 (DTypeSig false "mergeHelperFailures" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
 (DFunDef false "mergeHelperFailures" ((PVar "prior") (PVar "next")) (EApp (EApp (EApp (EVar "mergeHelperFailureKeys") (EApp (EVar "omKeys") (EVar "next"))) (EVar "prior")) (EVar "next")))
 (DTypeSig false "mergeHelperFailureKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))

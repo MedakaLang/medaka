@@ -45,7 +45,7 @@ import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..), tcLoc}
+import types.publish.{TcDiag(..), Behind(..), tcLoc}
 import types.tc_diag.{recordTypeError, typeErrorsArmed}
 import types.tc_unify.{isPoisoned}
 import types.tc_env.{ieUniverse}
@@ -256,7 +256,8 @@ judgeGroundedGoal stamp o =
         o.loc
         (ambiguousImplMsg o.pred.iface.irName)
         None
-        None)
+        None
+        TcAlone)
 
 -- [lo, hi) less the ranges a scoped drain judged, as sub-ranges in order.
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
@@ -576,7 +577,7 @@ judgeEvidence gctx ctxs =
   dedupBy holeKey (cellHoles ++ goalHoles)
 
 holeKey : (String, TcDiag) -> String
-holeKey (m, TcDiag _ _ loc msg _ _) =
+holeKey (m, TcDiag _ _ loc msg _ _ _) =
   "\{lenKey m}\{lenKey (locGoalKey loc)}\{msg}"
 
 -- The cells in slots [i, hi) (ordinals less `evBase`), last first onto [acc].  A
@@ -633,7 +634,7 @@ holeDiags : String ->
   List (String, TcDiag)
 holeDiags mid loc inner row = match rowHoleWith inner row
   None => []
-  Some (_, msg) => [(mid, TcDiag TUnroutedDispatch 1 loc msg None None)]
+  Some (_, msg) => [(mid, TcDiag TUnroutedDispatch 1 loc msg None None TcAlone)]
 
 -- Read every queued binder's type cell into the graph's runtime-type table, now
 -- that the stampers have run and nothing left in the graph can refine a drained

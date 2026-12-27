@@ -1,0 +1,123 @@
+// gen.mjs SEED : prints one typed random program over the Wasm lowering's shapes
+let s = BigInt(process.argv[2]) * 2654435761n + 12345n;
+const rnd = (n) => { s = (s * 6364136223846793005n + 1442695040888963407n) & ((1n<<64n)-1n); return Number((s >> 33n) % BigInt(n)); };
+const pick = (a) => a[rnd(a.length)];
+let uid = 0; const fresh = (p) => p + (uid++);
+const INTS = ['0','1','2','3','7','10','-1','-2','255','1073741823','1073741824','-1073741824','-1073741825','2147483647','2147483648','4294967296','4611686018427387903','-4611686018427387904','3037000499','3037000500'];
+const small = () => String(rnd(12) - 3);
+const lit = (x) => x.startsWith('-') ? `(${x})` : x;
+const STR = ['""','"a"','"é"','"abcdefgh"','"abcdefghi"','"abcdefgé"','"abcdefghé"','"\\u{0}"','"long literal number one of the program"','"long literal number two of the program"','"tab\\tnl\\n"'];
+const FL = ['0.0','1.5','(-2.25)','0.1','1000000.0','3.0'];
+const vars = (env, t) => env.filter((v) => v.t === t).map((v) => v.n);
+// constructors of T
+const nc = 2 + rnd(6);
+const ctors = Array.from({length: nc}, (_, i) => ({ n: 'C' + i, a: i === 0 ? 0 : rnd(4), }));
+if (!ctors.some((c) => c.a)) ctors[1].a = 2;
+const fty = (c, i) => (c.n.charCodeAt(1) + i) % 3 === 0 ? 'T' : (c.n.charCodeAt(1) + i) % 3 === 1 ? 'I' : 'S';
+const TY = { I: 'Int', B: 'Bool', F: 'Float', S: 'String', L: 'List Int', T: 'T' };
+const funs = [];            // {n, ps, r}
+function e(t, d, env) {
+  const vs = vars(env, t);
+  if (vs.length && rnd(3) === 0) return pick(vs);
+  if (d <= 0) {
+    if (vs.length && rnd(3)) return pick(vs);
+    switch (t) {
+      case 'I': return lit(rnd(4) ? small() : pick(INTS));
+      case 'B': return pick(['True','False']);
+      case 'F': return pick(FL);
+      case 'S': return pick(STR);
+      case 'L': return pick(['[]','[1]','[3, 1, 2]','[5, 5]']);
+      case 'T': return 'C0';
+    }
+  }
+  const E = (t2) => e(t2, d - 1, env);
+  const calls = funs.filter((f) => f.r === t);
+  if (calls.length && rnd(4) === 0) { const f = pick(calls); return `(${f.n} ${f.ps.map((p) => E(p)).join(' ')})`; }
+  switch (rnd(9)) {
+    case 0: return `(if ${E('B')} then ${E(t)} else ${E(t)})`;
+    case 1: { const t2 = pick(['I','S','L','T']); const x = fresh('v'); return `((${x} => ${e(t, d - 1, [...env, {n: x, t: t2}])}) ${ann(E(t2), t2)})`; }
+    case 2: return hof(t, d, env);
+    case 3: return match(t, d, env);
+  }
+  switch (t) {
+    case 'I': switch (rnd(9)) {
+      case 0: case 1: return `(${E('I')} ${pick(['+','-','*'])} ${E('I')})`;
+      case 2: return `(${E('I')} ${pick(['/','%'])} ${lit(pick(['1','2','3','-1','-7','1073741824','0']))})`;
+      case 3: return `(${E('I')} ${pick(['/','%'])} ${E('I')})`;
+      case 4: return `(stringLength ${E('S')})`;
+      case 5: return `(sum ${E('L')})`;
+      case 6: return `(length ${E('L')})`;
+      case 7: return `(weigh ${E('T')})`;
+      default: return `(at ${E('L')} ${E('I')})`; }
+    case 'B': { const q = pick(['I','I','S','F','L','T','B']); if (rnd(4) === 0) return `(${E('B')} ${pick(['&&','||'])} ${E('B')})`;
+      return `(${ann(E(q), q)} ${pick(q === 'B' ? ['==','/='] : ['==','/=','<','<=','>','>='])} ${E(q)})`; }
+    case 'F': return rnd(3) ? `(${E('F')} ${pick(['+','-','*','/'])} ${E('F')})` : `(intToFloat ${E('I')})`;
+    case 'S': return pick([() => `(${E('S')} ++ ${E('S')})`, () => `(debug ${ann(E('I'),'I')})`, () => `(debug ${ann(E('L'), 'L')})`, () => `"<\\{${pick(['1','x9'].slice(0,1))}}>"`])();
+    case 'L': return pick([() => `(${E('I')} :: ${E('L')})`, () => `(${E('L')} ++ ${E('L')})`, () => { const x = fresh('m'); return `(map (${x} => ${e('I', d - 1, [...env, {n: x, t: 'I'}])}) ${E('L')})`; },
+      () => { const x = fresh('q'); return `(filter (${x} => ${e('B', d - 1, [...env, {n: x, t: 'I'}])}) ${E('L')})`; }])();
+    case 'T': { const c = pick(ctors); return c.a ? `(${c.n} ${Array.from({length: c.a}, (_, i) => E(fty(c, i))).join(' ')})` : c.n; }
+  }
+}
+const ann = (x, t) => `(${x} : ${TY[t]})`;
+function hof(t, d, env) {           // apK helpers take a K-ary function in one of several splits
+  const k = 1 + rnd(6); const xs = Array.from({length: k}, () => fresh('a'));
+  const body = e(t, d - 1, [...env, ...xs.map((n) => ({n, t: 'I'}))]);
+  const args = xs.map(() => e('I', d - 2, env));
+  const lam = `(${xs.join(' ')} => ${body})`;
+  if (rnd(2) || k === 1) return `(use${k}${t} ${lam} ${args.join(' ')})`;
+  const cut = 1 + rnd(k - 1);
+  return `(use${k - cut}${t} (${lam} ${args.slice(0, cut).join(' ')}) ${args.slice(cut).join(' ')})`;
+}
+const matches = [];
+function match(t, d, env) {          // matches live in functions of their own: f x captures..
+  const n = fresh('pick'); const caps = env.filter((v) => TY[v.t]).slice(-3);
+  const sub = pick(['T','T','L','I','S']);
+  const arms = [];
+  const inner = (b) => e(t, d - 1, [...caps, ...b]);
+  if (sub === 'T') { for (const c of ctors) if (rnd(4)) { const b = Array.from({length: c.a}, (_, i) => ({n: fresh('b'), t: fty(c, i)})); const g = rnd(5) === 0 ? ` if ${e('B', 1, [...caps, ...b])}` : ''; arms.push(`  ${c.n}${b.map((x) => ' ' + x.n).join('')}${g} => ${inner(b)}`); } }
+  else if (sub === 'L') { const h = {n: fresh('h'), t: 'I'}, r = {n: fresh('r'), t: 'L'}, h2 = {n: fresh('h'), t: 'I'};
+    if (rnd(2)) arms.push(`  [] => ${inner([])}`); if (rnd(2)) arms.push(`  [${h.n}] => ${inner([h])}`); if (rnd(2)) arms.push(`  ${h.n} :: ${h2.n} :: ${r.n} => ${inner([h, h2, r])}`); if (rnd(2)) arms.push(`  ${h.n} :: ${r.n} if ${h.n} > 1 => ${inner([h, r])}`); }
+  else if (sub === 'I') { for (const k of ['0','1','1073741824','7'].slice(0, 1 + rnd(4))) arms.push(`  ${k} => ${inner([])}`); if (rnd(2)) arms.push(`  2..=6 => ${inner([])}`); }
+  else for (const k of STR.slice(rnd(4), 5 + rnd(4))) arms.push(`  ${k} => ${inner([])}`);
+  arms.push(`  _ => ${inner([])}`);
+  const f = { n, ps: [sub, ...caps.map((c) => c.t)], r: t };
+  matches.push(`${n} : ${f.ps.map((p) => paren(TY[p])).join(' -> ')} -> ${TY[t]}\n${n} subj${caps.map((c) => ' ' + c.n).join('')} = match subj\n${arms.join('\n')}\n`);
+  return `(${n} ${[e(sub, d - 1, env), ...caps.map((c) => c.n)].join(' ')})`;
+}
+const paren = (x) => x;
+const out = [];
+const loops = [];
+function loopFn() {                  // self tail calls that rebind captured names, and mutual ones
+  const n = fresh('loop'); const p = {n: 'p', t: 'I'}, q = {n: 'q', t: 'L'}, g = {n: 'n', t: 'I'};
+  const kind = rnd(4);
+  const step = () => e('I', 2, [p, g]);
+  if (kind === 0) out.push(`${n} : Int -> Int -> List (Int -> Int) -> List Int\n${n} n p fs = if n <= 0 then map (f => f p) fs else ${n} (n - 1) (${step()}) ((x => x + p * n) :: fs)\n`);
+  else if (kind === 1) out.push(`${n} : Int -> Int -> List (Int -> Int) -> List Int\n${n} n0 p0 fs0 = go n0 p0 fs0\n  where\n    go n p fs\n      | n <= 0 = map (f => f p0) fs\n      | n % 3 == 0 = go (n - 1) n ((x => x - p) :: fs)\n      | otherwise = go (n - 1) (${step()}) ((x => go 0 x [y => y + x + p] |> sum) :: fs)\n`);
+  else if (kind === 2) out.push(`${n} : Int -> Int -> List (Int -> Int) -> List Int\n${n} n0 p0 fs0 = even n0 p0 fs0\n  where\n    even n p fs = if n <= 0 then map (f => f p) fs else odd (n - 1) p ((x => x + n) :: fs)\n    odd n p fs = if n <= 0 then map (f => f (p + 1)) fs else if n % 4 == 1 then odd (n - 1) (p + n0) fs else even (n - 1) p ((x => x * p) :: fs)\n`);
+  else out.push(`${n} : Int -> Int -> List (Int -> Int) -> List Int\n${n} 0 p fs = map (f => f p) fs\n${n} n p (f :: g :: rest) = ${n} (n - 1) (${step()}) ((x => f (g x)) :: rest)\n${n} n p fs = ${n} (n - 1) p ((x => x - n) :: fs)\n`);
+  loops.push(n);
+}
+for (let i = 0; i < 1 + rnd(2); i++) loopFn();
+for (let i = 0; i < 2 + rnd(3); i++) {
+  const ps = Array.from({length: 1 + rnd(6)}, () => pick(['I','I','S','L','T','F']));
+  const r = pick(['I','S','L','T','B']); const n = fresh('f');
+  const names = ps.map((t) => ({n: fresh('x'), t}));
+  const body = e(r, 3, names);
+  out.push(`${n} : ${ps.map((p) => TY[p]).join(' -> ')} -> ${TY[r]}\n${n} ${names.map((x) => x.n).join(' ')} = ${body}\n`);
+  funs.push({n, ps, r});
+}
+const lines = [];
+for (let i = 0; i < 7; i++) { const t = pick(['I','B','S','L','T','F']); lines.push(`  println (debug ${ann(e(t, 3, []), t)})`); }
+for (const l of loops) lines.push(`  println (debug (${l} ${rnd(9)} ${lit(small())} []))`);
+const big = [9999, 10001, 20000][rnd(12)];
+if (big) lines.push(`  println (arrayLength bigLit)`);
+console.log(`data T = ${ctors.map((c) => c.n + Array.from({length: c.a}, (_, i) => ' ' + TY[fty(c, i)]).join('')).join(' | ')} deriving (Eq, Ord, Debug)\n`);
+console.log(`weigh : T -> Int\nweigh t = match t\n${ctors.map((c, i) => `  ${c.n}${Array.from({length: c.a}, (_, k) => ' w' + k).join('')} => ${i}${Array.from({length: c.a}, (_, k) => fty(c, k) === 'T' ? ` + weigh w${k}` : fty(c, k) === 'S' ? ` + stringLength w${k}` : ' + 1').join('')}`).join('\n')}\n`);
+console.log(`at : List Int -> Int -> Int\nat [] _ = 0\nat (x :: xs) n = if n <= 0 then x else at xs (n - 1)\n`);
+for (let k = 1; k <= 6; k++) for (const t of Object.keys(TY)) {
+  const xs = Array.from({length: k}, (_, i) => 'z' + i);
+  console.log(`use${k}${t} : (${xs.map(() => 'Int').join(' -> ')} -> ${TY[t]}) -> ${xs.map(() => 'Int').join(' -> ')} -> ${TY[t]}\nuse${k}${t} f ${xs.join(' ')} = f ${xs.join(' ')}\n`);
+}
+if (big) console.log(`bigLit : Array Int\nbigLit = [|${Array.from({length: big}, (_, i) => i % 7).join(', ')}|]\n`);
+console.log(out.join('\n')); console.log(matches.join('\n'));
+console.log(`main : <IO> Unit\nmain =\n${lines.join('\n')}`);
