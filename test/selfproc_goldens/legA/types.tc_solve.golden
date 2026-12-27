@@ -13,6 +13,7 @@ commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
 commitSoleCandidate : ModuleCtx -> HeldVars -> List GoalWindow -> UObligation -> List Mono -> (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) -> Bool
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 declaredHeadInstance : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> DeclaredHeadInstance
+declaredIn : IfaceRef -> List Mono -> List String
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 dedupWalkGoalsGo : List (IfaceRef, List Mono) -> Map String (List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 determinationCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
@@ -128,6 +129,7 @@ openIndexIds : List Mono -> (List Int, List Int)
 outerRigidIds : Option Int -> List Mono -> Map String Unit -> Map String Unit
 posedByLocalUses : GraphCtx -> List Int -> Bool
 posedGoalLimit : Int
+posedSizeLimit : Int
 posing : UObligation -> List Mono -> List PosedPredicate -> Option (List PosedPredicate, Bool)
 predicateHeads : IfaceRef -> List Mono -> List String
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
