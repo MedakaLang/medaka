@@ -1524,22 +1524,11 @@ static void mdk_wb_sync(void) {
 static void mdk_flush_run_stdout_on_abort(void);
 
 static noreturn __attribute__((noinline)) void mdk_rgn_die(const char *what) {
+  /* abort() leaves what stdio has buffered unwritten. */
   mdk_flush_run_stdout_on_abort();
+  fflush(stdout);
   fprintf(stderr, "medaka: region: %s\n", what);
   abort();
-}
-
-/* The arena has no room for a cell of `n` bytes, or the cell is too large to be
- * one of its cells.  It comes from the collected heap instead, listed as a
- * cell the C runtime built is, so the exit fixes what it holds; a request the
- * heap cannot meet fails there as it does with no region open.  Under the check
- * a nesting depth can also use its stretch up with small cells, since addresses
- * are not used again: that ends the program, because the cells that followed
- * would not be checked. */
-static __attribute__((noinline)) void *mdk_rgn_overflow(long long n) {
-  if (mdk_rgn_verify && (unsigned long long)n < MDK_RGN_BIG)
-    mdk_rgn_die("MEDAKA_REGIONS_VERIFY=1: a nesting depth has used its addresses up");
-  return mdk_rgn_heap_alloc(n);
 }
 
 /* The nesting depth whose stretch holds `p`, or 0 outside the reservation. */
@@ -1630,6 +1619,19 @@ static __attribute__((noinline)) void *mdk_rgn_heap_alloc(long long n) {
   struct mdk_rgn *g = mdk_rgn_cur;
   mdk_rgn_push_pair(&g->heap, &g->heap_n, &g->heap_cap, r, (size_t)n);
   return r;
+}
+
+/* The arena has no room for a cell of `n` bytes, or the cell is too large to be
+ * one of its cells.  It comes from the collected heap instead, listed as a
+ * cell the C runtime built is, so the exit fixes what it holds; a request the
+ * heap cannot meet fails there as it does with no region open.  Under the check
+ * a nesting depth can also use its stretch up with small cells, since addresses
+ * are not used again: that ends the program, because the cells that followed
+ * would not be checked. */
+static __attribute__((noinline)) void *mdk_rgn_overflow(long long n) {
+  if (mdk_rgn_verify && (unsigned long long)n < MDK_RGN_BIG)
+    mdk_rgn_die("MEDAKA_REGIONS_VERIFY=1: a nesting depth has used its addresses up");
+  return mdk_rgn_heap_alloc(n);
 }
 
 /* The copies whose values are still to be forwarded: (cell, bytes) pairs. */
@@ -1761,7 +1763,10 @@ static void mdk_rgn_close(long long *result) {
     size_t n = (size_t)mdk_rgn_work[--mdk_rgn_work_n];
     long long *copy = (long long *)(uintptr_t)mdk_rgn_work[--mdk_rgn_work_n];
     mdk_rgn_fwd_cell(g, copy, n);
-    if (parent == NULL && mdk_gc_generational) mdk_gc_wb_gen(copy);
+    /* A copy is a heap cell when no region stays open, and when the parent's
+     * arena had no room for it. */
+    if (mdk_gc_generational && (parent == NULL || mdk_rgn_depth_of(copy) == 0))
+      mdk_gc_wb_gen(copy);
   }
   mdk_rgn_depth = d - 1;
   if (used != 0) {

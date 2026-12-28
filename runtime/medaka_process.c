@@ -686,10 +686,12 @@ static char *snapshot_string(char **cursor, long long word) {
   memcpy(out, (const char *)cell + MDK_STRING_BYTES_OFFSET, length);
   out[length] = 0; *cursor += length + 1; return out;
 }
-/* NULL when the submission is copied, otherwise why its options are refused.
+/* NULL when the submission's strings are copied, otherwise why they are not.
    Called by the submitting thread before the slot is queued: the launch thread
    is handed these copies and reads no cell of the program's, which may be gone
-   (a region left, runtime/medaka_rt.c) by the time it runs. */
+   (a region left, runtime/medaka_rt.c) by the time it runs.  An environment
+   entry is left as its name and its value, each terminated, for
+   join_environment. */
 static const char *snapshot_submission(Submission *q, long long program, long long argv,
                                        long long cwd, long long env) {
   NativeLaunch *n = &q->launch;
@@ -711,17 +713,27 @@ static const char *snapshot_submission(Submission *q, long long program, long lo
   list = env; count = 0;
   while (!(list & 1)) {
     const long long *cell = (const long long *)list, *pair = (const long long *)cell[1];
-    char *key = snapshot_string(&cursor, pair[1]);
+    q->env[count++] = snapshot_string(&cursor, pair[1]);
+    snapshot_string(&cursor, pair[2]);
+    list = cell[2];
+  }
+  q->env[count] = NULL; return NULL;
+}
+/* NULL when each entry of the copied environment is joined into `name=value`,
+   otherwise why the environment is refused.  Called by the launch thread: the
+   search for a name given twice is quadratic in the entries, and a submission
+   does not wait for it. */
+static const char *join_environment(Submission *q) {
+  for (unsigned count = 0; q->env[count]; ++count) {
+    char *key = q->env[count];
     size_t length = strlen(key);
     if (!length || strchr(key, '=')) return refused_name;
     for (unsigned j = 0; j < count; ++j)
       if (!strncmp(q->env[j], key, length) && q->env[j][length] == '=') return refused_twice;
     /* Reuse the key terminator for '='; the validated two-string budget is exact. */
     key[length] = '=';
-    snapshot_string(&cursor, pair[2]);
-    q->env[count++] = key; list = cell[2];
   }
-  q->env[count] = NULL; return NULL;
+  return NULL;
 }
 static void *wait_submission(void *unused) {
   (void)unused;
@@ -747,7 +759,8 @@ static void *submission_worker(void *number) {
       q->launch.child_gate = atomic_load_explicit(&test_child_gate, memory_order_acquire);
       q->launch.child_ready = atomic_load_explicit(&test_child_ready, memory_order_acquire);
 #endif
-      if (q->refused) q->launch.failure = (MdkProcessError){0, 0, q->refused};
+      const char *refused = q->refused ? q->refused : join_environment(q);
+      if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
       next = (i + 1) % 8;

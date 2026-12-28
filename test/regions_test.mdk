@@ -153,7 +153,10 @@ launched bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
   Ok (_, out, _) =>
     if onLinux () then
       expectTextContainsAll
-        ["the child printed its arguments back", "Exited 0"]
+        [
+          "the first child printed its variable and its arguments back; Exited 0\n",
+          "the second child printed its variable and its arguments back; Exited 0\n",
+        ]
         out
     else
       pass
@@ -190,6 +193,41 @@ test "regions: an array no arena can hold fails as it does with no region open" 
     expectAll [
       build (fixture "too_big") bin,
       whereOffered [bin, "small"] (_ => outOfMemoryAlike bin),
+    ])
+
+test "regions: an array of more than 1 GiB made in a region is the same array after it" = withScratchDir
+  (w =>
+    let bin = "\{w}/big_cell"
+    expectAll [
+      build (fixture "big_cell") bin,
+      whereOffered [bin] (_ => sameUnder 1 bin [] modeEnv),
+    ])
+
+-- `bin` with the copy of a region's result skipped is stopped where it writes
+-- the result into a cell.
+stoppedAtWrite : String -> <Exec, IO, FileRead> Expectation
+stoppedAtWrite bin =
+  match (boundedVerbSeconds
+    300
+    "env"
+    (modeEnv ++ ["MEDAKA_REGIONS_BREAK=2", bin]))
+    Err e => fail "could not spawn \{bin}: \{e}"
+    Ok (0, _, err) => fail "\{bin} ran to the end: \{err}"
+    Ok (_, out, err) => expectAll [
+      expectTextContainsAll
+        ["a region's cell is stored after its region closed"]
+        err,
+      labelFail "stdout" (expectEqual "" out),
+    ]
+
+test "regions: the check stops a program at the write of a cell its exit missed" = withScratchDir
+  (w =>
+    let bin = "\{w}/stale_store"
+    expectAll [
+      build (fixture "stale_store") bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [sameUnder 1 bin [] modeEnv, stoppedAtWrite bin]),
     ])
 
 -- What the exit follows, and the value of `MEDAKA_REGIONS_BREAK` that makes it
@@ -243,16 +281,19 @@ test "regions: nested regions give the same whichever of their sites are opened"
       whereOffered [bin] (_ => expectEach (map row siteSets)),
     ])
 
--- `bin wrong` under `env` is stopped, and says why.
+-- `bin wrong` under `env` is stopped, says why, and what it printed before
+-- that is written out.
 wrongTokenStopped : String -> List String -> <Exec, IO, FileRead> Expectation
 wrongTokenStopped bin env =
   match boundedVerbSeconds 300 "env" (env ++ [bin, "wrong"])
     Err e => fail "could not spawn \{bin}: \{e}"
     Ok (0, _, err) => fail "\{bin} ran to the end: \{err}"
-    Ok (_, _, err) =>
+    Ok (_, out, err) => expectAll [
       expectTextContainsAll
         ["`regionLeave` is not given what the last `regionEnter` returned"]
-        err
+        err,
+      labelFail "stdout" (expectEqual "two regions\n" out),
+    ]
 
 -- The token is checked whether or not regions are opened: most runs open
 -- none, and a mispaired `regionLeave` must not wait for one that does.

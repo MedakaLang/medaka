@@ -1,0 +1,20 @@
+-- A list built in a region and written into an array made before it.  When
+-- the exit copies the list out this prints `stored`.  The test also runs it
+-- with the copy of the result skipped (`MEDAKA_REGIONS_BREAK=2`): the list is
+-- then a cell of a region that is closed, and the check must stop the program
+-- at the write, since nothing here reads the list back.  Run by
+-- test/regions_test.mdk; built with `--allow-internal`.
+
+import array as A
+import list.{range}
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+main =
+  let kept = A.make 4 []
+  let made = withRegion (_ => range 1 (stringLength (intToString 12345)))
+  A.setInPlace 0 made kept
+  println "stored"

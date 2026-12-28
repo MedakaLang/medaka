@@ -230,7 +230,7 @@ Read once, at the first `regionEnter`:
 | Variable | Effect |
 |---|---|
 | `MEDAKA_REGIONS=1` | regions are opened; without it both calls only count |
-| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a store of one ends the program at the store. For tests: a process that puts 64 GiB through one nesting depth has used its addresses up, and ends |
+| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a write of one into a cell ends the program at the write (a copy of many words into a cell is not looked at; a cell among them faults when it is read). For tests: a process that puts 64 GiB through one nesting depth has used its addresses up, and ends |
 | `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
@@ -254,9 +254,11 @@ environment says. It has run on Linux x86-64 only.
 check, under forced collections and with the generational mode and its check; that
 each `MEDAKA_REGIONS_BREAK` value is stopped by the check; that nested regions give
 the same whichever of their sites are opened; that a wrong token stops the program
-with regions on and off; that a child submitted in a region is started with the
-arguments built there; that an array no arena can hold fails as it does with no
-region; and that the compiler's `check` output, the IR it emits and a `medaka run`
+with regions on and off, with what it printed before written out; that a child
+submitted in a region is started with the arguments and the environment built there;
+that an array of more than 1 GiB made in a region is the same array after it, and
+one no heap can hold fails as it does with no region; that the check stops a program
+at the write of a cell its exit missed; and that the compiler's `check` output, the IR it emits and a `medaka run`
 are the same with regions on. `scenarios.mdk` there has one function
 for each way a cell leaves a region. A new way (a new kind of store into an older
 cell, a new static that holds a cell) needs a function there.

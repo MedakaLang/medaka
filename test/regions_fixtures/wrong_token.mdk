@@ -1,7 +1,8 @@
 -- Two regions, one inside the other, left in order, or with the argument
 -- `wrong` the outer one first: the runtime must stop the program rather than
 -- close a region that is not the innermost, and must do so with regions off
--- too, where most runs are (test/regions_test.mdk).
+-- too, where most runs are, and what the program printed before that must
+-- reach its output (test/regions_test.mdk).
 
 import list.{range}
 
@@ -19,6 +20,8 @@ outerFirst _ =
   let xs = regionLeave outer (range 1 10)
   sum xs + regionLeave inner 0
 
-main = match args ()
-  ["wrong"] => println (outerFirst ())
-  _ => println (inOrder ())
+main =
+  println "two regions"
+  match args ()
+    ["wrong"] => println (outerFirst ())
+    _ => println (inOrder ())
