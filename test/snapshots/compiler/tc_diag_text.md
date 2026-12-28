@@ -1,5 +1,5 @@
 # META
-source_lines=2702
+source_lines=2748
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -87,6 +87,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, last, take}
+import char.{isLowerAscii}
 import string as S
 import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
@@ -1355,9 +1356,9 @@ fieldTypeDiffersMsg fname tname a ta b tb =
   let sb = ppGo ctx cnt 0 tb
   "field `\{fname}` has different types in the constructors of `\{tname}`: it is `\{sa}` in `\{a}` but `\{sb}` in `\{b}`; match on the constructor instead of using `.\{fname}`"
 
--- The hint rebuilds the value from the constructor's pattern rather than
--- suggesting `Con { v | f = e }`, which does not check that `v` was built by
--- `Con`.
+-- The hint rebuilds the value from the constructor's pattern.  `Con { v | f = e }`
+-- is the other spelling, and takes only a `v` an as-pattern bound over a pattern
+-- of `Con` (`variantUpdateBaseMsg`).
 export
 updateMultiCtorMsg : String ->
   String ->
@@ -1369,6 +1370,51 @@ updateMultiCtorMsg fn tname rname others ctors =
   let pat = if isEmptyL others then "..." else joinWith ", " others
   let rebuilt = joinWith ", " ("\{fn} = ..." :: others)
   "cannot update field `\{fn}` on `\{tname}`, which has more than one constructor (\{joinWith ", " (map backticked ctors)}); match on the constructor and rebuild the value in its arm, as in `\{rname} { \{pat} } => \{rname} { \{rebuilt} }`"
+
+-- `C { base | … }` whose base is not known to hold a `C`.  [base] is the
+-- base's name where it is one.
+export
+variantUpdateBaseMsg : Option String ->
+  String ->
+  String ->
+  List String ->
+  String
+variantUpdateBaseMsg base cname tname ctors =
+  let listed = joinWith ", " (map backticked ctors)
+  match base
+    Some x =>
+      "cannot update `\{x}` as `\{cname}`: `\{tname}` has more than one constructor (\{listed}), and `\{x}` is not bound by a pattern of `\{cname}`"
+    None =>
+      "cannot update this value as `\{cname}`: `\{tname}` has more than one constructor (\{listed}), and only a name bound by a pattern of `\{cname}` is known to hold one"
+
+-- [field] is the first field the update assigns.  A pattern binds a plain
+-- lower-case name, so a base written with a qualifier, or one that is a
+-- constructor, is shown bound as `v`.
+export
+variantUpdateBaseHelp : Option String -> String -> Option String -> String
+variantUpdateBaseHelp base cname field =
+  let x = match base
+    Some name if bindable (S.chars name) => name
+    _ => "v"
+  let assigned = match field
+    Some f => "\{f} = ..."
+    None => "..."
+  "match on it and update the name the arm binds, as in `\{x}@(\{cname} { ... }) => \{cname} { \{x} | \{assigned} }`"
+  where
+    bindable (first :: rest) = isLowerAscii first && not (elem '.' rest)
+    bindable [] = False
+
+-- [x] was bound by a pattern of the constructor [other], which the module
+-- [declaring] declares.  Two constructors of one spelling are told apart by it.
+export
+variantUpdateOtherCtorMsg : String -> String -> String -> String -> String
+variantUpdateOtherCtorMsg x cname other declaring =
+  let which =
+    if other == cname then
+      "the `\{other}` that module `\{declaring}` declares"
+    else
+      "`\{other}`"
+  "cannot update `\{x}` as `\{cname}`: `\{x}` is bound by a pattern of \{which}"
 
 -- Distinct owner keys keep the owner-list message.  When one key holds two of the
 -- declarations, the key alone cannot tell them apart, so each is named by its type
@@ -2714,6 +2760,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -3062,6 +3109,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "fieldTypeDiffersMsg" ((PVar "fname") (PVar "tname") (PVar "a") (PVar "ta") (PVar "b") (PVar "tb")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ta"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "tb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` has different types in the constructors of `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`: it is `"))) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` but `"))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; match on the constructor instead of using `."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))))
 (DTypeSig true "updateMultiCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "updateMultiCtorMsg" ((PVar "fn") (PVar "tname") (PVar "rname") (PVar "others") (PVar "ctors")) (EBlock (DoLet false false (PVar "pat") (EIf (EApp (EVar "isEmptyL") (EVar "others")) (ELit (LString "...")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "others")))) (DoLet false false (PVar "rebuilt") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString " = ..."))) (EVar "others")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update field `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` on `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`, which has more than one constructor ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "ctors"))))) (ELit (LString "); match on the constructor and rebuild the value in its arm, as in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "pat"))) (ELit (LString " } => "))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "rebuilt"))) (ELit (LString " }`"))))))
+(DTypeSig true "variantUpdateBaseMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "variantUpdateBaseMsg" ((PVar "base") (PVar "cname") (PVar "tname") (PVar "ctors")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "ctors")))) (DoExpr (EMatch (EVar "base") (arm (PCon "Some" (PVar "x")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` has more than one constructor ("))) (EApp (EVar "$core.display") (EVar "listed"))) (ELit (LString "), and `"))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` is not bound by a pattern of `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update this value as `")) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` has more than one constructor ("))) (EApp (EVar "$core.display") (EVar "listed"))) (ELit (LString "), and only a name bound by a pattern of `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "` is known to hold one"))))))))
+(DTypeSig true "variantUpdateBaseHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "variantUpdateBaseHelp" ((PVar "base") (PVar "cname") (PVar "field")) (ELetGroup ((lgb "bindable" (clause ((PCons (PVar "first") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isLowerAscii") (EVar "first")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (ELit (LChar "."))) (EVar "rest"))))) (clause ((PList)) (EVar "False")))) (EBlock (DoLet false false (PVar "x") (EMatch (EVar "base") (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "bindable") (EApp (EVar "S.chars") (EVar "name"))))) (EVar "name")) (arm PWild () (ELit (LString "v"))))) (DoLet false false (PVar "assigned") (EMatch (EVar "field") (arm (PCon "Some" (PVar "f")) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " = ...")))) (arm (PCon "None") () (ELit (LString "..."))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match on it and update the name the arm binds, as in `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "@("))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString " { ... }) => "))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "assigned"))) (ELit (LString " }`")))))))
+(DTypeSig true "variantUpdateOtherCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "variantUpdateOtherCtorMsg" ((PVar "x") (PVar "cname") (PVar "other") (PVar "declaring")) (EBlock (DoLet false false (PVar "which") (EIf (EBinOp "==" (EVar "other") (EVar "cname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "` that module `"))) (EApp (EVar "$core.display") (EVar "declaring"))) (ELit (LString "` declares"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` is bound by a pattern of "))) (EApp (EVar "$core.display") (EVar "which"))) (ELit (LString ""))))))
 (DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String"))))))
 (DFunDef false "ambiguousFieldDeclsMsg" ((PVar "own") (PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EApp (EApp (EVar "ownedKeyOr") (EApp (EVar "headL") (EVar "owners"))) (EVar "own")) (EVar "cands"))) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
 (DTypeSig false "ownedKeyOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))
@@ -3485,6 +3538,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
+(DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
@@ -3833,6 +3887,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "fieldTypeDiffersMsg" ((PVar "fname") (PVar "tname") (PVar "a") (PVar "ta") (PVar "b") (PVar "tb")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ta"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "tb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` has different types in the constructors of `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`: it is `"))) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "` but `"))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "`; match on the constructor instead of using `."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))))
 (DTypeSig true "updateMultiCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "updateMultiCtorMsg" ((PVar "fn") (PVar "tname") (PVar "rname") (PVar "others") (PVar "ctors")) (EBlock (DoLet false false (PVar "pat") (EIf (EApp (EVar "isEmptyL") (EVar "others")) (ELit (LString "...")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "others")))) (DoLet false false (PVar "rebuilt") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString " = ..."))) (EVar "others")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update field `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` on `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "`, which has more than one constructor ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "ctors"))))) (ELit (LString "); match on the constructor and rebuild the value in its arm, as in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "pat"))) (ELit (LString " } => "))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "rebuilt"))) (ELit (LString " }`"))))))
+(DTypeSig true "variantUpdateBaseMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "variantUpdateBaseMsg" ((PVar "base") (PVar "cname") (PVar "tname") (PVar "ctors")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "ctors")))) (DoExpr (EMatch (EVar "base") (arm (PCon "Some" (PVar "x")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` has more than one constructor ("))) (EApp (EVar "$core.display") (EVar "listed"))) (ELit (LString "), and `"))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` is not bound by a pattern of `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update this value as `")) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` has more than one constructor ("))) (EApp (EVar "$core.display") (EVar "listed"))) (ELit (LString "), and only a name bound by a pattern of `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "` is known to hold one"))))))))
+(DTypeSig true "variantUpdateBaseHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "variantUpdateBaseHelp" ((PVar "base") (PVar "cname") (PVar "field")) (ELetGroup ((lgb "bindable" (clause ((PCons (PVar "first") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isLowerAscii") (EVar "first")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (ELit (LChar "."))) (EVar "rest"))))) (clause ((PList)) (EVar "False")))) (EBlock (DoLet false false (PVar "x") (EMatch (EVar "base") (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "bindable") (EApp (EVar "S.chars") (EVar "name"))))) (EVar "name")) (arm PWild () (ELit (LString "v"))))) (DoLet false false (PVar "assigned") (EMatch (EVar "field") (arm (PCon "Some" (PVar "f")) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " = ...")))) (arm (PCon "None") () (ELit (LString "..."))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match on it and update the name the arm binds, as in `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "@("))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString " { ... }) => "))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "assigned"))) (ELit (LString " }`")))))))
+(DTypeSig true "variantUpdateOtherCtorMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "variantUpdateOtherCtorMsg" ((PVar "x") (PVar "cname") (PVar "other") (PVar "declaring")) (EBlock (DoLet false false (PVar "which") (EIf (EBinOp "==" (EVar "other") (EVar "cname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the `")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "` that module `"))) (EApp (EVar "$core.display") (EVar "declaring"))) (ELit (LString "` declares"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot update `")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "` is bound by a pattern of "))) (EApp (EVar "$core.display") (EVar "which"))) (ELit (LString ""))))))
 (DTypeSig true "ambiguousFieldDeclsMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String"))))))
 (DFunDef false "ambiguousFieldDeclsMsg" ((PVar "own") (PVar "fname") (PVar "owners") (PVar "cands")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "cands"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "dedup") (EVar "keys"))) (EApp (EVar "listLen") (EVar "keys"))) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EApp (EApp (EVar "ownedKeyOr") (EApp (EVar "headL") (EVar "owners"))) (EVar "own")) (EVar "cands"))) (EBlock (DoLet false false (PVar "tys") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclTypeName")) (EVar "cands")))) (DoLet false false (PVar "descrs") (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (EVar "fieldDeclDescr")) (EVar "cands")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and by "))) (EVar "descrs")))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EApp (EVar "headL") (EVar "tys")))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`")))))))))
 (DTypeSig false "ownedKeyOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyCon "String")))))

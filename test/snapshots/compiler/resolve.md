@@ -1,5 +1,5 @@
 # META
-source_lines=7426
+source_lines=7431
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -6755,7 +6755,10 @@ stampTyHead : List String -> ScopeAnswer -> Ty -> (Ty, Bool)
 stampTyHead aliases answer (t@(TyCon { tyConName = n, tyConOrigin = o })) =
   match o
     OriginUnresolved =>
-      aliasStampHead aliases t n (headOrigin (answer NsType) n OriginUnresolved)
+      match aliasStampHead aliases n (headOrigin (answer NsType) n o)
+        Some (name, origin) =>
+          (TyCon { t | tyConName = name, tyConOrigin = origin }, True)
+        None => (t, False)
     OriginBuiltin => (t, False)
     OriginModule _ => (t, False)
 -- The flag reads "may have been rewritten": every consumer OR-folds it, for which
@@ -6813,10 +6816,16 @@ stampEffAtoms answer (a :: rest) =
 -- at all (`stampTyOrigins` passes no `reference`), and rewriting there would silently
 -- answer a question they cannot ask.  `checkType` reports the unknown name, spelled as the
 -- author wrote it, from its own walk over the pre-stamp decls.
-aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
-aliasStampHead _ t _ OriginUnresolved = (t, False)
-aliasStampHead aliases t n o =
-  stampHeadWith TyCon { t | tyConName = unqualAliasTyName aliases n } o
+--
+-- The head's new name and identity, or nothing where the scope gave it no
+-- identity: only an unresolved origin is filled in, and never with another
+-- unresolved one.
+aliasStampHead : List String ->
+  String ->
+  TyConOrigin ->
+  Option (String, TyConOrigin)
+aliasStampHead _ _ OriginUnresolved = None
+aliasStampHead aliases n o = Some (unqualAliasTyName aliases n, o)
 
 -- A head whose prefix is not an alias of THIS module, and a head with no prefix,
 -- are both returned unchanged.
@@ -6824,10 +6833,6 @@ unqualAliasTyName : List String -> String -> String
 unqualAliasTyName aliases n = match splitOnChar '.' n
   [a, base] if contains a aliases => base
   _ => n
-
-stampHeadWith : Ty -> TyConOrigin -> (Ty, Bool)
-stampHeadWith t OriginUnresolved = (t, False)
-stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 
 -- ── #1287: the alias strip for CONSTRUCTORS and INTERFACES ──────────────────
 -- `D.Leaf` → `Leaf`, `impl D.Speak` → `impl Speak`.  The constructor/interface
@@ -7164,7 +7169,7 @@ stampDeclOrigin mid (DAttrib attrs d) = DAttrib attrs (stampDeclOrigin mid d)
 stampDeclOrigin _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DImpl {} | DLetGroup _ _)) =
   d
 
--- The decl-layer peer of `stampHeadWith`'s immunity rule: fill in ONLY a
+-- The decl-layer peer of `aliasStampHead`'s immunity rule: fill in ONLY a
 -- still-unresolved origin, so a declaration that already carries identity is immune
 -- to re-stamping under any scope, on any path, however often a driver re-runs.
 --
@@ -7372,7 +7377,7 @@ mapIfaceOccDeclLocal f (DAttrib attrs d) =
 mapIfaceOccDeclLocal _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
--- The interface peer of `stampHeadWith`/`fillDeclOrigin`: fill in ONLY a
+-- The interface peer of `aliasStampHead`/`fillDeclOrigin`: fill in ONLY a
 -- still-unresolved origin.  The carrier tag is IGNORED here on purpose — which
 -- syntactic position spelled an interface name has no bearing on which module
 -- declared it, and a stamper that behaved differently per position would be a bug.
@@ -9148,7 +9153,7 @@ stampOneModule mid answer prog =
 (DFunDef false "stampKind" ((PVar "answer") (PCon "KindArrow" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "KindArrow") (EApp (EApp (EVar "stampKind") (EVar "answer")) (EVar "a"))) (EApp (EApp (EVar "stampKind") (EVar "answer")) (EVar "b"))))
 (DFunDef false "stampKind" (PWild (PVar "k")) (EVar "k"))
 (DTypeSig false "stampTyHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScopeAnswer") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "stampTyHead" ((PVar "aliases") (PVar "answer") (PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EVar "o") (arm (PCon "OriginUnresolved") () (EApp (EApp (EApp (EApp (EVar "aliasStampHead") (EVar "aliases")) (EVar "t")) (EVar "n")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsType"))) (EVar "n")) (EVar "OriginUnresolved")))) (arm (PCon "OriginBuiltin") () (ETuple (EVar "t") (EVar "False"))) (arm (PCon "OriginModule" PWild) () (ETuple (EVar "t") (EVar "False")))))
+(DFunDef false "stampTyHead" ((PVar "aliases") (PVar "answer") (PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EVar "o") (arm (PCon "OriginUnresolved") () (EMatch (EApp (EApp (EApp (EVar "aliasStampHead") (EVar "aliases")) (EVar "n")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsType"))) (EVar "n")) (EVar "o"))) (arm (PCon "Some" (PTuple (PVar "name") (PVar "origin"))) () (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EVar "name")) (fa "tyConOrigin" (EVar "origin")))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "t") (EVar "False"))))) (arm (PCon "OriginBuiltin") () (ETuple (EVar "t") (EVar "False"))) (arm (PCon "OriginModule" PWild) () (ETuple (EVar "t") (EVar "False")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyEffect" (PVar "atoms") (PVar "tail") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "atoms2") (PVar "changed")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "atoms"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EVar "atoms2")) (EVar "tail")) (EVar "t")) (EVar "changed")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyRow" (PVar "atoms") (PVar "tail") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "atoms2") (PVar "changed")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "atoms"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EVar "atoms2")) (EVar "tail")) (EVar "l")) (EVar "changed")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyNamed" (PVar "n") (PVar "t") (PCon "Some" (PVar "a")))) (EMatch (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EListLit (EVar "a"))) (arm (PTuple (PList (PVar "a2")) (PVar "changed")) () (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EVar "t")) (EApp (EVar "Some") (EVar "a2"))) (EVar "changed"))) (arm PWild () (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EVar "t")) (EApp (EVar "Some") (EVar "a"))) (EVar "False")))))
@@ -9165,14 +9170,11 @@ stampOneModule mid answer prog =
 (DTypeSig false "stampEffAtoms" (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyCon "Bool")))))
 (DFunDef false "stampEffAtoms" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "stampEffAtoms" ((PVar "answer") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "c")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "rest"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "eatOrigin") (arm (PCon "OriginUnresolved") () (EMatch (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsEffect"))) (EFieldAccess (EVar "a") "eatLabel")) (EVar "OriginUnresolved")) (arm (PCon "OriginUnresolved") () (ETuple (EBinOp "::" (EVar "a") (EVar "rest2")) (EVar "c"))) (arm (PVar "o") () (ETuple (EBinOp "::" (EVariantUpdate "EffAtomTy" (EVar "a") ((fa "eatOrigin" (EVar "o")))) (EVar "rest2")) (EVar "True"))))) (arm PWild () (ETuple (EBinOp "::" (EVar "a") (EVar "rest2")) (EVar "c")))))))
-(DTypeSig false "aliasStampHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
-(DFunDef false "aliasStampHead" (PWild (PVar "t") PWild (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
-(DFunDef false "aliasStampHead" ((PVar "aliases") (PVar "t") (PVar "n") (PVar "o")) (EApp (EApp (EVar "stampHeadWith") (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EApp (EApp (EVar "unqualAliasTyName") (EVar "aliases")) (EVar "n")))))) (EVar "o")))
+(DTypeSig false "aliasStampHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))))
+(DFunDef false "aliasStampHead" (PWild PWild (PCon "OriginUnresolved")) (EVar "None"))
+(DFunDef false "aliasStampHead" ((PVar "aliases") (PVar "n") (PVar "o")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "unqualAliasTyName") (EVar "aliases")) (EVar "n")) (EVar "o"))))
 (DTypeSig false "unqualAliasTyName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualAliasTyName" ((PVar "aliases") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "base")) ((GBool (EApp (EApp (EVar "contains") (EVar "a")) (EVar "aliases")))) (EVar "base")) (arm PWild () (EVar "n"))))
-(DTypeSig false "stampHeadWith" (TyFun (TyCon "Ty") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
-(DFunDef false "stampHeadWith" ((PVar "t") (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
-(DFunDef false "stampHeadWith" ((PVar "t") (PVar "o")) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConOrigin" (EVar "o")))) (EVar "True")))
 (DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScopeAnswer") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
 (DFunDef false "unqualAliasDecl" ((PList) PWild PWild (PVar "d")) (EVar "d"))
 (DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "answer") (PVar "reference") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (ERecordUpdate (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "answer")) ((fa "acReference" (EVar "reference"))))) (EVar "d")))
@@ -11046,7 +11048,7 @@ stampOneModule mid answer prog =
 (DFunDef false "stampKind" ((PVar "answer") (PCon "KindArrow" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "KindArrow") (EApp (EApp (EVar "stampKind") (EVar "answer")) (EVar "a"))) (EApp (EApp (EVar "stampKind") (EVar "answer")) (EVar "b"))))
 (DFunDef false "stampKind" (PWild (PVar "k")) (EVar "k"))
 (DTypeSig false "stampTyHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScopeAnswer") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "stampTyHead" ((PVar "aliases") (PVar "answer") (PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EVar "o") (arm (PCon "OriginUnresolved") () (EApp (EApp (EApp (EApp (EVar "aliasStampHead") (EVar "aliases")) (EVar "t")) (EVar "n")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsType"))) (EVar "n")) (EVar "OriginUnresolved")))) (arm (PCon "OriginBuiltin") () (ETuple (EVar "t") (EVar "False"))) (arm (PCon "OriginModule" PWild) () (ETuple (EVar "t") (EVar "False")))))
+(DFunDef false "stampTyHead" ((PVar "aliases") (PVar "answer") (PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EVar "o") (arm (PCon "OriginUnresolved") () (EMatch (EApp (EApp (EApp (EVar "aliasStampHead") (EVar "aliases")) (EVar "n")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsType"))) (EVar "n")) (EVar "o"))) (arm (PCon "Some" (PTuple (PVar "name") (PVar "origin"))) () (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EVar "name")) (fa "tyConOrigin" (EVar "origin")))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "t") (EVar "False"))))) (arm (PCon "OriginBuiltin") () (ETuple (EVar "t") (EVar "False"))) (arm (PCon "OriginModule" PWild) () (ETuple (EVar "t") (EVar "False")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyEffect" (PVar "atoms") (PVar "tail") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "atoms2") (PVar "changed")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "atoms"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EVar "atoms2")) (EVar "tail")) (EVar "t")) (EVar "changed")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyRow" (PVar "atoms") (PVar "tail") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "atoms2") (PVar "changed")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "atoms"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EVar "atoms2")) (EVar "tail")) (EVar "l")) (EVar "changed")))))
 (DFunDef false "stampTyHead" (PWild (PVar "answer") (PCon "TyNamed" (PVar "n") (PVar "t") (PCon "Some" (PVar "a")))) (EMatch (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EListLit (EVar "a"))) (arm (PTuple (PList (PVar "a2")) (PVar "changed")) () (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EVar "t")) (EApp (EVar "Some") (EVar "a2"))) (EVar "changed"))) (arm PWild () (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EVar "t")) (EApp (EVar "Some") (EVar "a"))) (EVar "False")))))
@@ -11063,14 +11065,11 @@ stampOneModule mid answer prog =
 (DTypeSig false "stampEffAtoms" (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyCon "Bool")))))
 (DFunDef false "stampEffAtoms" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "stampEffAtoms" ((PVar "answer") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "c")) (EApp (EApp (EVar "stampEffAtoms") (EVar "answer")) (EVar "rest"))) (DoExpr (EMatch (EFieldAccess (EVar "a") "eatOrigin") (arm (PCon "OriginUnresolved") () (EMatch (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsEffect"))) (EFieldAccess (EVar "a") "eatLabel")) (EVar "OriginUnresolved")) (arm (PCon "OriginUnresolved") () (ETuple (EBinOp "::" (EVar "a") (EVar "rest2")) (EVar "c"))) (arm (PVar "o") () (ETuple (EBinOp "::" (EVariantUpdate "EffAtomTy" (EVar "a") ((fa "eatOrigin" (EVar "o")))) (EVar "rest2")) (EVar "True"))))) (arm PWild () (ETuple (EBinOp "::" (EVar "a") (EVar "rest2")) (EVar "c")))))))
-(DTypeSig false "aliasStampHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))))
-(DFunDef false "aliasStampHead" (PWild (PVar "t") PWild (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
-(DFunDef false "aliasStampHead" ((PVar "aliases") (PVar "t") (PVar "n") (PVar "o")) (EApp (EApp (EVar "stampHeadWith") (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EApp (EApp (EVar "unqualAliasTyName") (EVar "aliases")) (EVar "n")))))) (EVar "o")))
+(DTypeSig false "aliasStampHead" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))))
+(DFunDef false "aliasStampHead" (PWild PWild (PCon "OriginUnresolved")) (EVar "None"))
+(DFunDef false "aliasStampHead" ((PVar "aliases") (PVar "n") (PVar "o")) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "unqualAliasTyName") (EVar "aliases")) (EVar "n")) (EVar "o"))))
 (DTypeSig false "unqualAliasTyName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualAliasTyName" ((PVar "aliases") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "base")) ((GBool (EApp (EApp (EVar "contains") (EVar "a")) (EVar "aliases")))) (EVar "base")) (arm PWild () (EVar "n"))))
-(DTypeSig false "stampHeadWith" (TyFun (TyCon "Ty") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
-(DFunDef false "stampHeadWith" ((PVar "t") (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
-(DFunDef false "stampHeadWith" ((PVar "t") (PVar "o")) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConOrigin" (EVar "o")))) (EVar "True")))
 (DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScopeAnswer") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
 (DFunDef false "unqualAliasDecl" ((PList) PWild PWild (PVar "d")) (EVar "d"))
 (DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "answer") (PVar "reference") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (ERecordUpdate (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "answer")) ((fa "acReference" (EVar "reference"))))) (EVar "d")))

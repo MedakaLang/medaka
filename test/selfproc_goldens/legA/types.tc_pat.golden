@@ -7,8 +7,13 @@ checkOrCandidateCap : TcEnv -> List Pat -> Unit
 clashOr : Option Loc -> Mono -> Mono -> (List Mono -> List PatClash) -> List PatClash
 clashesIn : TcEnv -> List Pat -> List Mono -> List PatClash
 closeExistentialScope : ModuleCtx -> ExistentialScope -> Mono -> Option Loc -> Unit
+ctorBoundAll : List Pat -> List (String, (BinderId, Ident)) -> List (String, (BinderId, Ident))
+ctorBoundFields : List RecPatField -> List (String, (BinderId, Ident)) -> List (String, (BinderId, Ident))
+ctorBoundOnto : Pat -> List (String, (BinderId, Ident)) -> List (String, (BinderId, Ident))
 ctorHasExistentials : GraphCtx -> Option Scheme -> Bool
+extendPatVars : TcEnv -> List Pat -> List (String, Scheme) -> TcEnv
 fieldClashes : TcEnv -> (String -> Option Mono) -> RecPatField -> List PatClash
+headCtor : Pat -> Option Ident
 inferIntLitPat : ModuleCtx -> Option Loc -> Int -> (Mono, List (String, Scheme))
 inferOrAlts : TcEnv -> (Mono, List (String, Scheme)) -> Int -> List Pat -> List (String, Scheme)
 inferOrPat : TcEnv -> List Pat -> (Mono, List (String, Scheme))

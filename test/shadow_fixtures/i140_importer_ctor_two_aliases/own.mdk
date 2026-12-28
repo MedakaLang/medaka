@@ -12,6 +12,14 @@ showA A.T = "a.T"
 showA (A.U m n) = "a.U \{m} \{n}"
 showA (A.P { px, shared }) = "a.P \{px} \{shared}"
 
+shareA : Int -> A.T -> A.T
+shareA n (p@(A.P { ... })) = A.P { p | shared = n }
+shareA _ other = other
+
+shareOwn : Int -> T -> T
+shareOwn n (p@(P { ... })) = P { p | shared = n }
+shareOwn _ other = other
+
 main =
   println (showOwn (T "s"))
   println (showOwn U)
@@ -21,7 +29,7 @@ main =
   println (showA (A.P { px = 5, shared = 6 }))
   let a = A.P { px = 7, shared = 8 }
   let p = P { shared = 9, own = 10 }
-  println (showA (A.P { a | shared = 80 }))
-  println (showOwn (P { p | shared = 90 }))
+  println (showA (shareA 80 a))
+  println (showOwn (shareOwn 90 p))
   println (debug (A.U 1 2, T "x", U, a, p))
   println (debug (compare A.T (A.U 0 0), compare (T "x") U, T "x" == T "x"))

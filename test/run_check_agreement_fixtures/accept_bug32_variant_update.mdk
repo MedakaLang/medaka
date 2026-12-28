@@ -15,7 +15,8 @@ data Shape
   deriving (Debug)
 
 grow : Shape -> Shape
-grow s = Circle { s | radius = 99.0 }
+grow (s@(Circle { ... })) = Circle { s | radius = 99.0 }
+grow other = other
 
 main : <IO> Unit
 main = println (debug (grow (Circle { radius = 1.0 })))

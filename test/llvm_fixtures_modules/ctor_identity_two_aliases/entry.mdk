@@ -34,6 +34,17 @@ both a b = match (a, b)
 out : Int -> <Stdout> Unit
 out n = putStrLn (intToString n)
 
+reshareA : A.T -> A.T
+reshareA t = match t
+  p@(A.P { ... }) => A.P { p | shared = 7 }
+  other => other
+
+-- The pattern names the constructor through `B`, the update through `H`.
+repzB : B.T -> B.T
+repzB t = match t
+  p@(B.P { ... }) => H.P { p | pz = 9 }
+  other => other
+
 main : <Stdout> Unit
 main =
   let a = A.P { px = 5, shared = 6 }
@@ -41,11 +52,11 @@ main =
   out (scoreA A.T)
   out (scoreA (A.U 3 4))
   out (scoreA a)
-  out (scoreA A.P { a | shared = 7 })
+  out (scoreA (reshareA a))
   out (scoreB B.U)
   out (scoreB (B.T 8))
   out (scoreB b)
-  out (scoreB H.P { b | pz = 9 })
+  out (scoreB (repzB b))
   out (both (A.U 6 1) (H.T 7))
   out (both A.T B.U)
   out (both A.T (B.T 0))

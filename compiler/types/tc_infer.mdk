@@ -180,6 +180,7 @@ import types.tc_solve.{
   equateGoalIndices,
   improveAnnotatedGoals,
   isLocalAbsName,
+  localSourceName,
   pushLocalDictApp,
   uOblArgs,
 }
@@ -273,6 +274,7 @@ import types.tc_pat.{
   bindParams,
   bindPat,
   closeExistentialScope,
+  extendPatVars,
   inferPat,
   inferPats,
   meetingAt,
@@ -306,6 +308,7 @@ import types.tc_infer_records.{
   substRecordField,
   unknownRecordFresh,
   valueReadWaits,
+  variantUpdateBase,
 }
 import frontend.ast.{
   isWildPat,
@@ -386,6 +389,7 @@ import support.util.{
   joinWith,
   listLen,
   reverseL,
+  splitOnChar,
   zipL,
   filterList,
 }
@@ -703,7 +707,7 @@ inferStmtAt env (DoBind pat e) =
   let pr = inferPat env pat
   bindPat env pat (fst pr) t
   settlePatLits env.teDyn (patLoc pat) lits
-  extendLocalVars env (snd pr)
+  extendPatVars env [pat] (snd pr)
 
 -- A bare (non-final, non-`let`) block statement discards its value.  A free
 -- result var (nothing downstream constrained it) is pinned to `Unit` via plain
@@ -939,7 +943,7 @@ blockLet env pat e =
   bindPat env pat (fst pr) t
   settlePatLits env.teDyn (patLoc pat) lits
   checkBinderPat env (fst pr) pat
-  extendLocalVars env (snd pr)
+  extendPatVars env [pat] (snd pr)
 
 inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono
 inferRecordCreate env name org fields =
@@ -1127,7 +1131,23 @@ inferVariantUpdate : TcEnv ->
 inferVariantUpdate env cname org base fields =
   match lookupHeadRecord env.teDyn.dcModule cname org
     None => unknownRecordFresh env.teDyn.dcModule cname
-    Some ri => inferRecordUpdateWith env cname base fields ri
+    Some ri =>
+      let name = baseName (stripLocE base)
+      variantUpdateBase env (exprSpanLoc base) name cname org ri base fields
+      inferRecordUpdateWith env cname base fields ri
+
+-- The name [base] was written as, where it is one: an occurrence of a `let`
+-- carries the name the mark pass gave its binder, and a binder a pass made
+-- (the shared base of a dotted update) has a `$` and is no name of the program's.
+baseName : Expr -> Option String
+baseName (EVar x | ERef x _) = writtenName x
+baseName (EDictAt x _ _ | EMethodAt x _ _) = writtenName (localSourceName x)
+baseName _ = None
+
+writtenName : String -> Option String
+writtenName x = match splitOnChar '$' x
+  [written] if written /= "" => Some written
+  _ => None
 
 -- receiver-directed, like inferFieldAccess: infer base first, then
 -- pick the owning record by the base's head tycon, falling back to the first
@@ -2451,7 +2471,7 @@ inferBindingChecked judge outer expected pats body =
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
     (_ =>
-      let bodyEnv = extendLocalVars env (snd pr)
+      let bodyEnv = extendPatVars env pats (snd pr)
       match expected
         Some want => match resultAfterArrows arity want
           Some result => inferChecked bodyEnv body result
@@ -3081,7 +3101,7 @@ inferLetBody env want bodyLoc pat t1 _ _ _ e2 _ _ _ _ =
   bindPat env pat (fst pr) t1
   settlePatLits env.teDyn (patLoc pat) lits
   checkBinderPat env (fst pr) pat
-  inferTails (envAt bodyLoc (extendLocalVars env (snd pr))) want e2
+  inferTails (envAt bodyLoc (extendPatVars env [pat] (snd pr))) want e2
 
 inferIf : TcEnv -> Option Mono -> Expr -> Expr -> Expr -> Mono
 inferIf env want c t e =
@@ -3690,7 +3710,7 @@ inferArm env want scrut scrutTy pat gs body
     -- An arm that only renames the scrutinee binds it as a `let` does.
     let renamed = match (pat, snd pr)
       (PVar _ _ _, [(x, sch)]) => extendLocalLet env x sch scrut
-      (_, bound) => extendLocalVars env bound
+      (_, bound) => extendPatVars env [pat] bound
     inferTails (inferArmGuards renamed gs) want body
 
 -- An arm whose pattern opened existential authorities (§4.1) is their scope.
@@ -3718,7 +3738,7 @@ inferArmOpening env want scrutTy pat gs body =
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
   settlePatLits env.teDyn None lits
-  let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
+  let envBody = inferArmGuards (extendPatVars env [pat] (snd pr)) gs
   let t = inferTails envBody want body
   closeExistentialScope env.teDyn.dcModule scope t (exprLoc body)
   t
@@ -3742,7 +3762,7 @@ inferArmGuards env ((GBind p e) :: rest) =
   let pr = inferPat at p
   bindPat at p (fst pr) te
   settlePatLits at.teDyn (patLoc p) lits
-  inferArmGuards (extendLocalVars env (snd pr)) rest
+  inferArmGuards (extendPatVars env [p] (snd pr)) rest
 
 inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
 inferLetGroup env want binds body =
@@ -3967,6 +3987,7 @@ contractBinding mctx ty inferredForce =
     },
     ebMethodRow = None,
     ebStandalone = None,
+    ebBuiltBy = None,
   }
 
 -- The span of the expression whose value [e] is: a `let … in`, which has no
@@ -4072,9 +4093,9 @@ inferClauseEff outer peel (written, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          inferChecked (extendLocalVars env (snd pr)) body expected
-        None => infer (extendLocalVars env (snd pr)) body
-      None => infer (extendLocalVars env (snd pr)) body)
+          inferChecked (extendPatVars env pats (snd pr)) body expected
+        None => infer (extendPatVars env pats (snd pr)) body
+      None => infer (extendPatVars env pats (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   (bodyArrows params bodyEff bodyTy, bodyEff)
 

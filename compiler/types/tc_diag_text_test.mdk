@@ -13,8 +13,8 @@ import types.tc_diag_text.{
   containerArgHint, noImplFoundMsg, optionOfOtherHint, ordinalWord,
   overAppliedMsg, shapeMismatchHint, prependDiagOpt, quotedNames,
   renderCallArgs, renderKindArrow, starSpelling, unboundVarMsg,
-  undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, wideAnnotateHelp,
-  writtenDiag
+  undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, variantUpdateBaseHelp,
+  wideAnnotateHelp, writtenDiag
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
@@ -250,4 +250,20 @@ test "an instance whose head carries no authority says how a use forgets one" =
       (contains
         "annotate the value at `List String` to forget its authority, as in `(e : List String)`, or the container holding it at its type, as in `(xs : List (List String))`"
         (instanceQualifiersDifferMsg "Ord" [listOf str] [listOf str])),
+  ]
+
+test "the help of a refused variant update binds a name a pattern can bind" = expectAll
+  [
+    expectEqual
+      "match on it and update the name the arm binds, as in `w@(A { ... }) => A { w | x = ... }`"
+      (variantUpdateBaseHelp (Some "w") "A" (Some "x")),
+    expectEqual
+      "match on it and update the name the arm binds, as in `v@(A { ... }) => A { v | x = ... }`"
+      (variantUpdateBaseHelp (Some "M.mkB") "A" (Some "x")),
+    expectEqual
+      "match on it and update the name the arm binds, as in `v@(A { ... }) => A { v | x = ... }`"
+      (variantUpdateBaseHelp (Some "B") "A" (Some "x")),
+    expectEqual
+      "match on it and update the name the arm binds, as in `v@(A { ... }) => A { v | ... }`"
+      (variantUpdateBaseHelp None "A" None),
   ]

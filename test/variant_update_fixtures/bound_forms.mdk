@@ -1,0 +1,46 @@
+-- Each place an as-pattern over a constructor's pattern can stand: beneath
+-- another constructor, over alternatives of one constructor, read from a
+-- local function, and beside a guard.
+data T = A { x : Int, y : Int } | B { x : Int }
+data One = One { a : Int, b : Int }
+
+show : T -> String
+show t = match t
+  A { x, y } => "A \{x} \{y}"
+  B { x } => "B \{x}"
+
+nested : Option T -> T
+nested o = match o
+  Some (v@(A { ... })) => A { v | x = 9 }
+  Some other => other
+  None => B { x = 0 }
+
+alternatives : T -> T
+alternatives t = match t
+  v@(A { x = 1, ... } | A { x = 2, ... }) => A { v | y = 0 }
+  other => other
+
+captured : T -> Int -> T
+captured (v@(A { ... })) n =
+  let go k = A { v | x = k }
+  go n
+captured other _ = other
+
+guarded : T -> T
+guarded t = match t
+  v@(A { y, ... }) if y > 1 => A { v | y = y * 10 }
+  other => other
+
+single : One -> One
+single o = One { o | a = 7 }
+
+main : <IO> Unit
+main =
+  println (show (nested (Some (A { x = 1, y = 2 }))))
+  println (show (nested (Some (B { x = 4 }))))
+  println (show (alternatives (A { x = 2, y = 5 })))
+  println (show (alternatives (A { x = 3, y = 5 })))
+  println (show (captured (A { x = 1, y = 2 }) 8))
+  println (show (guarded (A { x = 1, y = 2 })))
+  println (show (guarded (A { x = 1, y = 1 })))
+  println (intToString (single (One { a = 1, b = 2 })).a)
