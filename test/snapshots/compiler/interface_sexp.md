@@ -721,7 +721,7 @@ decParamAxis path node =
 decBinder : String -> SExp -> Result SexpError AuthBinder
 decBinder path node =
   map
-    ((n, d) => AuthBinder { abName = n, abDomain = d })
+    ((n, d) => AuthBinder { abName = n, abDomain = d, abBound = None })
     (pairOfSExp expectAtom expectAtom path node)
 
 authHeads : List (String, Int)
@@ -2228,7 +2228,7 @@ decodeParsed _ _ top =
 (DTypeSig false "decParamAxis" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "Param"))))))
 (DFunDef false "decParamAxis" ((PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EApp (EVar "decNamed") (ELit (LString "expected an axis (NAME PARAM)"))) (EApp (EVar "stateless") (EVar "decParam"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "decBinder" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthBinder")))))
-(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
+(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")) (fa "abBound" (EVar "None")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "authHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "authHeads" () (EListLit (ETuple (ELit (LString "const")) (ELit (LInt 1))) (ETuple (ELit (LString "av")) (ELit (LInt 5))) (ETuple (ELit (LString "ajoin")) (ELit (LInt 1))) (ETuple (ELit (LString "aproduct")) (ELit (LInt 1)))))
 (DTypeSig false "decAuth" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "Authority"))))))
@@ -2910,7 +2910,7 @@ decodeParsed _ _ top =
 (DTypeSig false "decParamAxis" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "Param"))))))
 (DFunDef false "decParamAxis" ((PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EApp (EVar "decNamed") (ELit (LString "expected an axis (NAME PARAM)"))) (EApp (EVar "stateless") (EVar "decParam"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "decBinder" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthBinder")))))
-(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
+(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")) (fa "abBound" (EVar "None")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "authHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "authHeads" () (EListLit (ETuple (ELit (LString "const")) (ELit (LInt 1))) (ETuple (ELit (LString "av")) (ELit (LInt 5))) (ETuple (ELit (LString "ajoin")) (ELit (LInt 1))) (ETuple (ELit (LString "aproduct")) (ELit (LInt 1)))))
 (DTypeSig false "decAuth" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "Authority"))))))

@@ -28,6 +28,7 @@ binderLabelName : String -> String
 blamedDyn : DynCtx -> Mono -> Mono -> DynCtx
 boundAsWritten : Authority -> Option Authority -> Authority
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
+boundedBinderIn : Authority -> Option (String, String)
 builtinPolarities : TabKey -> Option (List Polarity)
 calleeArrow : DynCtx -> Mono -> (Mono, EffRow, Mono)
 captureScope : ModuleCtx -> Unit -> ScopeId

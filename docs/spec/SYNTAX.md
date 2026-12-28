@@ -399,8 +399,21 @@ are one shape).  A named argument may write its domain after its type,
 drawn from (a `Product` label's primary axis, the one a string lifts into) and
 charges nothing, so `pathOf` above performs no effect.  That `@Store` belongs
 to the binder, not to `String`: the argument's type is unqualified.  A named
-argument used only in a qualifier, with no written domain, atom or index naming
-it, has no domain and is an error.  The quoted underscore
+argument that the signature names as an authority may write a bound on its
+type instead, `(dir : String @FileRead "cfg/*") -> String @dir`: the binder is
+drawn from the domain the bound is read in, the body may pass the argument
+wherever the bound is admitted, and each use must pass a value within the
+bound.  This is the form `check --types` prints for a binding that bounds its
+argument, so a bound printed on one of a signature's own arguments can be
+written back.  A type takes one `@`, so
+a binder writes a bound or a domain, not both.  One argument writes a binder's
+bound: another argument of the same name, or a named argument of a function
+type inside the signature, keeps the qualifier it writes beside the binder's
+authority, and its value must lie within both.  A named argument that nothing
+names as an authority binds none, and `(dir : String @FileRead "cfg/*")` is
+then a bounded text with a name.  A named
+argument used only in a qualifier, with no written domain or bound, atom or
+index naming it, has no domain and is an error.  The quoted underscore
 (`<Store "_">`) is a parse error naming the replacement.
 
 A `data` head may declare an `Authority`-kinded parameter, `(p : Authority

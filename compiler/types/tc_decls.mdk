@@ -69,6 +69,7 @@ import types.tc_mono.{
   schemeBodyOf,
   schemeIds,
   sourcesBeside,
+  boundsOf,
   tconFrom,
   tyAppSpine,
   tyVarNames,
@@ -146,6 +147,7 @@ import types.tc_unify.{
   refusedTvMap,
   freshVar,
   namedArgDomains,
+  wantAuthority,
   freshVars,
 }
 import types.invocation_basis.{setPolarityTable}
@@ -161,7 +163,9 @@ import types.tc_decls_types.{
   atomsOfWritten,
   authArgBindersIn,
   authorityBinderBound,
+  authorityNamesWritten,
   binderDomainsIn,
+  writtenBinderBounds,
   bindingForceFromAst,
   fromAstTypeE,
   namedArgTypes,
@@ -189,7 +193,8 @@ import types.tc_decls_types.{
   reportWrittenKinds,
 }
 import types.effect_authority.{
-  Authority(..), Authvar(..), authvarId, plainBinder
+  Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
+  plainBinder, unboundAuthvar
 }
 import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomsNorm, pureRow
@@ -1104,13 +1109,29 @@ freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mon
   ModuleCtx ->
   Ty ->
   (Mono, List (String, Mono), SigVars)
-freshTblWith written outer ty = atSignature outer ty (mctx =>
-  let kinds = qualifiedKindScope mctx [] ty
-  let (tyVars, rows, auths) = signatureNames mctx kinds ty
-  let etbl = sigVarsForWith mctx kinds ty rows auths
-  let tvs = freshTvMap mctx tyVars
-  let (converted, scope) = written mctx tvs ty
-  (fromAstTypeE mctx etbl scope converted, tvs, etbl))
+freshTblWith written outer ty = atSignature
+  outer
+  ty
+  (mctx =>
+    let kinds = qualifiedKindScope mctx [] ty
+    let (tyVars, rows, auths) = signatureNames mctx kinds ty
+    let etbl = sigVarsForWith mctx kinds ty rows auths
+    let tvs = freshTvMap mctx tyVars
+    let (converted, scope) = written mctx tvs ty
+    -- The type converts while its binders still carry what they write.
+    let mono = fromAstTypeE mctx etbl scope converted
+    each (wantBinderBound mctx) etbl.svAuths
+    (mono, tvs, etbl))
+
+-- An annotation declares no variable: its binder is one inference solves, so a
+-- bound written on it is an obligation of the annotated expression, and the
+-- variable carries none to assume.
+wantBinderBound : ModuleCtx -> (String, Ref Authvar) -> Unit
+wantBinderBound mctx (_, cell) = match authvarBound cell
+  Some bound =>
+    unboundAuthvar cell
+    wantAuthority mctx (AVar cell) bound
+  None => ()
 
 -- The head-pin's target type: if the annotation's head is a TyCon with a known
 -- declared arity (from `dataParamKindsRef`), rebuild it at that arity with fresh
@@ -1183,7 +1204,7 @@ sigToSchemeTvsIn outer scope ty = atSignature
         (map (snd >> monoTyvarId) quantified)
         (map effvarIdOf etbl.svRows)
         (map authvarIdOf etbl.svAuths)
-        (sourcesBeside force body binders)
+        (sourcesBeside force body binders ++ boundsOf (map snd etbl.svAuths))
         force
         body,
       tvs,
@@ -1258,10 +1279,16 @@ sigVarsForWith mctx kinds ty rowNames auths =
   let spine = signatureSpine mctx ty
   let named = namedArgTypes spine
   let authNames = map fst auths
-  let uses =
+  let stated =
     binderDomainsIn mctx.mcGraph spine
       ++ namedAtomBinders mctx.mcGraph spine
       ++ auths
+  let bounds =
+    writtenBinderBounds
+      mctx.mcGraph
+      spine
+      (map fst stated ++ map fst (authorityNamesWritten mctx.mcGraph spine))
+  let uses = stated ++ map ((n, (top, _)) => (n, top)) bounds
   reportBinderDomains mctx ty uses
   let written = namedArgDomains spine
   let ranged =
@@ -1274,9 +1301,11 @@ sigVarsForWith mctx kinds ty rowNames auths =
     svAuths =
       map
         (b =>
-          withWrittenDomain
-            written
-            (freshAuthBinderRanged mctx (ranged (fst b)) b))
+          withWrittenBound
+            bounds
+            (withWrittenDomain
+              written
+              (freshAuthBinderRanged mctx (ranged (fst b)) b)))
         (filterList
           (b => authorityBinderBound named authNames (fst b))
           (dedupBinders uses [])),
@@ -1285,6 +1314,14 @@ sigVarsForWith mctx kinds ty rowNames auths =
   }
   reportUnboundAuthorityNames mctx ty sv
   sv
+
+-- [binder] with the bound a named argument of the signature writes on it.
+withWrittenBound : List (String, (Param, Authority)) ->
+  (String, Ref Authvar) ->
+  (String, Ref Authvar)
+withWrittenBound bounds (n, cell) =
+  each ((_, bound) => boundAuthvar cell bound) (lookupAssoc n bounds)
+  (n, cell)
 
 -- The type-variable names a signature quantifies as ORDINARY type variables:
 -- everything written bare that is neither a row argument nor an authority

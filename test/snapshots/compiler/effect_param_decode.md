@@ -1,20 +1,23 @@
 # META
-source_lines=322
+source_lines=399
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{
-  Param(..), canonParam, subTopOf, lookupAxis, productPrimaryLift, productOver
+  Param(..), canonParam, orderKey, subTopOf, lookupAxis, productPrimaryLift,
+  productOver
 }
 import types.effect_rows.{
   EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
   effLabelOrigin, hostLabels, originPhraseIn
 }
 import support.util.{
-  sortUniqS, filterList, contains, escStr, initList, joinWith, lookupAssoc
+  allList, anyList, sortUniqS, filterList, contains, escStr, initList, joinWith,
+  lookupAssoc
 }
 import string.{split}
+import list.{filterMap}
 
 -- `dtopFor` over the effect domains [domains] a drive left (`doEffectDomains`).
 export
@@ -324,13 +327,88 @@ axisProblems schema name p = match lookupAxis name schema
     PSet _ => []
     _ => ["axis `\{name}` takes a set, not a pattern"]
   Some _ => []
+
+export
+namesNoArgument : EffParamTy -> Bool
+namesNoArgument (EPName _) = False
+namesNoArgument (EPProduct axes) = not (axisNamesArgument axes)
+namesNoArgument (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = True
+
+export
+wrongShape : Param -> EffParamTy -> Bool
+wrongShape (PProduct _) lit = isEPSet lit
+wrongShape (PSet _) lit = isEPProduct lit
+wrongShape _ lit = isEPSet lit || isEPProduct lit
+
+-- What an element of the domain [top] is, with one written out.
+export
+shapeOf : Param -> String
+shapeOf (PProduct _) = "axes; write them by name, as in `Host=\"example.com\"`"
+shapeOf (PSet _) = "sets of names; write one such as `{\"GET\"}`"
+shapeOf _ = "patterns; write one such as `\"example.com/*\"`"
+
+-- The domain a qualifier's literals are read in: its names' or its labels'
+-- (the first of [tops]), or without either the one the literals' shape gives.
+export
+qualifierDomainTop : List Param -> List EffParamTy -> Param
+qualifierDomainTop (top :: _) _ = top
+qualifierDomainTop [] lits = literalDomainTop lits
+
+-- An unlabelled literal is text (EFFECTS-SEMANTICS §4.1), so it is no term
+-- of a qualifier whose labels compare paths or program names.  Beside a
+-- binder's name it is read in the binder's domain, and is not refused here.
+export
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
+unlabelledBeside (_ :: _) _ _ = []
+unlabelledBeside [] top lits = match (
+  filterMap labelOf lits,
+  filterMap literalOf lits,
+)
+  (l :: _, s :: _) if orderKey top /= "" => [
+    "the literal \{escStr s} has no label, so it compares text, and `\{l}` compares another way; write `\{l} \{escStr s}`",
+  ]
+  _ => []
+  where
+    labelOf p = match p
+      EPIn l _ _ => Some l
+      _ => None
+    literalOf p = match p
+      EPLit s => Some s
+      _ => None
+
+-- The domain a qualifier that names no binder is written in, read from its
+-- literals' shape: a set is a Set domain's element, and anything else a
+-- Prefix pattern (a string's own domain). Product axes have no schema to
+-- read without a binder, so a Product literal needs one to name its label.
+literalDomainTop : List EffParamTy -> Param
+literalDomainTop lits = if allList isEPSet lits then PSet None else PPrefix None
+
+isEPSet : EffParamTy -> Bool
+isEPSet (EPSet _) = True
+isEPSet _ = False
+
+export
+isEPProduct : EffParamTy -> Bool
+isEPProduct (EPProduct _) = True
+isEPProduct _ = False
+
+export
+isEPName : EffParamTy -> Bool
+isEPName (EPName _) = True
+isEPName _ = False
+
+-- A written product one of whose axes names an argument.
+export
+axisNamesArgument : List (String, EffParamTy) -> Bool
+axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "orderKey" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhraseIn" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
 (DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains"))))
 (DTypeSig true "domainTop" (TyFun (TyApp (TyCon "Option") (TyCon "Param")) (TyCon "Param")))
@@ -433,13 +511,45 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "repeatedNames" ((PCons (PVar "n") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EVar "seen")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "rest")) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EBinOp "::" (EVar "n") (EVar "seen")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EVar "seen")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "axisProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "axisProblems" ((PVar "schema") (PVar "name") (PVar "p")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown product axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; declared axes: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "schema"))))) (ELit (LString ""))))) (arm (PCon "Some" (PCon "PPrefix" PWild)) () (EMatch (EVar "p") (arm (PCon "PPrefix" (PCon "Some" (PVar "pat"))) () (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " pattern"))))))) (arm (PCon "PPrefix" (PCon "None")) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a prefix pattern, not a set"))))))) (arm (PCon "Some" (PCon "PSet" PWild)) () (EMatch (EVar "p") (arm (PCon "PSet" PWild) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a set, not a pattern"))))))) (arm (PCon "Some" PWild) () (EListLit))))
+(DTypeSig true "namesNoArgument" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "namesNoArgument" ((PCon "EPName" PWild)) (EVar "False"))
+(DFunDef false "namesNoArgument" ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "not") (EApp (EVar "axisNamesArgument") (EVar "axes"))))
+(DFunDef false "namesNoArgument" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
+(DTypeSig true "wrongShape" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Bool"))))
+(DFunDef false "wrongShape" ((PCon "PProduct" PWild) (PVar "lit")) (EApp (EVar "isEPSet") (EVar "lit")))
+(DFunDef false "wrongShape" ((PCon "PSet" PWild) (PVar "lit")) (EApp (EVar "isEPProduct") (EVar "lit")))
+(DFunDef false "wrongShape" (PWild (PVar "lit")) (EBinOp "||" (EApp (EVar "isEPSet") (EVar "lit")) (EApp (EVar "isEPProduct") (EVar "lit"))))
+(DTypeSig true "shapeOf" (TyFun (TyCon "Param") (TyCon "String")))
+(DFunDef false "shapeOf" ((PCon "PProduct" PWild)) (ELit (LString "axes; write them by name, as in `Host=\"example.com\"`")))
+(DFunDef false "shapeOf" ((PCon "PSet" PWild)) (ELit (LString "sets of names; write one such as `{\"GET\"}`")))
+(DFunDef false "shapeOf" (PWild) (ELit (LString "patterns; write one such as `\"example.com/*\"`")))
+(DTypeSig true "qualifierDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param"))))
+(DFunDef false "qualifierDomainTop" ((PCons (PVar "top") PWild) PWild) (EVar "top"))
+(DFunDef false "qualifierDomainTop" ((PList) (PVar "lits")) (EApp (EVar "literalDomainTop") (EVar "lits")))
+(DTypeSig true "unlabelledBeside" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unlabelledBeside" ((PCons PWild PWild) PWild PWild) (EListLit))
+(DFunDef false "unlabelledBeside" ((PList) (PVar "top") (PVar "lits")) (ELetGroup ((lgb "labelOf" (clause ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPIn" (PVar "l") PWild PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))) (lgb "literalOf" (clause ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPLit" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None")))))) (EMatch (ETuple (EApp (EApp (EVar "filterMap") (EVar "labelOf")) (EVar "lits")) (EApp (EApp (EVar "filterMap") (EVar "literalOf")) (EVar "lits"))) (arm (PTuple (PCons (PVar "l") PWild) (PCons (PVar "s") PWild)) ((GBool (EBinOp "/=" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal ")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "s")))) (ELit (LString " has no label, so it compares text, and `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares another way; write `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "s")))) (ELit (LString "`"))))) (arm PWild () (EListLit)))))
+(DTypeSig false "literalDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param")))
+(DFunDef false "literalDomainTop" ((PVar "lits")) (EIf (EApp (EApp (EVar "allList") (EVar "isEPSet")) (EVar "lits")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PPrefix") (EVar "None"))))
+(DTypeSig false "isEPSet" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPSet" ((PCon "EPSet" PWild)) (EVar "True"))
+(DFunDef false "isEPSet" (PWild) (EVar "False"))
+(DTypeSig true "isEPProduct" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPProduct" ((PCon "EPProduct" PWild)) (EVar "True"))
+(DFunDef false "isEPProduct" (PWild) (EVar "False"))
+(DTypeSig true "isEPName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPName" ((PCon "EPName" PWild)) (EVar "True"))
+(DFunDef false "isEPName" (PWild) (EVar "False"))
+(DTypeSig true "axisNamesArgument" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Bool")))
+(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEPName") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "orderKey" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhraseIn" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
 (DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains"))))
 (DTypeSig true "domainTop" (TyFun (TyApp (TyCon "Option") (TyCon "Param")) (TyCon "Param")))
@@ -542,3 +652,34 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "repeatedNames" ((PCons (PVar "n") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "seen")) (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EVar "seen")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "rest")) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EBinOp "::" (EVar "n") (EVar "seen")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "repeatedNames") (EVar "rest")) (EVar "seen")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "axisProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "axisProblems" ((PVar "schema") (PVar "name") (PVar "p")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown product axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; declared axes: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "schema"))))) (ELit (LString ""))))) (arm (PCon "Some" (PCon "PPrefix" PWild)) () (EMatch (EVar "p") (arm (PCon "PPrefix" (PCon "Some" (PVar "pat"))) () (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " pattern"))))))) (arm (PCon "PPrefix" (PCon "None")) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a prefix pattern, not a set"))))))) (arm (PCon "Some" (PCon "PSet" PWild)) () (EMatch (EVar "p") (arm (PCon "PSet" PWild) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a set, not a pattern"))))))) (arm (PCon "Some" PWild) () (EListLit))))
+(DTypeSig true "namesNoArgument" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "namesNoArgument" ((PCon "EPName" PWild)) (EVar "False"))
+(DFunDef false "namesNoArgument" ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "not") (EApp (EVar "axisNamesArgument") (EVar "axes"))))
+(DFunDef false "namesNoArgument" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
+(DTypeSig true "wrongShape" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Bool"))))
+(DFunDef false "wrongShape" ((PCon "PProduct" PWild) (PVar "lit")) (EApp (EVar "isEPSet") (EVar "lit")))
+(DFunDef false "wrongShape" ((PCon "PSet" PWild) (PVar "lit")) (EApp (EVar "isEPProduct") (EVar "lit")))
+(DFunDef false "wrongShape" (PWild (PVar "lit")) (EBinOp "||" (EApp (EVar "isEPSet") (EVar "lit")) (EApp (EVar "isEPProduct") (EVar "lit"))))
+(DTypeSig true "shapeOf" (TyFun (TyCon "Param") (TyCon "String")))
+(DFunDef false "shapeOf" ((PCon "PProduct" PWild)) (ELit (LString "axes; write them by name, as in `Host=\"example.com\"`")))
+(DFunDef false "shapeOf" ((PCon "PSet" PWild)) (ELit (LString "sets of names; write one such as `{\"GET\"}`")))
+(DFunDef false "shapeOf" (PWild) (ELit (LString "patterns; write one such as `\"example.com/*\"`")))
+(DTypeSig true "qualifierDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param"))))
+(DFunDef false "qualifierDomainTop" ((PCons (PVar "top") PWild) PWild) (EVar "top"))
+(DFunDef false "qualifierDomainTop" ((PList) (PVar "lits")) (EApp (EVar "literalDomainTop") (EVar "lits")))
+(DTypeSig true "unlabelledBeside" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unlabelledBeside" ((PCons PWild PWild) PWild PWild) (EListLit))
+(DFunDef false "unlabelledBeside" ((PList) (PVar "top") (PVar "lits")) (ELetGroup ((lgb "labelOf" (clause ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPIn" (PVar "l") PWild PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))) (lgb "literalOf" (clause ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPLit" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None")))))) (EMatch (ETuple (EApp (EApp (EMethodRef "filterMap") (EVar "labelOf")) (EVar "lits")) (EApp (EApp (EMethodRef "filterMap") (EVar "literalOf")) (EVar "lits"))) (arm (PTuple (PCons (PVar "l") PWild) (PCons (PVar "s") PWild)) ((GBool (EBinOp "/=" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString ""))))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal ")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "s")))) (ELit (LString " has no label, so it compares text, and `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares another way; write `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "s")))) (ELit (LString "`"))))) (arm PWild () (EListLit)))))
+(DTypeSig false "literalDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param")))
+(DFunDef false "literalDomainTop" ((PVar "lits")) (EIf (EApp (EApp (EVar "allList") (EVar "isEPSet")) (EVar "lits")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PPrefix") (EVar "None"))))
+(DTypeSig false "isEPSet" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPSet" ((PCon "EPSet" PWild)) (EVar "True"))
+(DFunDef false "isEPSet" (PWild) (EVar "False"))
+(DTypeSig true "isEPProduct" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPProduct" ((PCon "EPProduct" PWild)) (EVar "True"))
+(DFunDef false "isEPProduct" (PWild) (EVar "False"))
+(DTypeSig true "isEPName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isEPName" ((PCon "EPName" PWild)) (EVar "True"))
+(DFunDef false "isEPName" (PWild) (EVar "False"))
+(DTypeSig true "axisNamesArgument" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Bool")))
+(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEPName") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))

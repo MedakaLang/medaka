@@ -1337,10 +1337,11 @@ an inferred type renders a path under `FileRead` and a program name under
 `Exec`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
-Each authority has exactly one domain. A binder's domain has three sources: a
+Each authority has exactly one domain. A binder's domain has four sources: a
 domain written on the binder, `(dir : String @Store)`, which names the label
 whose domain the binder's authority is drawn from (for a Product label, its
-primary axis, the one a string lifts into) and charges nothing; an atom that
+primary axis, the one a string lifts into) and charges nothing; a bound written
+on the binder (below), whose literals are read in one domain; an atom that
 names the binder; and an index slot that names it. The written domain belongs
 to the binder, not to the argument's type: the argument is still checked as
 `String @κ`, never as a value qualified by the label. So
@@ -1468,7 +1469,7 @@ open) has no qualifier to read and is not text either: it takes the type
 `p => load p` the parameter has the type `load` declares, at an authority of
 its own that whatever is later passed for `p` bounds below, as `load` alone
 would; an unsigned binding generalises that authority with its bound
-(`measure p = size p` is `(a <= "cfg/*") => (a : String) -> Int`), and each use
+(`measure p = size p` is `(a : String @"cfg/*") -> Int`), and each use
 is held to it. A binding the value restriction keeps from generalising (a
 partial application, a composition, a cell, a function that reads a module's
 cell) keeps that authority as one variable; an exported one whose variable
@@ -1611,7 +1612,31 @@ has no context: the authorities of its type belong to the enclosing scope,
 which bounds them at its uses (`let p = subIn cfg` then `p app`). A
 residual renders in the context beside the class constraints, `(Num n, p <=
 d) =>`, a join as `p <= (a | b)`; one the solver has since proved (an upper
-bound solved to the top) is not printed. There is no written syntax for a residual
+bound solved to the top) is not printed. A residual that bounds one binder by
+a term with no variable renders on the binder's named argument instead,
+`(p : String @FileRead "cfg/*")`, and of a text bound and its path reading
+(above) the text alone is printed, since a use is held to both.
+
+**A binder may write its bound.** `(p : String @FileRead "cfg/*") -> String @p`
+is the scheme `∀κ. κ ⊑ "cfg/*" ⇒ String @κ → String @κ`, the one an unsigned
+`g x = if only x == 1 then x else x` is inferred at when `only` takes a
+`String @FileRead "cfg/*"`. The bound is a qualifier of literals alone on the
+`String` of a named argument that an atom, a qualifier or an index of the
+signature names; an argument nothing names binds no authority, and its type is
+the bounded text as written. The body is judged with the relation as an
+assumption: `κ ⊑ q` holds where `q` holds `κ` itself or holds the bound, which
+is what a parameter of type `String @"cfg/*"` proves of its own value. A use
+is held to the relation as it is to an inferred residual, through the scheme's
+substitution, so an importer and a use through an unsigned wrapper are held
+alike. A method's binder keeps its bound in every impl and default body and
+at every use. Where nothing declares the variable the bound is an obligation
+and no assumption: an annotation's binder is a variable inference solves, and
+so is the binder of a signed binding the value restriction keeps at one type.
+A binder that writes its domain (`@Store*`) cannot also write a bound, since a
+type takes one `@`, and such a binder's bound, where one is inferred, stays in
+the context.
+
+There is no written syntax for any other residual
 yet, so a signature cannot state one: an unsigned binding can be more general
 than any signature for it, and a signature that quantifies two authorities
 independently still refuses a body that relates them.
@@ -3049,7 +3074,7 @@ solver and publication. Residual schemes and delayed joins (§4.1, §6.8) are
 implemented for inferred bindings (the residual-scheme checkpoint there); a
 residual obligation over a variable no scope owns (a binding the value
 restriction keeps monomorphic) is still decided over the module, and a
-written signature cannot state a residual. Qualified data fields, constructor
+written signature states a residual only as a binder's bound (§4.1). Qualified data fields, constructor
 proof sources, carrying and authority-indexed existentials are implemented
 (the data-half and close-out checkpoints there). No conformance claim may turn a pending proof into success or
 describe the whole effects system as laundering-free while a known channel

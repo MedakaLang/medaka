@@ -177,7 +177,9 @@ tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
 valuesAmong : List String -> ExportView -> List Decl -> List String
 vecOblAt : IfaceRef -> List Mono -> VecObl
+wantBinderBound : ModuleCtx -> (String, Ref Authvar) -> Unit
 withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List Decl -> a) -> a
 withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
+withWrittenBound : List (String, (Param, Authority)) -> (String, Ref Authvar) -> (String, Ref Authvar)
 writtenMono : ModuleCtx -> Ty -> Mono

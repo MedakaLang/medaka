@@ -1,16 +1,19 @@
 -- Written effect parameters decoded against declared domains, without inference state.
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{
-  Param(..), canonParam, subTopOf, lookupAxis, productPrimaryLift, productOver
+  Param(..), canonParam, orderKey, subTopOf, lookupAxis, productPrimaryLift,
+  productOver
 }
 import types.effect_rows.{
   EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
   effLabelOrigin, hostLabels, originPhraseIn
 }
 import support.util.{
-  sortUniqS, filterList, contains, escStr, initList, joinWith, lookupAssoc
+  allList, anyList, sortUniqS, filterList, contains, escStr, initList, joinWith,
+  lookupAssoc
 }
 import string.{split}
+import list.{filterMap}
 
 -- `dtopFor` over the effect domains [domains] a drive left (`doEffectDomains`).
 export
@@ -320,3 +323,77 @@ axisProblems schema name p = match lookupAxis name schema
     PSet _ => []
     _ => ["axis `\{name}` takes a set, not a pattern"]
   Some _ => []
+
+export
+namesNoArgument : EffParamTy -> Bool
+namesNoArgument (EPName _) = False
+namesNoArgument (EPProduct axes) = not (axisNamesArgument axes)
+namesNoArgument (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = True
+
+export
+wrongShape : Param -> EffParamTy -> Bool
+wrongShape (PProduct _) lit = isEPSet lit
+wrongShape (PSet _) lit = isEPProduct lit
+wrongShape _ lit = isEPSet lit || isEPProduct lit
+
+-- What an element of the domain [top] is, with one written out.
+export
+shapeOf : Param -> String
+shapeOf (PProduct _) = "axes; write them by name, as in `Host=\"example.com\"`"
+shapeOf (PSet _) = "sets of names; write one such as `{\"GET\"}`"
+shapeOf _ = "patterns; write one such as `\"example.com/*\"`"
+
+-- The domain a qualifier's literals are read in: its names' or its labels'
+-- (the first of [tops]), or without either the one the literals' shape gives.
+export
+qualifierDomainTop : List Param -> List EffParamTy -> Param
+qualifierDomainTop (top :: _) _ = top
+qualifierDomainTop [] lits = literalDomainTop lits
+
+-- An unlabelled literal is text (EFFECTS-SEMANTICS §4.1), so it is no term
+-- of a qualifier whose labels compare paths or program names.  Beside a
+-- binder's name it is read in the binder's domain, and is not refused here.
+export
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
+unlabelledBeside (_ :: _) _ _ = []
+unlabelledBeside [] top lits = match (
+  filterMap labelOf lits,
+  filterMap literalOf lits,
+)
+  (l :: _, s :: _) if orderKey top /= "" => [
+    "the literal \{escStr s} has no label, so it compares text, and `\{l}` compares another way; write `\{l} \{escStr s}`",
+  ]
+  _ => []
+  where
+    labelOf p = match p
+      EPIn l _ _ => Some l
+      _ => None
+    literalOf p = match p
+      EPLit s => Some s
+      _ => None
+
+-- The domain a qualifier that names no binder is written in, read from its
+-- literals' shape: a set is a Set domain's element, and anything else a
+-- Prefix pattern (a string's own domain). Product axes have no schema to
+-- read without a binder, so a Product literal needs one to name its label.
+literalDomainTop : List EffParamTy -> Param
+literalDomainTop lits = if allList isEPSet lits then PSet None else PPrefix None
+
+isEPSet : EffParamTy -> Bool
+isEPSet (EPSet _) = True
+isEPSet _ = False
+
+export
+isEPProduct : EffParamTy -> Bool
+isEPProduct (EPProduct _) = True
+isEPProduct _ = False
+
+export
+isEPName : EffParamTy -> Bool
+isEPName (EPName _) = True
+isEPName _ = False
+
+-- A written product one of whose axes names an argument.
+export
+axisNamesArgument : List (String, EffParamTy) -> Bool
+axisNamesArgument axes = anyList (a => isEPName (snd a)) axes

@@ -717,7 +717,7 @@ decParamAxis path node =
 decBinder : String -> SExp -> Result SexpError AuthBinder
 decBinder path node =
   map
-    ((n, d) => AuthBinder { abName = n, abDomain = d })
+    ((n, d) => AuthBinder { abName = n, abDomain = d, abBound = None })
     (pairOfSExp expectAtom expectAtom path node)
 
 authHeads : List (String, Int)

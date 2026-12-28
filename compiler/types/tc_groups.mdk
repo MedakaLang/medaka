@@ -47,6 +47,8 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   authCellsIn,
+  boundedCells,
+  boundsOf,
   oncePerVars,
   boundTyvarIds,
   cohApply,
@@ -112,7 +114,8 @@ import types.tc_diag.{
 }
 import types.route_key.{ifaceWordOf}
 import types.effect_authority.{
-  authvarId, authvarLevel, authvarName, isClosedLevel, Authority(..)
+  authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
+  Authority(..), Authvar
 }
 import types.tc_unify.{
   isPoisoned,
@@ -719,8 +722,20 @@ genBindingRestricted : DynCtx ->
   Mono ->
   Scheme
 genBindingRestricted dyn declared residual isValue force t
-  | isValue = generalizeBindingDeclared dyn declared residual force t
+  | isValue =
+    generalizeBindingDeclared
+      dyn
+      declared
+      (residual ++ boundsOf (ownBoundedCells dyn force t))
+      force
+      t
   | otherwise =
+    -- A binder of a binding with one type is a variable its uses solve, so the
+    -- bound its signature writes is owed where the binding lives, and the
+    -- variable carries none to assume.
+    let bounded = ownBoundedCells dyn force t
+    let stated = boundsOf bounded
+    each unboundAuthvar bounded
     keepOneType dyn force t
     -- a binding that turns out monomorphic after its scope kept residuals
     -- (a local pinned for dictionary forwarding) owes them where it lives
@@ -735,8 +750,17 @@ genBindingRestricted dyn declared residual isValue force t
           dyn.dcModule.mcCells.currentLevel.value
           r.arUpper
         wantAuthorityWith dyn.dcModule r.arExact r.arLower r.arUpper)
-      residual
+      (residual ++ stated)
     Forall [] [] [] [] force t
+
+-- The binders of the binding being closed that its signature writes a bound
+-- on.  A binder of an enclosing declaration that the type mentions is not one:
+-- it is older than the binding, and keeps its bound for the rest of that
+-- declaration's body.
+ownBoundedCells : DynCtx -> EffRow -> Mono -> List (Ref Authvar)
+ownBoundedCells dyn force t =
+  let current = dyn.dcModule.mcCells.currentLevel.value
+  filterList (cell => authvarLevel cell > current) (boundedCells force t)
 
 -- `genBindingRestricted` for a local binding of its own, [marks] opening its goals.
 export
