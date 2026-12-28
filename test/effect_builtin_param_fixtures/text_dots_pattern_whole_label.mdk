@@ -7,10 +7,12 @@ put : (k : String) -> <Store k, Stdout> Unit
 put k = println k
 under : (d : String @Store*) -> <Store d, Stdout> Unit
 under d = put d
-climbs _ = under "k/../x"
+climbs _ = under "k/x/.."
 dotEnd _ = under "k/."
 signedWhole : Unit -> <Store, Stdout> Unit
 signedWhole _ = under "k/../x"
 exact _ = put "k/../x"
 held _ = under "k/a..b"
+heldDots _ = under "k/../x"
+dotAfterDots _ = under "k/../."
 main = println "x"

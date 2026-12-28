@@ -1312,12 +1312,22 @@ test "a path refused under the bound its own text prints says why" =
     (
       "a `..` after a name",
       advises
-        (program "d/../x.db")
+        (program "d/x/..")
         [
-          "error: main.mdk:6:19: `main` reaches \"d/../x.db\" where only \"d/../x.db*\" is admitted; \{climbs}, so write the path without the `..`",
+          "error: main.mdk:6:19: `main` reaches \"d/x/..\" where only \"d/x/..*\" is admitted; \{climbs}, so write the path without the `..`",
         ]
         []
-        (program "x.db"),
+        (program "d/../x.db"),
+    ),
+    (
+      "a final `.` after a `..` the bound is written with",
+      advises
+        (program "d/../.")
+        [
+          "error: main.mdk:6:19: `main` reaches \"d/../.\" where only \"d/../.*\" is admitted; \{dots}, so end the path with a `/`",
+        ]
+        []
+        (program "d/../"),
     ),
     (
       "a final `.`",
@@ -1331,9 +1341,13 @@ test "a path refused under the bound its own text prints says why" =
     ),
     (
       "a `..` under a written bound",
-      checks (bounded "d/../x.db") [
-        "error: main.mdk:2:18: performs <FileRead \"d/../x.db\"> where only <FileRead \"d/../x.db*\"> is allowed; \{climbs}",
+      checks (bounded "d/x/..") [
+        "error: main.mdk:2:18: performs <FileRead \"d/x/..\"> where only <FileRead \"d/x/..*\"> is allowed; \{climbs}",
       ],
+    ),
+    (
+      "a `..` the bound is written with",
+      checks (bounded "d/../x.db") [],
     ),
     (
       "a final `.` under a written bound",

@@ -424,10 +424,14 @@ A `..` that follows a named component is not resolved. Whether `x/..` is the
 directory holding `x` depends on the file system: when `x` is a symlink it is
 the parent of the link's target, which can be anything. So an element whose
 normal form holds a `..` after a named component (`"a/../data/x"`,
-`"data/sub/../x"`, `"data/../*"`) *pops*, and a popping element lies within
-exactly two things: itself (another spelling with the same normal form) and the
-whole domain. It is never within a narrower bound, and nothing narrower is
-within it but its own spelling. Then, for elements that do not pop:
+`"data/sub/../x"`, `"data/../*"`) *pops*. A popping element is never within
+one that does not pop, nor one of those within it: `"x"` and `"data/../x"` are
+two elements, and neither holds the other. Two popping elements are compared
+by the rule below with nothing resolved, each `..` a component like any other,
+and no `..` may follow the pattern's directory: `"data/../x"` and
+`"data/../sub/*"` are within `"data/../*"`, the pattern written with the same
+`..`, and `"data/../sub/../x"` is not. A popping element is within the whole
+domain, as every element is. For two elements that do not pop, or two that do:
 
 ```
 p₁ ⊑ p₂   iff   p₂ = ⊤,  or  p₂ is `*`,
@@ -1314,7 +1318,8 @@ a text label's type (`Db "a/*"` for
 and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
 match of an instance head or a given alike). A pattern-ranging variable
 (`d : String @Store*`) is solved to the least pattern that holds its values in
-both orders, which for `"k/../x"` is the whole label. The row then prints the
+both orders, which for `"k/x/.."` is the whole label (`"k/../x"` has one,
+`"k/../x*"`, written with the same `..`). The row then prints the
 label bare, so `check` says which text widened it and why
 (`W-AUTHORITY-WHOLE-LABEL`): at the text, in a binding with no signature or a
 test's body, and in the help of a refusal of the whole label, as for a text

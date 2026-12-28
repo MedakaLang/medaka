@@ -35,13 +35,14 @@ test "a path label's order compares canonical paths" = expectAll [
 
 -- a symlink can make `x/..` any directory, so a `..` after a named component
 -- is never resolved
-test "a path that pops a named component is within only itself and the top" = expectAll
+test "a path that pops a named component is within no element that does not, nor one of those within it" = expectAll
   [
     expectFalse (dsub (PPath (Some "a/../data/x")) (PPath (Some "data/*"))),
     expectFalse (dsub (PPath (Some "data/sub/../x")) (PPath (Some "data/*"))),
     expectFalse (dsub (PPath (Some "data/../*")) (PPath (Some "./*"))),
     expectFalse (dsub (PPath (Some "x")) (PPath (Some "data/../x"))),
-    expectFalse (dsub (PPath (Some "data/../x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "data/x")) (PPath (Some "data/../*"))),
     expectTrue (dsub (PPath (Some "a/../data/x")) (PPath (Some "a/../data/x"))),
     expectTrue
       (dsub (PPath (Some "a/./../data/x")) (PPath (Some "a/../data/x"))),
@@ -53,14 +54,112 @@ test "a path that pops a named component is within only itself and the top" = ex
       (drender (extendParam (PPath (Some "./a//../data/")))),
   ]
 
+-- Comparing two spellings resolves nothing, so a pattern written with a `..`
+-- holds what its own directory's spelling begins, as the runtime reads it.
+test "a popping path is within a pattern whose directory its spelling begins with, when no `..` follows" = expectAll
+  [
+    expectTrue (dsub (PPath (Some "data/../x")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (PPath (Some "data/./../x")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (PPath (Some "data/../sub/x")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (PPath (Some "data/..")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (PPath (Some "data/../ab")) (PPath (Some "data/../a*"))),
+    expectFalse (dsub (PPath (Some "data/../b")) (PPath (Some "data/../a*"))),
+    expectFalse
+      (dsub (PPath (Some "data/../a/../x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "data/../../x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "/data/../x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "other/../x")) (PPath (Some "data/../*"))),
+    expectFalse (dsub (PPath (Some "data/../*")) (PPath (Some "data/../x"))),
+    expectTrue (dsub (PPath (Some "data/../sub/*")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (PPath (Some "data/../ab*")) (PPath (Some "data/../a*"))),
+    expectFalse
+      (dsub (PPath (Some "data/../*")) (PPath (Some "data/../sub/*"))),
+    expectFalse
+      (dsub (PPath (Some "data/../sub/../*")) (PPath (Some "data/../*"))),
+    expectTrue (dsub (program "./sub/../bin/tool") (program "./sub/../bin/*")),
+    expectFalse
+      (dsub (program "./sub/../bin/../tool") (program "./sub/../bin/*")),
+    expectEqual
+      [" \"data/../*\""]
+      (map
+        drender
+        (dantichain [PPath (Some "data/../x"), PPath (Some "data/../*")])),
+    expectEqual
+      " \"data/../*\""
+      (drender (djoin (PPath (Some "data/../x")) (PPath (Some "data/../y")))),
+  ]
+
 test "a refused path that its bound's text begins has a reason, and any other none" = expectAll
   [
     expectEqual
       (Some ClimbsOut)
-      (pathRefusal (PPath (Some "d/../x")) (PPath (Some "d/../x*"))),
+      (pathRefusal (PPath (Some "d/../a/../x")) (PPath (Some "d/../*"))),
     expectEqual
       (Some ClimbsOut)
-      (pathRefusal (PProgram (Some "/a/../sh")) (PProgram (Some "/a/../sh*"))),
+      (pathRefusal
+        (PProgram (Some "/a/../b/../sh"))
+        (PProgram (Some "/a/../*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "d/../x")) (PPath (Some "d/../x*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "d/../*")) (PPath (Some "d/../sub/*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "e/../a")) (PPath (Some "d/../a*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "x")) (PPath (Some "d/../*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "d/../s2/x")) (PPath (Some "d/../s1/*"))),
+    expectEqual
+      (Some (FinalDots "."))
+      (pathRefusal (PPath (Some "d/../.")) (PPath (Some "d/../.*"))),
+    expectEqual
+      (Some (FinalDots "."))
+      (pathRefusal (PPrefix (Some "k/../.")) (PPath (Some "k/../.*"))),
+    expectEqual
+      (Some (FinalDots "."))
+      (pathRefusal
+        (PPrefix (Some "https://a.com/b/."))
+        (PPath (Some "https://a.com/b/.*"))),
+    expectEqual
+      (Some (FinalDots ".."))
+      (pathRefusal (PPath (Some "../..")) (PPath (Some "../*"))),
+    expectEqual
+      (Some (FinalDots ".."))
+      (pathRefusal (PPath (Some "/..")) (PPath (Some "/..*"))),
+    expectEqual
+      (Some (FinalDots ".."))
+      (pathRefusal (PPrefix (Some "/../..")) (PPath (Some "/../..*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "x/y/.")) (PPath (Some "x/y/.h*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "d/../..")) (PPath (Some "d/../*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "d/../s/..")) (PPath (Some "d/../s*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "d/../s/..")) (PPath (Some "d/../s"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "d/../s/..")) (PPath (Some "d/../s/..*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal
+        (PProgram (Some "./a/../bin/.."))
+        (PProgram (Some "./a/../bin/*"))),
     expectEqual
       (Some (FinalDots "."))
       (pathRefusal (PPath (Some "x/.")) (PPath (Some "x/.*"))),

@@ -1,0 +1,32 @@
+-- A pattern written with a `..` holds only paths spelled with its directory
+-- and no `..` after it: a second `..`, another directory's `..`, a path with
+-- none, and a name its stem does not begin are each outside it ⇒ REJECT.
+again : Unit -> <FileRead "cfg/../*"> Result String String
+again () = readFile "cfg/../a/../x"
+
+other : Unit -> <FileRead "cfg/../*"> Result String String
+other () = readFile "etc/../x"
+
+plain : Unit -> <FileRead "cfg/../*"> Result String String
+plain () = readFile "x"
+
+wider : String -> <FileRead "cfg/../sub/*"> Result String String
+wider name = readFile ("cfg/../" ++ name)
+
+stem : Unit -> <FileRead "cfg/../a*"> Result String String
+stem () = readFile "cfg/../b"
+
+tool : Unit -> <Exec "./sub/../bin/*"> Result String (Int, String, String)
+tool () = runCommand "./sub/../bin/../tool" []
+
+final : Unit -> <FileRead "cfg/../*"> Result String String
+final () = readFile "cfg/../.."
+
+sibling : Unit -> <FileRead "cfg/../s1/*"> Result String String
+sibling () = readFile "cfg/../s2/x"
+
+oneHeld : Bool -> <Exec "./s/../bin/*", Exec "zz/*"> Result String (Int, String, String)
+oneHeld c = runCommand (if c then "./s/../bin/t" else "ls") []
+
+main : <IO> Unit
+main = println "should not typecheck"

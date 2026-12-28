@@ -642,7 +642,7 @@ atEdge = stopsIn 0
 
 -- Where a value read through a bound of normal forms may stop: at an edge
 -- (`"a/"`), on a `.` (`"a/."`) or in a name.  One that stops on a `..` either
--- pops, and is within no bound but its own spelling, or is a parent directory
+-- pops, and is within no bound of normal forms, or is a parent directory
 -- (`".."` within `"../*"`), which a text extends only after a `/`
 -- (`unspelledParam`).
 boundStops : Stops
