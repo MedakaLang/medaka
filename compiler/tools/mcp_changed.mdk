@@ -15,8 +15,12 @@
 -- and counted elsewhere, since a change does not make the warnings of a file it leaves
 -- as it was.
 
-import driver.diagnostics.{diagIsError}
-import driver.loader.{importSpellings, readDeps}
+import driver.diagnostic_value.{Diag(..), diagIdText}
+import driver.diagnostics.{diagIsError, loadErrorDiag}
+import driver.loader.{
+  importSpellings, packageFaultsOf, readDeps, targetSearchRoots
+}
+import frontend.ast.{Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import json.{Json(..), jArray, jObject}
@@ -29,8 +33,9 @@ import string.{
 import support.path.{baseOf, canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly, joinWith}
 import tools.agent_symbols.{
-  Coverage(..), Session, Source(..), coverageOf, isCurrent, openSnapshot,
-  pathInSnapshot, projectSources, rootOf, secondPaths, snapshotRoot, sourceText
+  Coverage(..), Session, Snapshot, Source(..), coverageOf, isCurrent,
+  openSnapshot, pathInSnapshot, projectSources, rootOf, secondPaths,
+  snapshotRoot, sourceText
 }
 import tools.change_check.{
   ScopeCheck(..), Toolchain(..), checkScope, declaresMain, packageReaders,
@@ -53,7 +58,8 @@ changedFiles dir since = map (change => change.chFiles) (changedSince dir since)
 -- its project, so a change to one is a change to them all, and with it gone the
 -- files it held are another project's or programs of their own.  [chReached]
 -- are those among them that do not differ and are judged as if they did, each
--- with why (`manifestsReaching`).  [chAdded] are
+-- with why (`manifestsReaching`), and those git ignores, which no commit holds
+-- to compare with.  [chAdded] are
 -- the manifests among them that are new: one takes the files under it out of
 -- the project above.  [chFreed] are the files under the directory of one that
 -- is gone.
@@ -187,15 +193,36 @@ changedSince dir since =
     let inside =
       flatMap manifestsInside (flatMap (reposWithin mostNested) submodules)
     let from = Since { snHome = above, snRev = since }
+    -- A manifest git ignores is in no commit, so git does not say whether it
+    -- differs, and it is judged as if it did: its package can be another
+    -- one, under another name, to the manifests that depend on it.
+    ignoredBelow <- gitNames dir ignoredManifests
+    let unknown =
+      unique
+        (sort
+          (filter
+              (path => isManifest path && fileExists path)
+              (map under ignoredBelow)
+            ++ filter isIgnored governing))
     reaching <- manifestsReaching
       dir
       from
       inside
       held
-      (unique (sort (packages ++ edited)))
+      (unique (sort (packages ++ edited ++ map dirAt unknown)))
     -- Every file of a repository of its own that differs is taken as changed,
     -- and so is every manifest in it.
-    let naming = withThoseIn reaching (flatMap manifestsInside within)
+    let named = withThoseIn reaching (flatMap manifestsInside within)
+    let naming =
+      named
+        ++ map
+          (manifest => (
+            manifest,
+            "git ignores it, so whether it differs from \{since} is not known",
+          ))
+          (filter
+            (manifest => not (any (pair => fst pair == manifest) named))
+            unknown)
     -- A file of the project above the directory can import through such a
     -- path as well as one under it.
     let project = if isEmpty names then None else projectAbove dir
@@ -207,7 +234,9 @@ changedSince dir since =
       Some (up, below) =>
         path => option path under (stripPrefix "\{up}/\{below}/" path)
       None => identity
-    let differs = filter isManifest paths ++ governing
+    let differs =
+      filter isManifest paths
+        ++ filter (manifest => not (any (== manifest) unknown)) governing
     let counted = unique (sort (filter isManifest paths ++ map fst naming))
     Ok Change {
       chFiles = filter fileExists (filter (endsWith ".mdk") paths),
@@ -458,6 +487,18 @@ sourcesIn dir = do
 
 inDotDirectory : String -> Bool
 inDotDirectory path = any (startsWith ".") (split "/" path)
+
+-- The `.mdk` files git lists under [root] in a directory whose name starts
+-- with a dot.
+dotSources : String -> <IO> List String
+dotSources root = match gitNames root (listedNames ++ ["--", "*.mdk"])
+  Ok names =>
+    filter
+      fileExists
+      (map
+        (name => if root == "." then name else "\{root}/\{name}")
+        (filter inDotDirectory names))
+  Err _ => []
 
 -- The files of [sources] whose imports write one of [names] as a segment of a
 -- module's name.
@@ -861,6 +902,25 @@ listedManifests = [
   "medaka.toml", "*/medaka.toml"
 ]
 
+-- The manifests under the directory git is run in that it ignores by their
+-- own name.  A directory git ignores is listed as itself and not entered, so a
+-- manifest inside one is not among them.
+ignoredManifests : List String
+ignoredManifests = [
+  "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
+  "-z", "--", "medaka.toml", "*/medaka.toml"
+]
+
+-- Whether git ignores the manifest at [manifest].
+isIgnored : String -> <IO> Bool
+isIgnored manifest =
+  match (gitNames (dirAt manifest) [
+    "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
+    "medaka.toml"
+  ])
+    Ok (_ :: _) => True
+    _ => False
+
 -- [path] as the system resolves it, as far as it exists: a directory that is
 -- gone is still under the directory its path led to, with every link before
 -- it followed.
@@ -983,8 +1043,8 @@ reachedBy changed link =
   if isEmpty through then [] else [(link, unique (sort through))]
 
 -- The manifest above [dir] that governs it, when it differs from [since], is new
--- or is gone.  The nearest decides: one further up is another project's, and with
--- a manifest in [dir] itself none above governs it.
+-- or is gone, or git ignores it.  The nearest decides: one further up is another
+-- project's, and with a manifest in [dir] itself none above governs it.
 manifestAbove : String -> String -> <IO> List String
 manifestAbove dir since =
   if fileExists "\{dir}/medaka.toml" then
@@ -1009,7 +1069,8 @@ nearestAbove since up levels =
       "ls-files", "--others", "--exclude-standard", "-z", "--", "medaka.toml"
     ]
     match (differs, untracked)
-      (Ok [], Ok []) if fileExists manifest => []
+      (Ok [], Ok []) if fileExists manifest =>
+        if isIgnored manifest then [manifest] else []
       (Ok [], Ok []) => nearestAbove since (dirAbove up) (levels - 1)
       (Ok _, Ok _) => [manifest]
       _ => []
@@ -1201,8 +1262,11 @@ checkWithDependents session toolchain limit within dir change =
   let holds held file =
     isUnder held file || held == "." || held == ".." || endsWith "/.." held
   let governed = hmNew ()
+  let wholes = Ref []
   let govern =
     root =>
+      if isNone (hmGet (canonicalOrSelf root) governed) then
+        wholes := root :: !wholes
       hmSet (canonicalOrSelf root) () governed
       if isNone (hmGet root roots) then
         order := root :: !order
@@ -1236,6 +1300,19 @@ checkWithDependents session toolchain limit within dir change =
               standAlone file)
           change.chFreed)
     manifests
+  -- A project's walk enters no directory whose name starts with a dot.  A
+  -- program in one is checked under the manifest above it all the same, so it
+  -- is a changed file of a project whose manifest changed: the project's check
+  -- does not hold it, and it is checked alone.
+  each
+    (root =>
+      each
+        (file =>
+          if canonicalOrSelf (rootOf stdlibDir file)
+            == canonicalOrSelf root then
+            changedIn root file)
+        (dotSources root))
+    (reverse !wholes)
   -- The projects whose manifest is taken as changed, with why.
   let taken = hmNew ()
   each
@@ -1263,19 +1340,35 @@ checkWithDependents session toolchain limit within dir change =
     (root => hmSet (canonicalOrSelf root) () reached)
     (changedRoots ++ goneRoots)
   -- A project that reads a changed one has its files that import the changed
-  -- package checked as well.  The projects looked at are the working directory's
-  -- and the one each changed project lies inside.
+  -- package checked as well.  The projects looked at are the working
+  -- directory's, the one each changed project lies inside, and those of the
+  -- manifests git lists under [dir].
+  let below =
+    if isEmpty changedRoots && isEmpty goneRoots then
+      []
+    else match gitNames dir listedManifests
+      Ok listed =>
+        map
+          (name => dirAt (if dir == "." then name else "\{dir}/\{name}"))
+          listed
+      Err _ => []
   let around = hmNew ()
   let readingRoots = Ref []
   let partial = Ref []
+  -- A project that reads a reached package is read to find the files that
+  -- import it, which takes the time a check of it would.  Of the projects
+  -- found by their manifests under [dir], one the call's seconds do not reach
+  -- is named, and not read.
+  let late = Ref []
   each
-    (place =>
+    ((place, bounded) =>
       let home = rootOf stdlibDir place
       let real = canonicalOrSelf home
       if isNone (hmGet real around) && isProject stdlibDir home then
         hmSet real Reading { rdPackages = [], rdFiles = [] } around
         match reachingPackages home reached
           [] => ()
+          _ if bounded && not (mayStart ()) => late := home :: !late
           packages =>
             let snap = openSnapshot session stdlibDir home
             match packageReaders snap packages
@@ -1293,28 +1386,72 @@ checkWithDependents session toolchain limit within dir change =
                   around
                 if isNone (hmGet real changed) then
                   readingRoots := home :: !readingRoots)
-    ("." :: map dirAbove (changedRoots ++ goneRoots))
-  let reports =
+    (map
+        (place => (place, False))
+        ("." :: map dirAbove (changedRoots ++ goneRoots))
+      ++ map (place => (place, True)) below)
+  let lateLines = match reverse !late
+    [] => []
+    homes => [
+      "INCOMPLETE: these projects depend on a package the change reaches and were NOT read, so their files that import it were not checked, the \{intToString (optionOr 0 within)} seconds of the call being over (`seconds` gives it more): \{joinWith ", " (take mostNamed homes)}\{if length homes > mostNamed then " and \{intToString (length homes - mostNamed)} more" else ""}",
+    ]
+  let parts =
     map
       (root =>
-        projectReport
-          session
-          toolchain
-          limit
-          (within, mayStart)
-          root
-          (optionOr
-            Reading { rdPackages = [], rdFiles = [] }
-            (hmGet (canonicalOrSelf root) around))
-          (if isNone (hmGet (canonicalOrSelf root) governed) then
+        let real = canonicalOrSelf root
+        let reading =
+          optionOr Reading { rdPackages = [], rdFiles = [] } (hmGet real around)
+        let extent =
+          if isNone (hmGet real governed) then
             InPart
           else
-            option
-              ManifestDiffers
-              TakenAsChanged
-              (hmGet (canonicalOrSelf root) taken))
-          (reverse (optionOr [] (hmGet root roots))))
+            option ManifestDiffers TakenAsChanged (hmGet real taken)
+        let part =
+          partCheck
+            session
+            toolchain
+            limit
+            mayStart
+            root
+            reading
+            extent
+            (reverse (optionOr [] (hmGet root roots)))
+        (real, reading, extent, part))
       (changedRoots ++ reverse !readingRoots)
+  -- One mistake is told once.  A part reports an error of a file of another
+  -- project it reads, which that project's part reports as well: it is told
+  -- under the project its file is in when that part has it, and under the
+  -- first part that has it otherwise.
+  let tellers = hmNew ()
+  let errorsOf part = filter (f => diagIsError f.fdDiag) part.pkScope.skFindings
+  each
+    ((real, _, _, part) =>
+      each
+        (f =>
+          if canonicalOrSelf (rootOf stdlibDir f.fdFile) == real then
+            hmSet (errorMark f) real tellers)
+        (errorsOf part))
+    parts
+  each
+    ((real, _, _, part) =>
+      each
+        (f =>
+          let mark = errorMark f
+          if isNone (hmGet mark tellers) then hmSet mark real tellers)
+        (errorsOf part))
+    parts
+  let reports =
+    map
+      ((real, reading, extent, part) =>
+        projectReport
+          toolchain
+          within
+          reading
+          extent
+          (f =>
+            diagIsError f.fdDiag && hmGet (errorMark f) tellers /= Some real)
+          part)
+      parts
   let several = length reports > 1
   Changed {
     cdFiles = flatMap (r => r.prFiles) reports,
@@ -1324,6 +1461,7 @@ checkWithDependents session toolchain limit within dir change =
         ++ importerLines
         ++ readerLines
         ++ reverse !partial
+        ++ lateLines
         ++ flatMap
           (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
           reports,
@@ -1406,22 +1544,61 @@ data ProjectReport = ProjectReport {
   prOutside : List String,
 }
 
-projectReport : Session ->
+-- What the check of a project's part found, before it is worded
+-- (`projectReport`): the snapshot, the files asked for that it holds and
+-- those it does not, the other files of a project whose manifest changed,
+-- the files that import a reached package, and the check of them all.
+data PartCheck = PartCheck {
+  pkSnap : Snapshot,
+  pkHeld : List String,
+  pkOutside : List String,
+  pkUnder : List String,
+  pkImporting : List String,
+  pkScope : ScopeCheck,
+}
+
+isWhole : Whole -> Bool
+isWhole InPart = False
+isWhole (ManifestDiffers | TakenAsChanged _) = True
+
+-- What marks one error among those of several parts: its file, whatever
+-- path a part reads it through, its range, its code and what it says.  Two
+-- faults of one manifest have no range and one code, and differ in what
+-- they say.
+errorMark : Finding -> <IO> String
+errorMark f =
+  let (Diag _ code said loc _ _ _) = f.fdDiag
+  let at = match loc
+    Some (Loc _ sl sc el ec) => "\{sl}:\{sc}:\{el}:\{ec}"
+    None => "-"
+  "\{canonicalOrSelf f.fdFile}\t\{at}\t\{diagIdText code}\t\{manifestsByPlace said}"
+
+-- [text] with each word that names a manifest by a path naming it by the
+-- place it is at, so one fault is said the same way from each project that
+-- reads the manifest.
+export
+manifestsByPlace : String -> <IO> String
+manifestsByPlace text =
+  join
+    " "
+    (map
+      (word => match splitOnce "medaka.toml" word
+        Some (before, after) =>
+          "\{canonicalOrSelf "\{before}medaka.toml"}\{after}"
+        None => word)
+      (split " " text))
+
+partCheck : Session ->
   Toolchain ->
   Int ->
-  (Option Int, Unit -> <IO> Bool) ->
+  (Unit -> <IO> Bool) ->
   String ->
   Reading ->
   Whole ->
   List String ->
-  <IO> ProjectReport
-projectReport session toolchain limit (within, mayStart) root reading extent files =
-  let manifestChanged = match extent
-    InPart => False
-    _ => True
-  let asWhole = match extent
-    TakenAsChanged _ => "taken as changed"
-    _ => "whose `medaka.toml` changed"
+  <IO> PartCheck
+partCheck session toolchain limit mayStart root reading extent files =
+  let manifestChanged = isWhole extent
   let stdlibDir = toolchain.tcStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr root (head files))
   let held = filterMap (pathInSnapshot snap) files
@@ -1444,7 +1621,51 @@ projectReport session toolchain limit (within, mayStart) root reading extent fil
   let importing = filter fresh reading.rdFiles
   let subjects = held ++ underManifest ++ importing
   let scoped = checkScope toolchain snap limit mayStart subjects
-  let check = { scoped | skFindings = withImportHints snap scoped.skFindings }
+  -- A check of a file reports what is wrong with the manifest above it.  A
+  -- project with no file to check, here or alone, has no such check, so the
+  -- manifest is judged as a load of a file there would judge it.
+  let manifestFaults =
+    if manifestChanged && isEmpty subjects && isEmpty outside then
+      faultsOfManifest stdlibDir "\{root}/medaka.toml"
+    else
+      []
+  PartCheck {
+    pkSnap = snap,
+    pkHeld = held,
+    pkOutside = outside,
+    pkUnder = underManifest,
+    pkImporting = importing,
+    pkScope = { scoped |
+      skFindings = withImportHints snap (manifestFaults ++ scoped.skFindings),
+    },
+  }
+
+-- [part] worded.  [toldElsewhere] says of a finding whether another part
+-- tells it: it is left out here, and counted there.
+projectReport : Toolchain ->
+  Option Int ->
+  Reading ->
+  Whole ->
+  (Finding -> <IO> Bool) ->
+  PartCheck ->
+  <IO> ProjectReport
+projectReport toolchain within reading extent toldElsewhere part =
+  let manifestChanged = isWhole extent
+  let asWhole = match extent
+    TakenAsChanged _ => "taken as changed"
+    _ => "whose `medaka.toml` changed"
+  let stdlibDir = toolchain.tcStdlibDir
+  let snap = part.pkSnap
+  let held = part.pkHeld
+  let outside = part.pkOutside
+  let underManifest = part.pkUnder
+  let importing = part.pkImporting
+  let subjects = held ++ underManifest ++ importing
+  let scope = part.pkScope
+  let repeated = filter toldElsewhere scope.skFindings
+  let check = { scope |
+    skFindings = filter (f => not (toldElsewhere f)) scope.skFindings,
+  }
   let asked = hmNew ()
   each (p => hmSet p () asked) held
   let isAsked f = isSome (hmGet f.fdFile asked)
@@ -1562,6 +1783,11 @@ projectReport session toolchain limit (within, mayStart) root reading extent fil
           elsewhere
         ++ (headline
           :: flatMap fileLines (items "files" (jObject [("files", entries)])))
+        ++ (match mistakes repeated
+          0 => []
+          n => [
+            "\{counted n "error"} in a file of another project \{isOrAre n} told under the project that tells \{themOrIt n}, and not counted here.",
+          ])
         ++ (if leftOut == 0 then
           []
         else
@@ -1612,6 +1838,16 @@ projectReport session toolchain limit (within, mayStart) root reading extent fil
     prOutside = outside,
   }
 
+-- What a load of a file beside the manifest at [manifest] finds wrong with the
+-- packages of its project.
+faultsOfManifest : String -> String -> <IO> List Finding
+faultsOfManifest stdlibDir manifest =
+  match packageFaultsOf manifest (targetSearchRoots stdlibDir manifest)
+    Some fault =>
+      let (file, _, diag) = loadErrorDiag (Some stdlibDir) "" manifest fault
+      [Finding { fdFile = file, fdDiag = diag }]
+    None => []
+
 -- "a package the change reaches (`d`)", of one or several: the package may be
 -- the changed project or one that depends on it.
 reachedPackages : List String -> String
@@ -1622,6 +1858,10 @@ reachedPackages several =
 themOrIt : Int -> String
 themOrIt 1 = "it"
 themOrIt _ = "them"
+
+isOrAre : Int -> String
+isOrAre 1 = "is"
+isOrAre _ = "are"
 
 wasOrWere : Int -> String
 wasOrWere 1 = "was"
