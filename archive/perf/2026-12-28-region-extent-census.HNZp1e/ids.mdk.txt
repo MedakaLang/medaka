@@ -1,0 +1,33 @@
+-- Print the ids of the functions whose decoded name is one of the arguments.
+--   ./medaka run --policy scripts/agent/read.toml ids.mdk NAMES name...
+
+import fs.{readLines}
+import hex.{decodeString}
+import io.{eprintln}
+import regex as R
+import string.{join, split, words}
+
+demangle modRe sym =
+  let parts = map (p => resultOr p (decodeString p)) (split "." sym)
+  let shown = join "." (filter (p => p /= "@mdk" && p /= "user") parts)
+  R.replaceAllWith
+    modRe
+    (m => match decodeString (String.sliceClamped 1 (String.length m.text - 2) m.text)
+      Ok name => name ++ "."
+      Err _ => m.text)
+    shown
+
+main =
+  match args ()
+    names :: wanted =>
+      let modRe = R.compileOrPanic r"m(?:[0-9a-f][0-9a-f])+__"
+      each
+        (line => match words line
+          [id, sym] =>
+            let name = demangle modRe sym
+            if any (== name) wanted then println "\{id} \{name}" else ()
+          _ => ())
+        (resultOr [] (readLines names))
+    _ =>
+      eprintln "usage: ids.mdk NAMES name..."
+      exit 2

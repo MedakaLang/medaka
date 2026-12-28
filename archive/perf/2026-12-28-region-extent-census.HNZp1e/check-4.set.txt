@@ -1,0 +1,12 @@
+== the written set of regions (MEDAKA_SRC_SCOPES)
+outer  regions 1,815  allocated inside 9132.0 MiB (81.2% of born)  placed 7759.2 MiB (69.0%)  copied 1372.8 MiB (12.2%)
+    arena 1K-4K               2 regions        0.0 MiB  placed 89.5%
+    arena 4K-16K              7 regions        0.1 MiB  placed 82.6%
+    arena 16K-64K            62 regions        2.5 MiB  placed 80.6%
+    arena 64K-256K          239 regions       34.8 MiB  placed 81.0%
+    arena 256K-1M           505 regions      290.0 MiB  placed 82.8%
+    arena 1M-4M             462 regions      960.1 MiB  placed 83.8%
+    arena 4M-16M            407 regions     3220.1 MiB  placed 84.8%
+    arena 16M-64M           122 regions     3526.0 MiB  placed 85.3%
+    arena 64M-256M            9 regions     1098.4 MiB  placed 86.1%
+inner  regions 0  allocated inside 0.0 MiB (0.0% of born)  placed 0.0 MiB (0.0%)  copied 0.0 MiB (0.0%)

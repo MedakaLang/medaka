@@ -1,0 +1,457 @@
+== totals
+born            737,126,156 cells  25499.7 MiB
+freed           713,083,926 cells  24746.5 MiB (97.0% of born bytes)
+hosted          713,083,926 cells  24746.5 MiB (97.0%)
+freed, no host  0 cells 0.0 MiB
+never freed     24,042,230 cells  753.2 MiB (3.0%)
+
+== cells LLVM already deletes at -O2 (taken off level 0 below where marked)
+deleted bytes 1421.0 MiB (5.6% of born); cells deleted but not found at level 0: 2,064,055
+
+== by region size (bytes one activation hosts); shares are of bytes born
+size         regions       MiB  %born   cum%  -O2del | of the class:   ref%  arr% | level      0     1     2     3    4+
+<1K      197,008,132   12583.0   49.3   49.3  1419.9 |                  2.6   0.0 |         29.6  38.8  16.1   7.2   8.2
+1K-4K      1,212,617    2074.8    8.1   57.5     0.9 |                 24.0   0.0 |          5.8  23.2  11.6  11.4  48.0
+4K-16K       178,638    1197.4    4.7   62.2     0.2 |                 28.1   0.0 |          5.1  25.2  11.9   8.7  49.2
+16K-64K       29,001     853.1    3.3   65.5     0.0 |                 20.1   0.1 |          4.0  27.6  16.5  11.4  40.5
+64K-256K       9,335    1050.2    4.1   69.6     0.0 |                 15.8   0.7 |          4.2  39.4   9.2  12.0  35.2
+256K-1M        3,119    1254.1    4.9   74.6     0.0 |                  6.8   1.8 |         20.3   6.4  18.3  24.7  30.2
+1M-4M            325     567.1    2.2   76.8     0.0 |                  9.9   5.3 |          2.9  16.3  24.8  21.7  34.4
+4M-16M            60     427.7    1.7   78.5     0.0 |                  7.1   6.4 |          3.9  16.3  17.0  17.9  44.9
+16M-64M           37    1160.0    4.5   83.0     0.0 |                 14.8   0.0 |          1.2   7.0   9.0   7.8  75.1
+64M-256M           5     664.7    2.6   85.6     0.0 |                 27.2   1.7 |          0.0   0.0   0.3   0.1  99.5
+256M-1G            5    2914.3   11.4   97.0     0.0 |                 28.6   0.0 |         13.6   7.4   5.0   5.7  68.3
+>=1G               0       0.0    0.0   97.0     0.0 |                    -     - |            -     -     -     -     -
+
+== what a rule could place, by the largest region it accepts (% of bytes born)
+unflagged = never the content of a Ref or array, nor reachable from one
+regions           all  unflagged  unfl lvl 0  lvl 0 -O2del  unfl lvl 1  unfl lvl 2+
+<= <1K           49.3       48.1        14.6           9.0        18.9         14.6
+<= 4K-16K        62.2       57.6        15.3           9.7        21.7         20.6
+<= 64K-256K      69.6       63.7        15.6          10.0        23.8         24.4
+<= 256K-1M       74.6       68.2        16.6          11.0        24.1         27.6
+<= 1M-4M         76.8       70.1        16.6          11.1        24.4         29.1
+<= 4M-16M        78.5       71.6        16.7          11.1        24.6         30.2
+<= 16M-64M       83.0       75.4        16.8          11.2        25.0         33.7
+<= 64M-256M      85.6       77.3        16.8          11.2        25.0         35.6
+<= >=1G          97.0       85.5        18.3          12.7        25.8         41.3
+
+== by kind, regions up to 1M-4M and all regions (% of bytes born)
+atomic          10.6    14.4      54,615,470 cells
+ref              0.4     0.4       6,130,061 cells
+tuple           10.7    11.0      91,754,031 cells
+pap              0.6     0.6       3,649,702 cells
+closure          7.3     7.3      50,175,374 cells
+array            0.9     1.0       1,185,753 cells
+cons            19.3    25.2     210,382,069 cells
+some             3.1     3.2      52,962,382 cells
+ok_err           0.2     0.2       2,860,592 cells
+constructor     23.6    33.8     239,368,492 cells
+
+== span: bytes the host allocated in all, against what it hosted (% of the class)
+size         same      x4     x16     x64   x256+
+<1K          71.5    17.4     7.7     2.1     1.3
+1K-4K        25.3    44.5    19.4     6.4     4.4
+4K-16K       28.3    35.5    27.9     5.7     2.6
+16K-64K      26.8    46.3    19.1     3.4     4.5
+64K-256K     31.7    54.7     9.7     1.8     2.2
+256K-1M      46.5    31.6    16.3     4.9     0.7
+1M-4M        25.9    44.5    20.7     8.0     1.0
+4M-16M       45.4    18.1    24.3    12.2     0.0
+16M-64M      21.4    49.5    27.3     1.9     0.0
+64M-256M      0.0    34.9    65.1     0.0     0.0
+256M-1G       0.0   100.0     0.0     0.0     0.0
+
+== hosts of regions <1K to 1K-4K: small (14657.8 MiB, 57.5% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    304.4    1.2  4,804,739       0.1       110    0.0    0.0  collect$$6$lb
+    287.5    1.1    208,666       1.4         6   15.9    0.0  backend.llvm_text_coverage.checkedCallWithConvention
+    270.3    1.1  4,736,063       0.1        25   75.3    0.9  ir.core_walk.mapChildrenScoped
+    223.2    0.9  1,635,730       0.1         1  100.0    0.0  hex.encodeAs
+    195.3    0.8  3,094,069       0.1         0    0.0    0.0  $specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|
+    178.3    0.7  5,842,333       0.0         0  100.0    0.0  impl.zZtypes_2e_registry_2e_RegKey.compare
+    173.5    0.7    935,122       0.2        16   16.4    0.1  ir.core_walk.scopedArm
+    157.4    0.6  5,156,543       0.0         0  100.0    0.0  support.util.lenKey
+    152.7    0.6  5,005,277       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_TabKey.compare
+    151.3    0.6  1,979,233       0.1         0    0.0    0.0  $worker$frontend.parse_engine.orElse
+    150.4    0.6    496,011       0.3         4   11.6    0.1  types.tc_infer.infer
+    146.2    0.6  4,789,101       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ns.compare
+    140.0    0.5  4,587,967       0.0         0  100.0    0.0  ir.core_walk.rewriteExpr
+    138.1    0.5  1,416,135       0.1         2    0.0    0.0  ir.core_walk.bindPats
+    135.6    0.5    609,537       0.2        48    0.0    0.1  ir.core_walk.scopedClause
+    131.2    0.5  2,418,796       0.1         0   56.3    0.0  frontend.ast.tyConIdsConflict
+    127.5    0.5    681,679       0.2         0   48.9    0.0  types.registry.regKeyRender
+    127.4    0.5    633,024       0.2        24   14.3    2.0  ir.core_walk.scopedStmts
+    126.1    0.5    249,519       0.5      1204    0.0   55.2  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    115.2    0.5  1,210,102       0.1         0    0.0    0.0  support.symbol_encoding.encodePair
+    109.2    0.4  3,578,392       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_IdentOrigin.eq
+    106.6    0.4    628,787       0.2      5425   79.2    0.0  backend.llvm_text_coverage.scan
+    105.3    0.4    681,685       0.2         0    0.0    0.0  types.registry.identKey
+    100.6    0.4  3,295,483       0.0         0  100.0    0.0  impl.zZbackend_2e_llvm_5f_text_5f_coverage_2e_ScanMode.eq
+     98.0    0.4  3,211,788       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ns.eq
+     97.0    0.4    417,709       0.2     16062    0.0    0.1  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+     91.1    0.4    256,159       0.4         1   89.9    0.2  types.tc_infer.applicationRow
+     88.0    0.3  1,253,381       0.1         0    0.0    0.0  go$frontend.parse_engine$0$lb
+     87.4    0.3    391,114       0.2         3   37.4    0.0  backend.llvm_text_coverage.rawTokens
+     78.7    0.3    631,935       0.1         0    0.0    0.0  ir.core_ir.entryIdentity
+     76.3    0.3    255,991       0.3         5    0.2   63.0  types.tc_infer.inferAppExpr
+     75.3    0.3  1,643,928       0.0         0    0.0    0.0  types.repr.tupleTagArityGo
+     72.8    0.3    274,605       0.3       127    0.0   87.6  support.scc.scEdge
+     72.4    0.3     69,568       1.1         3    0.0    3.6  types.tc_decls.buildAliasGraphEntry
+     69.6    0.3    367,609       0.2      7767    0.0   49.8  impl.List.map
+     68.9    0.3    101,991       0.7       733    0.0   95.1  support.scc.strongconnect
+     68.5    0.3    256,000       0.3         1    0.0   11.6  types.tc_infer.inferApp
+     68.3    0.3    681,679       0.1         0    0.0    0.0  types.registry.tabKeys
+     67.2    0.3  2,203,380       0.0         0  100.0    0.0  impl.zZfrontend_2e_lex_5f_token_2e_Token.eq
+     66.5    0.3    245,412       0.3         3    0.0   38.0  ir.core_opt_simplify.runPass
+     63.5    0.2     87,079       0.7         1    0.0    0.0  backend.emit_support.bindNameMap
+     62.5    0.2     66,528       1.0         8    5.7    4.1  ir.core_opt_static_args.clauseAudit
+     62.3    0.2     36,350       1.8        47    1.8    9.0  types.tc_infer.inferClauseEff
+     60.2    0.2  1,971,043       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ident.compare
+     60.2    0.2  1,971,028       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_IdentOrigin.compare
+     59.1    0.2     79,445       0.8         2    2.1    0.0  backend.llvm_text_coverage.inventory
+     59.0    0.2     65,373       0.9         9   16.4    0.0  support.util.escStr
+     57.6    0.2    356,946       0.2         1   18.9    0.0  types.effect_authority.authNorm
+     57.0    0.2  1,245,348       0.0         0    0.0    0.0  types.tc_elab.grantExpr
+     55.8    0.2  1,096,919       0.1         1   87.5    0.0  ir.extern_lower.walkExpr
+     54.9    0.2     78,245       0.7      2444    0.0   39.5  support.ordmap.omFromNames
+     54.9    0.2  1,798,857       0.0         0  100.0    0.0  backend.llvm_emit.freshReg
+     54.7    0.2    897,711       0.1         8  100.0    0.0  frontend.lex_literal.copyCharRange
+     53.3    0.2    254,865       0.2         2    0.0    0.0  $worker$frontend.parser.parseApp
+     52.7    0.2    754,336       0.1         3    0.0    0.0  types.tc_mono.substRow
+     52.4    0.2    184,054       0.3        16    0.0   28.3  ir.core_opt_simplify.passStmts
+     51.6    0.2  1,691,253       0.0         0  100.0    0.0  types.repr.tupleHeadTagTc
+     51.4    0.2     60,305       0.9        96    5.4    0.0  ir.core_walk.freeNames
+     50.7    0.2    241,127       0.2         3    0.0    0.0  ir.extern_lower.walkClause
+     50.4    0.2    821,144       0.1         0   49.7    0.0  collect$$6$lb$38bf34c30c0ace16
+
+== hosts of regions 4K-16K to 256K-1M: medium (4354.9 MiB, 17.1% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    622.2    2.4      1,808     352.4     55159   39.4    0.0  backend.llvm_text_coverage.auditChunks
+    263.2    1.0      1,837     146.7     16062    0.0    0.0  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    190.4    0.7        400     487.5      5346    1.9   28.1  types.tc_module.checkBodyImpl
+    178.1    0.7     24,249       7.5       554   11.1   49.3  types.tc_module.processSCC
+    132.9    0.5      3,536      38.5      1996    0.0   98.1  go$support.util$1$lb
+    122.1    0.5      9,474      13.2      2444    0.0   43.8  support.ordmap.omFromNames
+    108.3    0.4        377     294.1     12731    0.0    0.0  frontend.lexer.lexSource
+    103.4    0.4        388     272.8     11801    0.0   30.2  driver.loader.parsedModule
+     86.4    0.3      7,816      11.3       733    0.0   99.7  support.scc.strongconnect
+     75.4    0.3        445     173.5       257    0.0    0.0  types.invocation_basis.recordInvocationView
+     74.7    0.3        429     178.3      6327    0.0    0.0  frontend.desugar.desugarIn
+     59.8    0.2      6,672       9.2       348    0.5    0.0  ir.core_opt_static_args.binderIds
+     59.8    0.2      6,854       8.9       348    0.9    0.0  backend.core_validate.stampFaultsIn
+     57.0    0.2      4,885      12.0      1204    0.0   90.5  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+     54.8    0.2      2,686      20.9      7767    0.0   17.9  impl.List.map
+     53.2    0.2      2,131      25.5        30    0.0    0.0  backend.llvm_emit.implForSite
+     51.0    0.2      5,908       8.8        90    1.1    0.4  ir.core_opt_inline.settle
+     50.3    0.2        453     113.7       174    0.1    0.0  types.tc_elab.scopeSlotsFor
+     49.1    0.2        453     110.9       766    4.5   15.1  frontend.exhaust.checkGuardExhaustivenessWith
+     45.7    0.2      8,160       5.7        47    0.5   11.6  types.tc_infer.inferClauseEff
+     43.5    0.2      1,595      27.9        48    0.2   70.7  types.tc_decls.rejectCyclicAliases
+     36.7    0.1        330     113.9       795    0.0    0.0  frontend.resolve.fieldOwnerIndexOver
+     35.2    0.1        445      81.1       371    0.3    7.3  frontend.resolve.resolveModuleUnder
+     34.1    0.1        426      82.0      2021    0.1    0.0  types.tc_elab.dictPass
+     33.3    0.1        418      81.5      1635    0.0    0.0  $static$932c962d716c0a08$fold
+     30.1    0.1        395      78.1      2037    0.0   13.1  types.tc_module.processTopGroups
+     29.7    0.1        365      83.2       274    0.0    0.0  types.typecheck.importedBindingWinners
+     29.4    0.1      2,465      12.2       609   50.0    0.0  backend.llvm_emit.spliceGo
+     28.3    0.1        453      64.0       271    9.5   10.1  frontend.exhaust.buildOracle
+     27.1    0.1        813      34.1       187    0.3    0.0  types.tc_env.ieScopeFor
+     26.8    0.1        420      65.3      1007    0.0    2.8  frontend.name_scope.nameScopeWith
+     26.6    0.1      2,940       9.3       110    0.0    0.0  collect$$6$lb
+     25.1    0.1        421      61.0      1037   99.4    0.0  frontend.lex_layout.layoutWith
+     24.0    0.1        453      54.3       225    0.0   11.2  frontend.exhaust.withSpellings
+     23.9    0.1        376      65.2      1408    0.0    0.0  types.tc_mark.unitDeclsOf
+     22.7    0.1      4,438       5.2         8    1.5    1.2  ir.core_opt_static_args.clauseAudit
+     22.6    0.1        391      59.1       279    0.1    0.0  types.typecheck.moduleSeedFor
+     21.6    0.1        453      48.9       269    8.0   39.3  gen.lambda.module.74797065732e74635f656c6162..130
+     20.6    0.1        443      47.7       272   23.4    0.0  frontend.resolve.buildEnvMM
+     20.0    0.1      1,558      13.1       225    1.5    0.0  $static$28b150108c7d4c65$map
+     19.9    0.1      1,773      11.5      5425   34.5    0.0  backend.llvm_text_coverage.scan
+     19.6    0.1      1,206      16.7        66    0.0    0.8  go$types.typecheck$0$lb
+     19.3    0.1        850      23.3       184    0.0    2.7  $static$bc6d33945d6bb3ad$fold
+     19.1    0.1      1,020      19.2      2444    0.0    0.0  ir.core_ir_lower.groupSortKey
+     19.0    0.1      4,338       4.5        37    0.0  100.0  go$backend.llvm_emit$13$lb
+     18.6    0.1        978      19.5       199    0.0    0.0  types.tc_scope.memberAliasCands
+     18.4    0.1        453      41.5        48    0.1   10.1  types.tc_global.checkCoherence
+     18.1    0.1      1,810      10.3        11    0.0    0.8  backend.llvm_emit.dedupImplEntries
+     18.1    0.1        422      43.9       528    0.4    4.1  types.typecheck.workModules
+     17.9    0.1      3,808       4.8         9   14.3    0.0  support.util.escStr
+     17.6    0.1      3,082       5.8         9    0.0    0.0  $static$0b06fc056c3adbbe$filter
+     16.9    0.1      2,041       8.5       149    0.7   86.7  backend.llvm_emit.emitFnClauseW
+     16.9    0.1        438      39.5       352   22.1    9.1  types.private_mangle.buildUnitRenameMap
+     16.8    0.1        436      39.5       180    1.4   13.6  frontend.exhaust.buildOracleOver
+     15.4    0.1        369      42.8       746    0.1    0.0  types.tc_init.initGraphOf
+     13.8    0.1        561      25.2       455    0.0   10.1  types.tc_decls.moduleBindingsUnder
+     13.8    0.1        800      17.6       181    0.0    0.0  types.tc_decls_variance.polarityDependencyOrder
+     13.5    0.1        852      16.2       149    0.0    0.0  types.tc_elab.selfDeclMask
+     13.3    0.1        303      45.0      1472    0.3    0.0  types.tc_module.initStepOf
+     13.2    0.1        481      28.1       122    0.2    0.0  frontend.resolve.ctorDeclsBoundBy
+
+== hosts of regions 1M-4M to 16M-64M: large (2154.9 MiB, 8.5% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    166.2    0.7         75    2269.8     12731    0.0    0.0  frontend.lexer.lexSource
+    143.1    0.6         65    2254.2     11801    0.0   28.1  driver.loader.parsedModule
+    133.3    0.5         29    4706.2     55159   17.9    0.0  backend.llvm_text_coverage.auditChunks
+    125.9    0.5          3   42984.0     42984    0.0    0.0  ir.extern_uses.collectExternUses
+    111.2    0.4         14    8130.3      8130    0.0    0.0  ir.constructor_facts.planConstructors
+    106.9    0.4          5   21902.5     24753    0.0    0.0  ir.core_opt_simplify.cyclicValues
+     83.1    0.3         54    1576.2      5346    2.4   14.0  types.tc_module.checkBodyImpl
+     81.3    0.3          2   41629.1     43535    0.0    0.0  ir.extern_lower.saturateExternCalls
+     57.6    0.2          1   58990.0     58990    0.0    0.0  backend.global_plan.dependencyDefects
+     54.9    0.2          1   56212.7     56213    0.0   17.1  ir.core_ir_lower.stampBinders
+     52.9    0.2          2   27064.9     31340    0.0  100.0  $static$1d6008340d96e1e2$map
+     51.3    0.2          1   52516.5     52516    0.0    0.0  backend.llvm_text_coverage.fastDefines
+     47.9    0.2          1   49013.7     49014    0.1   25.0  ir.dce.reachableNames
+     46.4    0.2          2   23733.7     24067    0.0    6.3  ir.core_opt_inline.inlineCallsFor
+     45.7    0.2          1   46843.7     46844    0.0    0.0  backend.core_validate.walkProgram
+     43.5    0.2          1   44550.9     44551    0.0    0.0  backend.global_plan.mayReachGraph
+     41.6    0.2          1   42581.5     42581    0.0    6.4  ir.core_opt_static_args.specializeStaticArgs
+     36.0    0.1          3   12289.5     29241    0.0  100.0  support.scc.tarjanSCCs
+     33.2    0.1         18    1888.9      6327    0.0    0.0  frontend.desugar.desugarIn
+     31.7    0.1          1   32436.1     32436    0.0    0.0  backend.global_plan.components
+     29.9    0.1         17    1802.7      2444    0.0   40.9  support.ordmap.omFromNames
+     28.5    0.1          1   29136.1     29136    0.0    0.0  ir.core_ir_lower.siteTrapCalls
+     28.0    0.1          1   28675.6     28676    4.1   95.9  $static$14871f70da13d55d$map
+     26.7    0.1          1   27380.2     27380    0.0    0.0  backend.emit_support.eagerReachMap
+     24.9    0.1          1   25503.4     25503    0.0    4.0  $static$30084bb3419514e1$map
+     24.2    0.1          1   24757.2     24757    0.0   32.8  backend.emit_plan.planOver
+     23.4    0.1          1   23974.7     23975    0.0    0.0  backend.global_plan.validateGlobalInit
+     22.9    0.1          1   23400.8     23401    0.0   22.6  types.tc_stamp.materializeBinderTypes
+     21.6    0.1          1   22085.3     22085    0.0   56.4  types.typecheck.foldModules
+     19.7    0.1          3    6739.8     16062    0.0    0.0  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+     19.6    0.1          1   20056.4     20056    0.0    0.0  ir.core_ir_lower.lowerInitOrders
+     18.5    0.1          1   18934.5     18934    0.0    0.0  ir.core_ir_lower.projectOrigins
+     18.5    0.1          1   18909.4     18909    9.3    4.9  backend.llvm_emit.buildEmitState
+     17.2    0.1          1   17617.6     17618    0.0   54.5  types.private_mangle.mangleUnitsEvFor
+     16.2    0.1          1   16578.1     16578    0.0    0.0  backend.core_validate.validateBinderStamps
+     16.0    0.1          4    4105.5      7767    0.0   75.9  impl.List.map
+     14.9    0.1          1   15280.6     15281    0.0    0.0  backend.global_plan.firstDefect
+     14.1    0.1          1   14429.8     14430    0.0   70.5  types.tc_elab.dictPassModulesIfEnabled
+     10.8    0.0          1   11073.7     11074    0.0    0.0  ir.core_ir_lower.groupOriginClauses
+      9.4    0.0          1    9595.4      9595    0.0  100.0  $static$42d7024448c7325a$map
+      8.6    0.0          4    2208.1      2208    0.0   43.8  ir.core_ir_lower.programArities
+      7.4    0.0          1    7605.8      7606    0.0    0.1  backend.llvm_emit.emitRegistrationThunk
+      6.9    0.0          1    7016.9      7017    0.2    0.0  types.tc_decls.stampGraphDecls
+      6.6    0.0          2    3356.9      3567    0.0    0.0  types.tc_elab.drivenEvidence
+      6.3    0.0          3    2153.0      2316    0.0    0.0  ir.core_opt_unfold.unfoldingTable
+      6.3    0.0          1    6412.8      6413    0.0    0.0  gen.lambda.module.6472697665722e646961676e6f7374696373..w
+      6.2    0.0          1    6360.3      6360    4.0   13.8  backend.trmc_analysis.detectDispatchGroups
+      5.9    0.0          1    6064.8      6065    0.0    0.0  go$backend.llvm_text_coverage$2$lb
+      5.7    0.0          4    1464.6      2037    0.0    9.4  types.tc_module.processTopGroups
+      5.6    0.0          1    5712.5      5712   26.9    0.0  ir.core_opt_lift.copiedNames
+      5.6    0.0          1    5705.0      5705    0.0    0.0  ir.core_ir_lower.lowerGroupsRaw
+      5.6    0.0          2    2843.5      2844    0.0  100.0  ir.dce.definedFnNames
+      5.3    0.0          4    1358.7      1476    0.0    0.0  ir.core_opt_simplify.valueTable
+      5.3    0.0          1    5424.6      5425  100.0    0.0  backend.llvm_text_coverage.scan
+      5.3    0.0          1    5377.4      5377    0.0    0.0  $static$0666273475f268f1$support.util.filterList
+      5.2    0.0          1    5369.0      5369    0.0    0.0  ir.dce.totalScope
+      5.2    0.0          1    5309.9      5310  100.0    0.0  backend.llvm_emit.emitImageRows
+      5.1    0.0          1    5202.0      5202    0.0    6.2  types.tc_decls.buildDeclEnvs
+      5.0    0.0          1    5120.8      5121    0.0    0.0  types.tc_mark.buildStandaloneShadowsGraph
+      5.0    0.0          4    1269.6      1422    0.0    0.0  ir.core_opt_simplify.programFacts
+
+== hosts of regions 64M-256M to >=1G: huge (3579.0 MiB, 14.0% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    863.2    3.4          1  883923.7    883924    0.0    1.5  ir.core_pass.runPasses
+    687.4    2.7          1  703849.1    703849    0.0   76.0  backend.llvm_emit.emitProgramMode
+    677.5    2.7          1  693713.4    693713   38.8   25.3  backend.llvm_emit.runStrictEmissionBridges
+    399.7    1.6          1  409271.0    409271   33.6    0.0  backend.llvm_text_coverage.finishCheckedText
+    286.6    1.1          1  293459.8    293460    0.0   43.8  tools.emitter_cmd.emitWhole
+    237.5    0.9          1  243152.5    243152    0.0   64.6  tools.emitter_cmd.runEmitter
+    231.9    0.9          2  118748.2    126358    0.0    0.0  ir.core_opt_simplify.simplifyProgram
+    106.5    0.4          1  109081.8    109082    0.0   35.7  types.typecheck.driveGraphK
+     88.8    0.3          1   90906.7     90907    0.0    0.5  entries.entry_support.lowerForEmit
+
+== a function as a region whose result is copied out, activations allocating 16K-64K to 16M-64M: 16 KiB to 64 MiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+   5237.3   20.5    855.1    14.0        443   14082.7    260145  types.typecheck.workModules
+   5045.3   19.8    817.8    13.9        444   13522.0    255136  types.typecheck.graphModuleWorker
+   5044.5   19.8    815.8    13.9        444   13515.6    255032  types.tc_module.checkModuleFullDiags
+   4834.4   19.0    783.7    13.9        446   12898.8    240617  types.tc_module.checkBodyImpl
+   2645.5   10.4    530.6    16.7     22,253     146.2     47853  gen.lambda.module.74797065732e74635f6d6f64756c65..a
+   2642.0   10.4    531.3    16.7     23,979     135.5     17390  types.tc_module.processSCC
+   2337.9    9.2    481.4    17.1        447    6458.4    160047  types.tc_module.processTopGroups
+   2294.5    9.0    448.6    16.4        447    6283.9    150824  go$types.tc_module$15$lb
+   1584.2    6.2    303.2    16.1     21,142      91.4      7083  go$types.tc_module$13$lb
+   1451.3    5.7    287.0    16.5     20,232      88.0      6880  types.tc_infer.inferMemberClauses
+   1449.6    5.7   1059.8    42.2     25,840      99.4     15020  backend.llvm_emit.emitFns
+   1418.2    5.6    139.4     8.9      1,835     869.2    152895  backend.llvm_text_coverage.auditChunks
+   1361.5    5.3    286.5    17.4     19,401      87.0      6878  go$types.tc_infer$5$lb
+   1337.5    5.2    793.2    37.2     24,907      87.6   1718703  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+   1280.4    5.0    655.1    33.8      6,839     289.8     71992  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+   1261.1    4.9    265.1    17.4     22,427      69.7      6877  types.tc_infer.inferClauseEff
+   1193.5    4.7    322.9    21.3        451    3442.9     76131  driver.loader.parsedModule
+   1126.8    4.4    232.0    17.1     19,496      71.4      6670  types.tc_infer.inferChecked
+   1019.0    4.0    736.6    42.0     26,909      66.8      7839  backend.llvm_emit.emitTreeShared
+    865.3    3.4    267.0    23.6     15,917      72.8     23658  ir.core_walk.rewriteExprScoped
+    865.3    3.4    267.0    23.6     15,917      72.8     23658  ir.core_walk.mapChildrenScoped
+    812.8    3.2    141.5    14.8        449    2176.3     46583  frontend.parser.parseResultOver
+    807.3    3.2    575.0    41.6     20,205      70.1      6904  backend.llvm_emit.emitConChain
+    793.3    3.1    540.2    40.5     14,687      93.0     12099  backend.llvm_emit.emitClauseTree
+    792.7    3.1    539.9    40.5     14,680      93.0     12099  backend.llvm_emit.emitClauseResult
+    747.1    2.9    156.8    17.3     12,098      76.5    134189  impl.List.andThen
+    727.3    2.9    287.5    28.3     17,052      60.9      8611  ir.core_walk.mapBindClauses
+    719.7    2.8    496.6    40.8     23,887      52.1      7840  gen.lambda.module.6261636b656e642e6c6c766d5f656d6974..726
+    688.8    2.7    462.1    40.1     11,250     104.8     12100  backend.llvm_emit.emitTailClauseTree
+    679.4    2.7    470.1    40.9     10,708     109.9      8214  backend.llvm_emit.emitMultiClauseFn
+    671.0    2.6    236.8    26.1     14,266      65.2      8611  ir.core_walk.scopedClause
+    616.1    2.4    530.0    46.2     14,831      79.1    605271  impl.List.map
+    614.5    2.4    477.9    43.7     11,034     101.4     15020  backend.llvm_emit.emitFnClauseStd
+    614.2    2.4    477.5    43.7     11,025     101.4     15020  backend.llvm_emit.emitFnClauseW
+    605.9    2.4     90.2    13.0        453    1573.6     18174  frontend.resolve.resolveGraphModule
+    592.9    2.3     57.9     8.9        453    1471.2     16120  frontend.resolve.resolveModuleUnder
+    559.4    2.2    135.2    19.5      7,152      99.4      2203  ir.core_opt_inline.visit
+    541.9    2.1     13.4     2.4     28,165      20.2       132  go$types.tc_solve_check$8$lb
+    540.6    2.1    403.5    42.7     20,057      48.2      2429  backend.llvm_emit.emitApp
+    494.8    1.9    126.8    20.4      5,237     121.6      2199  gen.lambda.module.69722e636f72655f6f70745f696e6c696e65..f
+    494.6    1.9     71.3    12.6     14,593      39.7      4806  go$frontend.parse_engine$0$lb
+    493.8    1.9     70.5    12.5     14,538      39.7      4806  gen.lambda.module.66726f6e74656e642e706172736572..490
+    488.8    1.9    106.5    17.9     11,766      51.8      2044  types.tc_infer.infer
+    470.1    1.8     66.8    12.4     13,662      40.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..
+    467.0    1.8    107.6    18.7     18,097      32.5       922  types.tc_infer.inferAppExpr
+    462.8    1.8     50.6     9.9      1,763     298.2       532  types.tc_decls.rejectCyclicAliases
+    440.6    1.7     30.9     6.5      1,819     265.4     31968  impl.List.fold
+    434.2    1.7     38.8     8.2        435    1113.3     33729  $static$a6df9ec634f02da9$fold
+    434.2    1.7     38.8     8.2        435    1113.3     33729  types.tc_stamp.runStampCtx
+    420.7    1.6     57.9    12.1     11,664      42.0      4806  $worker$frontend.parse_engine.orElse
+    420.5    1.6    155.4    27.0     13,600      43.4      2140  ir.core_walk.scopedStmts
+    406.8    1.6    113.4    21.8      8,311      64.1      4143  ir.core_walk.scopedArm
+    387.3    1.5    264.9    40.6      4,600     145.2      6915  backend.llvm_emit.emitTailDecision
+    379.5    1.5    126.0    24.9      9,163      56.5      1147  ir.core_opt_inline.settle
+    377.5    1.5    145.4    27.8      8,367      64.0    109156  vectorcall.1
+    360.3    1.4     70.8    16.4      6,151      71.8      4686  types.tc_infer.inferMatch
+    354.4    1.4     57.3    13.9     10,553      39.9      6165  collect$$6$lb
+    345.1    1.4     18.0     5.0      1,747     212.8       373  $static$82afe8f71979cc25$map
+    336.3    1.3    289.7    46.3     14,385      44.6      2423  go$backend.llvm_emit$42$lb
+    324.3    1.3    298.6    47.9        448    1423.8     28942  frontend.lexer.lexSource
+
+== a function as a region whose result is copied out, activations allocating <1K to 4K-16K: under 16 KiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+   1051.2    4.1    279.1    21.0  4,394,486       0.3      6165  collect$$6$lb
+    597.5    2.3      0.0     0.0  5,842,333       0.1         0  impl.zZtypes_2e_registry_2e_RegKey.compare
+    592.7    2.3     10.7     1.8  5,809,483       0.1         0  $specialize$12:map.get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registry.RegKey|
+    557.1    2.2    523.0    48.4    717,863       1.5      8611  ir.core_walk.scopedClause
+    539.6    2.1    398.0    42.5    209,315       4.6        15  backend.llvm_emit.checkedDirectCall
+    532.8    2.1   1051.3    66.4  2,236,044       0.7    605271  impl.List.map
+    530.0    2.1    407.6    43.5    209,315       4.6        15  backend.llvm_text_coverage.checkedCallWithConvention
+    529.7    2.1    560.2    51.4    424,705       2.6      8611  ir.core_walk.mapBindClauses
+    527.9    2.1    179.1    25.3  1,294,335       0.6    134189  impl.List.andThen
+    527.0    2.1     12.1     2.2     70,323       7.8       130  types.tc_solve_check.checkNestedReqs
+    526.1    2.1    689.5    56.7    916,350       1.4     23658  ir.core_walk.mapChildrenScoped
+    525.8    2.1    689.1    56.7    916,607       1.4     23658  ir.core_walk.rewriteExprScoped
+    481.0    1.9      0.0     0.0  6,164,597       0.1         1  slotcall.3
+    419.2    1.6      0.0     0.0  5,005,277       0.1         0  impl.List.compare
+    418.2    1.6     47.0    10.1    681,679       0.7         1  types.registry.regKeyRender
+    416.4    1.6      0.0     0.0    682,033       0.6         3  types.registry.mregLookupK
+    376.0    1.5     28.0     6.9    132,868       3.1   1718703  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    357.7    1.4     81.2    18.5     62,265       7.2       922  types.tc_infer.inferAppExpr
+    345.3    1.4     15.9     4.4     69,568       5.3        14  types.tc_decls.buildAliasGraphEntry
+    343.1    1.3    383.2    52.8    264,312       2.8      2140  ir.core_walk.scopedStmts
+    342.9    1.3      9.1     2.6    109,399       3.3         9  types.tc_solve_check.checkEnteredReqs
+    337.2    1.3     11.1     3.2    109,399       3.3         8  types.tc_solve_check.reqObligationsFor
+    332.8    1.3     11.1     3.2    109,541       3.2         8  types.tc_solve_entail.findMatchingImplReqsU
+    328.9    1.3     16.8     4.9     48,734       7.3       132  go$types.tc_solve_check$8$lb
+    322.1    1.3    254.3    44.1    591,669       1.0      4143  ir.core_walk.scopedArm
+    315.4    1.2     50.1    13.7    255,889       1.5        93  types.tc_infer.inferApp
+    309.2    1.2      0.0     0.0    572,311       0.6         1  types.tc_env.ieHeadRows
+    308.5    1.2     45.7    12.9     58,063       6.2      4806  go$frontend.parse_engine$0$lb
+    308.4    1.2      3.8     1.2    109,541       2.9         6  types.tc_solve_entail.concreteReqMatchByIface
+    307.1    1.2     44.4    12.6     58,118       6.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..490
+    302.9    1.2     91.9    23.3    197,536       2.0      2044  types.tc_infer.infer
+    293.0    1.1     45.3    13.4    253,579       1.4      4806  $worker$frontend.parse_engine.orElse
+    278.4    1.1     16.3     5.5     83,169       3.6       110  types.tc_stamp.stampNoting
+    274.4    1.1     37.6    12.1     51,673       6.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..
+    272.4    1.1    955.5    77.8 11,354,547       0.1     26909  backend.llvm_text_coverage.scan
+    269.9    1.1     44.3    14.1    681,679       0.5         1  types.registry.tabKeys
+    268.2    1.1     35.1    11.6    140,879       2.2         5  types.tc_solve_entail.ieSelectRowByIface
+    267.1    1.0     72.4    21.3  1,210,102       0.3         1  support.symbol_encoding.encodePair
+    258.0    1.0     73.1    22.1    557,434       0.6      4805  $worker$frontend.parse_engine.withDepth
+    250.1    1.0    279.0    52.7    391,114       1.4        10  backend.llvm_text_coverage.rawTokens
+    249.1    1.0    142.9    36.5    451,372       0.9       337  ir.core_opt_simplify.step
+    246.2    1.0     48.1    16.3    183,001       1.6         4  types.tc_env.candidatesUnder
+    244.1    1.0     13.6     5.3    256,065       1.0        93  types.tc_infer.applicationRow
+    242.2    0.9    179.5    42.6    106,329       4.1         8  backend.llvm_emit.rtLine
+    242.1    0.9     15.6     6.0     72,062       3.7       109  types.tc_solve_entail.entailInst
+    238.7    0.9      0.0     0.0  5,005,277       0.0         0  impl.zZfrontend_2e_ast_2e_TabKey.compare
+    237.5    0.9    160.7    40.4     71,451       5.7        37  backend.llvm_emit.emitImplCallWith
+    230.5    0.9     35.9    13.5     80,592       3.4      4788  $worker$frontend.parse_engine.sepBy1
+    223.3    0.9    150.9    40.3     51,690       7.4      2429  backend.llvm_emit.emitApp
+    223.2    0.9     94.9    29.8  1,635,730       0.2         1  hex.encodeAs
+    218.9    0.9     33.7    13.3     84,821       3.0      4805  $worker$frontend.parser.parseApp
+    215.2    0.8     32.9    13.3     73,231       3.5      4805  frontend.parser.exprThenPat
+    214.4    0.8      4.9     2.3     77,077       2.9        11  types.tc_solve_check.superGoalsEntered
+    211.2    0.8    500.8    70.3  3,752,169       0.2         8  ir.core_walk.bindPats
+    210.7    0.8      9.8     4.4     78,642       2.9        10  types.tc_solve_givens.predicateSupers
+    210.4    0.8     33.1    13.6     74,550       3.3      4805  go$frontend.parser$2$lb
+    210.3    0.8      7.1     3.3     77,085       2.9        11  types.tc_solve.superGoalClosure
+    209.0    0.8    330.5    61.3    394,253       1.4     71992  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    208.7    0.8     30.1    12.6     69,759       3.5      4805  $worker$frontend.parser.parseExpr
+    208.0    0.8     31.2    13.0     69,568       3.5        10  $static$e1d4a49492a86e95$map
+
+== a function as a region whose result is copied out, activations allocating 64M-256M to >=1G: over 64 MiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+  21501.7   84.3   4257.7    16.5          126377610.5  26377611  @mdk_program_main
+  21499.1   84.3   4257.0    16.5          126374282.0  26374282  tools.emitter_cmd.runEmitter
+  11131.8   43.7   2424.2    17.9          113881413.9  13881414  tools.emitter_cmd.emitWhole
+   7909.1   31.0   1301.7    14.1          1 9431789.0   9431789  entries.entry_support.runEmitAsked
+   7902.7   31.0   1301.6    14.1          1 9425209.4   9425209  driver.diagnostics.drivenGraph
+   7666.5   30.1   1280.0    14.3          1 9161300.5   9161300  gen.lambda.module.656e74726965732e656e7472795f737570706f7274..B
+   7666.5   30.1   1280.1    14.3          1 9161294.2   9161294  entries.entry_support.elaborateForTarget
+   7662.0   30.0   1280.1    14.3          1 9156724.2   9156724  types.typecheck.elaborateModulesWithReport
+   7661.6   30.0   1280.0    14.3          1 9156217.2   9156217  types.typecheck.driveGraphK
+   7661.6   30.0   1280.0    14.3          1 9156217.2   9156217  types.typecheck.elabTreesDrive
+   6305.3   24.7   1023.0    14.0          1 7504213.5   7504214  types.typecheck.foldModules
+   5364.8   21.0   1593.5    22.9          1 7125297.0   7125297  backend.llvm_emit.emitProgram
+   5364.8   21.0   1593.5    22.9          1 7125297.0   7125297  backend.llvm_emit.emitProgramMode
+   4779.1   18.7    691.9    12.6          1 5602285.4   5602285  entries.entry_support.lowerForEmit
+   4333.2   17.0    683.1    13.6          1 5136658.1   5136658  ir.core_pass.runPasses
+   3376.8   13.2   1437.4    29.9         20  246490.6    919949  ir.core_pass.step
+   3376.8   13.2   1437.4    29.9         20  246490.6    919949  $static$16749efa8eef5d1a$fold
+   2414.7    9.5   1502.4    38.4          1 4011073.0   4011073  backend.llvm_emit.runStrictEmissionBridges
+   1922.1    7.5    120.3     5.9          1 2091478.4   2091478  backend.llvm_text_coverage.finishCheckedText
+   1659.2    6.5   1103.1    39.9         25  113141.1    605271  impl.List.map
+   1562.8    6.1   1061.3    40.4         21  127959.0    725612  ir.core_walk.mapProgram
+   1537.8    6.0    411.3    21.1          1 1995834.8   1995835  entries.entry_support.driveModulesGo
+   1325.9    5.2    353.0    21.0          1 1719213.1   1719213  driver.loader.walkJudged
+   1325.6    5.2    353.0    21.0          1 1718956.5   1718956  driver.loader.walkGraph
+   1325.4    5.2    353.0    21.0          1 1718703.2   1718703  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+   1325.4    5.2    353.0    21.0          1 1718685.4   1718685  driver.loader.visitModChecked
+   1212.3    4.8    323.5    21.1          5  314527.4   1052040  gen.lambda.module.6472697665722e6c6f61646572..418
+   1169.4    4.6    287.7    19.7          2  746008.1    919949  ir.core_opt_inline.inlineCallsFor
+   1058.6    4.2    177.2    14.3         10  126547.2    260145  types.typecheck.workModules
+    978.3    3.8    165.1    14.4          9  130094.2    255136  types.typecheck.graphModuleWorker
+    978.2    3.8    164.7    14.4          9  130039.4    255032  types.tc_module.checkModuleFullDiags
+    887.1    3.5    141.1    13.7          8  131609.8    240617  types.tc_module.checkBodyImpl
+    790.0    3.1    112.8    12.5          1  924433.7    924434  backend.llvm_emit.unprovidedExterns
+    790.0    3.1    112.8    12.5          1  924433.7    924434  backend.llvm_emit.validatedExterns
+    790.0    3.1    112.8    12.5          1  924433.7    924434  backend.core_validate.validateForEmission
+    781.7    3.1    230.8    22.8          2  518413.8    551963  ir.core_opt_simplify.simplifyProgram
+    607.2    2.4     90.2    12.9          1  714117.6    714118  entries.entry_support.emitLoaded
+    606.3    2.4     90.2    13.0          1  713245.2    713245  gen.lambda.module.656e74726965732e656e7472795f737570706f7274..
+    606.3    2.4    110.6    15.4          4  183530.1    411168  backend.core_validate.firstShapeDefect
+    606.2    2.4     90.2    13.0          1  713124.3    713124  frontend.resolve.resolveGraphWithCheckedLibraries
+    606.2    2.4     90.2    13.0          1  713124.3    713124  go$frontend.resolve$19$lb
+    554.0    2.2    193.5    25.9          1  765468.9    765469  backend.emit_plan.planOver
+    510.0    2.0     83.3    14.0          1  607587.8    607588  ir.core_opt_static_args.specializeStaticArgs
+    473.0    1.9     68.0    12.6          1  553962.5    553963  types.tc_stamp.drainStampQueue
+    473.0    1.9     67.9    12.6          1  553894.0    553894  types.tc_stamp.drainStampQueueArming
+    460.2    1.8     83.9    15.4          5  111434.9    160047  types.tc_module.processTopGroups
+    391.6    1.5    361.8    48.0          8   96430.6    109156  $static$2b4f7f1841d03029$ir.core_opt_simplify.settle
+    391.6    1.5    361.8    48.0          8   96430.3    109156  vectorcall.1
+    390.6    1.5     65.0    14.3          4  116629.4    150824  go$types.tc_module$15$lb
+    360.0    1.4     87.9    19.6          1  458596.8    458597  types.tc_elab.dictPassModulesIfEnabled
+    357.6    1.4     97.2    21.4          1  465627.2    465627  ir.core_ir_lower.lowerProgramEmitPasses
+    333.8    1.3     73.7    18.1          1  417284.1    417284  gen.lambda.module.74797065732e74635f656c6162..130
+    310.3    1.2     73.6    19.2          1  393119.0    393119  $static$42d7024448c7325a$map
+    263.9    1.0    108.3    29.1          1  381135.7    381136  backend.global_plan.firstDefect
+    240.1    0.9    122.9    33.9          1  371723.9    371724  backend.global_plan.dependencyDefects
+    230.7    0.9     56.8    19.8          1  294345.4    294345  ir.core_ir_lower.lowerProgramWith
+    229.1    0.9    113.8    33.2          1  351097.7    351098  entries.entry_support.emitElaborated
+    227.3    0.9     34.1    13.1          1  267666.4    267666  ir.dce.dceFilter
+    227.3    0.9     34.1    13.1          1  267666.4    267666  ir.dce.reachableNames
+    221.1    0.9      2.4     1.1          3   76295.8     76296  ir.extern_uses.collectExternUses
+
