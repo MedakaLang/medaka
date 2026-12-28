@@ -19,6 +19,7 @@ argsCarry : ModuleCtx -> List TabKey -> String -> TabKey -> Int -> List Ty -> Bo
 argumentNamesWithin : Ty -> List String
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
+atomUnplaced : EffAtomTy -> Bool
 atomsAt : List (String, EffLabel) -> List (String, Ty) -> EffAtomTy -> List EffAtomTy
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom

@@ -1,0 +1,26 @@
+-- A report about an alias of another module is placed where this file uses
+-- the alias (#6163).
+import alias_imported_lib.{Bad, Deep, Outer, Reads, Under}
+
+interface Odd a where
+  exact : a -> Under "cfg/a" String
+  held : a -> Reads "cfg/*" String
+
+inFunction : Unit -> Reads "cfg/*" String
+inFunction _ = match readFile "etc/passwd"
+  Ok text => text
+  Err _ => ""
+
+main : <IO> Unit
+main = println "x"
+
+-- An alias whose own row is wrong is reported in its file, and here where
+-- it is used.
+viaBad : Unit -> Bad String
+viaBad _ = "a"
+
+data Held = Held {
+  first : Int,
+  second : List (Deep Int),
+  third : Outer,
+}

@@ -95,7 +95,6 @@ krowArgVarAtoms : GraphCtx -> List Kind -> List (Option (List Atom)) -> List Ty 
 krowRows : List String -> List Kind -> List Mono -> List (String, Ref Effvar)
 ktypeTvs : List String -> List Kind -> List Mono -> List (String, Mono)
 loadDataUniverse : ModuleCtx -> String -> Unit
-locateTyAt : Option Loc -> Ty -> Ty
 mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
 methodContexts : ModuleCtx -> List MethodSchemeRow -> Map String (List VecObl)
 methodDictArityOf : ModuleCtx -> String -> Int
@@ -163,6 +162,7 @@ sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))
 signatureTypes : Ty -> List Ty
 slotAtoms : List String -> List Atom -> List (Option (List Atom)) -> List (String, List Atom)
+spanlessTy : Ty -> Ty
 stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
@@ -173,7 +173,6 @@ tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
-tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
 valuesAmong : List String -> ExportView -> List Decl -> List String
 vecOblAt : IfaceRef -> List Mono -> VecObl

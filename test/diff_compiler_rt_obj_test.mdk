@@ -9,7 +9,12 @@
    which the interpreter does not bind. -}
 
 import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
+  medakaBin,
+  medakaRoot,
+  underRoot,
+  boundedVerb,
+  boundedVerbSeconds,
+  withScratchDir,
 }
 import test.{Expectation, expectAll, expectEach, expectAtLeast, fail, pass}
 import env as Env
@@ -281,11 +286,14 @@ test "$("$w/no-sha")" = 12345
 test -n "$(find "$w/nosha-cache" -name 'rt-*.o' -print)"
 """
 
+-- The script is nine builds, five of which compile the runtime, in one
+-- spawn: about a minute on a twelve-core machine, so the limit of one spawn
+-- is not its limit.
 test "rt_obj: header mutations invalidate cache, which needs no SHA tool" = withScratchDir
   (w =>
     gradeExit
       "header cache controls"
-      (boundedVerb "sh" [
+      (boundedVerbSeconds 300 "sh" [
         "-c",
         headerCacheScript,
         "sh",

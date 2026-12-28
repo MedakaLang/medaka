@@ -1,0 +1,42 @@
+-- Aliases another module reads (`alias_imported_reject.mdk`).  Their rows
+-- stand well below the first lines of this file on purpose: a report made
+-- where an alias is used names the user's file, so a line of this file
+-- under that name would point at nothing the user wrote.
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+--
+export type Under (p : Authority FileRead*) a = <FileRead p> a
+
+export type Reads (p : Authority FileRead) a = <FileRead p> a
+
+-- Two whose own rows are wrong: one leads with its row, one holds it under
+-- an arrow.
+export type Bad a = <Net "/etc/*/x"> a
+
+export type Deep a = Int -> <Net "/etc/*/y"> a
+
+-- One that names another: the inner alias has no place of its own in a file
+-- that uses the outer one.
+export type Outer = Int -> Under "cfg/a" Int

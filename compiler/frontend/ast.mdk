@@ -1503,6 +1503,39 @@ orElseLoc : Option Loc -> Option Loc -> Option Loc
 orElseLoc (Some l) _ = Some l
 orElseLoc None fallback = fallback
 
+-- The type node [ty] with the span of each atom of the row it writes given by
+-- [f].  A node that writes no row is itself.
+export
+mapRowAtomLocs : (EffAtomTy -> Option Loc) -> Ty -> Ty
+mapRowAtomLocs f (TyEffect atoms tails t) =
+  TyEffect (map (atom => { atom | eatLoc = f atom }) atoms) tails t
+mapRowAtomLocs f (TyRow atoms tails l) =
+  TyRow (map (atom => { atom | eatLoc = f atom }) atoms) tails l
+mapRowAtomLocs _ (t@(TyCon {} | TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyAuth _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyConstrained _ _)) =
+  t
+
+-- [ty] with each part that has no span of its own located at [loc], at any
+-- depth: a constructor, a row, an authority, a qualifier and an effect atom.
+-- The parts of an alias's expansion are placed with it where the alias is
+-- used, and the use's arguments keep their own.
+export
+locateTyAt : Option Loc -> Ty -> Ty
+locateTyAt None ty = ty
+locateTyAt loc ty =
+  let fill own = orElseLoc own loc
+  let located t = mapRowAtomLocs (atom => fill atom.eatLoc) (tyWithLoc fill t)
+  fst (mapTyFull (t => (located t, True)) ty)
+
+-- The type node [ty] with its own span given by [f], where it holds one.
+export
+tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
+tyWithLoc f (t@(TyCon { tyConLoc = loc })) = TyCon { t | tyConLoc = f loc }
+tyWithLoc f (TyRow atoms tails loc) = TyRow atoms tails (f loc)
+tyWithLoc f (TyAuth p loc) = TyAuth p (f loc)
+tyWithLoc f (TyQual t names loc) = TyQual t names (f loc)
+tyWithLoc _ (t@(TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyConstrained _ _)) =
+  t
+
 -- Whether a written constraint takes a dictionary parameter: every predicate does, over
 -- type variables, over a row alone or over neither, so that the binder's own given
 -- answers the goal it states (DICT-SEMANTICS §3).  A constraint with no argument is not
