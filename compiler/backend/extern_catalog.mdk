@@ -1482,6 +1482,16 @@ catalogRows = [
       "real GC-byte-counter FFI in llvm, no wasm host-import wired")
     Interpreted,
   ExternRow
+    "regionEnter"
+    (CSymbol LlvmPerf "mdk_region_enter")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "regionLeave"
+    (CSymbol LlvmPerf "mdk_region_leave")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
     "randomInt"
     (CSymbol LlvmRng "mdk_random_int")
     (Inline WasmLeaf)

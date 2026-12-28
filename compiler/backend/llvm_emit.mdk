@@ -1,3 +1,4 @@
+import support.region.{RegionSite(..), withRegion}
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
@@ -11822,8 +11823,9 @@ emitFns e ((b@(CBind name _ site _)) :: rest) =
   setSymOrigin e name site
   -- PROGRAM half (issue #118): a prelude bind's define already lives in prelude.o,
   -- so emit it, keep the side effects, and ship only its `declare`.
-  let _ =
+  let emitOne _ =
     if hiddenBind e name then emitAsDeclares e (_ => emitFn e b) else emitFn e b
+  let _ = withRegion EmitFunction emitOne
   emitFns e rest
 
 -- (b′) routing first (mirrors wasm's emitRefFnBind precedence: a multi-member

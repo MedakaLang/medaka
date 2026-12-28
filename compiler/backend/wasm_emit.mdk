@@ -6781,6 +6781,18 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
           "ref.i31",
         ]
     go "sleepMs" _ = missLP prog "wasm: sleepMs takes exactly one argument"
+    -- A WasmGC module has the host's collector and no arena: `regionEnter` answers
+    -- -1, which `regionLeave` does not read, and `regionLeave` its second argument.
+    go "regionEnter" [site] =
+      emitRefExpr prog env d site
+        ++ ["drop"]
+        ++ emitRefExpr prog env d (CLit (LInt (-1)))
+    go "regionEnter" _ =
+      missLP prog "wasm: regionEnter takes exactly one argument"
+    go "regionLeave" [token, x] =
+      emitRefExpr prog env d token ++ ["drop"] ++ emitRefExpr prog env d x
+    go "regionLeave" _ =
+      missLP prog "wasm: regionLeave takes exactly two arguments"
     -- fetchText pushes its url through the path channel and answers a Result through the
     -- result channel, as readFile does.
     go "fetchText" [u, g] =

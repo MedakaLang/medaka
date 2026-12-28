@@ -1,0 +1,14 @@
+== medaka check compiler/driver/medaka_cli.mdk, MEDAKA_REGIONS=1 MEDAKA_REGIONS_STATS=1
+regions-site 1: regions 520, arena bytes 1581486584 (largest 69633368), copied out 116638816, close 0.251 s
+regions-site 2: regions 520, arena bytes 581552376 (largest 12130760), copied out 31241816, close 0.060 s
+regions-site 4: regions 479, arena bytes 4832150184 (largest 185577344), copied out 385240384, close 1.809 s
+regions: opened 1519 (skipped 0), arena bytes 6995189144 (largest 185577344), copied out 17939842 cells 533121016 bytes (533121016 to the heap), listed: stores 69604 notes 14063 runtime cells 3313656 (98193568 bytes), words fixed 21123072, barrier: stores 9162031 notes 70186, close 2.120 s
+
+== the emitter over the compiler, MEDAKA_REGIONS=1 MEDAKA_REGIONS_VERIFY=1 MEDAKA_REGIONS_STATS=1
+regions-site 1: regions 520, arena bytes 1681844640 (largest 69632576), copied out 122668200, close 0.544 s
+regions-site 2: regions 520, arena bytes 600387520 (largest 12130760), copied out 32214056, close 0.122 s
+regions-site 3: regions 520, arena bytes 302690328 (largest 14359168), copied out 56262288, close 0.089 s
+regions-site 4: regions 521, arena bytes 5245163128 (largest 187876296), copied out 418825920, close 2.515 s
+regions-site 5: regions 34148, arena bytes 1890182808 (largest 8824872), copied out 372424984, close 0.518 s
+regions: opened 36229 (skipped 0), arena bytes 9720268424 (largest 187876296), copied out 31675416 cells 1002395448 bytes (1002395448 to the heap), listed: stores 277673 notes 15733 runtime cells 5702501 (157177184 bytes), words fixed 35305366, barrier: stores 14232445 notes 76367, close 3.788 s
+verify: 56.57 user 5.63 sys 51.10 wall 4399696 KB

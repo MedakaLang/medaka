@@ -1,0 +1,274 @@
+-- Each function below leaves a region with cells reached in a different way:
+-- through the result, through an older cell a store wrote into, through a cell
+-- the C runtime built, through the runtime's cache of file bounds.  The
+-- program prints the same lines whether or not regions are opened
+-- (test/regions_test.mdk runs it both ways).
+--
+-- Usage: scenarios <a file to read>
+
+import list.{range}
+import map as M
+import hash_map as H
+import string as S
+import array as A
+import float as F
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+data Tree = Leaf | Node Tree Int Tree
+
+build : Int -> Int -> Tree
+build lo hi =
+  if lo > hi then
+    Leaf
+  else
+    let mid = (lo + hi) / 2
+    Node (build lo (mid - 1)) mid (build (mid + 1) hi)
+
+total : Tree -> Int
+total Leaf = 0
+total (Node l v r) = total l + v + total r
+
+optOr : a -> Option a -> a
+optOr d None = d
+optOr _ (Some x) = x
+
+-- Everything dies: only an Int leaves.
+dies : Int -> Int
+dies n = withRegion (_ => total (build 1 n))
+
+-- The whole structure leaves.
+leaves : Int -> Tree
+leaves n = withRegion (_ => build 1 n)
+
+-- Part leaves: a large temporary, a small result that shares cells.
+part : Int -> (Tree, Tree, Int)
+part n =
+  let body _ = match build 1 n
+    Node l v _ => (l, l, v)
+    Leaf => (Leaf, Leaf, 0)
+  withRegion body
+
+-- A Ref made before the region is written inside it.
+outerRef : Int -> (Int, Int)
+outerRef n =
+  let cell = Ref []
+  let body _ =
+    let xs = map (x => x * 2) (range 1 n)
+    cell := xs
+    sum xs
+  let s = withRegion body
+  (s, sum !cell)
+
+-- A Ref made inside leaves twice: both names must be the one cell.
+sharedRef : Unit -> Int
+sharedRef _ =
+  let body _ =
+    let r = Ref [1, 2, 3]
+    (r, r)
+  let (a, b) = withRegion body
+  a := [10, 20]
+  sum !b
+
+-- A closure leaves, holding the region's cells.
+closure : Int -> Int
+closure n =
+  let body _ =
+    let xs = range 1 n
+    let m = M.fromList (map (x => (x, x * x)) xs)
+    k => M.getOr 0 k m + sum xs
+  let f = withRegion body
+  f 7
+
+-- Strings and floats, which are pointer-free cells, inside the region's cells.
+texts : Int -> Int
+texts n =
+  let body _ = map (i => ("w" ++ intToString i, intToFloat i * 1.5)) (range 1 n)
+  fold (acc (w, x) => acc + S.length w + floatToInt x) 0 (withRegion body)
+
+firstOr : List Tree -> Tree
+firstOr (p :: _) = p
+firstOr [] = Leaf
+
+-- Nested regions: each inner result is kept by the outer one, which then keeps
+-- one of them.
+nested : Int -> Int
+nested n =
+  let body _ =
+    let parts = map (i => withRegion (_ => build 1 (i * 10))) (range 1 n)
+    (sum (map total parts), firstOr parts)
+  let (s, p) = withRegion body
+  s + total p
+
+-- A value of the inner region stored into a cell of the outer one and into a
+-- cell older than both.
+crossDepth : Int -> Int
+crossDepth n =
+  let oldest = Ref []
+  let body _ =
+    let mid = Ref []
+    let inner _ =
+      let xs = range 1 n
+      oldest := xs
+      mid := map (x => x + 1) xs
+      0
+    let zero = withRegion inner
+    zero + sum !mid + sum !oldest
+  withRegion body + sum !oldest
+
+-- A cell of the binary's own data written inside a region.
+journal : Ref (List Int)
+journal = Ref []
+
+staticCell : Int -> Int
+staticCell n =
+  let body _ =
+    journal := map (x => x * 3) (range 1 n)
+    0
+  withRegion body + sum !journal
+
+-- An outer mutable table filled from inside regions, one for each insert.
+table : Int -> (Int, Int, Int, Int)
+table n =
+  let h = H.new ()
+  let put i _ =
+    H.insertInPlace ("k" ++ intToString i) (map (x => x + i) (range 1 5)) h
+  let go i =
+    if i > n then
+      ()
+    else
+      withRegion (put i)
+      go (i + 1)
+  go 1
+  let get i = match H.get ("k" ++ intToString i) h
+    Some v => sum v
+    None => -1
+  (H.size h, get 1, get n, get (n / 2))
+
+-- An outer array written inside a region, and an array made inside that leaves.
+arrays : Int -> (Int, Int)
+arrays n =
+  let outer = A.make n []
+  let body _ =
+    let made = A.make n 0
+    let fill i =
+      if i >= n then
+        ()
+      else
+        A.setInPlace i (i * 3) made
+        A.setInPlace i (range 1 (i % 7)) outer
+        fill (i + 1)
+    fill 0
+    made
+  let inner = withRegion body
+  let s1 = fold (acc i => acc + optOr 0 (A.get i inner)) 0 (range 0 (n - 1))
+  let s2 =
+    fold (acc i => acc + sum (optOr [] (A.get i outer))) 0 (range 0 (n - 1))
+  (s1, s2)
+
+-- Cells the C runtime builds (a list appended, an array from a list and back)
+-- that hold the region's cells.
+runtimeCells : Int -> Int
+runtimeCells n =
+  let body _ =
+    let trees = map (i => build 1 i) (range 1 n)
+    let arr = A.fromList (trees ++ trees)
+    (arr, toList arr)
+  let (arr, back) = withRegion body
+  let last = length arr - 1
+  sum (map total back)
+    + fold (acc i => acc + total (optOr Leaf (A.get i arr))) 0 (range 0 last)
+
+-- A function applied to fewer arguments than it takes, through a value: the
+-- runtime builds the cell that holds the arguments so far.
+partial : (a -> b -> c -> d) -> a -> b -> c -> d
+partial f a b = f a b
+
+weigh : Tree -> Int -> Int -> Int
+weigh t a b = total t + a + b
+
+partials : Int -> Int
+partials n =
+  let body _ = map (i => partial weigh (build 1 (n + i)) i) (range 1 10)
+  sum (map (f => f 1) (withRegion body))
+
+-- Floats the C runtime boxes, read out of text.
+parsed : Int -> Int
+parsed n =
+  let body _ =
+    map (i => optOr 0.0 (F.parse (intToString i ++ ".5"))) (range 1 n)
+  floatToInt (fold (acc x => acc + x) 0.0 (withRegion body))
+
+-- More regions open at once than the runtime gives an arena to.
+deep : Int -> Int
+deep d =
+  if d == 0 then sum (range 1 100) else withRegion (_ => 1 + deep (d - 1))
+
+-- Many short regions in a row use the arena again.
+churn : Int -> Int
+churn n = fold (acc i => acc + dies (i % 50 + 1)) 0 (range 1 n)
+
+sizeUnder : (path : String) -> <FileRead path> Int
+sizeUnder path = match readFile path
+  Ok text => S.length text
+  Err _ => -1
+
+-- A file bound entered inside a region is built there, and the runtime keeps
+-- the last bounds it resolved to compare the next one with.  The arena is used
+-- again before the next entry.
+bounds : (path : String) -> <FileRead path> (Bool, Bool)
+bounds path =
+  let once _ = sizeUnder path
+  let first = withRegion once
+  let again = churn 2000
+  let second = withRegion once
+  (first == second && first > 0, again > 0 && second == sizeUnder path)
+
+-- A bound that is the join of a written element and its parameter's.  The
+-- list that holds the join is built at each call, its first cells by the C
+-- runtime and the rest by emitted code.
+joined : (p : String) -> Bool -> <FileRead p, FileRead "regions-a/*"> Int
+joined p really = if really then sizeUnder p else 0
+
+-- That list built inside a region.  The runtime keeps the bounds it resolved
+-- last and compares the next one entered with them, cell by cell, when no
+-- host operation ran in between; nothing here performs one.  So the cells of
+-- the first list are read after their region is left and its arena used again.
+boundsCache : String -> <FileRead> Bool
+boundsCache path =
+  let enter _ = joined "regions-b/*" (S.length path == 0)
+  let first = withRegion enter
+  let again = churn 2000
+  let second = withRegion enter
+  first == 0 && second == 0 && again > 0
+
+main =
+  println (dies 2000)
+  println (total (leaves 2000))
+  let (a, b, v) = part 5000
+  println (total a + total b + v)
+  println (outerRef 3000)
+  println (sharedRef ())
+  println (closure 500)
+  println (texts 2000)
+  println (nested 60)
+  println (crossDepth 3000)
+  println (staticCell 3000)
+  println (table 4000)
+  println (arrays 3000)
+  println (runtimeCells 300)
+  println (partials 2000)
+  println (parsed 2000)
+  println (deep 40)
+  println (churn 20000)
+  println (total (leaves 200000))
+  println (outerRef 300000)
+  match args ()
+    [path] =>
+      let cached = boundsCache path
+      println (bounds path)
+      println cached
+    _ => println "usage: scenarios <a file to read>"

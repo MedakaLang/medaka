@@ -110,7 +110,7 @@ long long mdk_stdio_try_read(long long token, long long limit_word) {
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return mdk_ok(mdk_none());
   if (n < 0) return fail(MDK_STDIO_FAILED, errno, "read stdio channel");
   size_t size = 16 + ((size_t)n + 7) / 8 * 8;
-  long long *block = mdk_alloc(size);
+  long long *block = mdk_alloc_atomic((long long)size);
   memset(block, 0, size); block[0] = MDK_BYTEBLOCK_TAG; block[1] = n;
   memcpy((char *)block + 16, buf, (size_t)n);
   return mdk_ok(mdk_some((long long)block));

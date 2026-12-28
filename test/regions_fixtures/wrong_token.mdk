@@ -1,0 +1,24 @@
+-- Two regions, one inside the other, left in order, or with the argument
+-- `wrong` the outer one first: the runtime must stop the program rather than
+-- close a region that is not the innermost, and must do so with regions off
+-- too, where most runs are (test/regions_test.mdk).
+
+import list.{range}
+
+inOrder : Unit -> Int
+inOrder _ =
+  let outer = regionEnter 1
+  let inner = regionEnter 2
+  let xs = regionLeave inner (range 1 10)
+  sum xs + regionLeave outer 0
+
+outerFirst : Unit -> Int
+outerFirst _ =
+  let outer = regionEnter 1
+  let inner = regionEnter 2
+  let xs = regionLeave outer (range 1 10)
+  sum xs + regionLeave inner 0
+
+main = match args ()
+  ["wrong"] => println (outerFirst ())
+  _ => println (inOrder ())

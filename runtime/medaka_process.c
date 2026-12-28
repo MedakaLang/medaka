@@ -106,15 +106,15 @@ static long long launch_result(MdkLaunchStep step, MdkProcess *p, MdkProcessErro
 }
 static void root(MdkProcess *p) {
   p->next = process_roots;
-  mdk_gc_wb(p);
-  if (process_roots) { process_roots->previous = p; mdk_gc_wb(process_roots); }
+  mdk_gc_wb_private(p);
+  if (process_roots) { process_roots->previous = p; mdk_gc_wb_private(process_roots); }
   process_roots = p;
 }
 static void unroot(MdkProcess *p) {
-  if (p->previous) { p->previous->next = p->next; mdk_gc_wb(p->previous); }
+  if (p->previous) { p->previous->next = p->next; mdk_gc_wb_private(p->previous); }
   else if (process_roots == p) process_roots = p->next;
   else return;
-  if (p->next) { p->next->previous = p->previous; mdk_gc_wb(p->next); }
+  if (p->next) { p->next->previous = p->previous; mdk_gc_wb_private(p->next); }
   p->next = p->previous = NULL;
 }
 static int close_once(int *slot) {
@@ -608,7 +608,7 @@ cleanup:
 }
 
 static MdkProcess *new_owner(void) {
-  MdkProcess *p = mdk_alloc(sizeof(*p));
+  MdkProcess *p = mdk_alloc_private(sizeof(*p));
   memset(p, 0, sizeof(*p));
   p->mark = &owner_mark;
   p->pidfd = p->error_fd = -1;
@@ -1405,7 +1405,7 @@ long long mdk_process_try_read(long long word, long long stream_word, long long 
   if (n < 0 && (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)) return mdk_ok(mdk_none());
   if (n < 0) return error_result(MDK_PROCESS_READ_FAILED, e, "read process stream");
   size_t size = 16 + ((size_t)n + 7) / 8 * 8;
-  long long *block = mdk_alloc(size);
+  long long *block = mdk_alloc_atomic((long long)size);
   memset(block, 0, size); block[0] = MDK_BYTEBLOCK_TAG; block[1] = n;
   memcpy((char *)block + 16, buf, (size_t)n);
   return mdk_ok(mdk_some((long long)block));

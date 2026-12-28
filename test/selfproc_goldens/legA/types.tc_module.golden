@@ -16,6 +16,7 @@ calleeOwnerOf : ModuleCtx -> String -> List Decl -> String -> Option String
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
 checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+checkBodyInRegion : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkModuleFull : ModuleCtx -> List (String, Scheme) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)

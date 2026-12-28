@@ -165,6 +165,8 @@ vmExecuteReported	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, R
 setAbortReport	LISTED	-	(internal) Replaces the text an abort writes to stderr. It names no Stderr label; the VM and the tree evaluator bind it to do nothing, so a guest cannot rewrite the host's report.
 assertSnapshot	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	No engine implements it: the catalog row is NotProvided on all three, and no stdlib function calls it.
 allocBytes	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
+regionEnter	UNTRACKED	-	(internal) Counts the thread's calls not yet left and returns the count. Under MEDAKA_REGIONS=1 the cells the thread then builds come from an arena; the variable is read at the first call and changes no value the program sees. The VM binds the native function; the tree evaluator and Wasm return -1.
+regionLeave	UNTRACKED	-	(internal) Returns its second argument, copied out of the arena when the matching regionEnter opened one, with the identity of every Ref and Array it reaches kept. A first argument that is not the last regionEnter's result ends the process with a message. The tree evaluator and Wasm return the argument.
 
 # Network
 netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. The host is judged as text, in lower case and without one final dot, against the call's grant and the bounds in force before it is looked up; which address the name has is not judged. A host holding a NUL is refused.

@@ -1308,6 +1308,23 @@ static int call_readLink(const mdk_vm_word *args, mdk_vm_word *result, const str
   return 1;
 }
 
+extern long long mdk_region_enter(long long);
+static int call_regionEnter(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_region_enter(args[0]);
+  return 1;
+}
+
+extern long long mdk_region_leave(long long, long long);
+static int call_regionLeave(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "a")) return 0;
+  *result = mdk_region_leave(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_remove_dir(long long, long long);
 static int call_removeDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1944,6 +1961,8 @@ static const mdk_vm_extern externs[] = {
   {"readLine", 1, call_readLine, 0, 0},
   {"readLineOpt", 1, call_readLineOpt, 0, 0},
   {"readLink", 2, call_readLink, 0, 0},
+  {"regionEnter", 1, call_regionEnter, 0, 0},
+  {"regionLeave", 2, call_regionLeave, 0, 0},
   {"removeDir", 2, call_removeDir, 0, 0},
   {"removeFile", 2, call_removeFile, 0, 0},
   {"rename", 4, call_rename, 0, 0},

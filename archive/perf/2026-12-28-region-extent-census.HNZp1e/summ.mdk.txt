@@ -1,0 +1,309 @@
+-- Summarize a region-extent census (the MEDAKA_SRC_EXTENT file of the shadow
+-- count runtime on branch proto/region-extent).
+--
+--   ./medaka run --policy scripts/agent/read.toml summ.mdk EXT REP NAMES O2FRAMES [TOP]
+--
+-- EXT is the census, REP the count report of the same run, NAMES the function
+-- id table, O2FRAMES a frames report of the -O2 build without counts (the
+-- births LLVM leaves in each function).
+
+import float.{toFixed}
+import fs.{readLines}
+import hex.{decodeString}
+import int.{groupThousands, toFloat}
+import io.{eprintln}
+import list.{Down(..), drop, last, range, sortOn, take}
+import map as Map
+import regex as R
+import string.{join, padLeft, padRight, split, splitOnce, startsWith, words}
+
+num s = optionOr 0 (Int.parse s)
+
+load path =
+  match readLines path
+    Ok ls => map words ls
+    Err e =>
+      eprintln "cannot read \{path}: \{display e}"
+      exit 2
+
+classNames =
+  [
+    "<1K",
+    "1K-4K",
+    "4K-16K",
+    "16K-64K",
+    "64K-256K",
+    "256K-1M",
+    "1M-4M",
+    "4M-16M",
+    "16M-64M",
+    "64M-256M",
+    "256M-1G",
+    ">=1G",
+  ]
+
+className b = optionOr "?" (List.head (drop b classNames))
+
+pct part whole = if whole == 0 then "-" else toFixed 1 (100.0 * toFloat part / toFloat whole)
+
+mib n = toFixed 1 (toFloat n / 1048576.0)
+
+cell w s = padLeft w ' ' s
+
+-- `m<hex of a module name>__` inside a decoded symbol becomes `module.`.
+demangle modRe sym =
+  let parts = map (p => resultOr p (decodeString p)) (split "." sym)
+  let shown = join "." (filter (p => p /= "@mdk" && p /= "user") parts)
+  R.replaceAllWith
+    modRe
+    (m => match decodeString (String.sliceClamped 1 (String.length m.text - 2) m.text)
+      Ok name => name ++ "."
+      Err _ => m.text)
+    shown
+
+sumOn f xs = fold (acc x => acc + f x) 0 xs
+
+main =
+  match args ()
+    ext :: rep :: names :: o2 :: rest =>
+      report ext rep names o2 (optionOr 25 (flatMap Int.parse (List.head rest)))
+    _ =>
+      eprintln "usage: summ.mdk EXT REP NAMES O2FRAMES [TOP]"
+      exit 2
+
+report extPath repPath namesPath o2Path top =
+  let rows = load extPath
+  let repRows = load repPath
+  let repVal key = sumOn (r => match r
+    [k, v] => if k == key then num v else 0
+    _ => 0) repRows
+  let bornBytes = repVal "born.bytes.fields" + repVal "born.bytes.atomic"
+  let bornCells = repVal "born.cells.fields" + repVal "born.cells.atomic"
+  let freedBytes = repVal "freed.bytes"
+  let freedCells = repVal "freed.cells"
+  -- (class, level, flag, cells, bytes)
+  let sizes = flatMap (r => match r
+    ["ext.size", b, l, g, c, y] => [(num b, num l, num g, num c, num y)]
+    _ => []) rows
+  let kinds = flatMap (r => match r
+    ["ext.kind", b, k, c, y] => [(num b, k, num c, num y)]
+    _ => []) rows
+  let spans = flatMap (r => match r
+    ["ext.span", b, s, y] => [(num b, num s, num y)]
+    _ => []) rows
+  let regions = flatMap (r => match r
+    ["ext.regions", b, n] => [(num b, num n)]
+    _ => []) rows
+  let unhosted = flatMap (r => match r
+    ["ext.unhosted", c, y] => [(num c, num y)]
+    _ => []) rows
+  let hostedBytes = sumOn ((_, _, _, _, y) => y) sizes
+  let hostedCells = sumOn ((_, _, _, c, _) => c) sizes
+  println "== totals"
+  println "born            \{groupThousands bornCells} cells  \{mib bornBytes} MiB"
+  println "freed           \{groupThousands freedCells} cells  \{mib freedBytes} MiB (\{pct freedBytes bornBytes}% of born bytes)"
+  println "hosted          \{groupThousands hostedCells} cells  \{mib hostedBytes} MiB (\{pct hostedBytes bornBytes}%)"
+  println "freed, no host  \{join " " (map ((c, y) => "\{groupThousands c} cells \{mib y} MiB") unhosted)}"
+  println "never freed     \{groupThousands (bornCells - freedCells)} cells  \{mib (bornBytes - freedBytes)} MiB (\{pct (bornBytes - freedBytes) bornBytes}%)"
+  println ""
+  -- The cells LLVM deletes at -O2: born in the counted build, not in the plain
+  -- one. They die in their own activation, so they come off level 0.
+  let o2Born = Map.fromList (flatMap (r => match r
+    "frames.fn" :: id :: born :: _ => [(num id, num born)]
+    _ => []) (load o2Path))
+  -- (id, born, bornBytes, max, [(class, acts, cells, bytes, ownCells, ownBytes, flagged)])
+  let fns = flatMap (r => match r
+    "ext.fn" :: id :: born :: bb :: mx :: parts =>
+      [(num id, num born, num bb, num mx, flatMap (p => match map num (split ":" p)
+        [b, a, c, y, oc, oy, fl] => [(b, a, c, y, oc, oy, fl)]
+        _ => []) parts)]
+    _ => []) rows
+  -- per class: bytes LLVM would have deleted
+  let deletedByClass = fold
+    (acc (id, born, bb, _, parts) =>
+      let gone = max 0 (born - Map.getOr 0 id o2Born)
+      let ownCells = sumOn ((_, _, _, _, oc, _, _) => oc) parts
+      if gone == 0 || ownCells == 0 || born == 0 then
+        acc
+      else
+        let goneCells = min gone ownCells
+        fold
+          (a (b, _, _, _, oc, oy, _) =>
+            if oc == 0 then a else Map.insertWith (+) b (oy * goneCells / ownCells) a)
+          acc
+          parts)
+    Map.empty
+    fns
+  let deletedAll = sumOn snd (Map.entries deletedByClass)
+  let overshoot = sumOn
+    ((id, born, _, _, parts) =>
+      let gone = max 0 (born - Map.getOr 0 id o2Born)
+      max 0 (gone - sumOn ((_, _, _, _, oc, _, _) => oc) parts))
+    fns
+  println "== cells LLVM already deletes at -O2 (taken off level 0 below where marked)"
+  println "deleted bytes \{mib deletedAll} MiB (\{pct deletedAll bornBytes}% of born); cells deleted but not found at level 0: \{groupThousands overshoot}"
+  println ""
+  let classBytes b = sumOn ((bb, _, _, _, y) => if bb == b then y else 0) sizes
+  let classLevel b l = sumOn ((bb, ll, _, _, y) => if bb == b && ll == l then y else 0) sizes
+  let classFlag b g = sumOn ((bb, _, gg, _, y) => if bb == b && gg == g then y else 0) sizes
+  println "== by region size (bytes one activation hosts); shares are of bytes born"
+  println "\{padRight 9 ' ' "size"}\{cell 11 "regions"}\{cell 10 "MiB"}\{cell 7 "%born"}\{cell 7 "cum%"}\{cell 8 "-O2del"} | of the class: \{cell 6 "ref%"}\{cell 6 "arr%"} | level \{cell 6 "0"}\{cell 6 "1"}\{cell 6 "2"}\{cell 6 "3"}\{cell 6 "4+"}"
+  each
+    (b =>
+      let y = classBytes b
+      let upTo = sumOn ((bb, _, _, _, v) => if bb <= b then v else 0) sizes
+      println
+        (padRight 9 ' ' (className b)
+          ++ cell 11 (groupThousands (sumOn ((bb, n) => if bb == b then n else 0) regions))
+          ++ cell 10 (mib y)
+          ++ cell 7 (pct y bornBytes)
+          ++ cell 7 (pct upTo bornBytes)
+          ++ cell 8 (mib (Map.getOr 0 b deletedByClass))
+          ++ " |               "
+          ++ cell 6 (pct (classFlag b 1) y)
+          ++ cell 6 (pct (classFlag b 2) y)
+          ++ " |       "
+          ++ join "" (map (l => cell 6 (pct (classLevel b l) y)) (range 0 5))))
+    (range 0 12)
+  println ""
+  println "== what a rule could place, by the largest region it accepts (% of bytes born)"
+  println "unflagged = never the content of a Ref or array, nor reachable from one"
+  println "\{padRight 12 ' ' "regions"}\{cell 9 "all"}\{cell 11 "unflagged"}\{cell 12 "unfl lvl 0"}\{cell 14 "lvl 0 -O2del"}\{cell 12 "unfl lvl 1"}\{cell 13 "unfl lvl 2+"}"
+  each
+    (cut =>
+      let inCut f = sumOn ((b, l, g, _, y) => if b <= cut && f l g then y else 0) sizes
+      let del = sumOn ((b, y) => if b <= cut then y else 0) (Map.entries deletedByClass)
+      println
+        (padRight 12 ' ' ("<= " ++ className cut)
+          ++ cell 9 (pct (inCut (_ _ => True)) bornBytes)
+          ++ cell 11 (pct (inCut (_ g => g == 0)) bornBytes)
+          ++ cell 12 (pct (inCut (l g => g == 0 && l == 0)) bornBytes)
+          ++ cell 14 (pct (inCut (l g => g == 0 && l == 0) - del) bornBytes)
+          ++ cell 12 (pct (inCut (l g => g == 0 && l == 1)) bornBytes)
+          ++ cell 13 (pct (inCut (l g => g == 0 && l >= 2)) bornBytes)))
+    [0, 2, 4, 5, 6, 7, 8, 9, 11]
+  println ""
+  println "== by kind, regions up to 1M-4M and all regions (% of bytes born)"
+  let kindNames = fold (acc (_, k, _, _) => if any (== k) acc then acc else acc ++ [k]) [] kinds
+  each
+    (k =>
+      let upTo cut = sumOn ((b, kk, _, y) => if kk == k && b <= cut then y else 0) kinds
+      let cells = sumOn ((_, kk, c, _) => if kk == k then c else 0) kinds
+      println "\{padRight 12 ' ' k}\{cell 8 (pct (upTo 6) bornBytes)}\{cell 8 (pct (upTo 11) bornBytes)}\{cell 16 (groupThousands cells)} cells")
+    kindNames
+  println ""
+  println "== span: bytes the host allocated in all, against what it hosted (% of the class)"
+  println "\{padRight 9 ' ' "size"}\{cell 8 "same"}\{cell 8 "x4"}\{cell 8 "x16"}\{cell 8 "x64"}\{cell 8 "x256+"}"
+  each
+    (b =>
+      let y = classBytes b
+      if y == 0 then
+        ()
+      else
+        let at d = sumOn
+          ((bb, s, v) => if bb == b && (if d == 4 then s - bb >= 4 else s - bb == d) then v else 0)
+          spans
+        println (padRight 9 ' ' (className b) ++ join "" (map (d => cell 8 (pct (at d) y)) (range 0 5))))
+    (range 0 12)
+  println ""
+  let modRe = R.compileOrPanic r"m(?:[0-9a-f][0-9a-f])+__"
+  let nameOf =
+    let table = Map.fromList (flatMap (r => match r
+      [id, sym] => [(num id, sym)]
+      _ => []) (load namesPath))
+    id => demangle modRe (Map.getOr "?" id table)
+  -- hosts by the bytes of their regions in a band of sizes
+  let band lo hi title =
+    let scored = map
+      ((id, _, _, mx, parts) =>
+        let inBand = filter ((b, _, _, _, _, _, _) => b >= lo && b <= hi) parts
+        ( sumOn ((_, _, _, y, _, _, _) => y) inBand
+        , sumOn ((_, a, _, _, _, _, _) => a) inBand
+        , sumOn ((_, _, _, _, _, oy, _) => oy) inBand
+        , sumOn ((_, _, _, _, _, _, fl) => fl) inBand
+        , mx
+        , id
+        ))
+      fns
+    let total = sumOn ((y, _, _, _, _, _) => y) scored
+    println "== hosts of regions \{className lo} to \{className hi}: \{title} (\{mib total} MiB, \{pct total bornBytes}% of born)"
+    println "\{cell 9 "MiB"}\{cell 7 "%born"}\{cell 11 "regions"}\{cell 10 "mean KiB"}\{cell 10 "max KiB"}\{cell 7 "own%"}\{cell 7 "flag%"}  function"
+    each
+      ((y, a, oy, fl, mx, id) =>
+        println
+          (cell 9 (mib y)
+            ++ cell 7 (pct y bornBytes)
+            ++ cell 11 (groupThousands a)
+            ++ cell 10 (if a == 0 then "-" else toFixed 1 (toFloat y / toFloat a / 1024.0))
+            ++ cell 10 (toFixed 0 (toFloat mx / 1024.0))
+            ++ cell 7 (pct oy y)
+            ++ cell 7 (pct fl y)
+            ++ "  "
+            ++ nameOf id))
+      (take top (sortOn ((y, _, _, _, _, _) => Down y) (filter ((y, _, _, _, _, _) => y > 0) scored)))
+    println ""
+  band 0 1 "small"
+  band 2 5 "medium"
+  band 6 8 "large"
+  band 9 11 "huge"
+  -- (id, activations, maxSpan, [(spanClass, n, span, dead, placed)])
+  let scopes = flatMap (r => match r
+    "ext.scope" :: id :: acts :: mx :: parts =>
+      [(num id, num acts, num mx, flatMap (p => match map num (split ":" p)
+        [b, n, sp, d, pl] => [(b, n, sp, d, pl)]
+        _ => []) parts)]
+    _ => []) rows
+  let scopeBand lo hi title =
+    let scored = map
+      ((id, _, mx, parts) =>
+        let inBand = filter ((b, _, _, _, _) => b >= lo && b <= hi) parts
+        ( sumOn ((_, _, _, _, pl) => pl) inBand
+        , sumOn ((_, n, _, _, _) => n) inBand
+        , sumOn ((_, _, sp, _, _) => sp) inBand
+        , sumOn ((_, _, _, d, _) => d) inBand
+        , mx
+        , id
+        ))
+      scopes
+    println "== a function as a region whose result is copied out, activations allocating \{className lo} to \{className hi}: \{title}"
+    println "placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell"
+    println "\{cell 9 "placed"}\{cell 7 "%born"}\{cell 9 "copied"}\{cell 8 "copy%"}\{cell 11 "regions"}\{cell 10 "mean KiB"}\{cell 10 "max KiB"}  function"
+    each
+      ((pl, n, sp, _, mx, id) =>
+        println
+          (cell 9 (mib pl)
+            ++ cell 7 (pct pl bornBytes)
+            ++ cell 9 (mib (sp - pl))
+            ++ cell 8 (pct (sp - pl) sp)
+            ++ cell 11 (groupThousands n)
+            ++ cell 10 (if n == 0 then "-" else toFixed 1 (toFloat sp / toFloat n / 1024.0))
+            ++ cell 10 (toFixed 0 (toFloat mx / 1024.0))
+            ++ "  "
+            ++ nameOf id))
+      (take top (sortOn ((pl, _, _, _, _, _) => Down pl) (filter ((pl, _, _, _, _, _) => pl > 0) scored)))
+    println ""
+  if isEmpty scopes then
+    ()
+  else
+    scopeBand 3 8 "16 KiB to 64 MiB an activation"
+    scopeBand 0 2 "under 16 KiB an activation"
+    scopeBand 9 11 "over 64 MiB an activation"
+  let sets = flatMap (r => match r
+    ["ext.set", which, b, n, sp, d, pl] => [(which, num b, num n, num sp, num d, num pl)]
+    _ => []) rows
+  if isEmpty sets then
+    ()
+  else
+    println "== the written set of regions (MEDAKA_SRC_SCOPES)"
+    each
+      (which =>
+        let mine = filter ((w, _, _, _, _, _) => w == which) sets
+        let sp = sumOn ((_, _, _, s, _, _) => s) mine
+        let pl = sumOn ((_, _, _, _, _, p) => p) mine
+        let n = sumOn ((_, _, c, _, _, _) => c) mine
+        println "\{padRight 6 ' ' which} regions \{groupThousands n}  allocated inside \{mib sp} MiB (\{pct sp bornBytes}% of born)  placed \{mib pl} MiB (\{pct pl bornBytes}%)  copied \{mib (sp - pl)} MiB (\{pct (sp - pl) bornBytes}%)"
+        each
+          ((_, b, c, s, _, p) =>
+            println "    arena \{padRight 9 ' ' (className b)} \{cell 11 (groupThousands c)} regions  \{cell 9 (mib s)} MiB  placed \{pct p s}%")
+          mine)
+      ["outer", "inner"]

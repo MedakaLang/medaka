@@ -1,0 +1,16 @@
+-- A program that opens no region of its own, for the rows that run the
+-- compiler in regions (test/regions_test.mdk): `check` of it is over at once,
+-- and `run` compiles it in regions and executes it on the VM with none.
+
+import list.{range}
+
+data Shape = Circle Int | Rect Int Int
+
+area : Shape -> Int
+area (Circle r) = 3 * r * r
+area (Rect w h) = w * h
+
+shape : Int -> Shape
+shape i = if i % 2 == 0 then Circle i else Rect i (i + 1)
+
+main = println (sum (map (area << shape) (range 1 100)))

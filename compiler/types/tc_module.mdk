@@ -19,6 +19,7 @@ import types.tc_mark.{
 }
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{enterPass}
+import support.region.{RegionSite(..), withRegion}
 import frontend.resolved_check.{
   GlobalStanding(..),
   RefFault,
@@ -709,6 +710,17 @@ checkBodyImpl : GraphCtx ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
 checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
+  let body _ = checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0
+  withRegion CheckModuleBody body
+
+checkBodyInRegion : GraphCtx ->
+  CheckRunSeed ->
+  ModuleSeed ->
+  String ->
+  Option (List Decl) ->
+  List Decl ->
+  (ModuleBindings, List Decl, ModuleCtx)
+checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
   mctx.mcCells.seedOut := moduleSeed

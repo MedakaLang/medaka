@@ -1,0 +1,335 @@
+== totals
+born            356,807,657 cells  11247.4 MiB
+freed           339,070,460 cells  10655.3 MiB (94.7% of born bytes)
+hosted          339,070,460 cells  10655.3 MiB (94.7%)
+freed, no host  0 cells 0.0 MiB
+never freed     17,737,197 cells  592.1 MiB (5.3%)
+
+== cells LLVM already deletes at -O2 (taken off level 0 below where marked)
+deleted bytes 1206.7 MiB (10.7% of born); cells deleted but not found at level 0: 1,370,065
+
+== by region size (bytes one activation hosts); shares are of bytes born
+size         regions       MiB  %born   cum%  -O2del | of the class:   ref%  arr% | level      0     1     2     3    4+
+<1K      119,323,975    7032.6   62.5   62.5  1206.3 |                  2.2   0.0 |         29.4  43.9  16.3   6.1   4.3
+1K-4K        386,261     684.0    6.1   68.6     0.2 |                 13.0   0.0 |          4.6  35.0  18.3  12.7  29.4
+4K-16K        89,474     622.8    5.5   74.1     0.1 |                 23.7   0.0 |          6.3  31.1  15.1  12.3  35.2
+16K-64K       18,507     557.8    5.0   79.1     0.0 |                 13.8   0.1 |          3.5  29.8  15.6  14.5  36.6
+64K-256K       4,500     534.1    4.7   83.9     0.0 |                  7.6   1.3 |          3.8  16.1  11.6  17.1  51.3
+256K-1M        1,185     559.3    5.0   88.8     0.0 |                 11.7   4.0 |          1.8   9.6  18.2  18.0  52.3
+1M-4M            224     382.2    3.4   92.2     0.0 |                  5.7   7.9 |          1.1  10.6  28.9  25.5  33.9
+4M-16M            22     140.3    1.2   93.5     0.0 |                 10.3   8.9 |          0.1  13.9  27.1  26.9  32.0
+16M-64M            5     142.1    1.3   94.7     0.0 |                 61.6   3.8 |          0.0   8.4  13.2   0.7  77.7
+64M-256M           0       0.0    0.0   94.7     0.0 |                    -     - |            -     -     -     -     -
+256M-1G            0       0.0    0.0   94.7     0.0 |                    -     - |            -     -     -     -     -
+>=1G               0       0.0    0.0   94.7     0.0 |                    -     - |            -     -     -     -     -
+
+== what a rule could place, by the largest region it accepts (% of bytes born)
+unflagged = never the content of a Ref or array, nor reachable from one
+regions           all  unflagged  unfl lvl 0  lvl 0 -O2del  unfl lvl 1  unfl lvl 2+
+<= <1K           62.5       61.2        18.3           7.5        27.1         15.8
+<= 4K-16K        74.1       70.7        18.9           8.2        30.6         21.2
+<= 64K-256K      83.9       79.3        19.3           8.5        32.6         27.4
+<= 256K-1M       88.8       83.5        19.3           8.6        33.0         31.1
+<= 1M-4M         92.2       86.4        19.4           8.7        33.4         33.7
+<= 4M-16M        93.5       87.4        19.4           8.7        33.5         34.5
+<= 16M-64M       94.7       87.9        19.4           8.7        33.6         34.8
+<= 64M-256M      94.7       87.9        19.4           8.7        33.6         34.8
+<= >=1G          94.7       87.9        19.4           8.7        33.6         34.8
+
+== by kind, regions up to 1M-4M and all regions (% of bytes born)
+atomic           8.4     8.6      21,328,702 cells
+ref              0.5     0.5       3,731,561 cells
+tuple           19.6    19.9      73,103,473 cells
+pap              0.6     0.6       1,638,501 cells
+closure          6.7     6.7      21,455,432 cells
+array            1.6     1.7       1,056,067 cells
+cons            22.4    23.4      86,181,520 cells
+some             4.5     4.5      33,171,452 cells
+ok_err           0.0     0.0         242,327 cells
+constructor     27.9    28.8      97,161,425 cells
+
+== span: bytes the host allocated in all, against what it hosted (% of the class)
+size         same      x4     x16     x64   x256+
+<1K          76.7    14.1     6.7     1.9     0.7
+1K-4K        28.2    40.6    16.7     5.9     8.5
+4K-16K       20.8    40.1    28.9     6.8     3.5
+16K-64K      28.5    45.3    18.6     2.7     4.9
+64K-256K     28.2    49.9    12.8     4.6     4.5
+256K-1M      17.0    35.3    31.4    14.9     1.4
+1M-4M        21.1    44.8    24.4     8.8     0.9
+4M-16M       42.0    28.1    20.4     9.5     0.0
+16M-64M      16.0     0.0     0.0    84.0     0.0
+
+== hosts of regions <1K to 1K-4K: small (7716.6 MiB, 68.6% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    178.3    1.6  5,842,333       0.0         0  100.0    0.0  impl.zZtypes_2e_registry_2e_RegKey.compare
+    152.7    1.4  5,005,277       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_TabKey.compare
+    151.3    1.3  1,979,233       0.1         0    0.0    0.0  $worker$frontend.parse_engine.orElse
+    150.4    1.3    496,011       0.3         4   11.6    0.1  types.tc_infer.infer
+    146.2    1.3  4,789,101       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ns.compare
+    138.0    1.2  2,433,375       0.1       110    0.0    0.0  collect$$6$lb
+    131.2    1.2  2,418,796       0.1         0   56.3    0.0  frontend.ast.tyConIdsConflict
+    127.1    1.1    679,651       0.2         0   49.0    0.0  types.registry.regKeyRender
+    112.2    1.0  3,676,038       0.0         0  100.0    0.0  support.util.lenKey
+    108.6    1.0  3,558,548       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_IdentOrigin.eq
+    105.0    0.9    679,657       0.2         0    0.0    0.0  types.registry.identKey
+     97.2    0.9  3,185,423       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ns.eq
+     91.1    0.8    256,159       0.4         1   89.9    0.2  types.tc_infer.applicationRow
+     88.0    0.8  1,253,381       0.1         0    0.0    0.0  go$frontend.parse_engine$0$lb
+     76.3    0.7    255,991       0.3         5    0.2   63.0  types.tc_infer.inferAppExpr
+     76.3    0.7  1,666,403       0.0         0    0.0    0.0  types.repr.tupleTagArityGo
+     72.4    0.6     69,568       1.1         3    0.0    3.6  types.tc_decls.buildAliasGraphEntry
+     68.5    0.6    256,000       0.3         1    0.0   11.6  types.tc_infer.inferApp
+     68.0    0.6    679,651       0.1         0    0.0    0.0  types.registry.tabKeys
+     67.4    0.6  2,208,137       0.0         0  100.0    0.0  impl.zZfrontend_2e_lex_5f_token_2e_Token.eq
+     62.3    0.6     36,350       1.8        47    1.8    9.0  types.tc_infer.inferClauseEff
+     60.2    0.5  1,971,043       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Ident.compare
+     60.2    0.5  1,971,028       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_IdentOrigin.compare
+     57.8    0.5    359,206       0.2         1   19.0    0.0  types.effect_authority.authNorm
+     56.6    0.5    876,623       0.1         0    0.0    0.0  $specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|
+     54.7    0.5    897,711       0.1         8  100.0    0.0  frontend.lex_literal.copyCharRange
+     53.3    0.5    254,865       0.2         2    0.0    0.0  $worker$frontend.parser.parseApp
+     52.5    0.5    754,336       0.1         3    0.0    0.0  types.tc_mono.substRow
+     52.3    0.5  1,713,772       0.0         0  100.0    0.0  types.repr.tupleHeadTagTc
+     50.4    0.4    821,144       0.1         0   49.7    0.0  collect$$6$lb$38bf34c30c0ace16
+     50.3    0.4     39,023       1.3       391   16.6    1.3  types.effect_solver.closeSummaryScope
+     48.3    0.4     29,074       1.7         2    0.0    0.0  collect$$6$lb$ac26757092477262
+     47.4    0.4     20,504       2.4       275    0.0   50.8  go$types.tc_module$15$lb
+     45.6    0.4    191,531       0.2         2    0.0    0.0  types.effect_solver.relationProven
+     41.4    0.4    201,712       0.2         1   14.9    0.0  types.tc_solve_givens.givenFor
+     39.7    0.4    651,152       0.1         0  100.0    0.0  frontend.desugar.widenLoc
+     39.4    0.4    259,465       0.2         0   27.6    0.0  types.tc_unify.authSlotNamesIn
+     38.9    0.3    364,488       0.1         0    0.0    0.0  frontend.name_scope.initialNs
+     37.0    0.3    869,847       0.0         0    0.0    0.0  frontend.ast.mapTyInExpr
+     37.0    0.3    388,183       0.1         0    0.0    0.0  types.tc_env.ieHeadRows
+     36.9    0.3    591,339       0.1         0    0.0    0.0  $worker$frontend.parser.parseAspatAtRaw
+     36.9    0.3  1,208,062       0.0         0  100.0    0.0  impl.zZfrontend_2e_ast_2e_Loc.eq
+     36.3    0.3    615,698       0.1        42    3.5    0.0  types.tc_groups.freeEVars
+     32.8    0.3    591,339       0.1         0    0.0    0.0  frontend.parser.atomRawLocated
+     32.1    0.3    757,958       0.0         3    0.0    0.0  $static$7acdc8f6864732ff$fold
+
+== hosts of regions 4K-16K to 256K-1M: medium (2274.1 MiB, 20.2% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    189.5    1.7        401     483.9      5339    2.0   28.1  types.tc_module.checkBodyImpl
+    178.1    1.6     24,249       7.5       554   11.1   49.3  types.tc_module.processSCC
+    108.9    1.0        378     295.1     12731    0.0    0.0  frontend.lexer.lexSource
+    103.4    0.9        388     272.8     11801    0.0   30.2  driver.loader.parsedModule
+     99.6    0.9      7,432      13.7      1609    0.0   43.8  support.ordmap.omFromNames
+     75.4    0.7        445     173.5       257    0.0    0.0  types.invocation_basis.recordInvocationView
+     74.7    0.7        429     178.3      6327    0.0    0.0  frontend.desugar.desugarIn
+     53.1    0.5        437     124.4      3291    0.0   25.8  types.typecheck.graphModuleWorker
+     49.1    0.4        453     110.9       766    4.5   15.1  frontend.exhaust.checkGuardExhaustivenessWith
+     45.9    0.4      1,497      31.4      2362    0.0    2.5  impl.List.map
+     45.7    0.4      8,160       5.7        47    0.5   11.6  types.tc_infer.inferClauseEff
+     43.5    0.4      1,595      27.9        48    0.2   70.7  types.tc_decls.rejectCyclicAliases
+     36.7    0.3        330     113.9       795    0.0    0.0  frontend.resolve.fieldOwnerIndexOver
+     35.2    0.3        445      81.1       371    0.3    7.3  frontend.resolve.resolveModuleUnder
+     30.1    0.3        395      78.1      2037    0.0   13.1  types.tc_module.processTopGroups
+     29.7    0.3        365      83.2       274    0.0    0.0  types.typecheck.importedBindingWinners
+     28.3    0.3        453      64.0       271    9.5   10.1  frontend.exhaust.buildOracle
+     27.1    0.2        813      34.1       187    0.3    0.0  types.tc_env.ieScopeFor
+     26.8    0.2        420      65.3      1007    0.0    2.8  frontend.name_scope.nameScopeWith
+     25.1    0.2        421      61.0      1037   99.4    0.0  frontend.lex_layout.layoutWith
+     24.0    0.2        453      54.3       225    0.0   11.2  frontend.exhaust.withSpellings
+     23.9    0.2        376      65.2      1408    0.0    0.0  types.tc_mark.unitDeclsOf
+     22.6    0.2        391      59.1       279    0.1    0.0  types.typecheck.moduleSeedFor
+     20.6    0.2        443      47.7       272   23.4    0.0  frontend.resolve.buildEnvMM
+     20.0    0.2      1,558      13.1       225    1.5    0.0  $static$28b150108c7d4c65$map
+     19.6    0.2      1,206      16.7        66    0.0    0.8  go$types.typecheck$0$lb
+     19.3    0.2        850      23.3       184    0.0    2.7  $static$bc6d33945d6bb3ad$fold
+     18.4    0.2        453      41.5        48    0.1   10.1  types.tc_global.checkCoherence
+     18.2    0.2        423      44.1       528    0.4    4.0  types.typecheck.workModules
+     17.6    0.2      3,082       5.8         9    0.0    0.0  $static$0b06fc056c3adbbe$filter
+     16.8    0.1        436      39.5       180    1.4   13.6  frontend.exhaust.buildOracleOver
+     15.4    0.1        369      42.8       746    0.1    0.0  types.tc_init.initGraphOf
+     14.0    0.1        734      19.5       199    0.0    0.0  types.tc_scope.memberAliasCands
+     13.8    0.1        561      25.2       455    0.0   10.1  types.tc_decls.moduleBindingsUnder
+     13.8    0.1        800      17.6       181    0.0    0.0  types.tc_decls_variance.polarityDependencyOrder
+     13.3    0.1        303      45.0      1472    0.3    0.0  types.tc_module.initStepOf
+     13.2    0.1        481      28.1       122    0.2    0.0  frontend.resolve.ctorDeclsBoundBy
+     13.1    0.1        394      34.1       309    0.1    0.0  types.tc_scope.seedExplicitOverWild
+     12.8    0.1        896      14.6        59    0.2    0.0  frontend.resolve.realImport
+     12.1    0.1      2,007       6.2       275    0.0   70.4  go$types.tc_module$15$lb
+     11.9    0.1        357      34.1       477    0.0    0.0  types.tc_decls.privateModuleExports
+     11.7    0.1        411      29.2       373    9.8    0.0  types.tc_module.importDefinersOf
+     11.6    0.1        540      21.9       243    0.0    0.0  types.tc_module.attributeModuleEntries
+     11.5    0.1        386      30.4       222    0.0    0.0  frontend.name_scope.importRows
+     11.5    0.1        694      16.9       262    0.0    0.8  types.tc_decls_variance.seedParamPolarityFixpointScoped
+
+== hosts of regions 1M-4M to 16M-64M: large (664.6 MiB, 5.9% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+    168.2    1.5         76    2266.9     12731    0.0    0.0  frontend.lexer.lexSource
+    143.1    1.3         65    2254.2     11801    0.0   28.1  driver.loader.parsedModule
+     81.8    0.7         53    1579.9      5339    2.4   14.0  types.tc_module.checkBodyImpl
+     47.2    0.4          1   48303.4     48303    0.0   99.1  medaka_cli.runCheckCmd
+     33.2    0.3         18    1888.9      6327    0.0    0.0  frontend.desugar.desugarIn
+     29.6    0.3          1   30326.0     30326    0.0   81.7  types.typecheck.driveGraphK
+     23.8    0.2          2   12172.6     23263    0.0   21.7  types.tc_stamp.materializeBinderTypes
+     22.4    0.2          1   22954.1     22954    0.0   29.1  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+     20.2    0.2          1   20638.9     20639    0.0   51.1  types.typecheck.foldModules
+     13.3    0.1          1   13617.5     13618    0.0   99.9  driver.diagnostics.desugarGraphSkipping
+      9.0    0.1          5    1838.7      3291    0.0   26.5  types.typecheck.graphModuleWorker
+      6.9    0.1          1    7016.9      7017    0.2    0.0  types.tc_decls.stampGraphDecls
+      6.3    0.1          1    6412.8      6413    0.0    0.0  gen.lambda.module.6472697665722e646961676e6f7374696373..w
+      5.7    0.1          4    1464.6      2037    0.0    9.4  types.tc_module.processTopGroups
+      5.1    0.0          1    5201.5      5201    0.0    6.2  types.tc_decls.buildDeclEnvs
+      5.0    0.0          1    5120.8      5121    0.0    0.0  types.tc_mark.buildStandaloneShadowsGraph
+      4.5    0.0          1    4570.6      4571    0.3    0.0  types.typecheck.autoPrintWanted
+      4.5    0.0          1    4560.0      4560    0.1    0.0  types.tc_mark.markSetsOf
+      4.4    0.0          1    4537.7      4538    0.3    0.0  driver.main_autoprint.valueMainCandidate
+      4.4    0.0          1    4492.0      4492    0.0  100.0  types.evidence_coverage.evidenceFaults
+      3.9    0.0          2    1982.6      2362    0.0    0.0  impl.List.map
+      3.4    0.0          1    3482.4      3482    0.0   99.6  types.tc_stamp.drainStampQueueArming
+      3.0    0.0          1    3112.8      3113    0.0    0.0  types.tc_elab.drivenEvidence
+      1.9    0.0          1    1995.6      1996    0.0  100.0  go$support.util$1$lb
+      1.8    0.0          1    1850.7      1851    0.0    0.0  types.tc_init.orderOver
+      1.6    0.0          1    1608.8      1609    0.0   44.4  support.ordmap.omFromNames
+      1.5    0.0          1    1577.7      1578    0.0   34.2  driver.build_cmd.validatedPrelude
+      1.4    0.0          1    1471.9      1472    0.0    0.5  types.tc_module.initStepOf
+      1.4    0.0          1    1438.3      1438    2.8    0.1  types.tc_scope.methodsPerMidGo
+      1.4    0.0          1    1408.4      1408    0.0    0.0  types.tc_mark.unitDeclsOf
+      1.3    0.0          1    1312.7      1313  100.0    0.0  map.fromUnsorted
+      1.3    0.0          1    1285.1      1285    0.0    0.2  types.typecheck.graphPreamble
+      1.2    0.0          1    1279.1      1279    0.0    0.0  types.typecheck.moduleUserFnNames
+      1.0    0.0          1    1037.4      1037   99.5    0.0  frontend.lex_layout.layoutWith
+
+== hosts of regions 64M-256M to >=1G: huge (0.0 MiB, 0.0% of born)
+      MiB  %born    regions  mean KiB   max KiB   own%  flag%  function
+
+== a function as a region whose result is copied out, activations allocating 16K-64K to 16M-64M: 16 KiB to 64 MiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+   5213.1   46.3    811.5    13.5        442   13957.5    260139  types.typecheck.workModules
+   5128.8   45.6    792.7    13.4        445   13626.0    255107  types.typecheck.graphModuleWorker
+   5090.9   45.3    828.0    14.0        445   13620.1    255003  types.tc_module.checkModuleFullDiags
+   4828.6   42.9    782.5    13.9        446   12883.1    240588  types.tc_module.checkBodyImpl
+   2645.4   23.5    527.0    16.6     22,253     146.0     47853  gen.lambda.module.74797065732e74635f6d6f64756c65..a
+   2641.9   23.5    527.7    16.6     23,979     135.4     17390  types.tc_module.processSCC
+   2337.7   20.8    477.8    17.0        447    6449.9    160044  types.tc_module.processTopGroups
+   2294.4   20.4    445.0    16.2        447    6275.4    150821  go$types.tc_module$15$lb
+   1584.0   14.1    303.2    16.1     21,142      91.4      7083  go$types.tc_module$13$lb
+   1451.2   12.9    287.0    16.5     20,232      88.0      6881  types.tc_infer.inferMemberClauses
+   1361.4   12.1    286.5    17.4     19,401      87.0      6879  go$types.tc_infer$5$lb
+   1261.0   11.2    265.1    17.4     22,427      69.7      6877  types.tc_infer.inferClauseEff
+   1193.5   10.6    322.9    21.3        451    3442.9     76131  driver.loader.parsedModule
+   1126.7   10.0    232.0    17.1     19,496      71.4      6670  types.tc_infer.inferChecked
+    820.0    7.3    142.1    14.8        451    2184.4     46583  frontend.parser.parseResultOver
+    677.2    6.0     69.2     9.3      1,433     533.4     16120  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    605.9    5.4     90.2    13.0        453    1573.6     18174  frontend.resolve.resolveGraphModule
+    592.9    5.3     57.9     8.9        453    1471.2     16120  frontend.resolve.resolveModuleUnder
+    566.1    5.0     97.0    14.6      6,815      99.6      8792  impl.List.andThen
+    541.9    4.8     13.4     2.4     28,165      20.2       132  go$types.tc_solve_check$8$lb
+    494.6    4.4     71.3    12.6     14,593      39.7      4806  go$frontend.parse_engine$0$lb
+    493.8    4.4     70.5    12.5     14,538      39.7      4806  gen.lambda.module.66726f6e74656e642e706172736572..490
+    488.8    4.3    106.5    17.9     11,766      51.8      2044  types.tc_infer.infer
+    470.1    4.2     66.8    12.4     13,662      40.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..
+    467.0    4.2    107.6    18.7     18,097      32.5       922  types.tc_infer.inferAppExpr
+    462.8    4.1     50.6     9.9      1,763     298.2       532  types.tc_decls.rejectCyclicAliases
+    434.6    3.9     29.1     6.3      1,553     305.7     31968  impl.List.fold
+    434.0    3.9     38.7     8.2        435    1112.7     33729  $static$a6df9ec634f02da9$fold
+    433.9    3.9     38.7     8.2        435    1112.7     33729  types.tc_stamp.runStampCtx
+    420.7    3.7     57.9    12.1     11,664      42.0      4806  $worker$frontend.parse_engine.orElse
+    360.3    3.2     70.8    16.4      6,151      71.8      4686  types.tc_infer.inferMatch
+    345.1    3.1     18.0     5.0      1,747     212.8       373  $static$82afe8f71979cc25$map
+    327.4    2.9    301.5    47.9        450    1431.1     28942  frontend.lexer.lexSource
+    324.3    2.9    298.6    47.9        448    1423.8     28942  frontend.parser.parseLocatedResult
+    304.5    2.7    226.0    42.6      5,130     105.9     20244  impl.List.map
+    271.6    2.4     36.6    11.9      8,541      37.0      4805  frontend.parser.exprThenPat
+    271.1    2.4     36.3    11.8      8,504      37.0      4805  $worker$frontend.parser.parseExpr
+    270.3    2.4     36.2    11.8      8,469      37.1      4805  $worker$frontend.parser.parseAssign
+    269.4    2.4     38.0    12.4      7,747      40.6      1015  $worker$frontend.parser.stmtsCons
+    268.2    2.4     36.3    11.9      8,403      37.1      4805  go$frontend.parser$2$lb
+    258.6    2.3     34.9    11.9      8,051      37.3      4805  $worker$frontend.parser.parseApp
+    258.1    2.3     58.4    18.5      4,903      66.1      3291  go$types.tc_infer$3$lb
+    244.7    2.2     53.8    18.0      5,204      58.7      1427  types.tc_infer.inferIf
+    239.5    2.1     32.6    12.0      7,173      38.8      4805  $worker$frontend.parse_engine.withDepth
+    238.6    2.1     32.3    11.9      7,130      38.9      4805  $worker$frontend.parser.parsePostfix
+
+== a function as a region whose result is copied out, activations allocating <1K to 4K-16K: under 16 KiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+    597.5    5.3      0.0     0.0  5,842,333       0.1         0  impl.zZtypes_2e_registry_2e_RegKey.compare
+    592.7    5.3     10.7     1.8  5,809,483       0.1         0  $specialize$12:map.get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registry.RegKey|
+    568.4    5.1    147.9    20.6  2,565,849       0.3      1155  collect$$6$lb
+    527.0    4.7     12.1     2.2     70,323       7.8       130  types.tc_solve_check.checkNestedReqs
+    467.6    4.2      0.0     0.0  5,944,412       0.1         1  slotcall.3
+    419.2    3.7      0.0     0.0  5,005,277       0.1         0  impl.List.compare
+    416.4    3.7      0.0     0.0    682,033       0.6         3  types.registry.mregLookupK
+    416.3    3.7     46.9    10.1    679,651       0.7         1  types.registry.regKeyRender
+    366.9    3.3     22.6     5.8    131,259       3.0   1721600  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+    357.7    3.2     81.2    18.5     62,265       7.2       922  types.tc_infer.inferAppExpr
+    345.3    3.1     15.9     4.4     69,568       5.3        14  types.tc_decls.buildAliasGraphEntry
+    342.9    3.0      9.1     2.6    109,399       3.3         9  types.tc_solve_check.checkEnteredReqs
+    337.2    3.0     11.1     3.2    109,399       3.3         8  types.tc_solve_check.reqObligationsFor
+    332.8    3.0     11.1     3.2    109,541       3.2         8  types.tc_solve_entail.findMatchingImplReqsU
+    328.9    2.9     16.8     4.9     48,734       7.3       132  go$types.tc_solve_check$8$lb
+    315.4    2.8     50.1    13.7    255,889       1.5        93  types.tc_infer.inferApp
+    309.2    2.7      0.0     0.0    572,311       0.6         1  types.tc_env.ieHeadRows
+    308.5    2.7     45.7    12.9     58,063       6.2      4806  go$frontend.parse_engine$0$lb
+    308.4    2.7      3.8     1.2    109,541       2.9         6  types.tc_solve_entail.concreteReqMatchByIface
+    307.1    2.7     44.4    12.6     58,118       6.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..490
+    302.8    2.7     91.9    23.3    197,536       2.0      2044  types.tc_infer.infer
+    293.0    2.6     45.3    13.4    253,579       1.4      4806  $worker$frontend.parse_engine.orElse
+    278.4    2.5     16.3     5.5     83,169       3.6       110  types.tc_stamp.stampNoting
+    274.4    2.4     37.6    12.1     51,673       6.2      4806  gen.lambda.module.66726f6e74656e642e706172736572..
+    268.5    2.4     44.1    14.1    679,651       0.5         1  types.registry.tabKeys
+    268.2    2.4     35.1    11.6    140,879       2.2         5  types.tc_solve_entail.ieSelectRowByIface
+    258.0    2.3     73.1    22.1    557,434       0.6      4805  $worker$frontend.parse_engine.withDepth
+    246.2    2.2     48.1    16.3    183,001       1.6         4  types.tc_env.candidatesUnder
+    244.1    2.2     13.6     5.3    256,065       1.0        93  types.tc_infer.applicationRow
+    242.1    2.2     15.6     6.0     72,062       3.7       109  types.tc_solve_entail.entailInst
+    238.7    2.1      0.0     0.0  5,005,277       0.0         0  impl.zZfrontend_2e_ast_2e_TabKey.compare
+    231.4    2.1     93.1    28.7    741,401       0.4      8792  impl.List.andThen
+    230.5    2.0     35.9    13.5     80,592       3.4      4788  $worker$frontend.parse_engine.sepBy1
+    218.9    1.9     33.7    13.3     84,821       3.0      4805  $worker$frontend.parser.parseApp
+    215.2    1.9     32.9    13.3     73,231       3.5      4805  frontend.parser.exprThenPat
+    214.4    1.9      4.9     2.3     77,077       2.9        11  types.tc_solve_check.superGoalsEntered
+    210.7    1.9      9.8     4.4     78,642       2.9        10  types.tc_solve_givens.predicateSupers
+    210.4    1.9     33.1    13.6     74,550       3.3      4805  go$frontend.parser$2$lb
+    210.3    1.9      7.1     3.3     77,085       2.9        11  types.tc_solve.superGoalClosure
+    208.7    1.9     30.1    12.6     69,759       3.5      4805  $worker$frontend.parser.parseExpr
+    208.0    1.8     31.2    13.0     69,568       3.5        10  $static$e1d4a49492a86e95$map
+    207.3    1.8     30.0    12.7     70,576       3.4      4805  $worker$frontend.parser.parseAssign
+    205.0    1.8      0.0     0.0  2,418,796       0.1         0  frontend.ast.sameTyConHead
+    205.0    1.8      0.0     0.0  2,418,796       0.1         0  frontend.ast.tyConIdsConflict
+    200.5    1.8     68.0    25.3    679,651       0.4         1  $static$66bfb416d9c6f912$map
+
+== a function as a region whose result is copied out, activations allocating 64M-256M to >=1G: over 64 MiB an activation
+placed = dropped with the arena; copied = outlives the activation or was held by a mutable cell
+   placed  %born   copied   copy%    regions  mean KiB   max KiB  function
+   9650.9   85.8   1698.0    15.0          111621234.9  11621235  @mdk_program_main
+   9648.3   85.8   1697.3    15.0          111617906.4  11617906  medaka_cli.runNamedVerb
+   9648.3   85.8   1697.3    15.0          111617905.6  11617906  medaka_cli.runCheckCmd
+   8303.5   73.8   1341.2    13.9          1 9876205.3   9876205  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+   8284.4   73.7   1356.9    14.1          1 9872760.8   9872761  medaka_cli.checkRoute
+   7469.9   66.4   1183.4    13.7          1 8860901.3   8860901  driver.diagnostics.drivenGraph
+   7233.7   64.3   1161.8    13.8          1 8596992.6   8596993  driver.diagnostics.checkFrontDrive
+   7228.3   64.3   1161.7    13.8          1 8591319.0   8591319  types.typecheck.checkModulesChainReportFor
+   7228.3   64.3   1161.7    13.8          1 8591319.0   8591319  types.typecheck.checkModulesChainReportForGraph
+   7227.9   64.3   1161.6    13.8          1 8590854.2   8590854  types.typecheck.driveGraphK
+   6345.7   56.4    972.0    13.3          1 7493275.0   7493275  types.typecheck.foldModules
+   1328.7   11.8    353.0    21.0          1 1722110.6   1722111  driver.loader.walkJudged
+   1328.5   11.8    353.0    21.0          1 1721853.2   1721853  driver.loader.walkGraph
+   1328.2   11.8    353.0    21.0          1 1721599.8   1721600  nativebridge.i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64
+   1328.2   11.8    353.0    21.0          1 1721582.0   1721582  driver.loader.visitModChecked
+   1214.8   10.8    323.5    21.0          5  315045.2   1053585  gen.lambda.module.6472697665722e6c6f61646572..418
+   1122.7   10.0    170.3    13.2         11  120361.6    260139  types.typecheck.workModules
+    933.7    8.3    139.1    13.0          8  137319.1    255107  types.typecheck.graphModuleWorker
+    925.1    8.2    147.2    13.7          8  137260.6    255003  types.tc_module.checkModuleFullDiags
+    886.9    7.9    137.1    13.4          8  131081.4    240588  types.tc_module.checkBodyImpl
+    607.3    5.4     90.6    13.0          1  714701.4    714701  gen.lambda.module.6472697665722e646961676e6f7374696373..t
+    606.2    5.4     90.2    13.0          1  713124.2    713124  frontend.resolve.resolveGraphWithCheckedLibraries
+    606.2    5.4     90.2    13.0          1  713124.1    713124  go$frontend.resolve$19$lb
+    468.2    4.2     67.4    12.6          1  548451.7    548452  types.tc_module.checkGraphFinish
+    468.2    4.2     67.3    12.6          1  548383.2    548383  types.tc_stamp.drainStampQueueArming
+    460.2    4.1     83.9    15.4          5  111430.8    160044  types.tc_module.processTopGroups
+    390.6    3.5     64.9    14.3          4  116625.8    150821  go$types.tc_module$15$lb
+    200.9    1.8     82.9    29.2          1  290624.5    290625  driver.diagnostics.desugaredModPairs
+    200.9    1.8     82.9    29.2          1  290624.5    290625  driver.diagnostics.desugarGraphSkipping
+    200.4    1.8     69.6    25.8          1  276445.7    276446  $static$e6f7b22c292c7cfe$map
+    193.0    1.7     61.8    24.2          1  260857.5    260858  types.tc_decls.stampGraphDecls
+    185.1    1.6     61.4    24.9          1  252390.1    252390  $static$83f7bf4194b9f7d0$map
+    145.5    1.3     29.9    17.0          1  179533.4    179533  types.typecheck.graphPreamble
+     62.7    0.6     16.4    20.7          1   80921.3     80921  types.tc_decls.buildDeclEnvs
+     58.6    0.5     15.8    21.2          1   76130.6     76131  driver.loader.parsedModule
+

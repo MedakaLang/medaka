@@ -1,0 +1,54 @@
+-- Regions of three sites, one inside the other.  Any of the three may be left
+-- unopened (`MEDAKA_REGIONS_SITES`), so a cell crosses zero, one or two arenas
+-- on its way out, and the program prints the same lines each way
+-- (test/regions_test.mdk).
+
+import list.{range}
+
+withRegionAt : Int -> (Unit -> <e> a) -> <e> a
+withRegionAt site f =
+  let token = regionEnter site
+  regionLeave token (f ())
+
+data Tree = Leaf | Node Tree Int Tree
+
+build : Int -> Int -> Tree
+build lo hi =
+  if lo > hi then
+    Leaf
+  else
+    let mid = (lo + hi) / 2
+    Node (build lo (mid - 1)) mid (build (mid + 1) hi)
+
+total : Tree -> Int
+total Leaf = 0
+total (Node l v r) = total l + v + total r
+
+inner : Int -> Tree
+inner n = withRegionAt 3 (_ => build 1 n)
+
+middle : Int -> List Tree
+middle n = withRegionAt 2 (_ => map (i => inner (i * 3)) (range 1 n))
+
+-- Only an Int leaves the outermost region.
+outer : Int -> Int
+outer n = withRegionAt 1 (_ => sum (map total (middle n)))
+
+-- Every tree leaves all three.
+keep : Int -> List Tree
+keep n = withRegionAt 1 (_ => middle n)
+
+-- A cell older than all three is written in the innermost.
+written : Int -> Int
+written n =
+  let oldest = Ref Leaf
+  let deepest _ =
+    oldest := build 1 n
+    0
+  let zero = withRegionAt 1 (_ => withRegionAt 2 (_ => withRegionAt 3 deepest))
+  zero + total !oldest
+
+main =
+  println (outer 300)
+  println (sum (map total (keep 300)))
+  println (written 5000)

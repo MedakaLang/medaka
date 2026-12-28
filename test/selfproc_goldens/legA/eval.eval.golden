@@ -463,6 +463,8 @@ pReadLine : Value e -> <Stdin | e> Value e
 pReadLineOpt : Value e -> <Stdin | e> Value e
 pReadLink : Value e -> <FileRead | e> Value e
 pRef : Value e -> <e> Value e
+pRegionEnter : Value e -> <e> Value e
+pRegionLeave : Value e -> Value e -> <e> Value e
 pRemoveDir : Value e -> <FileWrite | e> Value e
 pRemoveFile : Value e -> <FileWrite | e> Value e
 pRename : Value e -> Value e -> <FileWrite | e> Value e

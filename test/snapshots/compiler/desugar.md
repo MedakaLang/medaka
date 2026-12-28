@@ -1,5 +1,5 @@
 # META
-source_lines=1875
+source_lines=1876
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -13,6 +13,7 @@ stages=DESUGAR,MARK
 -- post-order (children first, then the node).
 
 import support.stage_count.{stageBump}
+import support.region.{RegionSite(..), withRegion}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
   variantFieldTys,
@@ -1625,7 +1626,7 @@ desugarPrelude prog = desugarStamped preludeModuleId "" prog
 
 export
 desugarIn : String -> List Decl -> List Decl
-desugarIn mid prog = desugarStamped mid mid prog
+desugarIn mid prog = withRegion DesugarModule (_ => desugarStamped mid mid prog)
 
 -- The module [mid], its binders stamped under [stamp].  Only the id tells the
 -- prelude from another module: a program may declare any of the prelude's names.
@@ -1880,6 +1881,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "variantFieldTys" false) (mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
@@ -2426,7 +2428,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugarPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugarPrelude" ((PVar "prog")) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "preludeModuleId")) (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "mid")) (EVar "mid")) (EVar "prog")))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EApp (EApp (EVar "withRegion") (EVar "DesugarModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "mid")) (EVar "mid")) (EVar "prog")))))
 (DTypeSig true "desugarStamped" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "desugarStamped" ((PVar "mid") (PVar "stamp") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EVar "unwrapAttributes")) (EVar "prog")) (EVar "qualifyAliasRefs")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")))) (EApp (EVar "stampBinderIds") (EVar "stamp"))) (EApp (EVar "map") (EVar "renameSentinelExtern"))))))
 (DTypeSig false "unwrapAttributes" (TyFun (TyCon "Decl") (TyCon "Decl")))
@@ -2545,6 +2547,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "variantFieldTys" false) (mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
@@ -3091,7 +3094,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugarPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugarPrelude" ((PVar "prog")) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "preludeModuleId")) (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "mid")) (EVar "mid")) (EVar "prog")))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EApp (EApp (EVar "withRegion") (EVar "DesugarModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "mid")) (EVar "mid")) (EVar "prog")))))
 (DTypeSig true "desugarStamped" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "desugarStamped" ((PVar "mid") (PVar "stamp") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EVar "unwrapAttributes")) (EVar "prog")) (EVar "qualifyAliasRefs")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")))) (EApp (EVar "stampBinderIds") (EVar "stamp"))) (EApp (EMethodRef "map") (EVar "renameSentinelExtern"))))))
 (DTypeSig false "unwrapAttributes" (TyFun (TyCon "Decl") (TyCon "Decl")))

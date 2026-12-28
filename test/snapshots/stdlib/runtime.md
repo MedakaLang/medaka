@@ -1,5 +1,5 @@
 # META
-source_lines=1530
+source_lines=1553
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -751,6 +751,29 @@ extern fetchText : (url : String) -> <Net url> Result String String
 -- | The total number of bytes the program has allocated.
 extern allocBytes : Unit ->
   <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
+
+-- | Open a region: until the matching `regionLeave`, the cells this thread
+-- builds are taken from an arena that `regionLeave` empties. The argument is a
+-- small number that names the call site for the runtime's counters. The result
+-- is what `regionLeave` must be given, and is the same whether or not a region
+-- is opened. Without `MEDAKA_REGIONS=1` in the environment, and on every engine
+-- but a native binary, it opens nothing.
+--
+-- Restricted to the standard library and to modules compiled with
+-- `--allow-internal`: a cell built in a region and kept where the runtime does
+-- not look for it (a static of foreign code) is gone when the region is left,
+-- and so is one kept in a local across `regionLeave`. The compiler pairs the
+-- two calls in one function, in compiler/support/region.mdk.
+extern regionEnter : Int -> Int
+
+-- | Leave the region the matching `regionEnter` opened: the second argument is
+-- returned, copied out of the region's arena with everything it reaches, and
+-- every other cell built since `regionEnter` is dropped. The first argument is
+-- what that `regionEnter` returned; a native program given another ends with a
+-- message.
+--
+-- Restricted as `regionEnter` is.
+extern regionLeave : Int -> a -> a
 
 -- # Random numbers
 
@@ -1655,6 +1678,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "sleepMs" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "fetchText" (TyFun (TyNamed "url" (TyCon "String")) (TyEffect ((atom "Net" (name "url"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Float"))))
+(DExtern false "regionEnter" (TyFun (TyCon "Int") (TyCon "Int")))
+(DExtern false "regionLeave" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a"))))
 (DExtern false "randomInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int")))))
 (DExtern false "randomBool" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Bool"))))
 (DExtern false "randomFloat" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Float"))))
@@ -1940,6 +1965,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "sleepMs" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "fetchText" (TyFun (TyNamed "url" (TyCon "String")) (TyEffect ((atom "Net" (name "url"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Float"))))
+(DExtern false "regionEnter" (TyFun (TyCon "Int") (TyCon "Int")))
+(DExtern false "regionLeave" (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a"))))
 (DExtern false "randomInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int")))))
 (DExtern false "randomBool" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Bool"))))
 (DExtern false "randomFloat" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Float"))))

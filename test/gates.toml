@@ -4740,3 +4740,23 @@ corpus = ["test/gc_generational_fixtures"]
 toolchain = ["clang"]
 prepare = []
 link = "production"
+
+[[gate]]
+name = "regions"
+area = "backend"
+shard = "other-job"
+project = "compiler"
+tiers = ["nightly"]
+# A region is opened only when the environment asks for it, so no gate at merge
+# runs a region's exit. Reachability: the `compiler-breadth` job in
+# .github/workflows/nightly.yml, a `medaka test --native` step.
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "test/regions_test.mdk"
+oracles = []
+sources = ["runtime/medaka_rt.c", "runtime/medaka_process.c", "runtime/medaka_stdio.c", "runtime/bdwgc/*", "compiler/backend/llvm_emit.mdk", "compiler/support/region.mdk"]
+corpus = ["test/regions_fixtures"]
+toolchain = ["clang"]
+prepare = []
+link = "production"

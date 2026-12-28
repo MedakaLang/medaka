@@ -82,8 +82,10 @@ MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *a
                                       struct mdk_apply_transfer *transfer);
 /* The write barrier's state and its paths out of line: see mdk_gc_generational. */
 extern int mdk_gc_generational;
+/* Nonzero while a store needs its slow path: generational mode, or a region open. */
+extern int mdk_wb_active;
 MDK_HOT_CALLEE void mdk_gc_wb_slow(void *cell);
-MDK_HOT_CALLEE void mdk_gc_wb_base_slow(void *base);
+MDK_HOT_CALLEE void mdk_gc_wb_val_slow(void *base, long long value);
 
 /* The Ordering words `mdk_lt`, `mdk_eq` and `mdk_gt` return, written out because a
  * call to them from a module apart would not be folded. */
@@ -109,6 +111,7 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 /* Here for the same reason: the barrier's test, inlined into generated code, reads it,
  * and the linker copies the definition of a variable as it does a constant's. */
 int mdk_gc_generational = 0;
+int mdk_wb_active = 0;
 
 /* Argument vectors are borrowed: PAPs copy their elements, never the vector. */
 MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
@@ -172,7 +175,7 @@ MDK_HOT long long mdk_list_append(long long xs, long long ys) {
   long long n = 0;
   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
   if (n == 0) return ys;
-  long long *heads = (long long *)mdk_alloc(8 * n);
+  long long *heads = (long long *)mdk_alloc_private(8 * n);
   long long i = 0;
   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2])
     heads[i++] = ((const long long *)w)[1];
@@ -243,7 +246,7 @@ MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
  *
  * `cell` may be any address inside the cell, or an address outside the heap. */
 MDK_HOT void mdk_gc_wb(void *cell) {
-  if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_slow(cell);
+  if (__builtin_expect(mdk_wb_active, 0)) mdk_gc_wb_slow(cell);
 }
 
 /* The barrier of generated code, called after a store of `value` into the cell
@@ -256,8 +259,8 @@ MDK_HOT void mdk_gc_wb(void *cell) {
  * stored word in a function's IR is a branch its source did not write, and
  * pds/test/constant_time_signing.sh counts those in the signing closure. */
 MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
-  if (MDK_IS_CELL_WORD(value) && __builtin_expect(mdk_gc_generational, 0))
-    mdk_gc_wb_base_slow(base);
+  if (MDK_IS_CELL_WORD(value) && __builtin_expect(mdk_wb_active, 0))
+    mdk_gc_wb_val_slow(base, value);
 }
 #endif /* MDK_HOT_ELSEWHERE */
 
@@ -589,17 +592,141 @@ static int mdk_gen_marking_full;
 /* Zero under MEDAKA_GC_GEN_NOBARRIER=1: every barrier is a no-op. */
 static int mdk_wb_on = 1;
 
+/* ---- regions: an arena for the cells one call builds -----------------------------
+ *
+ * `regionEnter site` opens a region and `regionLeave token w` closes it and
+ * returns `w` (stdlib/runtime.mdk; `withRegion` of compiler/support/region.mdk
+ * pairs them).  They are for the compiler's own passes: a pass that allocates
+ * much and returns little runs in a region, and what it leaves behind is never
+ * marked or swept.  docs/design/RUNTIME-REGIONS-DESIGN.md has the design and
+ * what it measured.
+ *
+ * Between the two calls, on the thread that opened the region:
+ *   - mdk_alloc_fields and mdk_array_alloc (every cell emitted code builds) take
+ *     the cell from the region's arena, a bump allocator, behind one word that
+ *     holds the cell's size;
+ *   - mdk_alloc (a value cell the C runtime builds) stays on the collected heap,
+ *     and the cell is listed, because C code fills it with words that may be
+ *     the arena's cells and no barrier sees those stores;
+ *   - mdk_alloc_atomic and mdk_alloc_private stay on the collected heap and are
+ *     not listed: the first holds no word to follow, the second no value past
+ *     the call that filled it.
+ * `regionLeave` copies out of the arena what is still reached from outside it:
+ * from the word it is given, from every listed cell, from every older cell a
+ * store wrote one of the region's cells into (the barrier lists those), and
+ * from the statics of this file that hold a value (mdk_rgn_fwd_statics).
+ * Copies go to the allocator in force outside the region: the enclosing
+ * region's arena, or the collected heap.  The arena is then empty, and the next
+ * region of that depth starts at its base.
+ *
+ * A cell is copied at most once (its size word becomes a forward), so sharing
+ * and the identity of a `Ref` or an array are kept.  No code of the program
+ * runs between the first copy and the end of `regionLeave`, so no stale address
+ * is used.
+ *
+ * The exit moves cells, so unlike the collector it may not guess: every word it
+ * reads must be a value, and a value that is an address inside the arena must
+ * be a cell's.  What makes that so:
+ *   - it reads value cells only: arena cells, listed cells, and cells the
+ *     barrier listed.  Word 0 of a value cell is its header (a constructor
+ *     tag, an arity, a length, a dictionary's hash), which it never reads:
+ *     every layout of medaka_abi.h has its first value at word 1.  Each later
+ *     word is a tagged immediate, an `Option` word, a cell's address, or a
+ *     word that is no address in the arena (a closure's entry, the count of a
+ *     partial application);
+ *   - raw words live in pointer-free cells (a Float, a U64, a String, a
+ *     ByteBlock), which it does not read, and the runtime's own structs and
+ *     scratch buffers come from mdk_alloc_private, which it neither lists nor
+ *     reads.  mdk_gc_wb_private is the barrier after a store into one of those;
+ *   - a value that points into the arena at no cell of it ends the program: an
+ *     earlier exit missed a cell, so the runtime is wrong.
+ *
+ * What a region asks of the code that runs in it:
+ *   - one thread.  Regions belong to the thread that opened the first one (the
+ *     program's thread); `regionEnter` on another opens nothing.  The
+ *     runtime's other threads (the process launcher, the name lookup) are
+ *     handed native copies and never a cell;
+ *   - no value kept where the exit does not look: a static of C code, or a
+ *     private cell, that holds a cell built in a region past the call that
+ *     stored it.  This file has one static that holds a program's cells,
+ *     the grants of the forms cache, and mdk_rgn_fwd_statics follows it
+ *     whichever allocator built them.  Foreign code linked into a program is
+ *     not looked at, which is one reason the two externs are not public;
+ *   - barriers.  runtime/vm/ stores without them, so loading a bytecode object
+ *     ends the mode, and is fatal inside a region.  A recover scope
+ *     (mdk_recover_enter) is entered by the VM alone, after the mode has
+ *     ended, so no jump leaves a region.
+ *
+ * Each nesting depth has its own stretch of one reservation, so the depth of an
+ * address is a shift.  The collector scans every open arena as a root.
+ *
+ * The environment, read at the first `regionEnter`:
+ *   MEDAKA_REGIONS=1         regions are opened; without it both calls do nothing;
+ *   MEDAKA_REGIONS_VERIFY=1  an arena's addresses are never used again and its
+ *                            pages are made unreadable at `regionLeave`, so a
+ *                            use of a cell that was not copied out is a fault;
+ *   MEDAKA_REGIONS_SITES=1,4 only the regions of those sites are opened;
+ *   MEDAKA_REGIONS_BREAK=N   the fault the check must find, for its own test:
+ *                            the exit leaves out the cells the barrier listed
+ *                            (1), the word `regionLeave` is given (2), the
+ *                            cells the C runtime built (3);
+ *   MEDAKA_REGIONS_STATS=1   counters on stderr at exit, a line for each site.
+ * The mode needs libgc 8.2 and stays off, whatever the environment, without it. */
+#define MDK_RGN_MAX_DEPTH 16
+#define MDK_RGN_STACK_SHIFT 36
+#define MDK_RGN_STACK_BYTES (1ull << MDK_RGN_STACK_SHIFT)
+#define MDK_RGN_AREA_BYTES (MDK_RGN_STACK_BYTES * MDK_RGN_MAX_DEPTH)
+/* The low bits of the word before an arena cell; its size in bytes is above. */
+#define MDK_RGN_LIVE 0xA5C1ull
+#define MDK_RGN_MOVED 0xF0C1ull
+#define MDK_RGN_HDR(n) (((unsigned long long)(n) << 16) | MDK_RGN_LIVE)
+
+struct mdk_rgn {
+  char *bump;  /* the next free byte */
+  char *limit; /* the end of this depth's stretch */
+  char *mark;  /* where this region's cells start */
+  /* Cells outside the region a store wrote one of its cells into. */
+  void **rem;
+  size_t rem_n, rem_cap;
+  /* Cells outside the region the C runtime stored words into. */
+  void **note;
+  size_t note_n, note_cap;
+  /* (cell, bytes) of the value cells the C runtime allocated in it. */
+  unsigned long long *heap;
+  size_t heap_n, heap_cap;
+};
+
+/* The innermost open region of this thread, or NULL. */
+static __thread struct mdk_rgn *mdk_rgn_cur;
+/* Set by mdk_gc_barriers_emitted: this program's stores are followed by the barrier. */
+static int mdk_barriers_present;
+static int mdk_rgn_verify;
+static void mdk_rgn_note(void *cell);
+static void mdk_rgn_store(void *base, long long value);
+static void mdk_rgn_check_closed(long long value);
+static void mdk_rgn_bytecode_loaded(void);
+static void mdk_wb_sync(void);
+
 /* `cell` may be any address inside the cell, or an address outside the heap (a
  * tail-construction hole starts on the stack).  Only a cell a collection has
  * marked can hold a pointer the next partial collection would miss: an unmarked
  * cell is traced when it is reached. */
-__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_slow(void *cell) {
+static void mdk_gc_wb_gen(void *cell) {
   if (!mdk_wb_on) return;
   mdk_wb_calls++;
   void *base = GC_base(cell);
   if (base == NULL || !GC_is_marked(base)) return;
   mdk_wb_old++;
   GC_end_stubborn_change(cell);
+}
+
+__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_slow(void *cell) {
+  if (mdk_rgn_cur != NULL) mdk_rgn_note(cell);
+  if (mdk_gc_generational) mdk_gc_wb_gen(cell);
+}
+
+void mdk_gc_wb_private(void *cell) {
+  if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_gen(cell);
 }
 
 /* The number of collections started, counted in generational mode only. */
@@ -613,7 +740,15 @@ static long long mdk_gc_epoch;
 static void *mdk_wb_seen_young, *mdk_wb_seen_old;
 static long long mdk_wb_seen_epoch = -1;
 
-__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_base_slow(void *base) {
+static void mdk_gc_wb_base_slow(void *base);
+
+__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_val_slow(void *base, long long value) {
+  if (mdk_rgn_cur != NULL) mdk_rgn_store(base, value);
+  else if (__builtin_expect(mdk_rgn_verify, 0)) mdk_rgn_check_closed(value);
+  if (mdk_gc_generational) mdk_gc_wb_base_slow(base);
+}
+
+static __attribute__((noinline)) void mdk_gc_wb_base_slow(void *base) {
   if (!mdk_wb_on) return;
   if (mdk_wb_seen_epoch != mdk_gc_epoch) {
     mdk_wb_seen_epoch = mdk_gc_epoch;
@@ -669,6 +804,7 @@ static void mdk_go_generational(void) {
   }
   GC_enable_incremental();
   mdk_gc_generational = GC_is_incremental_mode() != 0;
+  mdk_wb_sync();
 }
 
 /* What MEDAKA_GC_GENERATIONAL asked for, kept until the program says its code
@@ -689,12 +825,14 @@ static __attribute__((noinline)) void mdk_gen_look(void) {
  * barrier where the contract above asks for one; the emitter writes it at the
  * head of @mdk_program_main.  The mode is armed only here, so a program emitted
  * without barriers (the seed, an emitter built by an older compiler) runs with
- * the mode off whatever the environment says.
+ * the mode off whatever the environment says.  Regions need the same barriers
+ * and open only after this call (mdk_rgn_init).
  *
  * Never inlined: the link would otherwise put this body at the head of the
  * program's entry function, where its size counts against everything else the
  * optimizer would inline there (a sieve loop ran 55% more instructions). */
 __attribute__((noinline, cold)) void mdk_gc_barriers_emitted(void) {
+  mdk_barriers_present = 1;
 #if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
   long at = mdk_gen_wanted_at;
   mdk_gen_wanted_at = 0;
@@ -717,6 +855,8 @@ void mdk_gc_generational_off(void) {
     mdk_gen_verify = 0;
   }
 #endif
+  mdk_rgn_bytecode_loaded();
+  mdk_wb_sync();
 }
 
 __attribute__((constructor)) static void mdk_gc_init(void) {
@@ -902,7 +1042,9 @@ static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
  * noinline: inlined, this body makes small runtime helpers that box a result
  * (mdk_num_sub) too large for ThinLTO to inline into emitted code, and keeping
  * those helpers inlinable is worth more than a call here. */
-__attribute__((noinline)) void *mdk_alloc(long long n) {
+static __attribute__((noinline)) void *mdk_rgn_heap_alloc(long long n);
+
+static inline __attribute__((always_inline)) void *mdk_alloc_heap(long long n) {
   size_t size = (size_t)n;
   void **fl = mdk_alloc_freelists;
   if (__builtin_expect(fl != NULL && size < MDK_ALLOC_INLINE_LIMIT, 1)) {
@@ -920,11 +1062,20 @@ __attribute__((noinline)) void *mdk_alloc(long long n) {
   return mdk_alloc_refill(n);
 }
 
+__attribute__((noinline)) void *mdk_alloc(long long n) {
+  if (__builtin_expect(mdk_rgn_cur != NULL, 0)) return mdk_rgn_heap_alloc(n);
+  return mdk_alloc_heap(n);
+}
+
+void *mdk_alloc_private(long long n) { return mdk_alloc_heap(n); }
+
 #else
-void *mdk_alloc(long long n) {
+static void *mdk_alloc_heap(long long n) {
   mdk_gc_stress_tick();
   return GC_malloc((size_t)n);
 }
+void *mdk_alloc(long long n) { return mdk_alloc_heap(n); }
+void *mdk_alloc_private(long long n) { return mdk_alloc_heap(n); }
 #endif
 
 /* Allocate `n` bytes of POINTER-FREE memory (raw bytes / string cells / boxed
@@ -972,6 +1123,8 @@ static __thread void **mdk_atomic_freelists;
  * holds the next block. */
 static void **mdk_atomic_blocks;
 
+static void mdk_rgn_push_roots(void);
+
 static void GC_CALLBACK mdk_push_atomic_lists(void) {
   if (mdk_prev_push_other_roots) mdk_prev_push_other_roots();
   for (void **b = __atomic_load_n(&mdk_atomic_blocks, __ATOMIC_ACQUIRE); b != NULL;
@@ -979,6 +1132,7 @@ static void GC_CALLBACK mdk_push_atomic_lists(void) {
     for (int g = 0; g < GC_TINY_FREELISTS; g++)
       for (void *p = b[g]; (GC_word)p > GC_TINY_FREELISTS + 1; p = *(void **)p)
         GC_push_all_eager(p, (char *)p + sizeof(void *));
+  mdk_rgn_push_roots();
 }
 
 static __attribute__((noinline)) void *mdk_alloc_atomic_refill(long long n) {
@@ -1267,6 +1421,8 @@ static __attribute__((noinline)) void *mdk_alloc_fields_refill(long long n) {
   return r;
 }
 
+static noreturn __attribute__((noinline)) void mdk_rgn_overflow(void);
+
 __attribute__((noinline)) void *mdk_alloc_fields(long long n) {
   size_t size = (size_t)n;
   void **fl = mdk_fields_freelists;
@@ -1282,12 +1438,469 @@ __attribute__((noinline)) void *mdk_alloc_fields(long long n) {
       return r;
     }
   }
+  /* A thread with a region open has no table (mdk_rgn_fields_aside), so a thread
+   * with none makes no test but the one above. */
+  struct mdk_rgn *g = mdk_rgn_cur;
+  if (g != NULL) {
+    size_t sz = size < 8 ? 8 : (size + 7) & ~(size_t)7;
+    char *p = g->bump, *np = p + 8 + sz;
+    if (__builtin_expect(np > g->limit, 0)) mdk_rgn_overflow();
+    g->bump = np;
+    *(unsigned long long *)p = MDK_RGN_HDR(sz);
+    return p + 8;
+  }
   return mdk_alloc_fields_refill(n);
+}
+
+/* This thread's table, kept here while the thread has a region open. */
+static __thread void **mdk_fields_aside;
+
+/* Called as this thread's first region opens. */
+static inline void mdk_rgn_fields_aside(void) {
+  mdk_fields_aside = mdk_fields_freelists;
+  mdk_fields_freelists = NULL;
+}
+
+/* Called as this thread's last region closes, before the exit copies a cell. */
+static inline void mdk_rgn_fields_back(void) {
+  mdk_fields_freelists = mdk_fields_aside;
+  mdk_fields_aside = NULL;
 }
 
 #else
 void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
+static inline void mdk_rgn_fields_aside(void) {}
+static inline void mdk_rgn_fields_back(void) {}
 #endif
+
+/* ---- regions: the allocator's other half -----------------------------------------
+ * The contract stands above mdk_gc_wb_gen. */
+#include <sys/mman.h>
+
+static struct mdk_rgn mdk_rgns[MDK_RGN_MAX_DEPTH + 1];
+/* Open regions on the owning thread; the innermost is mdk_rgns[mdk_rgn_depth]. */
+static int mdk_rgn_depth;
+/* The `regionEnter` calls of this thread not yet left, innermost last, counted
+ * whether or not the mode is on: a set bit is one that opened a region.  Calls
+ * past the last bit open nothing. */
+#define MDK_RGN_NEST_MAX 4096
+static __thread unsigned long long mdk_rgn_opened[MDK_RGN_NEST_MAX / 64];
+static __thread int mdk_rgn_nest;
+/* The site each open region was entered from (`regionEnter`'s argument). */
+#define MDK_RGN_SITES 64
+static int mdk_rgn_site[MDK_RGN_MAX_DEPTH + 1];
+/* MEDAKA_REGIONS_SITES: the sites whose regions are opened. */
+static unsigned long long mdk_rgn_sites_on = ~0ull;
+static struct {
+  unsigned long long regions, arena_bytes, max_arena, copied_bytes, close_ns;
+} mdk_rgn_by_site[MDK_RGN_SITES];
+static char *mdk_rgn_area;
+static size_t mdk_rgn_page;
+/* Under MEDAKA_REGIONS_VERIFY=1: where the next region of each depth starts. */
+static char *mdk_rgn_next[MDK_RGN_MAX_DEPTH + 1];
+/* 0 unread, 1 on, 2 off. */
+static int mdk_rgn_state;
+static int mdk_rgn_break;
+static pthread_t mdk_rgn_owner;
+static int mdk_rgn_owned;
+/* Counts the regions opened and closed: what mdk_rgn_seen was listed under. */
+static unsigned long long mdk_rgn_epoch;
+
+static struct {
+  unsigned long long regions, skipped, arena_bytes, max_arena, copied_cells, copied_bytes,
+      copied_to_heap, rem_cells, noted_cells, heap_cells, heap_bytes, fixed_words, wb_note,
+      wb_store, close_ns;
+} mdk_rgn_stat;
+
+static void mdk_wb_sync(void) { mdk_wb_active = mdk_gc_generational || mdk_rgn_depth != 0; }
+
+static noreturn __attribute__((noinline)) void mdk_rgn_die(const char *what) {
+  fprintf(stderr, "medaka: region: %s\n", what);
+  abort();
+}
+
+static noreturn __attribute__((noinline)) void mdk_rgn_overflow(void) {
+  mdk_rgn_die("a region outgrew its stretch of the reservation");
+}
+
+/* The nesting depth whose stretch holds `p`, or 0 outside the reservation. */
+static inline int mdk_rgn_depth_of(const void *p) {
+  unsigned long long off =
+      (unsigned long long)(uintptr_t)p - (unsigned long long)(uintptr_t)mdk_rgn_area;
+  if (mdk_rgn_area == NULL || off >= MDK_RGN_AREA_BYTES) return 0;
+  return (int)(off >> MDK_RGN_STACK_SHIFT) + 1;
+}
+
+static void mdk_rgn_check_closed(long long value) {
+  if (mdk_rgn_depth_of((const void *)(uintptr_t)value) != 0)
+    mdk_rgn_die("a region's cell is stored after its region closed, or by another thread");
+}
+
+/* A small cache of what was listed since the last region opened or closed. */
+static struct {
+  const void *cell;
+  unsigned long long key;
+} mdk_rgn_seen[1024];
+
+static int mdk_rgn_seen_before(const void *cell, int list) {
+  unsigned long long key = (mdk_rgn_epoch << 8) | (unsigned)list;
+  size_t slot = (((uintptr_t)cell >> 4) ^ (unsigned)list) & 1023;
+  if (mdk_rgn_seen[slot].cell == cell && mdk_rgn_seen[slot].key == key) return 1;
+  mdk_rgn_seen[slot].cell = cell;
+  mdk_rgn_seen[slot].key = key;
+  return 0;
+}
+
+static void mdk_rgn_push(void ***list, size_t *n, size_t *cap, void *cell) {
+  if (*n == *cap) {
+    size_t grown_cap = *cap ? *cap * 2 : 256;
+    void **grown = realloc(*list, grown_cap * sizeof *grown);
+    if (grown == NULL) mdk_rgn_die("out of memory");
+    *list = grown;
+    *cap = grown_cap;
+  }
+  (*list)[(*n)++] = cell;
+}
+
+/* A (cell, bytes) pair onto a list of pairs. */
+static void mdk_rgn_push_pair(unsigned long long **list, size_t *n, size_t *cap, const void *cell,
+                              size_t bytes) {
+  if (*n + 2 > *cap) {
+    size_t grown_cap = *cap ? *cap * 2 : 512;
+    unsigned long long *grown = realloc(*list, grown_cap * sizeof *grown);
+    if (grown == NULL) mdk_rgn_die("out of memory");
+    *list = grown;
+    *cap = grown_cap;
+  }
+  (*list)[(*n)++] = (unsigned long long)(uintptr_t)cell;
+  (*list)[(*n)++] = (unsigned long long)bytes;
+}
+
+/* A store of `value` into the cell at `base`: when the value is a region's and
+ * the cell is older than that region, the cell is listed there. */
+static void mdk_rgn_store(void *base, long long value) {
+  int dv = mdk_rgn_depth_of((const void *)(uintptr_t)value);
+  if (dv == 0 || dv > mdk_rgn_depth) return;
+  if (mdk_rgn_depth_of(base) >= dv) return;
+  mdk_rgn_stat.wb_store++;
+  if (mdk_rgn_seen_before(base, dv)) return;
+  struct mdk_rgn *g = &mdk_rgns[dv];
+  mdk_rgn_push(&g->rem, &g->rem_n, &g->rem_cap, base);
+}
+
+/* A store of words this file did not see into `cell`: listed in the innermost
+ * region when the cell is older than it. */
+static void mdk_rgn_note(void *cell) {
+  int d = mdk_rgn_depth;
+  if (d == 0 || mdk_rgn_depth_of(cell) >= d) return;
+  mdk_rgn_stat.wb_note++;
+  if (mdk_rgn_seen_before(cell, 64 + d)) return;
+  struct mdk_rgn *g = &mdk_rgns[d];
+  mdk_rgn_push(&g->note, &g->note_n, &g->note_cap, cell);
+}
+
+static __attribute__((noinline)) void *mdk_rgn_heap_alloc(long long n) {
+  void *r = mdk_alloc_heap(n);
+  struct mdk_rgn *g = mdk_rgn_cur;
+  mdk_rgn_push_pair(&g->heap, &g->heap_n, &g->heap_cap, r, (size_t)n);
+  return r;
+}
+
+/* The copies whose values are still to be forwarded: (cell, bytes) pairs. */
+static unsigned long long *mdk_rgn_work;
+static size_t mdk_rgn_work_n, mdk_rgn_work_cap;
+
+/* The value to hold in place of `w` once region `g` is gone: `w` itself unless it
+ * is one of g's cells, which is copied to the allocator in force (once). */
+static inline long long mdk_rgn_fwd(struct mdk_rgn *g, long long w) {
+  if ((w & 7) != 0) return w;
+  uintptr_t p = (uintptr_t)w;
+  if (p < (uintptr_t)g->mark || p >= (uintptr_t)g->bump) return w;
+  unsigned long long *cell = (unsigned long long *)p;
+  unsigned long long h = p == (uintptr_t)g->mark ? 0 : cell[-1];
+  if ((h & 0xFFFFull) == MDK_RGN_MOVED) return (long long)cell[0];
+  if ((h & 0xFFFFull) != MDK_RGN_LIVE)
+    mdk_rgn_die("a value points into a region at no cell of it");
+  size_t n = (size_t)(h >> 16);
+  void *copy = mdk_alloc_fields((long long)n);
+  memcpy(copy, cell, n);
+  cell[-1] = MDK_RGN_MOVED;
+  cell[0] = (unsigned long long)(uintptr_t)copy;
+  mdk_rgn_push_pair(&mdk_rgn_work, &mdk_rgn_work_n, &mdk_rgn_work_cap, copy, n);
+  mdk_rgn_stat.copied_cells++;
+  mdk_rgn_stat.copied_bytes += n;
+  return (long long)(uintptr_t)copy;
+}
+
+/* Forward the values of a value cell of `n` bytes: every word but its header.
+ * Nonzero when one changed. */
+static inline int mdk_rgn_fwd_cell(struct mdk_rgn *g, long long *cell, size_t n) {
+  int touched = 0;
+  for (size_t i = 1; i < n / 8; i++) {
+    long long v = cell[i], f = mdk_rgn_fwd(g, v);
+    if (f != v) {
+      cell[i] = f;
+      touched = 1;
+      mdk_rgn_stat.fixed_words++;
+    }
+  }
+  return touched;
+}
+
+/* A listed cell at the close of region `g` of depth `d`.  `always` lists it on
+ * in the parent whether or not a word changed (a cell whose stores were not
+ * seen may hold the parent's cells too). */
+static void mdk_rgn_fix(struct mdk_rgn *g, int d, struct mdk_rgn *parent, void *c, int always) {
+  int dc = mdk_rgn_depth_of(c);
+  size_t n;
+  if (dc >= d) return;
+  if (dc > 0) {
+    const struct mdk_rgn *o = &mdk_rgns[dc];
+    if ((char *)c < o->mark + 8 || (char *)c >= o->bump ||
+        (((unsigned long long *)c)[-1] & 0xFFFFull) != MDK_RGN_LIVE)
+      mdk_rgn_die("a store into no cell of an open region");
+    n = (size_t)(((unsigned long long *)c)[-1] >> 16);
+  } else {
+    void *base = GC_base(c);
+    if (base == NULL) {
+      /* A cell of the binary's own data. */
+      n = (size_t)mdk_static_cell_bytes(c);
+      if (n == 0) mdk_rgn_die("a store into a cell that is no value cell");
+    } else {
+      if (GC_get_kind_and_size(base, &n) == GC_I_PTRFREE) return;
+      c = base;
+    }
+  }
+  int touched = mdk_rgn_fwd_cell(g, c, n);
+  if (touched && dc == 0 && mdk_gc_generational) mdk_gc_wb_gen(c);
+  if (parent != NULL && dc < d - 1 && (touched || always)) {
+    if (always) mdk_rgn_push(&parent->note, &parent->note_n, &parent->note_cap, c);
+    else mdk_rgn_push(&parent->rem, &parent->rem_n, &parent->rem_cap, c);
+  }
+}
+
+static int mdk_rgn_by_address(const void *a, const void *b) {
+  uintptr_t x = (uintptr_t) * (void *const *)a, y = (uintptr_t) * (void *const *)b;
+  return x < y ? -1 : x > y;
+}
+
+/* Fix every cell of a list once. */
+static void mdk_rgn_fix_list(struct mdk_rgn *g, int d, struct mdk_rgn *parent, void **list,
+                             size_t n, int always) {
+  if (n > 1) qsort(list, n, sizeof *list, mdk_rgn_by_address);
+  for (size_t i = 0; i < n; i++)
+    if (i == 0 || list[i] != list[i - 1]) mdk_rgn_fix(g, d, parent, list[i], always);
+}
+
+static unsigned long long mdk_rgn_now(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+}
+
+static void mdk_rgn_fwd_statics(struct mdk_rgn *g);
+
+/* Close the innermost region, forwarding `*result`. */
+static void mdk_rgn_close(long long *result) {
+  unsigned long long t0 = mdk_rgn_now();
+  int d = mdk_rgn_depth;
+  struct mdk_rgn *g = &mdk_rgns[d];
+  struct mdk_rgn *parent = d > 1 ? &mdk_rgns[d - 1] : NULL;
+  /* From here an allocation is the parent's: the copies go there.  The arena
+   * stays a root until mdk_rgn_depth falls, below. */
+  mdk_rgn_cur = parent;
+  if (parent == NULL) mdk_rgn_fields_back();
+  mdk_rgn_epoch++;
+  size_t used = (size_t)(g->bump - g->mark);
+  int site = mdk_rgn_site[d];
+  unsigned long long copied0 = mdk_rgn_stat.copied_bytes;
+  if (mdk_rgn_break != 2) *result = mdk_rgn_fwd(g, *result);
+  mdk_rgn_fwd_statics(g);
+  mdk_rgn_stat.rem_cells += g->rem_n;
+  if (mdk_rgn_break != 1) mdk_rgn_fix_list(g, d, parent, g->rem, g->rem_n, 0);
+  mdk_rgn_stat.noted_cells += g->note_n;
+  mdk_rgn_fix_list(g, d, parent, g->note, g->note_n, 1);
+  mdk_rgn_stat.heap_cells += g->heap_n / 2;
+  for (size_t i = 0; i < g->heap_n; i += 2) {
+    long long *cell = (long long *)(uintptr_t)g->heap[i];
+    size_t n = (size_t)g->heap[i + 1];
+    mdk_rgn_stat.heap_bytes += n;
+    if (mdk_rgn_break != 3 && mdk_rgn_fwd_cell(g, cell, n) && mdk_gc_generational)
+      mdk_gc_wb_gen(cell);
+    /* It may hold the parent's cells too, the copies among them. */
+    if (parent != NULL)
+      mdk_rgn_push_pair(&parent->heap, &parent->heap_n, &parent->heap_cap, cell, n);
+  }
+  while (mdk_rgn_work_n != 0) {
+    size_t n = (size_t)mdk_rgn_work[--mdk_rgn_work_n];
+    long long *copy = (long long *)(uintptr_t)mdk_rgn_work[--mdk_rgn_work_n];
+    mdk_rgn_fwd_cell(g, copy, n);
+    if (parent == NULL && mdk_gc_generational) mdk_gc_wb_gen(copy);
+  }
+  mdk_rgn_depth = d - 1;
+  if (used != 0) {
+    char *end = (char *)(((uintptr_t)g->bump + mdk_rgn_page - 1) & ~(uintptr_t)(mdk_rgn_page - 1));
+    if (mdk_rgn_verify) {
+      madvise(g->mark, (size_t)(end - g->mark), MADV_DONTNEED);
+      mprotect(g->mark, (size_t)(end - g->mark), PROT_NONE);
+      mdk_rgn_next[d] = end;
+    } else if (used > ((size_t)64 << 20)) {
+      /* Give a large arena's pages back, all but a start the next region of
+       * this depth is likely to fill. */
+      char *keep = g->mark + ((size_t)16 << 20);
+      madvise(keep, (size_t)(end - keep), MADV_DONTNEED);
+    }
+  }
+  g->rem_n = g->note_n = g->heap_n = 0;
+  mdk_wb_sync();
+  unsigned long long copied = mdk_rgn_stat.copied_bytes - copied0, ns = mdk_rgn_now() - t0;
+  mdk_rgn_stat.arena_bytes += used;
+  if (used > mdk_rgn_stat.max_arena) mdk_rgn_stat.max_arena = used;
+  if (parent == NULL) mdk_rgn_stat.copied_to_heap += copied;
+  mdk_rgn_stat.close_ns += ns;
+  mdk_rgn_by_site[site].regions++;
+  mdk_rgn_by_site[site].arena_bytes += used;
+  if (used > mdk_rgn_by_site[site].max_arena) mdk_rgn_by_site[site].max_arena = used;
+  mdk_rgn_by_site[site].copied_bytes += copied;
+  mdk_rgn_by_site[site].close_ns += ns;
+}
+
+static void mdk_rgn_report(void) {
+  for (int s = 0; s < MDK_RGN_SITES; s++)
+    if (mdk_rgn_by_site[s].regions != 0)
+      fprintf(stderr,
+              "regions-site %d: regions %llu, arena bytes %llu (largest %llu), copied out %llu, "
+              "close %.3f s\n",
+              s, mdk_rgn_by_site[s].regions, mdk_rgn_by_site[s].arena_bytes,
+              mdk_rgn_by_site[s].max_arena, mdk_rgn_by_site[s].copied_bytes,
+              (double)mdk_rgn_by_site[s].close_ns / 1e9);
+  fprintf(stderr,
+          "regions: opened %llu (skipped %llu), arena bytes %llu (largest %llu), "
+          "copied out %llu cells %llu bytes (%llu to the heap), listed: stores %llu notes %llu "
+          "runtime cells %llu (%llu bytes), words fixed %llu, barrier: stores %llu notes %llu, "
+          "close %.3f s\n",
+          mdk_rgn_stat.regions, mdk_rgn_stat.skipped, mdk_rgn_stat.arena_bytes, mdk_rgn_stat.max_arena, mdk_rgn_stat.copied_cells,
+          mdk_rgn_stat.copied_bytes, mdk_rgn_stat.copied_to_heap, mdk_rgn_stat.rem_cells,
+          mdk_rgn_stat.noted_cells, mdk_rgn_stat.heap_cells, mdk_rgn_stat.heap_bytes,
+          mdk_rgn_stat.fixed_words, mdk_rgn_stat.wb_store, mdk_rgn_stat.wb_note,
+          (double)mdk_rgn_stat.close_ns / 1e9);
+}
+
+static int mdk_rgn_env_is_1(const char *name) {
+  const char *v = getenv(name);
+  return v != NULL && v[0] == '1' && v[1] == 0;
+}
+
+static __attribute__((noinline, cold)) void mdk_rgn_init(void) {
+  mdk_rgn_state = 2;
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  if (!mdk_barriers_present || !mdk_rgn_env_is_1("MEDAKA_REGIONS")) return;
+  long page = sysconf(_SC_PAGESIZE);
+  if (page <= 0 || (page & (page - 1)) != 0) return;
+  void *area = mmap(NULL, MDK_RGN_AREA_BYTES, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (area == MAP_FAILED) return;
+  mdk_rgn_area = area;
+  mdk_rgn_page = (size_t)page;
+  for (int d = 1; d <= MDK_RGN_MAX_DEPTH; d++)
+    mdk_rgn_next[d] = mdk_rgn_area + (size_t)(d - 1) * MDK_RGN_STACK_BYTES;
+  mdk_rgn_verify = mdk_rgn_env_is_1("MEDAKA_REGIONS_VERIFY");
+  const char *sites = getenv("MEDAKA_REGIONS_SITES");
+  if (sites != NULL) {
+    mdk_rgn_sites_on = 0;
+    for (const char *p = sites; *p != 0;) {
+      char *end;
+      long s = strtol(p, &end, 10);
+      if (end == p) break;
+      if (s >= 0 && s < MDK_RGN_SITES) mdk_rgn_sites_on |= 1ull << s;
+      p = *end == ',' ? end + 1 : end;
+    }
+  }
+  const char *broken = getenv("MEDAKA_REGIONS_BREAK");
+  if (broken != NULL) mdk_rgn_break = atoi(broken);
+  if (mdk_rgn_env_is_1("MEDAKA_REGIONS_STATS")) atexit(mdk_rgn_report);
+  mdk_rgn_state = 1;
+#endif
+}
+
+/* Every open arena is a root, and so are the lists of cells to fix: a listed
+ * cell must not be freed and its address given to another before the close. */
+static void mdk_rgn_push_roots(void) {
+  for (int d = 1; d <= mdk_rgn_depth; d++) {
+    struct mdk_rgn *g = &mdk_rgns[d];
+    if (g->bump != g->mark) GC_push_all(g->mark, g->bump);
+    if (g->rem_n != 0) GC_push_all(g->rem, g->rem + g->rem_n);
+    if (g->note_n != 0) GC_push_all(g->note, g->note + g->note_n);
+    if (g->heap_n != 0) GC_push_all(g->heap, g->heap + g->heap_n);
+  }
+}
+
+/* Code that stores without the barrier is about to run (runtime/vm): no region
+ * opens from here on. */
+static void mdk_rgn_bytecode_loaded(void) {
+  if (mdk_rgn_depth != 0) mdk_rgn_die("a bytecode object is loaded inside a region");
+  mdk_rgn_state = 2;
+}
+
+/* `regionEnter site`.  The Int it returns is what `regionLeave` must be given:
+ * the place of this call among the thread's calls not yet left.  It is the
+ * same whether or not the call opens a region, so a program learns nothing of
+ * the mode from it and a mispaired `regionLeave` is found with the mode off. */
+long long mdk_region_enter(long long site_word) {
+  int nest = mdk_rgn_nest++;
+  long long token = ((long long)nest << 1) | 1;
+  if (__builtin_expect(mdk_rgn_state != 1, 1)) {
+    if (mdk_rgn_state == 0) mdk_rgn_init();
+    if (mdk_rgn_state != 1) return token;
+  }
+  int site = (int)((unsigned long long)(site_word >> 1) % MDK_RGN_SITES);
+  if (nest >= MDK_RGN_NEST_MAX || mdk_rgn_depth == MDK_RGN_MAX_DEPTH ||
+      (mdk_rgn_sites_on & (1ull << site)) == 0 ||
+      (mdk_rgn_owned && !pthread_equal(pthread_self(), mdk_rgn_owner))) {
+    mdk_rgn_stat.skipped++;
+    return token;
+  }
+  if (!mdk_rgn_owned) {
+    mdk_rgn_owner = pthread_self();
+    mdk_rgn_owned = 1;
+  }
+  mdk_rgn_opened[nest / 64] |= 1ull << (nest % 64);
+  int d = mdk_rgn_depth + 1;
+  struct mdk_rgn *g = &mdk_rgns[d];
+  char *base = mdk_rgn_area + (size_t)(d - 1) * MDK_RGN_STACK_BYTES;
+  g->mark = mdk_rgn_verify ? mdk_rgn_next[d] : base;
+  g->bump = g->mark;
+  g->limit = base + MDK_RGN_STACK_BYTES;
+  mdk_rgn_site[d] = site;
+  mdk_rgn_depth = d;
+  if (mdk_rgn_cur == NULL) mdk_rgn_fields_aside();
+  mdk_rgn_cur = g;
+  mdk_rgn_epoch++;
+  mdk_wb_active = 1;
+  mdk_rgn_stat.regions++;
+  return token;
+}
+
+/* Leave the innermost `regionEnter` of this thread; nonzero when it had opened
+ * a region, which the caller closes. */
+static inline int mdk_rgn_pop(void) {
+  int nest = --mdk_rgn_nest;
+  if (nest >= MDK_RGN_NEST_MAX) return 0;
+  unsigned long long bit = 1ull << (nest % 64);
+  int opened = (mdk_rgn_opened[nest / 64] & bit) != 0;
+  mdk_rgn_opened[nest / 64] &= ~bit;
+  return opened;
+}
+
+/* `regionLeave token w`: `w`, or its copy outside the region the matching
+ * `regionEnter` opened. */
+long long mdk_region_leave(long long token, long long w) {
+  if ((long long)mdk_rgn_nest != (token >> 1) + 1)
+    mdk_rgn_die("`regionLeave` is not given what the last `regionEnter` returned");
+  if (mdk_rgn_pop()) mdk_rgn_close(&w);
+  return w;
+}
+
 
 /* ---- generic arity-aware closure application (partial application / PAPs) ----
  *
@@ -1410,7 +2023,7 @@ static __attribute__((noinline)) mdk_i64 mdk_apply_general(mdk_i64 cw, mdk_i64 a
       mdk_i64 total = nsup + argc;
       mdk_i64 *buf = stackbuf;
       if (total > (mdk_i64)(2 * MDK_MAX_ARITY))
-        buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
+        buf = (mdk_i64 *)mdk_alloc_private((long long)(8 * total));
       /* Residual arguments can overlap this buffer after an earlier flatten.
          Move them before overwriting its prefix with the saved arguments. */
       mdk_move_words(buf + nsup, argv, argc);
@@ -1434,7 +2047,7 @@ static __attribute__((noinline)) mdk_i64 mdk_apply_general(mdk_i64 cw, mdk_i64 a
         if (argc && owned && argv == owned) args = owned;
         else if (argc) {
           if ((uint64_t)argc > (uint64_t)LLONG_MAX / sizeof(*args)) abort();
-          args = mdk_alloc(argc * (mdk_i64)sizeof(*args));
+          args = mdk_alloc_private(argc * (mdk_i64)sizeof(*args));
           memcpy(args, argv, (size_t)argc * sizeof(*args));
         }
         transfer->closure = cw;
@@ -3207,7 +3820,7 @@ long long mdk_list_slice(long long xs, long long lo, long long hi) {
     if (i >= l) n++;
   }
   if (n == 0) return mdk_nil();
-  long long *heads = (long long *)mdk_alloc(8 * n);
+  long long *heads = (long long *)mdk_alloc_private(8 * n);
   long long k = 0;
   i = 0;
   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2], i++) {
@@ -3259,7 +3872,15 @@ void *mdk_array_alloc(long long n) {
       (unsigned long long)n > SIZE_MAX / sizeof(long long) - 1)
     mdk_allocation_error("arrayMake: array size overflow");
   long long bytes = (n + 1) * (long long)sizeof(long long);
-  long long *cell = (long long *)mdk_alloc(bytes);
+  long long *cell;
+  if (mdk_rgn_cur != NULL) {
+    /* An array is a program value like any cell emitted code builds: in a
+     * region it is the arena's, cleared as mdk_alloc's is. */
+    cell = (long long *)mdk_alloc_fields(bytes);
+    memset(cell, 0, (size_t)bytes);
+  } else {
+    cell = (long long *)mdk_alloc(bytes);
+  }
   if (cell == NULL) mdk_allocation_error("arrayMake: allocation failed");
   cell[0] = n;
   return cell;
@@ -4000,7 +4621,7 @@ long long mdk_char_from_code(long long n_tagged) {
 
 /* Box a double as a Float cell [header=2 | double], matching emitter boxFloat. */
 static long long mdk_box_float(double d) {
-  long long *c = (long long *)mdk_alloc(16);
+  long long *c = (long long *)mdk_alloc_atomic(16);
   c[0] = MDK_FLOAT_TAG; ((double *)c)[1] = d; return (long long)c;
 }
 
@@ -5052,7 +5673,7 @@ static char *mdk_form_text(int present, const char *text) {
 static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
   long long count = 0, i = 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
-  struct mdk_fixed_element *fixed = mdk_alloc((long long)((size_t)(count + 1) * sizeof(*fixed)));
+  struct mdk_fixed_element *fixed = mdk_alloc_private((long long)((size_t)(count + 1) * sizeof(*fixed)));
   char cwd[PATH_MAX], text[PATH_MAX];
   int placed = getcwd(cwd, sizeof cwd) != 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2], i++) {
@@ -5074,7 +5695,7 @@ static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
     fixed[i].dir = dir;
     fixed[i].stem = stem;
     fixed[i].pointed = pointed;
-    mdk_gc_wb(fixed);
+    mdk_gc_wb_private(fixed);
   }
   fixed[count].kind = -1;
   return fixed;
@@ -5155,14 +5776,14 @@ static void mdk_program_form(struct mdk_program_forms *forms, int kind,
                              const char *followed, const char *named) {
   if (forms->count == forms->room) {
     size_t room = forms->room ? 2 * forms->room : 4;
-    struct mdk_fixed_element *wider = mdk_alloc((long long)(room * sizeof *wider));
+    struct mdk_fixed_element *wider = mdk_alloc_private((long long)(room * sizeof *wider));
     if (forms->count) memcpy(wider, forms->at, forms->count * sizeof *wider);
     forms->at = wider; forms->room = room;
   }
   char *followed_text = followed ? mdk_form_text(1, followed) : 0;
   char *named_text = named ? mdk_form_text(1, named) : 0;
   forms->at[forms->count++] = (struct mdk_fixed_element){kind, followed_text, named_text};
-  mdk_gc_wb(forms->at);
+  mdk_gc_wb_private(forms->at);
 }
 
 static void mdk_program_path_form(struct mdk_program_forms *forms, const char *elem,
@@ -5311,6 +5932,15 @@ static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
   return forms;
+}
+
+/* The statics of this file that hold a value, at the close of region `g`: the
+ * grants the forms cache compares the next one with, cell by cell. */
+static void mdk_rgn_fwd_statics(struct mdk_rgn *g) {
+  pthread_mutex_lock(&mdk_taken_lock);
+  for (int i = 0; i < MDK_TAKEN_FORMS; i++)
+    if (mdk_taken_forms[i].forms) mdk_taken_forms[i].grant = mdk_rgn_fwd(g, mdk_taken_forms[i].grant);
+  pthread_mutex_unlock(&mdk_taken_lock);
 }
 
 struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
@@ -6382,7 +7012,7 @@ int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long gran
   if (mdk_file_bound_active(kind, grant)) return 0;
   *storage = (struct mdk_file_bound){kind, grant, mdk_file_bounds,
                                      mdk_bound_forms(kind, grant)};
-  mdk_gc_wb(storage);
+  mdk_gc_wb_private(storage);
   mdk_file_bounds = storage;
   return 1;
 }
@@ -9377,7 +10007,7 @@ static long long mdk_read_temp(const char *path) {
   FILE *f = fopen(path, "rb");
   if (!f) return mdk_str_cstr("");
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  char *buf = (char *)mdk_alloc((size_t)(n + 1));
+  char *buf = (char *)mdk_alloc_private((size_t)(n + 1));
   size_t got = fread(buf, 1, (size_t)n, f); fclose(f);
   return mdk_str_lossy(buf, (long long)got);
 }
@@ -9441,7 +10071,7 @@ static void mdk_cmd_capture_drop(const char *path, int fd) {
 static long long mdk_read_capture(int fd) {
   struct stat st;
   if (fstat(fd, &st) != 0 || lseek(fd, 0, SEEK_SET) != 0) return mdk_str_cstr("");
-  char *buf = (char *)mdk_alloc((size_t)st.st_size + 1);
+  char *buf = (char *)mdk_alloc_private((size_t)st.st_size + 1);
   size_t got = 0;
   while (got < (size_t)st.st_size) {
     ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
@@ -9732,13 +10362,13 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
   /* Rows and results hold heap values, so they live in memory the collector
    * scans; the child table holds none.  kids[k].pid is nonzero exactly while
    * row k's child is running and unreaped. */
-  long long *rows = (long long *)mdk_alloc(n * 8);
-  long long *res = (long long *)mdk_alloc(n * 8);
+  long long *rows = (long long *)mdk_alloc_private(n * 8);
+  long long *res = (long long *)mdk_alloc_private(n * 8);
   mdk_cmd_child *kids = (mdk_cmd_child *)malloc((size_t)n * sizeof *kids);
   long long i = 0;
   for (long long cur = argvs_w; cur != mdk_nil(); cur = ((long long *)cur)[2])
     rows[i++] = ((long long *)cur)[1];
-  mdk_gc_wb(rows);
+  mdk_gc_wb_private(rows);
 
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
@@ -9752,7 +10382,7 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
       if (failed) {
         kids[next].pid = 0;
         res[next] = err;
-        mdk_gc_wb(res);
+        mdk_gc_wb_private(res);
       } else {
         running++;
       }
@@ -9772,7 +10402,7 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
         if (r == 0) continue;
         res[k] = r < 0 ? mdk_cmd_wait_failed(&kids[k], errno)
                        : mdk_cmd_finish(&kids[k], wstatus);
-        mdk_gc_wb(res);
+        mdk_gc_wb_private(res);
         kids[k].pid = 0;
         running--;
         settled++;
@@ -11145,7 +11775,7 @@ long long mdk_net_send(long long fd_tagged, long long arr) {
   mdk_performed_extern("netSend", 0);
   const long long *a = (const long long *)arr;
   long long n = a[0];
-  unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[i + 1] >> 1) & 0xFF);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
@@ -11167,7 +11797,7 @@ long long mdk_net_send_from(long long fd_tagged, long long arr, long long off_ta
   if (off > len) off = len;
   long long n = len - off;
   if (n > MDK_SEND_CHUNK) n = MDK_SEND_CHUNK;
-  unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[off + i + 1] >> 1) & 0xFF);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
@@ -11190,7 +11820,7 @@ long long mdk_net_recv(long long fd_tagged, long long max_tagged) {
     return mdk_ok((long long)none);
   }
   if (settled) return settled;
-  unsigned char *buf = (unsigned char *)mdk_alloc(max);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(max);
   ssize_t r = mdk_net_recv_wait(s->fd, buf, (size_t)max);
   int err = mdk_socket_release(s, r < 0 ? errno : 0);
   if (err) return mdk_err_errno(err);
@@ -11535,7 +12165,7 @@ struct mdk_poll_entry { int fd; short events; int at; };
 static nfds_t mdk_poll_merge(struct mdk_poll_entry *entries, long long n, struct pollfd *out) {
   size_t slots = 16;
   while (slots < (size_t)n * 2) slots *= 2;
-  int *place = (int *)mdk_alloc(slots * sizeof *place); /* zeroed: 0 is a free slot */
+  int *place = (int *)mdk_alloc_private(slots * sizeof *place); /* zeroed: 0 is a free slot */
   int count = 0;
   for (long long i = 0; i < n; i++) {
     int fd = entries[i].fd;
@@ -11573,10 +12203,10 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   /* A wait past what poll(2) can be told ends early, and the caller asks again. */
   long long limit = timeout_tagged >> 1;
   int timeout = limit < 0 ? -1 : limit > INT_MAX ? INT_MAX : (int)limit;
-  struct pollfd *pfds = (struct pollfd *)mdk_alloc(sizeof(struct pollfd) * (n ? n : 1));
+  struct pollfd *pfds = (struct pollfd *)mdk_alloc_private(sizeof(struct pollfd) * (n ? n : 1));
   struct mdk_poll_entry *entries =
-    (struct mdk_poll_entry *)mdk_alloc(sizeof(struct mdk_poll_entry) * (n ? n : 1));
-  mdk_socket **held = (mdk_socket **)mdk_alloc(sizeof(mdk_socket *) * (n ? n : 1));
+    (struct mdk_poll_entry *)mdk_alloc_private(sizeof(struct mdk_poll_entry) * (n ? n : 1));
+  mdk_socket **held = (mdk_socket **)mdk_alloc_private(sizeof(mdk_socket *) * (n ? n : 1));
   long long *cell = (long long *)mdk_alloc(8 * (n + 1));
   cell[0] = n;
   pthread_mutex_lock(&mdk_sockets.lock);
@@ -11880,11 +12510,11 @@ static int mdk_watch_epoll(mdk_watch_set *set, int timeout) {
 static int mdk_watch_poll(mdk_watch_set *set, int timeout) {
   long long sockets = set->epoll >= 0 ? 0 : set->socket_count, n = set->plain_count, count = 0;
   struct mdk_poll_entry *entries =
-    (struct mdk_poll_entry *)mdk_alloc(sizeof *entries * (size_t)(n + 1));
-  mdk_wait **waits = (mdk_wait **)mdk_alloc(sizeof *waits * (size_t)(n + 1));
-  mdk_watched **watched = (mdk_watched **)mdk_alloc(sizeof *watched * (size_t)(sockets + 1));
+    (struct mdk_poll_entry *)mdk_alloc_private(sizeof *entries * (size_t)(n + 1));
+  mdk_wait **waits = (mdk_wait **)mdk_alloc_private(sizeof *waits * (size_t)(n + 1));
+  mdk_watched **watched = (mdk_watched **)mdk_alloc_private(sizeof *watched * (size_t)(sockets + 1));
   struct pollfd *asked =
-    (struct pollfd *)mdk_alloc(sizeof *asked * (size_t)(n + sockets + 1));
+    (struct pollfd *)mdk_alloc_private(sizeof *asked * (size_t)(n + sockets + 1));
   for (mdk_wait *wait = set->plain; wait; wait = wait->next, count++) {
     waits[count] = wait;
     entries[count] = (struct mdk_poll_entry){.fd = wait->fd, .events = wait->events};
@@ -12339,7 +12969,7 @@ long long mdk_net_try_recv(long long fd_tagged, long long max_tagged) {
     return mdk_ok(mdk_some((long long)none));
   }
   if (settled) return settled;
-  unsigned char *buf = (unsigned char *)mdk_alloc(max);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(max);
   ssize_t r = recv(s->fd, buf, (size_t)max, 0);
   int err = mdk_socket_release(s, r < 0 ? errno : 0);
   if (err) {
@@ -12393,7 +13023,7 @@ long long mdk_net_try_send(long long fd_tagged, long long arr) {
   mdk_performed_extern("netTrySend", 0);
   const long long *a = (const long long *)arr;
   long long n = a[0];
-  unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[i + 1] >> 1) & 0xFF);
   int flags = 0;
 #ifdef MSG_NOSIGNAL
@@ -12424,7 +13054,7 @@ long long mdk_net_try_send_from(long long fd_tagged, long long arr, long long of
   if (off > len) off = len;
   long long n = len - off;
   if (n > MDK_SEND_CHUNK) n = MDK_SEND_CHUNK;
-  unsigned char *buf = (unsigned char *)mdk_alloc(n ? n : 1);
+  unsigned char *buf = (unsigned char *)mdk_alloc_private(n ? n : 1);
   for (long long i = 0; i < n; i++) buf[i] = (unsigned char)((a[off + i + 1] >> 1) & 0xFF);
   int flags = 0;
 #ifdef MSG_NOSIGNAL
