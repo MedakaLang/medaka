@@ -155,7 +155,18 @@ a tool error. The server continues handling subsequent requests.
   of that directory. A project's walk
   enters no directory whose name starts with a dot, so a `.mdk` file git
   lists in one is checked as a program of its own (`Checked alone`), under
-  the manifest above it. A changed manifest whose project holds no file is
+  the manifest above it. When the manifest did not change, such a file is
+  checked alone if one of its imports writes a name the change reaches: a
+  changed file of the project (one in a dot directory as well) or a file
+  that depends on one, a package the change reaches, or another such file
+  that does
+  (`In a directory whose name starts with a dot … an import that names what
+  the change reaches`). The match is by name, so a file that imports another
+  module of that name is checked too, and an error it had before the change
+  is reported. A file in a dot directory with no manifest above it is found
+  the same way, by the names of the changed files with no manifest above
+  them and of their readers. A call bounded by
+  `seconds` names the ones it did not reach. A changed manifest whose project holds no file is
   judged for itself: `Checked 0 files`, with what is wrong in the manifest.
 - **A path that is gone, or stands for something else, is a change to the
   files that import through it.** An import reads a module through a path: a
@@ -203,9 +214,10 @@ a tool error. The server continues handling subsequent requests.
   A file that is a link is read under the link's own path, wherever the link
   leads; the files under a link to a directory of the repository are read
   under the link's path as well as their own. A link to a directory outside
-  the repository is named under `INCOMPLETE:` and not entered. A file in a
-  directory whose name starts with a dot, in a submodule or in a nested
-  repository is not searched for imports. If git cannot list the files, the
+  the repository is named under `INCOMPLETE:` and not entered. A file git
+  lists in a directory whose name starts with a dot is searched as the
+  others are; one in a submodule or in a nested repository is not searched
+  for imports. If git cannot list the files, the
   answer says `INCOMPLETE:` and why.
 
   What differs is what git says differs. A file git is told to leave out of
@@ -306,8 +318,9 @@ a tool error. The server continues handling subsequent requests.
   a file of one project that another project's part reads is told under the
   project the file is in, and the other part says how many it left to it. A
   project elsewhere in the repository, or inside a submodule, that depends on
-  the changed one is not looked for, and neither is a program in a dot
-  directory that imports a changed file.
+  the changed one is not looked for. A program in a dot directory is found
+  among the `.mdk` files git lists there, so one in a submodule or a nested
+  repository inside such a directory is not.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
   `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
   it: what its `main` gives, and under a target profile what the profile grants it. A

@@ -1121,11 +1121,18 @@ checkChanged session toolchain args said change =
             ++ apartLines
       -- A reader is a check of its own unless another check reads it: those
       -- the call's seconds did not reach are named, before what was found.
-      let lateLines = match made.pcLate
+      let lateLine which files = match files
         [] => []
         late => [
-          "INCOMPLETE: these files with no manifest above them read a changed file and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{named late}",
+          "INCOMPLETE: these files \{which} and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{named late}",
         ]
+      let (dotLate, bareLate) =
+        partition (file => any (== file) found.cdUnread) made.pcLate
+      let lateLines =
+        lateLine "with no manifest above them read a changed file" bareLate
+          ++ lateLine
+            "in a dot directory of a project write an import that names what the change reaches"
+            dotLate
       let files =
         found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
       -- The document is all an older client is given, so what the lines say
