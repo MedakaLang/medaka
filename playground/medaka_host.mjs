@@ -1189,11 +1189,18 @@ function patternPlaceFrom(vfs, e, root, text, entry) {
   if (rest === '' && (entry
     || (held.walk === 'FAILED' && (held.code === 'ENOENT' || held.code === 'ENOTDIR')))) {
     const placed = placeNamed(vfs, e.dir);
+    // The directory that holds the entry cannot be walked to.  That is the element's
+    // answer only while the written text still names the entry.
+    if (placed.walk === 'FAILED' && byOtherText && !namesNow(vfs, root, e.dir, true)) return OUTSIDE;
     if (placed.walk !== 'OK' || !byOtherText) return placed;
     const slash = root.lastIndexOf('/');
     const above = slash === 0 ? '/' : root.slice(0, slash);
     return root.slice(slash + 1) === placed.name && leadsTo(vfs, above, placed.dir) ? placed : OUTSIDE;
   }
+  // The directory cannot be opened.  That is the element's answer only while the
+  // written text still names it: a link pointed at another directory since, or
+  // replaced by one, is not this element's to answer for.
+  if (held.walk === 'FAILED' && byOtherText && !namesNow(vfs, root, e.dir, false)) return OUTSIDE;
   if (held.walk !== 'OK') return held;
   // A path that matches by the element's written text is admitted only while that
   // text still leads there.

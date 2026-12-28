@@ -274,7 +274,10 @@ first by its text and then by a walk of the file system:
   when the bound is entered (below). A path may lead into either, so a path
   can be spelled through a link the element is spelled through. A path that
   leads into the written text is admitted only while that text still leads to
-  the directory the canonical form names.
+  the directory the canonical form names. Where that directory can no longer
+  be opened, "no file" is the element's answer only while the written text
+  still names it, and a text that has come to name another directory is
+  refused.
 - *By walking.* The directory the canonical form names is opened with no link
   followed, so a component of it that has become a link admits nothing. The
   rest of the path is walked beneath that directory, one component at a time.

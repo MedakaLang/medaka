@@ -6852,11 +6852,30 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
      * entry when a link led to the directory above it, and not when its own
      * last name is the link. */
     enum mdk_walk placed = mdk_place_named(e->dir, place);
+    /* The directory that holds the entry cannot be walked to.  That is the
+     * element's answer only while the written text still names the entry. */
+    if (placed == MDK_WALK_FAILED && by_other_text) {
+      int error = errno;
+      if (!mdk_names_now(root, e->dir, 1)) return MDK_WALK_OUTSIDE;
+      errno = error;
+    }
     if (placed != MDK_WALK_OK || !by_other_text || mdk_same_entry(root, place)) return placed;
     mdk_place_drop(place);
     return MDK_WALK_OUTSIDE;
   }
-  if (held < 0) return errno == ELOOP ? MDK_WALK_OUTSIDE : MDK_WALK_FAILED;
+  if (held < 0) {
+    if (errno == ELOOP) return MDK_WALK_OUTSIDE;
+    /* The directory cannot be opened.  That is the element's answer only
+     * while the written text still names it: a link pointed at another
+     * directory since, or replaced by one, is not this element's to answer
+     * for. */
+    if (by_other_text) {
+      int error = errno;
+      if (!mdk_names_now(root, e->dir, 0)) return MDK_WALK_OUTSIDE;
+      errno = error;
+    }
+    return MDK_WALK_FAILED;
+  }
   /* An element fixed through a link names where the link led then.  A path
    * that matches by the element's written text is admitted only while that
    * text still leads there. */
