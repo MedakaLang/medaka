@@ -1,0 +1,29 @@
+-- A pattern written with a `..` holds the paths its own directory's spelling
+-- begins, when no `..` follows it: comparing two spellings resolves nothing,
+-- and the runtime reads the row the same way ⇒ ACCEPT.
+literal : Unit -> <FileRead "cfg/../*"> Result String String
+literal () = readFile "cfg/../x"
+
+twoLiterals : Unit -> <FileRead "cfg/../*"> Result String String
+twoLiterals () = readFile ("cfg/../" ++ "x")
+
+appended : String -> <FileRead "cfg/../*"> Result String String
+appended name = readFile ("cfg/../" ++ name)
+
+deeper : String -> <FileRead "cfg/../*"> Result String String
+deeper name = readFile ("cfg/.//../sub/" ++ name)
+
+stem : Unit -> <FileRead "cfg/../a*"> Result String String
+stem () = readFile "cfg/../ab"
+
+held : (a : String @FileRead "cfg/../*") -> <FileRead a> Result String String
+held a = readFile a
+
+holds : Unit -> <FileRead "cfg/../*"> Result String String
+holds () = held "cfg/../x"
+
+tool : Unit -> <Exec "./sub/../bin/*"> Result String (Int, String, String)
+tool () = runCommand "./sub/../bin/tool" []
+
+main : <IO> Unit
+main = println "checked"

@@ -112,7 +112,7 @@ import types.effect_rows.{
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
-  Param(..), PathRefusal(..), drender, isSubTop, pathRefusal, orderKey,
+  Param(..), PathRefusal(..), drender, dsub, isSubTop, pathRefusal, orderKey,
   orderLabel, retagParam
 }
 
@@ -1035,15 +1035,15 @@ pathRefusalClause xs ys =
     Some why => "; \{pathRefusalText why}"
     None => ""
 
+-- An element of [lower] that an element of [upper] holds is refused nowhere,
+-- whatever keeps it out of the others.
 export
 authorityPathRefusal : Authority -> Authority -> Option PathRefusal
 authorityPathRefusal lower upper = do
   los <- authConsts lower
   his <- authConsts upper
-  if isEmptyL his then
-    None
-  else
-    findMap (lo => findMap (pathRefusal lo) his) los
+  let outside = filterList (lo => not (anyList (dsub lo) his)) los
+  findMap (lo => findMap (pathRefusal lo) his) outside
 
 -- The element of [lower] that the bound [upper] cannot admit because the two
 -- compare in different orders (`dsubN`); None when the two compare one way,

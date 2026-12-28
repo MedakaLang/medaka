@@ -314,7 +314,8 @@ path the same way, `.` and empty components are dropped before a bound is checke
 `"cfg/./" ++ name` is within `"cfg/*"`. A `..` after a named directory is left
 as written, because only the file system knows where it leads: when `cfg` is a
 symlink, `cfg/..` is the parent of whatever it points to. So `"cfg/../" ++ name`
-is within no bound but its own spelling and the bare label:
+is within no bound but one written with the same `..`, here `"cfg/../*"`, and
+the bare label:
 
 ```medaka
 readIn : String -> <FileRead "cfg/*"> Result String String

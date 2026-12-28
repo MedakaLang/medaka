@@ -206,6 +206,23 @@ test "a `..` that pops a named component is outside a narrower FileWrite bound" 
     "performs <FileWrite \"data/sub/../*\"> where only <FileWrite \"data/*\"> is allowed",
   ]
 
+test "a pattern written with a `..` holds the paths spelled with its directory" =
+  expectCheckAccept (fixture "own_dotdot_pattern_accept.mdk")
+
+test "a pattern written with a `..` holds no path with another `..`, directory or stem" = expectCheckReject
+  (fixture "own_dotdot_pattern_reject.mdk")
+  [
+    "own_dotdot_pattern_reject.mdk:5:20: performs <FileRead \"cfg/../a/../x\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
+    "own_dotdot_pattern_reject.mdk:8:20: performs <FileRead \"etc/../x\"> where only <FileRead \"cfg/../*\"> is allowed",
+    "own_dotdot_pattern_reject.mdk:11:20: performs <FileRead \"x\"> where only <FileRead \"cfg/../*\"> is allowed",
+    "own_dotdot_pattern_reject.mdk:14:22: performs <FileRead \"cfg/../*\"> where only <FileRead \"cfg/../sub/*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:17:19: performs <FileRead \"cfg/../b\"> where only <FileRead \"cfg/../a*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:20:44: performs <Exec \"sub/../bin/../tool\"> where only <Exec \"sub/../bin/*\"> is allowed; a `..` after a named directory is not resolved",
+    "own_dotdot_pattern_reject.mdk:23:20: performs <FileRead \"cfg/../..\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
+    "own_dotdot_pattern_reject.mdk:26:22: performs <FileRead \"cfg/../s2/x\"> where only <FileRead \"cfg/../s1/*\"> is allowed\n",
+    "> where only <Exec \"s/../bin/*\", Exec \"zz/*\"> is allowed\n",
+  ]
+
 test "`.` and empty components keep a FileWrite path under its directory" =
   expectCheckAccept (fixture "filewrite_dot_bound_accept.mdk")
 
@@ -1188,6 +1205,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
           "help: write the text without the `..`",
           "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
           "help: end the text with a `/`",
+          "text_dots_pattern_whole_label.mdk:17:23: in `dotAfterDots`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
         ],
     ),
     (
@@ -1198,7 +1216,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
             expectNoWholeLabelNoteAt
               place
               (fixture "text_dots_pattern_whole_label.mdk"))
-          ["label.mdk:13:", "label.mdk:14:", "label.mdk:15:"]),
+          ["label.mdk:13:", "label.mdk:14:", "label.mdk:15:", "label.mdk:16:"]),
     ),
     (
       "a refusal of the whole label names the text that widened it",

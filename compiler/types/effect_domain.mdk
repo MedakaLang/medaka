@@ -867,9 +867,11 @@ subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False
 -- the runtime reads it, and `*` alone admits every path.
 --
 -- A `..` that follows a named component is not resolved: a symlink can make
--- `x/..` any directory at all, so an element that pops a named component lies
--- only within itself and the whole domain, and only its own spelling lies
--- within it.
+-- `x/..` any directory at all.  So an element that pops a named component is
+-- compared with another only by spelling, which resolves nothing: it lies
+-- within itself, within a pattern whose directory its own normal form begins
+-- with when no `..` follows that directory, and within the whole domain.  It
+-- is never within an element that does not pop, nor one of those within it.
 --
 -- An element keeps the spelling it was written or derived with, which a
 -- grant passes to the runtime to resolve, and is rendered and told apart by
@@ -882,7 +884,7 @@ data PathKey =
   | KAll
   | KExact Root (List String)
   | KPattern Root (List String) String
-  | KPopped String
+  | KPopped PathKey
 
 -- Where the runtime starts from to resolve an element. Which directory the
 -- working one is, and what `PATH` holds, are runtime facts, so elements of two
@@ -913,8 +915,8 @@ dirSpelling True d _ = "/" ++ joinWith "/" d ++ "/"
 dirSpelling False [] last = if last == "" then "./" else ""
 dirSpelling False d _ = joinWith "/" d ++ "/"
 
--- The normalized form of a path element's spelling. A popping element is
--- told apart only by its spelling, pattern or exact.
+-- The normalized form of a path element's spelling. A popping element holds
+-- the exact or pattern key its components make, the `..` among them.
 pathKey : String -> PathKey
 pathKey s =
   if isPrefixPattern s then
@@ -926,7 +928,7 @@ pathKey s =
       Some (dir, stem) =>
         let d = lexicalPath abs dir
         if popsNamed False d then
-          KPopped ("p" ++ pathSpelling s)
+          KPopped (KPattern (rootOf abs) d stem)
         else
           KPattern (rootOf abs) d stem
       None => KAll
@@ -934,15 +936,12 @@ pathKey s =
     let abs = startsWith "/" s
     let xs = lexicalPath abs (splitOnChar '/' s)
     if popsNamed False xs then
-      KPopped "e\{rootSlash abs}\{joinWith "/" xs}"
+      KPopped (KExact (rootOf abs) xs)
     else
       KExact (rootOf abs) xs
 
 rootOf : Bool -> Root
 rootOf abs = if abs then Absolute else Working
-
-rootSlash : Bool -> String
-rootSlash abs = if abs then "/" else ""
 
 lexicalPath : Bool -> List String -> List String
 lexicalPath abs parts = reverseL (fold (lexicalStep abs) [] parts)
@@ -962,11 +961,12 @@ popsNamed named (c :: cs) =
 -- Coverage of normalized forms: an exact path admits itself; a pattern admits
 -- its directory when its stem is empty, and every path under the directory
 -- whose next component begins with the stem, never a `..` that climbs out of
--- it.
+-- it.  Two popping elements are compared the same way, component for
+-- component, a `..` being a component like any other there.
 pathSub : PathKey -> PathKey -> Bool
 pathSub _ KAll = True
 pathSub KAll _ = False
-pathSub (KPopped a) (KPopped b) = a == b
+pathSub (KPopped a) (KPopped b) = pathSub a b
 pathSub (KPopped _) _ = False
 pathSub _ (KPopped _) = False
 pathSub (KExact a xs) (KExact b ys) = a == b && xs == ys
@@ -995,21 +995,57 @@ pathRefusal : Param -> Param -> Option PathRefusal
 pathRefusal (PPrefix _) (PPrefix _) = None
 pathRefusal lo hi = match (pathText lo, pathText hi)
   _ if dsub lo hi => None
+  -- A last component `..` of a popping path is a `..` after a named
+  -- directory.
+  (Some (KPopped a, ta), Some (KPopped b, _)) => match endsInDots a b ta
+    Some "." => Some (FinalDots ".")
+    _ => if differByName a b then None else Some ClimbsOut
   (Some (KPopped _, _), Some _) => Some ClimbsOut
   (Some _, Some (KPopped _, _)) => Some ClimbsOut
   _ if directoryPattern hi
     && not (isSubTop lo)
     && dsub lo (unspelledParam hi)
     && dsub (unspelledParam hi) lo => Some NoSeparator
-  (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
-    let final = match splitLast (splitOnChar '/' a)
-      Some (_, name) => name
-      None => a
-    if (final == "." || final == "..") && startsWith (prefixConcrete b) a then
-      Some (FinalDots final)
-    else
-      None
+  (Some (ka, a), Some (kb, _)) => map FinalDots (endsInDots ka kb a)
   _ => None
+
+-- The last component of the exact path written [a], when it is `.` or `..`
+-- and the pattern begins as the path does: the path is the pattern's
+-- directory, or the one above it, and the pattern's stem begins those dots, so
+-- it holds names that begin with them.  The components are compared, since a
+-- text is not written in its normal form; a `..` at the root of an absolute
+-- path is none of them (`lexicalStep`).
+endsInDots : PathKey -> PathKey -> String -> Option String
+endsInDots (KExact r1 xs) (KPattern r2 dir stem) a =
+  let final = match splitLast (splitOnChar '/' a)
+    Some (_, name) => name
+    None => a
+  let atRoot = r1 == Absolute && isEmptyL dir
+  let above = if atRoot then dir else dir ++ [".."]
+  let begun = final == "." && xs == dir || final == ".." && xs == above
+  if r1 == r2 && begun && startsWith stem final then Some final else None
+endsInDots _ _ _ = None
+
+-- Whether two keys of popping elements part at a name with every `..` of
+-- both before it.  One is then another name of a directory both are spelled
+-- with, or a wider pattern of it, and no `..` is why it is not within the
+-- other.
+differByName : PathKey -> PathKey -> Bool
+differByName a b = match (keyNames a, keyNames b)
+  (Some (r1, xs), Some (r2, ys)) => r1 == r2 && partPastDots xs ys
+  _ => False
+
+partPastDots : List String -> List String -> Bool
+partPastDots (x :: xs) (y :: ys)
+  | x == y = partPastDots xs ys
+partPastDots xs ys = not (anyList (== "..") (xs ++ ys))
+
+-- A key's components.  A pattern's stem is marked, so that it is no
+-- component: the stem `..` begins names and is no step up.
+keyNames : PathKey -> Option (Root, List String)
+keyNames (KExact root xs) = Some (root, xs)
+keyNames (KPattern root dir stem) = Some (root, dir ++ ["\{stem}*"])
+keyNames (KAll | KPopped _) = None
 
 -- A pattern of everything under one named directory, `d/*`.
 directoryPattern : Param -> Bool
@@ -1028,9 +1064,12 @@ pathText (PProgram (Some s))
   | otherwise = Some (programKey s, programSpelling s)
 pathText _ = None
 
+-- No `..` follows the directory: one that did would leave it, or pop a name
+-- under it that can be a link.
 underDir : List String -> String -> List String -> Bool
 underDir dir stem xs = match dropListPrefix dir xs
-  Some (next :: _) => next /= ".." && startsWith stem next
+  Some (next :: rest) =>
+    startsWith stem next && not (anyList (== "..") (next :: rest))
   _ => False
 
 dropListPrefix : List String -> List String -> Option (List String)
@@ -1190,7 +1229,7 @@ pathKeyText KAll = ""
 pathKeyText (KExact root xs) = "\{rootTag root}\{componentsText xs}/"
 pathKeyText (KPattern root dir stem) =
   "\{rootTag root}\{componentsText dir}/\{stem}"
-pathKeyText (KPopped t) = "x" ++ t
+pathKeyText (KPopped k) = "x" ++ pathKeyText k
 
 rootTag : Root -> String
 rootTag Absolute = "a"
@@ -1203,7 +1242,8 @@ componentsText xs = joinWith "" (map ("/" ++ _) xs)
 keyCoversOthers : PathKey -> Bool
 keyCoversOthers KAll = True
 keyCoversOthers (KPattern _ _ _) = True
-keyCoversOthers _ = False
+keyCoversOthers (KPopped k) = keyCoversOthers k
+keyCoversOthers (KExact _ _) = False
 
 -- By key text; of one text, an element that can cover before one that
 -- cannot, then by append form, so repeats are adjacent.
