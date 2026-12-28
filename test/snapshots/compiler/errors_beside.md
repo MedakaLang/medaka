@@ -1,5 +1,5 @@
 # META
-source_lines=878
+source_lines=879
 stages=DESUGAR,MARK
 # SOURCE
 -- errors_beside: the name and type errors of the declarations that parse, in a file
@@ -852,6 +852,7 @@ lastingCodes = [
   TAbstractField,
   TRecursiveAlias,
   TUpdateMultiCtor,
+  TVariantUpdateBase,
   TOrPatternBinderTypes,
   TNonrecValueLet,
   TUnknownCtor,
@@ -1035,7 +1036,7 @@ isBlankLine row = trim row == ""
 (DTypeSig false "isLasting" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isLasting" ((PVar "d")) (EApp (EApp (EVar "any") (ELam ((PVar "code")) (EApp (EApp (EVar "elem") (EVar "code")) (EVar "lastingCodes")))) (EApp (EVar "codeOf") (EVar "d"))))
 (DTypeSig false "lastingCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
-(DFunDef false "lastingCodes" () (EListLit (EVar "TTypeMismatch") (EVar "TInfiniteType") (EVar "TNotAFunction") (EVar "TPatternArity") (EVar "TMissingField") (EVar "TUnknownField") (EVar "TUnknownRecord") (EVar "TFieldNotInAllCtors") (EVar "TRepeatedField") (EVar "TBangOnBool") (EVar "TBindOutsideDo") (EVar "TDoNotMonad") (EVar "TEffectLeak") (EVar "TAliasArity") (EVar "TTypeTooGeneral") (EVar "TMethodMismatch") (EVar "TConflictingImpl") (EVar "TAbstractField") (EVar "TRecursiveAlias") (EVar "TUpdateMultiCtor") (EVar "TOrPatternBinderTypes") (EVar "TNonrecValueLet") (EVar "TUnknownCtor") (EVar "TNoImpl") (EVar "TMissingConstraint") (EVar "TIncompleteImpl") (EVar "TMissingSuperImpl")))
+(DFunDef false "lastingCodes" () (EListLit (EVar "TTypeMismatch") (EVar "TInfiniteType") (EVar "TNotAFunction") (EVar "TPatternArity") (EVar "TMissingField") (EVar "TUnknownField") (EVar "TUnknownRecord") (EVar "TFieldNotInAllCtors") (EVar "TRepeatedField") (EVar "TBangOnBool") (EVar "TBindOutsideDo") (EVar "TDoNotMonad") (EVar "TEffectLeak") (EVar "TAliasArity") (EVar "TTypeTooGeneral") (EVar "TMethodMismatch") (EVar "TConflictingImpl") (EVar "TAbstractField") (EVar "TRecursiveAlias") (EVar "TUpdateMultiCtor") (EVar "TVariantUpdateBase") (EVar "TOrPatternBinderTypes") (EVar "TNonrecValueLet") (EVar "TUnknownCtor") (EVar "TNoImpl") (EVar "TMissingConstraint") (EVar "TIncompleteImpl") (EVar "TMissingSuperImpl")))
 (DTypeSig false "namesIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "namesIn" ((PVar "text")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "text") (EVar "stringToChars")) (EApp (EVar "map") (ELam ((PVar "c")) (EIf (EApp (EVar "isWordChar") (EVar "c")) (EVar "c") (ELit (LChar " ")))))) (EVar "stringFromChars")) (EVar "S.words")))
 (DTypeSig false "isWordChar" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -1199,7 +1200,7 @@ isBlankLine row = trim row == ""
 (DTypeSig false "isLasting" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isLasting" ((PVar "d")) (EApp (EApp (EDictApp "any") (ELam ((PVar "code")) (EApp (EApp (EDictApp "elem") (EVar "code")) (EVar "lastingCodes")))) (EApp (EVar "codeOf") (EVar "d"))))
 (DTypeSig false "lastingCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
-(DFunDef false "lastingCodes" () (EListLit (EVar "TTypeMismatch") (EVar "TInfiniteType") (EVar "TNotAFunction") (EVar "TPatternArity") (EVar "TMissingField") (EVar "TUnknownField") (EVar "TUnknownRecord") (EVar "TFieldNotInAllCtors") (EVar "TRepeatedField") (EVar "TBangOnBool") (EVar "TBindOutsideDo") (EVar "TDoNotMonad") (EVar "TEffectLeak") (EVar "TAliasArity") (EVar "TTypeTooGeneral") (EVar "TMethodMismatch") (EVar "TConflictingImpl") (EVar "TAbstractField") (EVar "TRecursiveAlias") (EVar "TUpdateMultiCtor") (EVar "TOrPatternBinderTypes") (EVar "TNonrecValueLet") (EVar "TUnknownCtor") (EVar "TNoImpl") (EVar "TMissingConstraint") (EVar "TIncompleteImpl") (EVar "TMissingSuperImpl")))
+(DFunDef false "lastingCodes" () (EListLit (EVar "TTypeMismatch") (EVar "TInfiniteType") (EVar "TNotAFunction") (EVar "TPatternArity") (EVar "TMissingField") (EVar "TUnknownField") (EVar "TUnknownRecord") (EVar "TFieldNotInAllCtors") (EVar "TRepeatedField") (EVar "TBangOnBool") (EVar "TBindOutsideDo") (EVar "TDoNotMonad") (EVar "TEffectLeak") (EVar "TAliasArity") (EVar "TTypeTooGeneral") (EVar "TMethodMismatch") (EVar "TConflictingImpl") (EVar "TAbstractField") (EVar "TRecursiveAlias") (EVar "TUpdateMultiCtor") (EVar "TVariantUpdateBase") (EVar "TOrPatternBinderTypes") (EVar "TNonrecValueLet") (EVar "TUnknownCtor") (EVar "TNoImpl") (EVar "TMissingConstraint") (EVar "TIncompleteImpl") (EVar "TMissingSuperImpl")))
 (DTypeSig false "namesIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "namesIn" ((PVar "text")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "text") (EVar "stringToChars")) (EApp (EMethodRef "map") (ELam ((PVar "c")) (EIf (EApp (EVar "isWordChar") (EVar "c")) (EVar "c") (ELit (LChar " ")))))) (EVar "stringFromChars")) (EVar "S.words")))
 (DTypeSig false "isWordChar" (TyFun (TyCon "Char") (TyCon "Bool")))

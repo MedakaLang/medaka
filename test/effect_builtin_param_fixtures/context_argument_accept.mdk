@@ -1,0 +1,40 @@
+-- A predicate's argument that writes no stray row is read as before: a
+-- structured type, an alias's argument, and an arrow that carries its own row.
+interface Sz a where
+  sz : a -> Int
+
+impl Sz Int where
+  sz _ = 1
+
+impl Sz (List a) requires Sz a where
+  sz _ = 2
+
+impl Sz (a -> <e> b) where
+  sz _ = 3
+
+type Id a = a
+type Drop a = Int
+type Out a = <Stdout> a
+
+structured : Int
+structured = (sz : Sz (List Int) => List Int -> Int) [1]
+
+aliased : Int
+aliased = (sz : Sz (Id Int) => Int -> Int) 3
+
+phantom : Int
+phantom = (sz : Sz (Drop (List Int)) => Int -> Int) 3
+
+carried : (Int -> <Stdout> Int) -> Int
+carried f = (sz : Sz (Int -> <Stdout> Int) => (Int -> <Stdout> Int) -> Int) f
+
+led : (Int -> <Stdout> Int) -> Int
+led f = (sz : Sz (Int -> Out Int) => (Int -> <Stdout> Int) -> Int) f
+
+generic : Sz a => a -> Int
+generic x =
+  let one : Sz (List b) => List b -> Int = xs => sz xs
+  one [x]
+
+main =
+  println (structured + aliased + phantom + generic 1)

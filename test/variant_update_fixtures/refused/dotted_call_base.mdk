@@ -1,0 +1,12 @@
+-- A dotted update copies its base, so desugaring binds a base that is more
+-- than a name first.  That binding is the compiler's, and the message says
+-- "this value", not its name.
+data N = N { v : Int }
+data A = A { r : N, t : Int } | B { r : N }
+
+mk : Unit -> A
+mk _ = B { r = N { v = 1 } }
+
+main = match A { (mk ()) | r.v = 4 }
+  A { t, ... } => println "A \{t}"
+  B { ... } => println "B"

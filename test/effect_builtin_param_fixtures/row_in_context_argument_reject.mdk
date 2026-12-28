@@ -1,0 +1,47 @@
+-- A predicate's argument is a type that is written.  A row under its head
+-- is on no arrow, in each place a context can be written.
+interface Sz a where
+  sz : a -> Int
+
+impl Sz Int where
+  sz _ = 1
+
+type Id a = a
+type Drop a = Int
+type SI = <Stdout> Int
+
+-- an expression's annotation: an alias's argument, kept and dropped
+kept : Int
+kept = (sz : Sz (Id (<Stdout> Int)) => Int -> Int) 3
+
+dropped : Int
+dropped = (sz : Sz (Drop (<Net "x"> Int)) => Int -> Int) 3
+
+-- a type's argument
+deeper : Int
+deeper = (sz : Sz (List (<Stdout> Int)) => Int -> Int) 3
+
+-- a `let`'s annotation, the row an alias brings
+bound : Int
+bound =
+  let f : Sz (Id SI) => Int -> Int = x => sz x
+  f 3
+
+-- a lambda parameter's annotation
+lambda : Int
+lambda = ((x : Sz (Id SI) => Int) => sz x) 3
+
+-- a property parameter
+prop "p" (x : Sz (Id SI) => Int) = True
+
+-- an extern's signature
+extern foo : Sz (Id (<FileRead "a"> Int)) => Int -> <FFI "c"> Int
+
+-- a tuple's component and an arrow's parameter
+tuple : Int
+tuple = (sz : Sz (Int, SI) => Int -> Int) 3
+
+domain : Int
+domain = (sz : Sz (SI -> Int) => Int -> Int) 3
+
+main = kept + dropped + deeper + bound + lambda + tuple + domain

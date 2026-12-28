@@ -12,7 +12,7 @@ aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List 
 aliasModuleOf : UsePath -> List (String, String)
 aliasOfUsePath : UsePath -> List String
 aliasRecordCtors : Map String ModuleExports -> UsePath -> List String
-aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
+aliasStampHead : List String -> String -> TyConOrigin -> Option (String, TyConOrigin)
 ambigDecl : Env -> Ident -> AmbigDecl
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
@@ -422,7 +422,6 @@ stampExpr : StampEnv -> Expr -> Expr
 stampGraphTyOrigins : (String -> Ns -> String -> Option NameRef) -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
-stampHeadWith : Ty -> TyConOrigin -> (Ty, Bool)
 stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
 stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
 stampInterp : StampEnv -> InterpPart -> InterpPart

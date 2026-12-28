@@ -31,12 +31,12 @@ import types.tc_state.{
 }
 import frontend.ast.{
   methodLevelConstraints, ImplSource, implIfaceLoc, Constraint(..), DataVis(..),
-  Decl(..), Expr(..), FunClause(..), Ident(..), IfaceMethod(..), ImplMethod(..),
-  KindAnn(..), LetBind(..), Loc(..), Ns(..), Pat(..), Require(..), Super(..),
-  TabKey(..), Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
-  identOriginFold, identOriginOf, lookupTab, mapTyFull, mkIdent, orElseLoc,
-  sameTyConHead, tabKeyEq, tabKeyName, tabKeyOf, tyConBuiltin, variantFieldTys,
-  useMemberLocal, useMemberOrigin
+  BinderId, Decl(..), Expr(..), FunClause(..), Ident(..), IfaceMethod(..),
+  ImplMethod(..), KindAnn(..), LetBind(..), Loc(..), Ns(..), Pat(..),
+  Require(..), Super(..), TabKey(..), Ty(..), TyConOrigin(..), UseMember(..),
+  UsePath(..), Variant(..), identOriginFold, identOriginOf, lookupTab,
+  mapTyFull, mkIdent, orElseLoc, sameTyConHead, tabKeyEq, tabKeyName, tabKeyOf,
+  tyConBuiltin, variantFieldTys, useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
 import types.effect_param_decode.{domainTop}
@@ -1965,6 +1965,7 @@ bindingWithStandalone binding source = EnvBinding {
   ebValue = binding.ebValue,
   ebMethodRow = binding.ebMethodRow,
   ebStandalone = Some source,
+  ebBuiltBy = None,
 }
 
 export
@@ -2010,6 +2011,24 @@ extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendLocalVars env [] = env
 extendLocalVars env ((n, s) :: rest) =
   extendLocalVars (extendLocalVar env n s) rest
+
+-- [n], bound in [env] by the as-pattern binder of [built], holds a value the
+-- constructor of [built] built.
+export
+builtBy : TcEnv -> (String, (BinderId, Ident)) -> TcEnv
+builtBy env (n, built) = match omLookup n env.teVars
+  Some binding => { env |
+    teVars = omInsert n { binding | ebBuiltBy = Some built } env.teVars,
+  }
+  None => env
+
+-- The constructor that built the value [n] holds and the as-pattern binder
+-- that says so, where the binding of [n] in scope is that binder's.
+export
+lookupBuiltBy : TcEnv -> String -> Option (BinderId, Ident)
+lookupBuiltBy env n = do
+  binding <- omLookup n env.teVars
+  binding.ebBuiltBy
 
 -- #837 incr2: is `n` currently bound as a BODY-LOCAL binding?  Presence in the
 -- is-local map means local (only `extendLocalVar[s]` insert, always True).
@@ -3917,6 +3936,7 @@ ordinaryEnvBinding scheme = EnvBinding {
   ebValue = ordinaryValueScheme scheme,
   ebMethodRow = None,
   ebStandalone = None,
+  ebBuiltBy = None,
 }
 
 ordinaryValueScheme : Scheme -> ValueScheme
@@ -3929,6 +3949,7 @@ methodEnvBinding row = EnvBinding {
   ebValue = ordinaryValueScheme row.msrScheme,
   ebMethodRow = Some row,
   ebStandalone = None,
+  ebBuiltBy = None,
 }
 
 export

@@ -1356,15 +1356,19 @@ test "an interface's rows at a head are its own, in order, however many others t
 -- `Blob`'s impls of `amod`'s interfaces: one with a context that defines `held`, one
 -- with none that defines `bare`; and one of module 1, with a context, that defines `far`.
 test "a method of an impl with a context is found at its head, inside the scope" =
-  let withMethod decl name =
-    DImpl { decl | methods = [ImplMethod name [] (EVar name)] }
+  let withMethod decl name = match decl
+    found@(DImpl { ... }) =>
+      DImpl { found | methods = [ImplMethod name [] (EVar name)] }
+    other => other
   let context = Require {
     requireHead = "Same",
     requireArgs = [TyVar "a"],
     requireOrigin = OriginModule "amod",
     requireLoc = None,
   }
-  let requiring decl = DImpl { decl | reqs = [context] }
+  let requiring decl = match decl
+    found@(DImpl { ... }) => DImpl { found | reqs = [context] }
+    other => other
   let g = probeGraphCtx ()
   let env = buildImplEnv [
     declEnvModule g 0 "amod" [

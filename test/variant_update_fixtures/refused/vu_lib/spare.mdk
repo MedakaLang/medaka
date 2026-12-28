@@ -1,0 +1,5 @@
+public export data W = A { x : Int, y : Int } | B { x : Int }
+
+export
+spare : W
+spare = B { x = 3 }

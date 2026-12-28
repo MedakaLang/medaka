@@ -848,6 +848,7 @@ lastingCodes = [
   TAbstractField,
   TRecursiveAlias,
   TUpdateMultiCtor,
+  TVariantUpdateBase,
   TOrPatternBinderTypes,
   TNonrecValueLet,
   TUnknownCtor,

@@ -8,9 +8,16 @@ xyOf t = match t
   A { x, y } => "\{x} \{y}"
   B { x } => "B \{x}"
 
+setX : Int -> T -> T
+setX n (v@(A { ... })) = A { v | x = n }
+setX _ other = other
+
 main : <IO> Unit
 main =
-  let v = A { mkA | x = 5 }
-  let w = A { v | y = 6, x = 7 }
+  let v = setX 5 mkA
+  let w = match v
+    a@(A { ... }) => A { a | y = 6, x = 7 }
+    other => other
   println (xyOf v)
   println (xyOf w)
+  println (xyOf (setX 9 (B { x = 3 })))

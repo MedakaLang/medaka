@@ -68,7 +68,7 @@ mk2 = C { x = 1, y = 2 }
 
 upd : D -> D
 upd d = match d
-  C { x, ... } => C { d | x = x + 10 }
+  c@(C { x, ... }) => C { c | x = x + 10 }
   _ => d
 
 test "cross-module named-field variant construct and update" =

@@ -20,6 +20,7 @@ import types.tc_types.{
   ModuleCtx,
   RecordInfo(..),
   RecordSubst(..),
+  TcEnv,
 }
 import types.tc_mono.{
   authCellsIn,
@@ -51,8 +52,11 @@ import types.tc_diag_text.{
   unknownFieldMsg,
   unknownRecordMsg,
   updateMultiCtorMsg,
+  variantUpdateBaseHelp,
+  variantUpdateBaseMsg,
+  variantUpdateOtherCtorMsg,
 }
-import types.tc_env.{lookupRecordByName, recordCandInfo}
+import types.tc_env.{lookupBuiltBy, lookupRecordByName, recordCandInfo}
 import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt
@@ -66,8 +70,8 @@ import types.effect_authority.{
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
 import frontend.ast.{
-  Expr(..), FieldAssign(..), Ident(..), TabKey(..), TyConOrigin(..),
-  identityName
+  Expr(..), FieldAssign(..), Ident(..), Loc, NameRef(..), Ns(..), TabKey(..),
+  TyConOrigin(..), identModule, identityName, mkIdent, stripLocE
 }
 import types.registry.{
   HeadKey(..),
@@ -542,6 +546,62 @@ recordUpdateWellTyped mctx bt rname ri fn = match headTyconMono bt
             (filterList (/= fn) (recordFieldNames ri))
             ctors)
       _ => ()
+
+-- `C { base | … }` copies a `C`, so [base] must be known to hold one: its type
+-- has no other constructor, or it is a name an as-pattern bound over a pattern
+-- of `C` (`x@(C ..)`).  Nothing else that could be worked out about [base] is
+-- accepted.  [loc] is where [base] stands, and [name] the name it was written
+-- as, where it is one.
+export
+variantUpdateBase : TcEnv ->
+  Option Loc ->
+  Option String ->
+  String ->
+  TyConOrigin ->
+  RecordInfo ->
+  Expr ->
+  List FieldAssign ->
+  Unit
+variantUpdateBase env loc name cname origin ri base fields =
+  let mctx = env.teDyn.dcModule
+  let result = recordResultMono ri
+  match headTyconMono result
+    None => ()
+    Some hk => match ctorsOfHead mctx hk
+      Some (ctors@(_ :: _ :: _)) =>
+        let built = builtCtor env (stripLocE base)
+        let wanted = mkIdent NsCtor origin cname
+        if isSome wanted && built == wanted then
+          ()
+        else match (name, built)
+          (Some x, Some (ctor@(Ident _ _ other))) =>
+            pushTypeErrorAt
+              mctx
+              TVariantUpdateBase
+              loc
+              (variantUpdateOtherCtorMsg x cname other (identModule ctor))
+          _ =>
+            pushTypeErrorHelpFixAt
+              mctx
+              TVariantUpdateBase
+              loc
+              (variantUpdateBaseMsg
+                name
+                cname
+                (optionOr cname (headTyconNameMono result))
+                ctors)
+              (variantUpdateBaseHelp name cname (firstFieldName fields))
+              None
+      _ => ()
+
+-- The constructor an as-pattern says built the value [base] names.  A stamped
+-- occurrence names its binder, and the binding in scope must be that binder's.
+builtCtor : TcEnv -> Expr -> Option Ident
+builtCtor env (ERef x (Local binder)) = match lookupBuiltBy env x
+  Some (bound, ctor) if bound == binder => Some ctor
+  _ => None
+builtCtor env (EVar x) = map snd (lookupBuiltBy env x)
+builtCtor _ _ = None
 
 -- field_owners: every registry KEY whose RecordInfo declares `fname`,
 -- sorted + deduped.  For a plain record the key is its type name; for a

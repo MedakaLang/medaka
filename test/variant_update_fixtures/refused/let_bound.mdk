@@ -1,0 +1,7 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+
+main : <IO> Unit
+main =
+  let v = A { x = 1, y = 2 }
+  let _w = A { v | x = 5 }
+  println "unreached"

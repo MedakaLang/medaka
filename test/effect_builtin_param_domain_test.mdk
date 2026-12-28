@@ -1797,6 +1797,29 @@ test "a row leading an impl's head or a predicate's argument is refused" = expec
 test "a row that writes nothing leading a head is passed over, and an arrow in a head carries its row" =
   expectCheckAccept (fixture "row_leading_head_empty_accept.mdk")
 
+-- A context is written on an expression's annotation, a `let`'s, a lambda
+-- parameter's, a property parameter's and an extern's signature as well as on
+-- a definition's, and none of those discharges it.
+test "a row under the head of a predicate's argument is refused wherever a context is written" = expectCheckReject
+  (fixture "row_in_context_argument_reject.mdk")
+  [
+    "row_in_context_argument_reject.mdk:15:22: the row <Stdout> is on no arrow here",
+    "row_in_context_argument_reject.mdk:18:27: the row <Net \"x\"> is on no arrow here",
+    "row_in_context_argument_reject.mdk:22:26: the row <Stdout> is on no arrow here",
+    "row_in_context_argument_reject.mdk:27:17: the row <Stdout>, which the alias `SI` brings, is on no arrow here",
+    "row_in_context_argument_reject.mdk:32:22: the row <Stdout>, which the alias `SI` brings, is on no arrow here",
+    "row_in_context_argument_reject.mdk:35:21: the row <Stdout>, which the alias `SI` brings, is on no arrow here",
+    "row_in_context_argument_reject.mdk:38:22: the row <FileRead \"a\"> is on no arrow here",
+    "row_in_context_argument_reject.mdk:42:23: the row <Stdout>, which the alias `SI` brings, is on no arrow here",
+    "row_in_context_argument_reject.mdk:45:19: the row <Stdout>, which the alias `SI` brings, is on no arrow here",
+  ]
+
+test "a predicate's argument that writes no stray row is read as before" = expectAll
+  [
+    expectCheckAccept (fixture "context_argument_accept.mdk"),
+    expectVerbExitStartsWith "run" [fixture "context_argument_accept.mdk"] 0 "6",
+  ]
+
 test "a row leading a property parameter's type is refused" = expectCheckReject
   (fixture "prop_parameter_row_reject.mdk")
   ["prop_parameter_row_reject.mdk:3:18: the row <Env> is on no arrow here"]

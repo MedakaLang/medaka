@@ -54,7 +54,7 @@ import types.tc_diag_text.{
   repeatedPatFieldMsg,
 }
 import types.tc_state.{dynAtIfSome, envAtIfSome}
-import types.tc_env.{lookupCtor, lookupHeadRecord}
+import types.tc_env.{builtBy, extendLocalVars, lookupCtor, lookupHeadRecord}
 import types.tc_diag.{
   erredDuring, pushTypeError, pushTypeErrorAt, recordOncePerBinding,
   recordTypeError, typeScopeHere
@@ -81,12 +81,15 @@ import types.effect_authority.{
 }
 import frontend.ast.{
   BinderId(..),
+  Ident,
   LetBind(..),
   Lit(..),
   Loc(..),
+  Ns(..),
   Pat(..),
   RecPatField(..),
   TyConOrigin,
+  mkIdent,
   isBoxed64Head,
   isTaggedFixedHead,
   orCountProduct,
@@ -794,6 +797,60 @@ inferPatAs env x xloc bid p =
   let pr = inferPatNode env p
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid (fst pr) []
   (fst pr, (x, monoScheme (fst pr)) :: snd pr)
+
+-- [env] with the names of [pats] bound to [binders].  A name an as-pattern
+-- binds over one constructor's pattern (`x@(C ..)`) is known to hold a value
+-- that constructor built; no other binding of a name is.
+export
+extendPatVars : TcEnv -> List Pat -> List (String, Scheme) -> TcEnv
+extendPatVars env pats binders =
+  fold builtBy (extendLocalVars env binders) (ctorBoundAll pats [])
+
+ctorBoundAll : List Pat -> List CtorBound -> List CtorBound
+ctorBoundAll [] acc = acc
+ctorBoundAll (p :: rest) acc = ctorBoundOnto p (ctorBoundAll rest acc)
+
+-- A name, the as-pattern binder that binds it, and the constructor of the
+-- pattern that binder is over.
+type CtorBound = (String, (BinderId, Ident))
+
+-- The names of [p] an as-pattern binds over one constructor's pattern, onto
+-- [acc].  An or-pattern keeps a name its alternatives all bind over the same
+-- constructor, under the first alternative's binder, which is the one an
+-- occurrence of the name is resolved to.
+ctorBoundOnto : Pat -> List CtorBound -> List CtorBound
+ctorBoundOnto (PAs x _ binder p) acc = match headCtor p
+  Some ctor => (x, (binder, ctor)) :: ctorBoundOnto p acc
+  None => ctorBoundOnto p acc
+ctorBoundOnto (PCon _ _ ps | PTuple ps | PList ps) acc = ctorBoundAll ps acc
+ctorBoundOnto (PCons h t) acc = ctorBoundOnto h (ctorBoundOnto t acc)
+ctorBoundOnto (PRec _ _ fields _) acc = ctorBoundFields fields acc
+ctorBoundOnto (POr []) acc = acc
+ctorBoundOnto (POr (p :: rest)) acc =
+  let others = map (alt => ctorBoundOnto alt []) rest
+  let same x ctor (y, (_, other)) = x == y && ctor == other
+  let agreed (x, (_, ctor)) = allList (anyList (same x ctor)) others
+  filterList agreed (ctorBoundOnto p []) ++ acc
+ctorBoundOnto (PAnn p _ | PLoc _ p) acc = ctorBoundOnto p acc
+ctorBoundOnto (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) acc = acc
+
+ctorBoundFields : List RecPatField -> List CtorBound -> List CtorBound
+ctorBoundFields [] acc = acc
+ctorBoundFields ((RecPatField _ _ _ (Some p)) :: rest) acc =
+  ctorBoundOnto p (ctorBoundFields rest acc)
+ctorBoundFields ((RecPatField _ _ _ None) :: rest) acc =
+  ctorBoundFields rest acc
+
+-- The one constructor that built every value [p] matches, where [p] names it.
+headCtor : Pat -> Option Ident
+headCtor (PCon name origin _ | PRec name origin _ _) =
+  mkIdent NsCtor origin name
+headCtor (PAs _ _ _ p | PAnn p _ | PLoc _ p) = headCtor p
+headCtor (POr (p :: rest)) = match headCtor p
+  Some ctor if allList (alt => headCtor alt == Some ctor) rest => Some ctor
+  _ => None
+headCtor (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | POr []) = None
+headCtor (PCons _ _ | PTuple _ | PList _) = None
 
 -- Does the pattern name a constructor with an existential binder?  Decided
 -- before inference so the arm can enter its level first.

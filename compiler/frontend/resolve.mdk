@@ -6756,7 +6756,10 @@ stampTyHead : List String -> ScopeAnswer -> Ty -> (Ty, Bool)
 stampTyHead aliases answer (t@(TyCon { tyConName = n, tyConOrigin = o })) =
   match o
     OriginUnresolved =>
-      aliasStampHead aliases t n (headOrigin (answer NsType) n OriginUnresolved)
+      match aliasStampHead aliases n (headOrigin (answer NsType) n o)
+        Some (name, origin) =>
+          (TyCon { t | tyConName = name, tyConOrigin = origin }, True)
+        None => (t, False)
     OriginBuiltin => (t, False)
     OriginModule _ => (t, False)
 -- The flag reads "may have been rewritten": every consumer OR-folds it, for which
@@ -6814,10 +6817,16 @@ stampEffAtoms answer (a :: rest) =
 -- at all (`stampTyOrigins` passes no `reference`), and rewriting there would silently
 -- answer a question they cannot ask.  `checkType` reports the unknown name, spelled as the
 -- author wrote it, from its own walk over the pre-stamp decls.
-aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
-aliasStampHead _ t _ OriginUnresolved = (t, False)
-aliasStampHead aliases t n o =
-  stampHeadWith TyCon { t | tyConName = unqualAliasTyName aliases n } o
+--
+-- The head's new name and identity, or nothing where the scope gave it no
+-- identity: only an unresolved origin is filled in, and never with another
+-- unresolved one.
+aliasStampHead : List String ->
+  String ->
+  TyConOrigin ->
+  Option (String, TyConOrigin)
+aliasStampHead _ _ OriginUnresolved = None
+aliasStampHead aliases n o = Some (unqualAliasTyName aliases n, o)
 
 -- A head whose prefix is not an alias of THIS module, and a head with no prefix,
 -- are both returned unchanged.
@@ -6825,10 +6834,6 @@ unqualAliasTyName : List String -> String -> String
 unqualAliasTyName aliases n = match splitOnChar '.' n
   [a, base] if contains a aliases => base
   _ => n
-
-stampHeadWith : Ty -> TyConOrigin -> (Ty, Bool)
-stampHeadWith t OriginUnresolved = (t, False)
-stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 
 -- ── #1287: the alias strip for CONSTRUCTORS and INTERFACES ──────────────────
 -- `D.Leaf` → `Leaf`, `impl D.Speak` → `impl Speak`.  The constructor/interface
@@ -7165,7 +7170,7 @@ stampDeclOrigin mid (DAttrib attrs d) = DAttrib attrs (stampDeclOrigin mid d)
 stampDeclOrigin _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DImpl {} | DLetGroup _ _)) =
   d
 
--- The decl-layer peer of `stampHeadWith`'s immunity rule: fill in ONLY a
+-- The decl-layer peer of `aliasStampHead`'s immunity rule: fill in ONLY a
 -- still-unresolved origin, so a declaration that already carries identity is immune
 -- to re-stamping under any scope, on any path, however often a driver re-runs.
 --
@@ -7373,7 +7378,7 @@ mapIfaceOccDeclLocal f (DAttrib attrs d) =
 mapIfaceOccDeclLocal _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
--- The interface peer of `stampHeadWith`/`fillDeclOrigin`: fill in ONLY a
+-- The interface peer of `aliasStampHead`/`fillDeclOrigin`: fill in ONLY a
 -- still-unresolved origin.  The carrier tag is IGNORED here on purpose — which
 -- syntactic position spelled an interface name has no bearing on which module
 -- declared it, and a stamper that behaved differently per position would be a bug.

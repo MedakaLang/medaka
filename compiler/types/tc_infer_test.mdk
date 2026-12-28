@@ -2000,6 +2000,118 @@ main =
     "W"
     []
 
+-- ── the base of a variant update ──────────────────────────────────────────
+
+twoShapes : String
+twoShapes = "data W = Wa { x : Int } | Wb { x : Int }"
+
+test "a variant update takes a base an as-pattern bound over its constructor" = expectAll
+  [
+    recShows
+      twoShapes
+      """
+main = match Wa { x = 1 }
+  w@(Wa { ... }) => Wa { w | x = 2 }
+  other => other
+"""
+      "W"
+      [],
+    recShows
+      (twoShapes ++ "\ndata Box = Box W | Empty")
+      """
+main = match Box (Wa { x = 1 })
+  Box (w@(Wa { x = 1 } | Wa { x = 3 })) => (n => Wa { w | x = n }) 2
+  _ => Wb { x = 0 }
+"""
+      "W"
+      [],
+    recShows
+      "data W = Wa { x : Int }"
+      """
+main =
+  let w = Wa { x = 1 }
+  Wa { w | x = 2 }
+"""
+      "W"
+      [],
+  ]
+
+test "a variant update refuses every other base on a type with several constructors" =
+  expectAll
+    (map
+      (body => recShows twoShapes body "W" ["T-VARIANT-UPDATE-BASE"])
+      [
+        """
+main =
+  let w = Wa { x = 1 }
+  Wa { w | x = 2 }
+""",
+        "main = Wa { (Wa { x = 1 }) | x = 2 }",
+        """
+main =
+  let w = Wa { x = 1 }
+  match w
+    Wa { ... } => Wa { w | x = 2 }
+    other => other
+""",
+        """
+main = match Wb { x = 1 }
+  w@(Wb { ... }) => Wa { w | x = 2 }
+  other => other
+""",
+        """
+main = match Wa { x = 1 }
+  w@(Wa { ... } | Wb { ... }) => Wa { w | x = 2 }
+""",
+      ])
+
+test "a name bound again is no longer the as-pattern's" =
+  expectAll
+    (map
+      (body => recShows twoShapes body "W" ["T-VARIANT-UPDATE-BASE"])
+      [
+        """
+main = match Wa { x = 1 }
+  w@(Wa { ... }) =>
+    let w = Wb { x = 3 }
+    Wa { w | x = 2 }
+  other => other
+""",
+        """
+main = match Wa { x = 1 }
+  w@(Wa { ... }) => (w => Wa { w | x = 2 }) (Wb { x = 3 })
+  other => other
+""",
+        """
+main = match Wa { x = 1 }
+  w@(Wa { ... }) => match Wb { x = 3 }
+    w => Wa { w | x = 2 }
+  other => other
+""",
+      ])
+
+test "a refused variant update says what the base is" = expectAll [
+  recSays twoShapes """
+main =
+  let w = Wa { x = 1 }
+  Wa { w | x = 2 }
+""" "W" [
+    "cannot update `w` as `Wa`: `W` has more than one constructor (`Wa`, `Wb`), and `w` is not bound by a pattern of `Wa`",
+  ],
+  recSays twoShapes "main = Wa { (Wa { x = 1 }) | x = 2 }" "W" [
+    "cannot update this value as `Wa`: `W` has more than one constructor (`Wa`, `Wb`), and only a name bound by a pattern of `Wa` is known to hold one",
+  ],
+  recSays
+    twoShapes
+    """
+main = match Wb { x = 1 }
+  w@(Wb { ... }) => Wa { w | x = 2 }
+  other => other
+"""
+    "W"
+    ["cannot update `w` as `Wa`: `w` is bound by a pattern of `Wb`"],
+]
+
 -- ── constructors that disagree about a field, by what the field holds ─────
 
 test "function and application fields that agree are accepted, and ones that differ are rejected" = expectAll

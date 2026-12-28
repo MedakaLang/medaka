@@ -1083,8 +1083,21 @@ data Multi =
 data Flag = On | Off deriving (Eq)
 
 p = Pt { x = 1, y = 2 }
-p2 = Pt { p | y = 9 }  -- variant functional update
--- (copy p, override y; p must be a Pt: on a value built by another constructor the update stops with E-VARIANT-UPDATE)
+p2 = Pt { p | y = 9 }  -- variant functional update (copy p, override y)
+```
+
+**The base of `Con { v | .. }` must be known to hold a `Con`.** Where the type has one
+constructor, any base is. Where it has more, the base is a name an as-pattern bound over
+a pattern of that constructor, and nothing else: not a parameter, a `let`, a call, a
+field read, nor the scrutinee of a `match` inside the constructor's arm. Any other base
+is the type error `T-VARIANT-UPDATE-BASE`.
+
+```medaka
+data Shape = Circle { r : Int } | Rect { w : Int, h : Int }
+
+widen : Shape -> Shape
+widen (s@(Rect { ... })) = Rect { s | w = 9 }  -- `s` is bound over a pattern of `Rect`
+widen other = other
 ```
 
 **`deriving` may sit inline or on its own indented line, after either decl shape.** A

@@ -1,5 +1,6 @@
 assignedFieldNames : List FieldAssign -> List String
 bestFieldCandidate : String -> Int -> List String -> Option (String, Int) -> Option (String, Int)
+builtCtor : TcEnv -> Expr -> Option Ident
 checkFieldReadOpens : ModuleCtx -> String -> String -> RecordInfo -> Mono -> Unit
 checkMissingFields : ModuleCtx -> String -> List String -> Map String Unit -> Unit
 checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
@@ -81,4 +82,5 @@ unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono
 updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> (Authority, Authority)
 valueReadWaits : ModuleCtx -> Mono -> Bool
+variantUpdateBase : TcEnv -> Option Loc -> Option String -> String -> TyConOrigin -> RecordInfo -> Expr -> List FieldAssign -> Unit
 visibleFieldDecls : ModuleCtx -> String -> List String -> List (String, RecordInfo)

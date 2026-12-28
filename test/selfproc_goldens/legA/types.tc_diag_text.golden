@@ -315,6 +315,9 @@ unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
 varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
+variantUpdateBaseHelp : Option String -> String -> Option String -> String
+variantUpdateBaseMsg : Option String -> String -> String -> List String -> String
+variantUpdateOtherCtorMsg : String -> String -> String -> String -> String
 whichImpl : String -> List (List Ty) -> String
 wideAnnotateHelp : String -> Bool -> String
 wordOperatorHint : String -> Option String

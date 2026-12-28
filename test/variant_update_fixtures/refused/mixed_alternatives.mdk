@@ -1,0 +1,8 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+
+retag : T -> T
+retag t = match t
+  v@(A { ... } | B { ... }) => A { v | x = 5 }
+
+main : <IO> Unit
+main = println "unreached"

@@ -21,6 +21,7 @@ buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabK
 buildFlatImplEnv : String -> List Decl -> ImplEnv
 buildImplEnvGo : ClassEnv -> List DeclEnvModule -> ImplAcc -> ImplAcc
 buildImplUniverse : String -> List Decl -> ImplUniverse
+builtBy : TcEnv -> (String, (BinderId, Ident)) -> TcEnv
 builtinClassName : BuiltinClass -> String
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin
@@ -247,6 +248,7 @@ leftUnapplied : List Kind -> Int -> Kind
 legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
 letClauses : (String -> List Pat -> Expr -> a -> a) -> LetBind -> a -> a
 lookupBinding : TcEnv -> String -> Option EnvBinding
+lookupBuiltBy : TcEnv -> String -> Option (BinderId, Ident)
 lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
 lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
 lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
