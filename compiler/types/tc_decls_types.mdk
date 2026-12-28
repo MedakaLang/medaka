@@ -2020,21 +2020,36 @@ refuseImplHeadRows mctx near tys =
   each (refuseHeadRow mctx "an impl's head" near) tys
 
 -- The same for each predicate of a context, and of the contexts a type is
--- written under.
-refusePredicateRows : ModuleCtx -> List Constraint -> Unit
-refusePredicateRows mctx cs =
-  each
-    (c =>
-      each
-        (refuseHeadRow mctx "a constraint's argument" c.constraintLoc)
-        c.constraintArgs)
-    cs
+-- written under.  A predicate's argument is a type that is written, so the
+-- rest of it is read as any is ([read], `readForReports` in the scope of the
+-- type the context is on): a row under its head, in an alias's argument or a
+-- type's, is refused there.
+refusePredicateRows : ModuleCtx -> (Ty -> Unit) -> List Constraint -> Unit
+refusePredicateRows mctx read cs = each (c => each (refuseArg c.constraintLoc) c.constraintArgs) cs
+  where
+    refuseArg near arg =
+      refuseHeadRow mctx "a constraint's argument" near arg
+      read arg
 
-refuseContextRows : ModuleCtx -> Ty -> Unit
-refuseContextRows mctx (TyConstrained cs under) =
-  refusePredicateRows mctx cs
-  refuseContextRows mctx under
-refuseContextRows _ _ = ()
+-- A written type read for its reports alone.  What a predicate asks for is
+-- read where its context is discharged, and an expression's annotation
+-- discharges none.
+-- PERF: nearly every predicate is over a bare variable, which reports nothing.
+readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
+readForReports _ _ _ (TyVar _) = ()
+readForReports mctx etbl tvs arg = reported (fromAstTypeE mctx etbl tvs arg)
+
+reported : Mono -> Unit
+reported _ = ()
+
+-- PERF: every written type passes here and few have a context, so the reader
+-- is built only under one.
+-- lint-disable-next-line rule-threaded-invariant
+refuseContextRows : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
+refuseContextRows mctx etbl tvs (TyConstrained cs under) =
+  refusePredicateRows mctx (readForReports mctx etbl tvs) cs
+  refuseContextRows mctx etbl tvs under
+refuseContextRows _ _ _ _ = ()
 
 -- The tail cell of a written row.  No names is a closed row; one name is that
 -- var's shared cell; several (#821) is their JOIN, so `<Stdout | e | e2>`
@@ -2069,7 +2084,7 @@ fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 export
 fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeE mctx etbl tvs written =
-  refuseContextRows mctx written
+  refuseContextRows mctx etbl tvs written
   let ty = underContext written
   match leadingRowE mctx etbl tvs ty
     Some (labels, tail, etbl2, tvs2, inner) =>
@@ -2136,7 +2151,7 @@ fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
   refuseStrayRow mctx (rowPlaceOf etbl ty) etbl labels tail
   fromAstPartE mctx etbl tvs t
 fromAstPartE mctx etbl tvs (TyConstrained cs t) =
-  refusePredicateRows mctx cs
+  refusePredicateRows mctx (readForReports mctx etbl tvs) cs
   fromAstPartE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
 -- type still elaborates so inference can continue.
