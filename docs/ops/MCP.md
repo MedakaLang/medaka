@@ -147,9 +147,16 @@ a tool error. The server continues handling subsequent requests.
   Where a manifest is gone (deleted, or renamed), the files it held are checked
   in the project above it, or each as a program of its own when there is none.
   The nearest manifest above the working directory counts as one under it
-  does, as far up as the top of the git repository. A manifest git ignores,
-  and a project's files in a directory whose name starts with a dot, are not
-  looked at.
+  does, as far up as the top of the git repository. A manifest git ignores
+  by its own name is in no commit, so whether it differs is not known and it
+  is taken as changed (`Taken as a changed manifest, since git ignores it`),
+  on every call, and so is each manifest that depends on its package. One that
+  git ignores with the directory it is in is found only where git lists a file
+  of that directory. A project's walk
+  enters no directory whose name starts with a dot, so a `.mdk` file git
+  lists in one is checked as a program of its own (`Checked alone`), under
+  the manifest above it. A changed manifest whose project holds no file is
+  judged for itself: `Checked 0 files`, with what is wrong in the manifest.
 - **A path that is gone, or stands for something else, is a change to the
   files that import through it.** An import reads a module through a path: a
   file, the directories above it, a link, a submodule. When one of these is
@@ -289,8 +296,18 @@ a tool error. The server continues handling subsequent requests.
   (the changed project, or one that depends on it) are checked
   with their dependents, under a line `In <root>:`. Its member of the document names
   them in `importers`, with `reachedPackages`. They count as files asked for, so
-  `limit` and `seconds` bound their dependents and not them. Other projects that
-  depend on the changed one are not looked for.
+  `limit` and `seconds` bound their dependents and not them. The same holds of
+  each project whose manifest git lists under the working directory. Each such
+  project that depends on a reached package is read to find those files, which
+  takes about the time a check of it does: a `medaka_check` call reads them
+  while its `seconds` last and names the rest under `INCOMPLETE:`. The project
+  at the working directory and the one a changed project lies inside are
+  always read. An error in
+  a file of one project that another project's part reads is told under the
+  project the file is in, and the other part says how many it left to it. A
+  project elsewhere in the repository, or inside a submodule, that depends on
+  the changed one is not looked for, and neither is a program in a dot
+  directory that imports a changed file.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
   `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
   it: what its `main` gives, and under a target profile what the profile grants it. A

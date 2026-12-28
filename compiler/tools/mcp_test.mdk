@@ -19,7 +19,7 @@ import tools.mcp.{
 }
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
-  checkWithDependents, importersAmong, reachedLines, sourcesIn
+  checkWithDependents, importersAmong, manifestsByPlace, reachedLines, sourcesIn
 }
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
@@ -761,6 +761,297 @@ test "a change to a manifest alone is a change to every file of its project" =
       ]
     else
       [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+-- A repository of [files] in one commit with [edits] written over it, and what
+-- [probe] finds in its directory.
+editedRepository : List (String, String) ->
+  List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+editedRepository files edits probe =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files)
+      && all ran (gitSteps dir)
+      && all isOk (map (writeIn dir) edits) then
+      probe dir
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+-- What the check of [change] finds from [dir], with its dependents.
+dependentsOf : String -> Change -> <IO> Changed
+dependentsOf dir change =
+  checkWithDependents (newSession ()) (toolchain ()) 50 None dir change
+
+startsTrue : String
+startsTrue =
+  "main = match runCommand \"true\" []\n  Ok _ => println \"ran\"\n  Err _ => println \"no\"\n"
+
+nodeManifest : String
+nodeManifest =
+  "[package]\nname = \"job\"\n\n[target]\nprofile = \"wasmgc/node\"\n"
+
+test "a change in a project is checked in the projects under the directory that depend on it" =
+  editedRepository
+    [
+      ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
+      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
+      ),
+      ("app/main.mdk", "import lib.util.{size}\n\nmain = println (size + 1)\n"),
+      ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+      ("other/main.mdk", "main = println 1\n"),
+    ]
+    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    (dir =>
+      let edited = change ["\{dir}/lib/util.mdk"] [] []
+      let found = dependentsOf dir edited
+      [
+        (
+          "the file is what changed",
+          expectEqual (Ok edited) (changedSince dir "HEAD"),
+        ),
+        (
+          "the project that reads the package is checked, and no other",
+          expectEqual
+            ["\{dir}/lib", "\{dir}/app"]
+            (filterMap
+              (project => andThen (get "root" project) asString)
+              found.cdProjects),
+        ),
+        (
+          "and what the change breaks there is reported",
+          expectTextContainsAll
+            [
+              "Checked the 1 file that imports a package the change reaches (`lib`)",
+              "no impl of Num for String",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ])
+
+test "a manifest git ignores is taken as changed, under the directory and above it" =
+  editedRepository
+    [
+      (".gitignore", "medaka.toml\n"),
+      ("main.mdk", startsTrue),
+      ("sub/part.mdk", "export\np : Int\np = 1\n"),
+    ]
+    [("medaka.toml", nodeManifest)]
+    (dir =>
+      let manifest = "\{dir}/medaka.toml"
+      let why = "git ignores it, so whether it differs from HEAD is not known"
+      let taken = { changeOf [] [manifest] | chReached = [(manifest, why)] }
+      let found = dependentsOf dir taken
+      [
+        (
+          "the manifest is judged as if it differed",
+          expectEqual (Ok taken) (changedSince dir "HEAD"),
+        ),
+        (
+          "from a directory it governs as well",
+          expectEqual
+            (Ok [why])
+            (map
+              (change => map snd change.chReached)
+              (changedSince "\{dir}/sub" "HEAD")),
+        ),
+        (
+          "and the project's files are checked under it",
+          expectTextContainsAll
+            [
+              "Taken as a changed manifest, since \{why}: \{manifest}.",
+              "taken as changed, with this compiler under the profile wasmgc/node: 1 error.",
+              "`main` performs <Exec \"true\">, and the target `wasmgc/node` does not grant Exec",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ])
+
+test "a program in a dot directory is a changed file of a project whose manifest changed" =
+  editedRepository
+    [
+      ("medaka.toml", "[package]\nname = \"job\"\n"),
+      ("main.mdk", "main = println \"x\"\n"),
+      (".scripts/t.mdk", startsTrue),
+      (".vendor/dep/medaka.toml", "[package]\nname = \"dep\"\n"),
+      (".vendor/dep/m.mdk", startsTrue),
+    ]
+    [("medaka.toml", nodeManifest)]
+    (dir =>
+      let found = dependentsOf dir (change [] ["\{dir}/medaka.toml"] [])
+      [
+        (
+          "it is left to a check of its own, and a file of a project below it is not",
+          expectEqual ["\{dir}/.scripts/t.mdk"] found.cdAlone,
+        ),
+        (
+          "as a file the project's walk did not read",
+          expectEqual ["\{dir}/.scripts/t.mdk"] found.cdUnread,
+        ),
+        (
+          "beside the files the walk holds",
+          expectTextContainsAll
+            ["Checked the 1 file of the project, whose `medaka.toml` changed"]
+            (unlines found.cdLines),
+        ),
+      ])
+
+test "a changed manifest of a project with no file is judged for itself" =
+  editedRepository
+    [
+      ("bad/medaka.toml", "[package]\nname = \"bad\"\n"),
+      ("good/medaka.toml", "[package]\nname = \"good\"\n"),
+    ]
+    [
+      ("bad/medaka.toml", "[package\nname = \n"),
+      ("good/medaka.toml", "[package]\nname = \"better\"\n"),
+    ]
+    (dir =>
+      let bad = dependentsOf dir (change [] ["\{dir}/bad/medaka.toml"] [])
+      let good = dependentsOf dir (change [] ["\{dir}/good/medaka.toml"] [])
+      [
+        (
+          "what the manifest does not say right is reported",
+          expectTextContainsAll
+            [
+              "Checked 0 files, with this compiler and no target profile: 1 error.",
+              "R-PACKAGE-MANIFEST",
+              "the line `[package` is not read",
+            ]
+            (unlines bad.cdLines),
+        ),
+        ("and counts as an error", expectEqual 1 bad.cdErrors),
+        (
+          "a manifest with nothing wrong is none",
+          expectTextContainsAll
+            [
+              "Checked 0 files, with this compiler and no target profile: no errors.",
+            ]
+            (unlines good.cdLines),
+        ),
+        ("and counts none", expectEqual 0 good.cdErrors),
+      ])
+
+test "a manifest git ignores is a changed one to the manifests that depend on its package" =
+  editedRepository
+    [
+      (".gitignore", "lib/medaka.toml\n"),
+      ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
+      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
+      ),
+      ("app/main.mdk", "main = println 1\n"),
+    ]
+    [("lib/medaka.toml", "[package]\nname = \"other\"\n")]
+    (dir => match changedSince dir "HEAD"
+      Err why => [("the change is read", fail why)]
+      Ok taken =>
+        let found = dependentsOf dir taken
+        [
+          (
+            "both manifests are judged as changed",
+            expectEqual
+              ["\{dir}/app/medaka.toml", "\{dir}/lib/medaka.toml"]
+              (sort (map fst taken.chReached)),
+          ),
+          (
+            "and the dependent no longer loads",
+            expectTextContainsAll
+              ["R-PACKAGE-MANIFEST", "dependency `lib` is the package `other`"]
+              (unlines found.cdLines),
+          ),
+          ("which counts", expectEqual 1 found.cdErrors),
+        ])
+
+test "an error in a file two projects read is told once, under its own project" =
+  editedRepository
+    [
+      ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
+      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      (
+        "mid/medaka.toml",
+        "[package]\nname = \"mid\"\n\n[dependencies]\nlib = \"../lib\"\n",
+      ),
+      (
+        "mid/m.mdk",
+        "import lib.util.{size}\n\nexport\nmore : Int\nmore = size + 1\n",
+      ),
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nmid = \"../mid\"\n",
+      ),
+      ("app/main.mdk", "import mid.m.{more}\n\nmain = println more\n"),
+    ]
+    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    (dir =>
+      let found = dependentsOf dir (change ["\{dir}/lib/util.mdk"] [] [])
+      [
+        ("the mistake is one", expectEqual 1 found.cdErrors),
+        (
+          "the part that reads the file through its dependency leaves it to the file's project",
+          expectTextContainsAll
+            [
+              "In \{dir}/app:",
+              "1 error in a file of another project is told under the project that tells it, and not counted here.",
+              "In \{dir}/mid:",
+              "error T-TYPE-MISMATCH",
+            ]
+            (unlines found.cdLines),
+        ),
+      ])
+
+test "a broken manifest above a program in a dot directory is left to the program's check" =
+  editedRepository
+    [
+      ("medaka.toml", "[package]\nname = \"job\"\n"),
+      (".scripts/t.mdk", "main = println 1\n"),
+    ]
+    [("medaka.toml", "[package\nname = \n")]
+    (dir =>
+      let found = dependentsOf dir (change [] ["\{dir}/medaka.toml"] [])
+      [
+        (
+          "the program is checked alone",
+          expectEqual ["\{dir}/.scripts/t.mdk"] found.cdAlone,
+        ),
+        (
+          "and the project's part does not tell the fault as well",
+          expectEqual 0 found.cdErrors,
+        ),
+      ])
+
+test "a fault of a manifest is marked by its place, and two faults of one manifest differ" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) [("a/keep", ""), ("b/medaka.toml", "")]) then
+      [
+        (
+          "one fault read through two paths",
+          expectEqual
+            (manifestsByPlace "\{dir}/b/medaka.toml:1: the line is not read")
+            (manifestsByPlace
+              "\{dir}/a/../b/medaka.toml:1: the line is not read"),
+        ),
+        (
+          "two faults",
+          expectNotEqual
+            (manifestsByPlace "\{dir}/b/medaka.toml:5: a clash")
+            (manifestsByPlace "\{dir}/a/../b/medaka.toml:6: a clash"),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the files")])
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"

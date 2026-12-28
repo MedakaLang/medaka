@@ -74,10 +74,10 @@ import tools.mcp_edits.{
 import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
 import tools.mcp_schema.{argumentFault}
-import tools.mcp_summary.{counted, diagnosticsSummary, fileLines}
+import tools.mcp_summary.{counted, diagnosticsSummary, fileLines, items}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
-  inProject, nothingChanged, placeOf
+  inProject, manifestsByPlace, nothingChanged, placeOf
 }
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
@@ -1068,9 +1068,22 @@ checkChanged session toolchain args said change =
     Err reply => reply
     Ok made =>
       let notices = made.pcNotices
-      let own = match parse made.pcBody
+      let aloneDoc = match parse made.pcBody
         Ok doc => doc
         Err _ => jObject [("files", jArray [])]
+      -- A file checked alone is checked under the manifest of the project
+      -- above it, and reads that project's files: an error a part of the
+      -- project tells is not told again.
+      let told = H.new ()
+      each
+        (entry =>
+          let place =
+            placeOf (optionOr "" (andThen (get "file" entry) asString))
+          each
+            (d => H.insertInPlace (rangeMark place d) () told)
+            (errorsIn entry))
+        found.cdFiles
+      let (own, repeated) = withoutTold told aloneDoc
       let named files =
         "\{joinWith ", " (take 20 files)}\{if length files > 20 then " and \{intToString (length files - 20)} more" else ""}"
       let insideLines = match made.pcInside
@@ -1095,7 +1108,16 @@ checkChanged session toolchain args said change =
         else
           aloneLines found.cdUnread made.pcChecked
             ++ insideLines
-            ++ [diagnosticsSummary own]
+            ++ (if repeated > 0 && isEmpty (items "files" own) then
+              []
+            else
+              [diagnosticsSummary own])
+            ++ (match repeated
+              0 => []
+              1 => ["1 error of these checks is told above, and not repeated."]
+              n => [
+                "\{intToString n} errors of these checks are told above, and not repeated.",
+              ])
             ++ apartLines
       -- A reader is a check of its own unless another check reads it: those
       -- the call's seconds did not reach are named, before what was found.
@@ -1183,6 +1205,50 @@ placedErrors document = match parse document
             (d => andThen (get "severity" d) asInt == Some 1)
             (option [] toList (andThen (get "diagnostics" entry) asArray))))
       (option [] toList (andThen (get "files" doc) asArray))
+
+-- The errors of one file's member of a `{"files": [...]}` document.
+errorsIn : Json -> List Json
+errorsIn entry =
+  filter
+    (d => andThen (get "severity" d) asInt == Some 1)
+    (option [] toList (andThen (get "diagnostics" entry) asArray))
+
+-- What marks one error among those of several checks, whatever path each
+-- names its file by: the file's place, the error's range, its code and what
+-- it says (`manifestsByPlace`).
+rangeMark : String -> Json -> <IO> String
+rangeMark place d =
+  let text key = optionOr "" (andThen (get key d) asString)
+  "\{place}\t\{option "" render (get "range" d)}\t\{text "code"}\t\{manifestsByPlace (text "message")}"
+
+-- The `{"files": [...]}` document [doc] without the errors [told] holds, and
+-- how many they were.  A file left with no diagnostic by that is left out: it
+-- is not one the check found nothing in.
+withoutTold : H.HashMap String Unit -> Json -> <IO> (Json, Int)
+withoutTold told doc =
+  let dropped = Ref 0
+  let kept entry =
+    let place = placeOf (optionOr "" (andThen (get "file" entry) asString))
+    let isTold d =
+      andThen (get "severity" d) asInt == Some 1
+        && isSome (H.get (rangeMark place d) told)
+    let all = option [] toList (andThen (get "diagnostics" entry) asArray)
+    let left = filter (d => not (isTold d)) all
+    dropped := !dropped + (length all - length left)
+    if isEmpty left && not (isEmpty all) then
+      None
+    else
+      Some (withMember "diagnostics" (jArray left) entry)
+  let files =
+    filterMap kept (option [] toList (andThen (get "files" doc) asArray))
+  (withMember "files" (jArray files) doc, !dropped)
+
+-- The object [j] with its member [key] set to [value].
+withMember : String -> Json -> Json -> Json
+withMember key value (JObject members) =
+  jObject
+    (map ((k, v) => if k == key then (k, value) else (k, v)) (toList members))
+withMember _ _ j = j
 
 -- What marks one diagnostic at one place among others.
 errorMark : String -> Json -> String
