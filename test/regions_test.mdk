@@ -145,6 +145,53 @@ test "regions: a program prints the same with every cell that leaves a region co
         (_ => inEachMode bin [fixture "scenarios"]),
     ])
 
+-- On Linux the child must really have run with what the region built: a
+-- fixture that printed "refused" in every mode would compare equal.
+launched : String -> <Exec, IO, FileRead> Expectation
+launched bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok (_, out, _) =>
+    if onLinux () then
+      expectTextContainsAll
+        ["the child printed its arguments back", "Exited 0"]
+        out
+    else
+      pass
+
+-- `submit` returns before the launch thread starts the child, so the thread
+-- must not read the arguments from cells of the region, which is left by then.
+test "regions: a child submitted in a region is started with the arguments built there" = withScratchDir
+  (w =>
+    let bin = "\{w}/launch"
+    expectAll [
+      build (fixture "launch") bin,
+      whereOffered [bin] (_ => expectAll [inEachMode bin [], launched bin]),
+    ])
+
+-- `bin` ends for want of memory with regions as it does without.
+outOfMemoryAlike : String -> <Exec, IO, FileRead> Expectation
+outOfMemoryAlike bin = match (
+  boundedVerbSeconds 300 bin [],
+  boundedVerbSeconds 300 "env" (modeEnv ++ [bin]),
+)
+  (Err e, _) => fail "could not spawn \{bin}: \{e}"
+  (_, Err e) => fail "could not spawn \{bin} with regions: \{e}"
+  (Ok (plainCode, _, plainErr), Ok (code, _, err)) => expectAll [
+    sameExit plainCode code err,
+    labelFail
+      "without regions"
+      (expectTextContainsAll ["E-OUT-OF-MEMORY"] plainErr),
+    labelFail "with regions" (expectTextContainsAll ["E-OUT-OF-MEMORY"] err),
+  ]
+
+test "regions: an array no arena can hold fails as it does with no region open" = withScratchDir
+  (w =>
+    let bin = "\{w}/too_big"
+    expectAll [
+      build (fixture "too_big") bin,
+      whereOffered [bin, "small"] (_ => outOfMemoryAlike bin),
+    ])
+
 -- What the exit follows, and the value of `MEDAKA_REGIONS_BREAK` that makes it
 -- skip each.
 kinds : List (String, String)

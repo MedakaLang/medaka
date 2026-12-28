@@ -23,7 +23,7 @@ is still reached and drops the arena.
 
 ## 2. What a region is
 
-```medaka
+```medaka-nocheck: the signature of withRegion alone; its body calls two externs that only the compiler's own modules may name
 withRegion : RegionSite -> (Unit -> <e> a) -> <e> a
 ```
 
@@ -60,11 +60,16 @@ heap: nothing in them is followed, so they need no copy. A value cell the C runt
 builds (`mdk_alloc`: the cells of `++`, of `arrayFromList`, a partial application)
 also stays on the heap and is listed, because C code fills it with no barrier.
 
-A thread with no region open pays nothing in `mdk_alloc_fields`: while a region is
-open the thread's table of free lists is set aside, so the test the allocator already
-makes of that table sends it to the arena, and there is no second test on the path a
-program without regions takes. `mdk_alloc` and `mdk_array_alloc` each test for a
-region; emitted code calls neither for a constructor or a closure.
+A cell of 1 GiB or more, and a cell the arena has no room for, also comes from the
+heap and is listed, so a request that cannot be met fails as it does with no region
+open.
+
+While a region is open the thread's table of free lists is set aside, so the test
+`mdk_alloc_fields` already makes of that table sends it to the arena. The free-list
+hit, which is the path nearly every allocation of a program without regions takes,
+therefore has no test for a region in it; a miss makes one before it refills.
+`mdk_alloc` and `mdk_array_alloc` each test for a region; emitted code calls neither
+for a constructor or a closure.
 
 **Exit.** `regionLeave` copies out, to the enclosing region's arena or to the heap:
 
@@ -108,12 +113,16 @@ ends the program: an earlier exit missed a cell, and guessing would hide it.
 **One thread.** Regions belong to the thread that opened the first one, the
 program's. `regionEnter` on another thread opens nothing. The runtime's other threads
 (the process launcher, the name lookup) are handed native copies of their inputs and
-never a cell, so none of them allocates in or points into an arena.
+never a cell, so none of them allocates in or points into an arena. `process.submit`
+makes its copies before it returns for this reason: the launch thread used to make
+them later, from the program's lists, and a region left in between took the lists
+with it.
 
 **No value where the exit does not look.** A cell built in a region and kept past the
 call that stored it, somewhere the exit does not read, is gone when the region is
-left. The audit of `runtime/` found one static that holds a program's cells: the
-forms cache of the file-bound check keeps the last eight grants it resolved and
+left. The audit of `runtime/` found two statics that held a program's cells. One
+was the queue of submitted processes, above, which holds none now. The other is the
+forms cache of the file-bound check, which keeps the last eight grants it resolved and
 compares the next grant with them cell by cell. The exit forwards those eight words.
 Today every grant's first cell is static data or a cell the C runtime built, so the
 listed-cell rule already keeps the cache right; the forward makes it right for a
@@ -221,7 +230,7 @@ Read once, at the first `regionEnter`:
 | Variable | Effect |
 |---|---|
 | `MEDAKA_REGIONS=1` | regions are opened; without it both calls only count |
-| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault. For tests: a long-lived process runs out of addresses |
+| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a store of one ends the program at the store. For tests: a process that puts 64 GiB through one nesting depth has used its addresses up, and ends |
 | `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
@@ -245,8 +254,10 @@ environment says. It has run on Linux x86-64 only.
 check, under forced collections and with the generational mode and its check; that
 each `MEDAKA_REGIONS_BREAK` value is stopped by the check; that nested regions give
 the same whichever of their sites are opened; that a wrong token stops the program
-with regions on and off; and that the compiler's `check` output, the IR it emits and
-a `medaka run` are the same with regions on. `scenarios.mdk` there has one function
+with regions on and off; that a child submitted in a region is started with the
+arguments built there; that an array no arena can hold fails as it does with no
+region; and that the compiler's `check` output, the IR it emits and a `medaka run`
+are the same with regions on. `scenarios.mdk` there has one function
 for each way a cell leaves a region. A new way (a new kind of store into an older
 cell, a new static that holds a cell) needs a function there.
 

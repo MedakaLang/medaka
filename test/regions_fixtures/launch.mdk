@@ -1,0 +1,104 @@
+-- A child started from a region.  `submit` returns before the launch thread
+-- starts the program, so the arguments and the environment it was given,
+-- built in the region, must not be read once the region is left.  Run by
+-- test/regions_test.mdk in every mode; built with `--allow-internal`.
+
+import process as P
+import process.{LaunchProgress(..), OutputStream(..), PipeChoice(..)}
+import bytes as B
+import list.{range}
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+-- The ticket and a number are all that leave the region: the bytes `echo`
+-- prints for these arguments, each followed by a space or the final newline.
+queued : Int -> <Exec "/bin/echo"> Option (LaunchTicket "/bin/echo", Int)
+queued n =
+  let body _ =
+    let words = map (i => "word" ++ intToString i) (range 1 n)
+    let opts = { P.spawnOptions |
+      arguments = words,
+      environment = [("REGION", "left")],
+      stdout = Piped,
+    }
+    match P.submit "/bin/echo" opts
+      Ok ticket => Some (ticket, sum (map stringLength words) + length words)
+      Err _ => None
+  withRegion body
+
+-- Regions opened after `queued` returned: they build over the arena its
+-- arguments were in.
+reuse : Int -> Int
+reuse n =
+  fold
+    (acc i => acc + withRegion (_ => sum (map (x => x * i) (range 1 2000))))
+    0
+    (range 1 n)
+
+started : LaunchTicket "/bin/echo" ->
+  Int ->
+  <Exec "/bin/echo", Clock> Result String (Process "/bin/echo")
+started ticket tries = match P.checkStart ticket
+  Ok LaunchPending =>
+    if tries == 0 then
+      Err "the launch is still pending"
+    else
+      sleepMs 1
+      started ticket (tries - 1)
+  Ok (LaunchStarted p) => Ok p
+  Ok (LaunchFailed e) => Err "the launch failed: \{display e}"
+  Ok LaunchAborted => Err "the launch was aborted"
+  Err e => Err "checkStart: \{display e}"
+
+-- The bytes the child wrote before it closed its output.
+printed : Process "/bin/echo" ->
+  Int ->
+  Int ->
+  <Exec "/bin/echo", Clock> Result String Int
+printed p tries total = match P.tryRead p ChildStdout 65536
+  Err e => Err "tryRead: \{display e}"
+  Ok None =>
+    if tries == 0 then
+      Err "the child's output did not end"
+    else
+      sleepMs 1
+      printed p (tries - 1) total
+  Ok (Some block) =>
+    if B.isEmpty block then
+      Ok total
+    else
+      printed p tries (total + B.length block)
+
+exited : Process "/bin/echo" -> Int -> <Exec "/bin/echo", Clock> String
+exited p tries = match P.pollExit p
+  Err e => "pollExit: \{display e}"
+  Ok None =>
+    if tries == 0 then
+      "the child is still running"
+    else
+      sleepMs 1
+      exited p (tries - 1)
+  Ok (Some status) => debug status
+
+main = match queued 3000
+  None => println "refused"
+  Some (ticket, expected) =>
+    println (reuse 200)
+    match started ticket 20000
+      Err why => println why
+      Ok p =>
+        match printed p 20000 0
+          Ok n =>
+            if n == expected then
+              println "the child printed its arguments back"
+            else
+              println
+                "the child printed \{intToString n} bytes, its arguments are \{intToString expected}"
+          Err why => println why
+        println (exited p 20000)
+        match P.dispose p
+          Ok _ => println "disposed"
+          Err e => println "dispose: \{display e}"

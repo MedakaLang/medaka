@@ -661,7 +661,8 @@ static int mdk_wb_on = 1;
  * address is a shift.  The collector scans every open arena as a root.
  *
  * The environment, read at the first `regionEnter`:
- *   MEDAKA_REGIONS=1         regions are opened; without it both calls do nothing;
+ *   MEDAKA_REGIONS=1         regions are opened; without it the two calls only
+ *                            count, and check that they are paired;
  *   MEDAKA_REGIONS_VERIFY=1  an arena's addresses are never used again and its
  *                            pages are made unreadable at `regionLeave`, so a
  *                            use of a cell that was not copied out is a fault;
@@ -676,6 +677,8 @@ static int mdk_wb_on = 1;
 #define MDK_RGN_STACK_SHIFT 36
 #define MDK_RGN_STACK_BYTES (1ull << MDK_RGN_STACK_SHIFT)
 #define MDK_RGN_AREA_BYTES (MDK_RGN_STACK_BYTES * MDK_RGN_MAX_DEPTH)
+/* A cell of this many bytes or more is never an arena's (mdk_rgn_overflow). */
+#define MDK_RGN_BIG (1ull << 30)
 /* The low bits of the word before an arena cell; its size in bytes is above. */
 #define MDK_RGN_LIVE 0xA5C1ull
 #define MDK_RGN_MOVED 0xF0C1ull
@@ -1421,7 +1424,7 @@ static __attribute__((noinline)) void *mdk_alloc_fields_refill(long long n) {
   return r;
 }
 
-static noreturn __attribute__((noinline)) void mdk_rgn_overflow(void);
+static __attribute__((noinline)) void *mdk_rgn_overflow(long long n);
 
 __attribute__((noinline)) void *mdk_alloc_fields(long long n) {
   size_t size = (size_t)n;
@@ -1438,13 +1441,13 @@ __attribute__((noinline)) void *mdk_alloc_fields(long long n) {
       return r;
     }
   }
-  /* A thread with a region open has no table (mdk_rgn_fields_aside), so a thread
-   * with none makes no test but the one above. */
+  /* A thread with a region open has no table (mdk_rgn_fields_aside), so the hit
+   * above, which a thread with none takes, has no test of a region in it. */
   struct mdk_rgn *g = mdk_rgn_cur;
   if (g != NULL) {
     size_t sz = size < 8 ? 8 : (size + 7) & ~(size_t)7;
     char *p = g->bump, *np = p + 8 + sz;
-    if (__builtin_expect(np > g->limit, 0)) mdk_rgn_overflow();
+    if (__builtin_expect(size >= MDK_RGN_BIG || np > g->limit, 0)) return mdk_rgn_overflow(n);
     g->bump = np;
     *(unsigned long long *)p = MDK_RGN_HDR(sz);
     return p + 8;
@@ -1512,15 +1515,31 @@ static struct {
       wb_store, close_ns;
 } mdk_rgn_stat;
 
-static void mdk_wb_sync(void) { mdk_wb_active = mdk_gc_generational || mdk_rgn_depth != 0; }
+/* Under the check the barrier stays on with no region open, so that a store of
+ * a closed region's cell is seen (mdk_rgn_check_closed). */
+static void mdk_wb_sync(void) {
+  mdk_wb_active = mdk_gc_generational || mdk_rgn_depth != 0 || mdk_rgn_verify;
+}
+
+static void mdk_flush_run_stdout_on_abort(void);
 
 static noreturn __attribute__((noinline)) void mdk_rgn_die(const char *what) {
+  mdk_flush_run_stdout_on_abort();
   fprintf(stderr, "medaka: region: %s\n", what);
   abort();
 }
 
-static noreturn __attribute__((noinline)) void mdk_rgn_overflow(void) {
-  mdk_rgn_die("a region outgrew its stretch of the reservation");
+/* The arena has no room for a cell of `n` bytes, or the cell is too large to be
+ * one of its cells.  It comes from the collected heap instead, listed as a
+ * cell the C runtime built is, so the exit fixes what it holds; a request the
+ * heap cannot meet fails there as it does with no region open.  Under the check
+ * a nesting depth can also use its stretch up with small cells, since addresses
+ * are not used again: that ends the program, because the cells that followed
+ * would not be checked. */
+static __attribute__((noinline)) void *mdk_rgn_overflow(long long n) {
+  if (mdk_rgn_verify && (unsigned long long)n < MDK_RGN_BIG)
+    mdk_rgn_die("MEDAKA_REGIONS_VERIFY=1: a nesting depth has used its addresses up");
+  return mdk_rgn_heap_alloc(n);
 }
 
 /* The nesting depth whose stretch holds `p`, or 0 outside the reservation. */
@@ -1580,7 +1599,14 @@ static void mdk_rgn_push_pair(unsigned long long **list, size_t *n, size_t *cap,
  * the cell is older than that region, the cell is listed there. */
 static void mdk_rgn_store(void *base, long long value) {
   int dv = mdk_rgn_depth_of((const void *)(uintptr_t)value);
-  if (dv == 0 || dv > mdk_rgn_depth) return;
+  if (dv == 0) return;
+  /* Under the check a closed region's addresses are not used again, so a value
+   * of a depth with no region open, or below the open region of its depth, is
+   * a cell an exit missed. */
+  if (__builtin_expect(mdk_rgn_verify, 0) &&
+      (dv > mdk_rgn_depth || (const char *)(uintptr_t)value < mdk_rgns[dv].mark))
+    mdk_rgn_die("a region's cell is stored after its region closed");
+  if (dv > mdk_rgn_depth) return;
   if (mdk_rgn_depth_of(base) >= dv) return;
   mdk_rgn_stat.wb_store++;
   if (mdk_rgn_seen_before(base, dv)) return;
@@ -3873,12 +3899,13 @@ void *mdk_array_alloc(long long n) {
     mdk_allocation_error("arrayMake: array size overflow");
   long long bytes = (n + 1) * (long long)sizeof(long long);
   long long *cell;
-  if (mdk_rgn_cur != NULL) {
+  if (mdk_rgn_cur != NULL && (unsigned long long)bytes < MDK_RGN_BIG) {
     /* An array is a program value like any cell emitted code builds: in a
      * region it is the arena's, cleared as mdk_alloc's is. */
     cell = (long long *)mdk_alloc_fields(bytes);
     memset(cell, 0, (size_t)bytes);
   } else {
+    /* In a region this is a heap cell the exit is told of, as mdk_rgn_overflow's is. */
     cell = (long long *)mdk_alloc(bytes);
   }
   if (cell == NULL) mdk_allocation_error("arrayMake: allocation failed");

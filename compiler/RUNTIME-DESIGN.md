@@ -965,9 +965,12 @@ moving, the sites and the measurements are in
 `docs/design/RUNTIME-REGIONS-DESIGN.md`; the contract is the comment above
 `MDK_RGN_MAX_DEPTH` in `runtime/medaka_rt.c`.
 
-For a C helper this adds one rule to §9.1's: a struct or buffer of the runtime's own
-is allocated with `mdk_alloc_private`, never `mdk_alloc`, which is for value cells
-(a header word, then values) and is read by a region's exit.
+For a C helper this adds two rules to §9.1's. A struct or buffer of the runtime's
+own is allocated with `mdk_alloc_private`, never `mdk_alloc`, which is for value cells
+(a header word, then values) and is read by a region's exit. And a value that
+another thread will read, or that a static keeps past the call, is copied to native
+memory before the call returns: its cells may be a region's, gone when the region is
+left.
 
 ---
 

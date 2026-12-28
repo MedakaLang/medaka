@@ -338,10 +338,11 @@ typedef struct {
   size_t bytes, argc, envc;
   /* The launch's `image`, set at submission and freed with the slot. */
   char *image;
+  /* Why the options were not copied, or NULL.  Set at submission; the launch
+     thread reports it. */
+  const char *refused;
 } Submission;
 static Submission submissions[8];
-/* Boehm scans static storage; malloc-only sidecars would not retain these graphs. */
-static long long submission_inputs[8][4];
 static MdkProcess *submission_owners[8];
 static sem_t submission_jobs;
 static int submission_available, submission_init_error;
@@ -685,30 +686,29 @@ static char *snapshot_string(char **cursor, long long word) {
   memcpy(out, (const char *)cell + MDK_STRING_BYTES_OFFSET, length);
   out[length] = 0; *cursor += length + 1; return out;
 }
-/* NULL when the submission is copied, otherwise why its options are refused. */
-static const char *snapshot_submission(unsigned i) {
-  Submission *q = &submissions[i];
+/* NULL when the submission is copied, otherwise why its options are refused.
+   Called by the submitting thread before the slot is queued: the launch thread
+   is handed these copies and reads no cell of the program's, which may be gone
+   (a region left, runtime/medaka_rt.c) by the time it runs. */
+static const char *snapshot_submission(Submission *q, long long program, long long argv,
+                                       long long cwd, long long env) {
   NativeLaunch *n = &q->launch;
-#ifdef MDK_PROCESS_TESTING
-  n->child_gate = atomic_load_explicit(&test_child_gate, memory_order_acquire);
-  n->child_ready = atomic_load_explicit(&test_child_ready, memory_order_acquire);
-#endif
   free_copies(q);
   q->arena = malloc(q->bytes);
   q->argv = calloc(q->argc + 2, sizeof(char *)); q->env = calloc(q->envc + 1, sizeof(char *));
   if (!q->arena || !q->argv || !q->env) { free_copies(q); return refused_memory; }
   char *cursor = q->arena;
-  n->spec.program = snapshot_string(&cursor, submission_inputs[i][0]);
-  n->spec.cwd = snapshot_string(&cursor, submission_inputs[i][2]);
+  n->spec.program = snapshot_string(&cursor, program);
+  n->spec.cwd = snapshot_string(&cursor, cwd);
   n->spec.argv = q->argv; n->spec.env = q->env;
   q->argv[0] = n->spec.program;
-  long long list = submission_inputs[i][1]; unsigned count = 1;
+  long long list = argv; unsigned count = 1;
   while (!(list & 1)) {
     const long long *cell = (const long long *)list;
     q->argv[count++] = snapshot_string(&cursor, cell[1]); list = cell[2];
   }
   q->argv[count] = NULL;
-  list = submission_inputs[i][3]; count = 0;
+  list = env; count = 0;
   while (!(list & 1)) {
     const long long *cell = (const long long *)list, *pair = (const long long *)cell[1];
     char *key = snapshot_string(&cursor, pair[1]);
@@ -743,8 +743,11 @@ static void *submission_worker(void *number) {
       Submission *q = &submissions[i]; int expected = SUBMISSION_QUEUED;
       if (!atomic_compare_exchange_strong_explicit(&q->phase, &expected, SUBMISSION_WORKING,
                                                     memory_order_acquire, memory_order_relaxed)) continue;
-      const char *refused = snapshot_submission(i);
-      if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
+#ifdef MDK_PROCESS_TESTING
+      q->launch.child_gate = atomic_load_explicit(&test_child_gate, memory_order_acquire);
+      q->launch.child_ready = atomic_load_explicit(&test_child_ready, memory_order_acquire);
+#endif
+      if (q->refused) q->launch.failure = (MdkProcessError){0, 0, q->refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
       next = (i + 1) % 8;
@@ -761,7 +764,6 @@ static void release_submission(MdkProcess *p) {
   submission_owners[i] = NULL;
   free_copies(q);
   free(q->image); q->image = NULL;
-  memset(submission_inputs[i], 0, sizeof(submission_inputs[i]));
   p->submission_slot = 0;
   atomic_store_explicit(&q->phase, SUBMISSION_FREE, memory_order_release);
 }
@@ -1136,8 +1138,7 @@ long long mdk_process_submit_granted(long long program, long long argv, long lon
   q->launch.spec.mode[1] = (int)(out >> 1);
   q->launch.spec.mode[2] = (int)(err >> 1);
   q->launch.spec.group = (int)(group >> 1);
-  submission_inputs[i][0] = program; submission_inputs[i][1] = argv;
-  submission_inputs[i][2] = cwd; submission_inputs[i][3] = env;
+  q->refused = snapshot_submission(q, program, argv, cwd, env);
   submission_owners[i] = p;
   p->state = SUBMITTED; p->submission_slot = i + 1; p->submission_generation = q->generation;
   root(p);
