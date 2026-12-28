@@ -301,6 +301,7 @@ The tables below stay as narrative.
 | `T-UNKNOWN-RECORD` | live | unknown record |
 | `T-UNROUTED-DISPATCH` | live | unrouted dispatch (evidence hole) |
 | `T-UPDATE-MULTI-CTOR` | live | record update on a multi-constructor type |
+| `T-VARIANT-UPDATE-BASE` | live | a variant update `Con { v \| .. }` on a type with more than one constructor whose base `v` is not a name an as-pattern bound over a pattern of `Con` |
 | `T-WRITTEN-KIND-MISMATCH` | live | a written type applied to the wrong number of arguments, or whose kind is not the one its position takes |
 | `W-AUTHORITY-WHOLE-LABEL` | live | a text authority not known where it is used reaches a path or program label, which reads it as the whole label, or a text no pattern holds where a path is compared (a `..`) is passed where a pattern is taken; in a binding with no signature or in a test or property body |
 | `W-FFI-LIB-DIR-UNUSED` | live | `medaka build`: a dependency's `[foreign-libraries]` line gives a directory the root manifest does not replace; the directory is not searched, and the note names the root line that would search it (`compiler/driver/link_libraries.mdk`). A warning, so the exit status is unchanged |
@@ -743,7 +744,7 @@ asserts) stay **bare** and carry no code.
 | `E-PANIC` | explicit user `panic` |
 | `E-NONEXHAUSTIVE-MATCH` | `match` had no arm for the runtime value |
 | `E-LET-REFUTE` | refutable `let` pattern failed |
-| `E-VARIANT-UPDATE` | named-field update on a value built by a different constructor |
+| `E-VARIANT-UPDATE` | named-field update on a value built by a different constructor; no program `check` accepts reaches it (`T-VARIANT-UPDATE-BASE`), so it is the stop for a tree run unchecked |
 | `E-NOT-A-FUNCTION` | applied a non-function value (borderline) |
 | `E-MISSING-FIELD` | reserved — record-field miss (borderline; no live emit site on current tree, see design §5) |
 

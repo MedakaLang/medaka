@@ -244,7 +244,7 @@ cases not yet ported. They could be added in a follow-up pass:
 | `t_div_by_zero` | `div by zero crashes` | `assertCrashesE` via `runExpectation` |
 | `t_match_fail` | `match non-exhaustive crashes` | `assertCrashesE` via `runExpectation` |
 | `t_guard_non_exhaustive` | `guard non-exhaustive crashes` | `assertCrashesE` via `runExpectation` |
-| `t_variant_update_wrong_ctor` | `variant update wrong ctor crashes` | `assertCrashesE` via `runExpectation` |
+| `t_variant_update_wrong_ctor` | `variant update wrong ctor crashes` | `assertCrashesE` via `runExpectation`; the program is now refused by `check` (`T-VARIANT-UPDATE-BASE`) |
 | `t_do_refutable_bind_fail` | `do refutable bind fail crashes` | `assertCrashesE` via `runExpectation`; Phase 99 |
 
 ### Expressiveness limits encountered

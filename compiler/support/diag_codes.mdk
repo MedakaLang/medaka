@@ -235,6 +235,7 @@ public export data DiagCode =
   | TUnknownRecord
   | TUnroutedDispatch
   | TUpdateMultiCtor
+  | TVariantUpdateBase
   | TWrittenKindMismatch
   | WAuthorityWholeLabel
   | WFfiLibDirUnused
@@ -462,6 +463,7 @@ codeText TUnknownField = "T-UNKNOWN-FIELD"
 codeText TUnknownRecord = "T-UNKNOWN-RECORD"
 codeText TUnroutedDispatch = "T-UNROUTED-DISPATCH"
 codeText TUpdateMultiCtor = "T-UPDATE-MULTI-CTOR"
+codeText TVariantUpdateBase = "T-VARIANT-UPDATE-BASE"
 codeText TWrittenKindMismatch = "T-WRITTEN-KIND-MISMATCH"
 codeText WFfiLibDirUnused = "W-FFI-LIB-DIR-UNUSED"
 codeText WGuardInexhaustive = "W-GUARD-INEXHAUSTIVE"
@@ -555,7 +557,7 @@ allDiagCodes = [
   TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive, TTargetCapability,
   TTargetNoBinding, TTargetNotProvided, TToplevelEffect, TTypeMismatch,
   TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField, TUnknownRecord,
-  TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
+  TUnroutedDispatch, TUpdateMultiCtor, TVariantUpdateBase, TWrittenKindMismatch,
   WAuthorityWholeLabel, WFfiLibDirUnused, WGuardInexhaustive,
   WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
   WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,

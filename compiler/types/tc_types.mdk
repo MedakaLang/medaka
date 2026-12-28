@@ -2664,10 +2664,15 @@ public export data ValueScheme = ValueScheme {
   vsDeclared : Option CDeclared,
 }
 
+-- ebBuiltBy — the constructor that built the binding's value, known where an
+--   as-pattern bound the name over that constructor's pattern (`x@(C ..)`),
+--   with that as-pattern's binder.  Every other binding of a name has none, so
+--   a shadowing one forgets it.
 public export data EnvBinding = EnvBinding {
   ebValue : ValueScheme,
   ebMethodRow : Option MethodSchemeRow,
   ebStandalone : Option ValueScheme,
+  ebBuiltBy : Option (BinderId, Ident),
 }
 
 -- ── environment ───────────────────────────────────────────────────────────

@@ -31,6 +31,14 @@ both a b = match (a, b)
   (A.P { ... }, _) => 5
   _ => 0
 
+shareA : Int -> A.T -> A.T
+shareA n (p@(A.P { ... })) = A.P { p | shared = n }
+shareA _ other = other
+
+shareB : Int -> B.T -> B.T
+shareB n (p@(B.P { ... })) = B.P { p | shared = n }
+shareB _ other = other
+
 main =
   println (showA A.T)
   println (showA (A.U 3 4))
@@ -40,8 +48,8 @@ main =
   println (showB (B.P { shared = 8, py = "y" }))
   let a = A.P { px = 1, shared = 2 }
   let b = B.P { shared = 3, py = "z" }
-  println (showA (A.P { a | shared = 20 }))
-  println (showB (B.P { b | shared = 30 }))
+  println (showA (shareA 20 a))
+  println (showB (shareB 30 b))
   println "\{clauseA A.T} \{clauseA (A.U 40 0)} \{clauseA a}"
   println "\{clauseB B.U} \{clauseB (B.T 50)} \{clauseB b}"
   println "\{both A.T B.U} \{both (A.U 6 0) (B.T 7)} \{both (A.P { px = 9, shared = 0 }) (B.P { shared = 8, py = "" })} \{both A.T (B.T 1)}"

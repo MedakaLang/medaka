@@ -83,6 +83,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, last, take}
+import char.{isLowerAscii}
 import string as S
 import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
@@ -1351,9 +1352,9 @@ fieldTypeDiffersMsg fname tname a ta b tb =
   let sb = ppGo ctx cnt 0 tb
   "field `\{fname}` has different types in the constructors of `\{tname}`: it is `\{sa}` in `\{a}` but `\{sb}` in `\{b}`; match on the constructor instead of using `.\{fname}`"
 
--- The hint rebuilds the value from the constructor's pattern rather than
--- suggesting `Con { v | f = e }`, which does not check that `v` was built by
--- `Con`.
+-- The hint rebuilds the value from the constructor's pattern.  `Con { v | f = e }`
+-- is the other spelling, and takes only a `v` an as-pattern bound over a pattern
+-- of `Con` (`variantUpdateBaseMsg`).
 export
 updateMultiCtorMsg : String ->
   String ->
@@ -1365,6 +1366,51 @@ updateMultiCtorMsg fn tname rname others ctors =
   let pat = if isEmptyL others then "..." else joinWith ", " others
   let rebuilt = joinWith ", " ("\{fn} = ..." :: others)
   "cannot update field `\{fn}` on `\{tname}`, which has more than one constructor (\{joinWith ", " (map backticked ctors)}); match on the constructor and rebuild the value in its arm, as in `\{rname} { \{pat} } => \{rname} { \{rebuilt} }`"
+
+-- `C { base | … }` whose base is not known to hold a `C`.  [base] is the
+-- base's name where it is one.
+export
+variantUpdateBaseMsg : Option String ->
+  String ->
+  String ->
+  List String ->
+  String
+variantUpdateBaseMsg base cname tname ctors =
+  let listed = joinWith ", " (map backticked ctors)
+  match base
+    Some x =>
+      "cannot update `\{x}` as `\{cname}`: `\{tname}` has more than one constructor (\{listed}), and `\{x}` is not bound by a pattern of `\{cname}`"
+    None =>
+      "cannot update this value as `\{cname}`: `\{tname}` has more than one constructor (\{listed}), and only a name bound by a pattern of `\{cname}` is known to hold one"
+
+-- [field] is the first field the update assigns.  A pattern binds a plain
+-- lower-case name, so a base written with a qualifier, or one that is a
+-- constructor, is shown bound as `v`.
+export
+variantUpdateBaseHelp : Option String -> String -> Option String -> String
+variantUpdateBaseHelp base cname field =
+  let x = match base
+    Some name if bindable (S.chars name) => name
+    _ => "v"
+  let assigned = match field
+    Some f => "\{f} = ..."
+    None => "..."
+  "match on it and update the name the arm binds, as in `\{x}@(\{cname} { ... }) => \{cname} { \{x} | \{assigned} }`"
+  where
+    bindable (first :: rest) = isLowerAscii first && not (elem '.' rest)
+    bindable [] = False
+
+-- [x] was bound by a pattern of the constructor [other], which the module
+-- [declaring] declares.  Two constructors of one spelling are told apart by it.
+export
+variantUpdateOtherCtorMsg : String -> String -> String -> String -> String
+variantUpdateOtherCtorMsg x cname other declaring =
+  let which =
+    if other == cname then
+      "the `\{other}` that module `\{declaring}` declares"
+    else
+      "`\{other}`"
+  "cannot update `\{x}` as `\{cname}`: `\{x}` is bound by a pattern of \{which}"
 
 -- Distinct owner keys keep the owner-list message.  When one key holds two of the
 -- declarations, the key alone cannot tell them apart, so each is named by its type

@@ -10,7 +10,8 @@ mkC n = C { x = n }
 
 export
 retagU : U -> U
-retagU u = A { u | x = 9 }
+retagU (u@(A { ... })) = A { u | x = 9 }
+retagU other = other
 
 export
 showU : U -> String

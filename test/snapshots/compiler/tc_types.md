@@ -1,5 +1,5 @@
 # META
-source_lines=4239
+source_lines=4244
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -2668,10 +2668,15 @@ public export data ValueScheme = ValueScheme {
   vsDeclared : Option CDeclared,
 }
 
+-- ebBuiltBy — the constructor that built the binding's value, known where an
+--   as-pattern bound the name over that constructor's pattern (`x@(C ..)`),
+--   with that as-pattern's binder.  Every other binding of a name has none, so
+--   a shadowing one forgets it.
 public export data EnvBinding = EnvBinding {
   ebValue : ValueScheme,
   ebMethodRow : Option MethodSchemeRow,
   ebStandalone : Option ValueScheme,
+  ebBuiltBy : Option (BinderId, Ident),
 }
 
 -- ── environment ───────────────────────────────────────────────────────────
@@ -4471,7 +4476,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "ValueScheme" () ((variant "ValueScheme" (ConNamed (field "vsScheme" (TyCon "Scheme")) (field "vsDeclared" (TyApp (TyCon "Option") (TyCon "CDeclared")))))) ())
-(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
+(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme"))) (field "ebBuiltBy" (TyApp (TyCon "Option") (TyTuple (TyCon "BinderId") (TyCon "Ident"))))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "doUnitReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape")))) (field "gcDeferredEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))) (field "gcBodyRows" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Ty") (TyCon "EffRow")))))) (field "gcDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))) ())
@@ -4812,7 +4817,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "SigVars" () ((variant "SigVars" (ConNamed (field "svRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "svAuths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "svKinds" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))) (field "svAlias" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "AliasUse" () ((variant "AliasUse" (ConNamed (field "auName" (TyCon "String")) (field "auLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "auLabels" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))) (field "auGiven" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))) (field "auWithin" (TyApp (TyCon "Option") (TyCon "AliasUse")))))) ())
 (DData Public "ValueScheme" () ((variant "ValueScheme" (ConNamed (field "vsScheme" (TyCon "Scheme")) (field "vsDeclared" (TyApp (TyCon "Option") (TyCon "CDeclared")))))) ())
-(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
+(DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme"))) (field "ebBuiltBy" (TyApp (TyCon "Option") (TyTuple (TyCon "BinderId") (TyCon "Ident"))))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "doUnitReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape")))) (field "gcDeferredEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))) (field "gcBodyRows" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Ty") (TyCon "EffRow")))))) (field "gcDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))) ())

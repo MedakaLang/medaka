@@ -1,59 +1,58 @@
 {- | Gate for the named-field variant update `Con { v | f = e }` over
    `test/variant_update_fixtures`.
 
-   The update is well typed whatever constructor built `v`, so `check` accepts
-   a `v` built by another constructor of the type. The invariant is purely
-   runtime: `medaka run` and the built binary stop with one located
-   `[E-VARIANT-UPDATE]` naming the constructor the update requires, exit 1,
-   and read no field. The location is the start of the update's base, whatever
-   form the base takes (`base_field_read`, `base_call`).
+   The update copies the fields of a `Con`, so `v` has to be known to hold
+   one. On a type with more than one constructor the only `v` accepted is a
+   name an as-pattern bound over a pattern of `Con` (`v@(Con { ... })`); a
+   type with one constructor takes any base.
 
-   Each trapping row names what it varies: the update reached through a
-   function call (`through_call`), a field read off the updated value
-   (`field_read`), and a constructor spelled the same in another module
-   (`same_name_other_module`, whose trap is located in the module that
-   writes the update). A row that prints before the trap pins that stdout
-   as well. `same_ctor_control` is a well-formed update on every row's
-   engines and prints its fields unchanged.
+   The corpus's own fixtures are programs `check` accepts, each pinned to what
+   `medaka run` and the built binary print: the forms an as-pattern can take
+   (`bound_forms`), and a constructor spelled the same in another module,
+   where each update is of its own module's constructor
+   (`same_name_other_module`).
+
+   `refused/` holds programs `check` refuses, one per base that is not such a
+   name: a parameter, a top-level value, a `let`, the scrutinee inside an arm
+   of the constructor, a name bound again after the as-pattern, a name bound
+   over another constructor or over alternatives of two, and a field read.
+   Each row names where the base stands and what the message says of it.
+   `run` and `build` refuse the same program at the same place, and `run`
+   prints none of its output (`after_output`).
+
+   Core lowering still tests the constructor before the fields are read, so a
+   tree that reaches it unchecked stops with `[E-VARIANT-UPDATE]`; no program
+   `check` accepts reaches that miss, and the untyped drivers pin it
+   (`test/diff_compiler_eval_test.mdk`).
 
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
-  RuntimeOutcome(..), EngineDeath(..), Agreement, fatalOutcomeSweep,
+  RuntimeOutcome(..), Agreement, fatalOutcomeSweep, fixtureStems,
   rosterAgreement, sweepAgreements
 }
-import string.{contains, unlines}
-import test.{fail, pass}
+import list.{sort}
+import string.{contains, lines, unlines}
+import test.{expectEqual, fail, pass}
 import test_process.{medakaRoot}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/variant_update_fixtures"
 
-wantedText : String
-wantedText = "variant update expects a value built by constructor A"
-
-trapCode : String
-trapCode = "E-VARIANT-UPDATE"
-
-traps : EngineDeath
-traps = Coded trapCode
-
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 8
+declaredFixtureCount = 3
 
 rows : List (String, RuntimeOutcome)
 rows = [
-  ("wrong_ctor", AbortsLocated trapCode wantedText),
-  ("base_field_read", AbortsLocated trapCode wantedText),
-  ("base_call", AbortsLocated trapCode wantedText),
-  ("wrong_ctor_after_output", Dies traps traps "before\n"),
-  ("through_call", Dies traps traps "A 5 2\n"),
-  ("field_read", Dies traps traps "2\n"),
-  ("same_name_other_module", Dies traps traps "A 5 2\nU.A 9 7\n"),
-  ("same_ctor_control", Prints "5 2\n7 6"),
+  ("same_ctor_control", Prints "5 2\n7 6\nB 3"),
+  (
+    "bound_forms",
+    Prints "A 9 2\nB 4\nA 2 0\nA 3 5\nA 8 2\nA 1 20\nA 1 1\n7",
+  ),
+  ("same_name_other_module", Prints "A 5 2\nU.A 9 7\nU.C 1"),
 ]
 
 test "every fixture pins a runtime outcome" =
@@ -62,33 +61,78 @@ test "every fixture pins a runtime outcome" =
 test "run and build+exec agree with every fixture's pinned outcome" =
   fatalOutcomeSweep (corpus ()) declaredFixtureCount rows
 
--- | The line `medaka run` and the built binary name for a base-form fixture:
--- the line the update's base starts on.
-baseLines : List (String, Int)
-baseLines = [("base_field_read", 9), ("base_call", 8)]
+notBound : String -> String
+notBound name = "`\{name}` is not bound by a pattern of `A`"
 
-baseLineFailure : (String, Int) ->
+notAName : String
+notAName = "only a name bound by a pattern of `A` is known to hold one"
+
+-- | A refused fixture, the line and column its base stands at, and what the
+-- message says of the base.
+refused : List (String, String, String)
+refused = [
+  ("parameter", "4:14", notBound "t"),
+  ("top_level_value", "18:14", notBound "mkB"),
+  ("let_bound", "6:15", notBound "v"),
+  ("scrutinee_in_arm", "5:19", notBound "t"),
+  ("bound_again", "10:8", notBound "v"),
+  ("other_constructor", "5:23", "`v` is bound by a pattern of `B`"),
+  ("mixed_alternatives", "5:35", notBound "v"),
+  ("field_of_parameter", "8:13", notAName),
+  ("field_read_base", "9:14", notAName),
+  ("after_output", "9:15", notBound "mkB"),
+  ("dotted_call_base", "10:17", notAName),
+  ("qualified_base", "5:19", notBound "S.spare"),
+]
+
+stemOf : (String, String, String) -> String
+stemOf (name, _, _) = name
+
+test "every refused fixture has a row" =
+  match fixtureStems "\{corpus ()}/refused"
+    Err e => fail e
+    Ok found => expectEqual found (sort (map stemOf refused))
+
+-- Whether [text] has one line that names the place, the refusal and its reason.
+saysAt : String -> String -> String -> Bool
+saysAt place why text =
+  any
+    (line =>
+      contains place line && contains "cannot update" line && contains why line)
+    (lines text)
+
+refusalFailure : (String, String, String) ->
   (String, String) ->
   Result String Agreement ->
   Option String
-baseLineFailure (name, _) _ (Err e) = Some "\{name}: \{e}"
-baseLineFailure (name, line) _ (Ok a) =
-  let want = "\{name}.mdk:\{intToString line}:"
-  if contains want a.runErr && contains want a.binErr then
-    None
-  else
+refusalFailure (name, _, _) _ (Err e) = Some "\{name}: \{e}"
+refusalFailure (name, at, why) _ (Ok a) =
+  let place = "\{name}.mdk:\{at}:"
+  if a.checkCode /= 1 || not (saysAt place why a.checkErr) then
     Some
-      "\{name}: want both stderrs to name \{debug want}; run \{debug a.runErr}, built \{debug a.binErr}"
+      "\{name}: want `check` to refuse at \{place} saying \{debug why}; exit \{intToString a.checkCode}, \{debug a.checkErr}"
+  else if a.runCode /= 1
+    || a.runOut /= ""
+    || not (saysAt place why a.runErr) then
+    Some
+      "\{name}: want `run` to refuse the same way and print nothing; exit \{intToString a.runCode}, stdout \{debug a.runOut}, \{debug a.runErr}"
+  else if a.buildCode == 0 || not (saysAt place why a.buildLog) then
+    Some
+      "\{name}: want `build` to refuse the same way; exit \{intToString a.buildCode}, \{debug a.buildLog}"
+  else
+    None
 
-test "a base with no atom of its own is located at its start on run and build" =
+test "check, run and build refuse each base at its place, saying why" =
   sweepAgreements
-    baseLines
-    (scratch row =>
-      Ok ("\{corpus ()}/\{fst row}.mdk", "\{scratch}/\{fst row}.bin"))
-    baseLineFailure
+    refused
+    (scratch row => Ok (
+      "\{corpus ()}/refused/\{stemOf row}.mdk",
+      "\{scratch}/\{stemOf row}.bin",
+    ))
+    refusalFailure
     (r => r)
     (graded failures =>
-      if graded == length baseLines && isEmpty failures then
+      if graded == length refused && isEmpty failures then
         pass
       else
         fail (unlines failures))

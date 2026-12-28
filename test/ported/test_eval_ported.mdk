@@ -193,7 +193,9 @@ test "record update" = expectEqual 10 p2Val.x
 
 data D = C { a : Int, b : Int } | Other Int
 baseD = C { a = 1, b = 2 }
-updD = C { baseD | b = 99 }
+updD = match baseD
+  c@(C { ... }) => C { c | b = 99 }
+  other => other
 updDB = match updD
   C { b } => b
   Other _ => 0

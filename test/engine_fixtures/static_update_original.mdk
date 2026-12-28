@@ -10,9 +10,13 @@ origPt _ = Pt { x = 3, y = 4 }
 origV : Int -> V
 origV _ = V1 { a = 1, b = 2 }
 
+setB : Int -> V -> V
+setB n (v@(V1 { ... })) = V1 { v | b = n }
+setB _ other = other
+
 main =
   let p = origPt 0
   let q = { p | x = 9 }
   let v = origV 0
-  let w = V1 { v | b = 9 }
+  let w = setB 9 v
   ((q, origPt 0), (w, origV 0))

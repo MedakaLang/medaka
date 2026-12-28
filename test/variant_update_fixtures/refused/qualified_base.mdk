@@ -1,0 +1,7 @@
+-- A base written with a qualifier is a top-level value of another module.  A
+-- pattern cannot bind a qualified name, so the help binds a plain one.
+import vu_lib.spare as S
+
+main = match S.A { S.spare | x = 1 }
+  S.A { x, y } => println "A \{x} \{y}"
+  S.B { x } => println "B \{x}"

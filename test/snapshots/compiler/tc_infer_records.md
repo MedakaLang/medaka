@@ -1,5 +1,5 @@
 # META
-source_lines=1421
+source_lines=1481
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -24,6 +24,7 @@ import types.tc_types.{
   ModuleCtx,
   RecordInfo(..),
   RecordSubst(..),
+  TcEnv,
 }
 import types.tc_mono.{
   authCellsIn,
@@ -55,8 +56,11 @@ import types.tc_diag_text.{
   unknownFieldMsg,
   unknownRecordMsg,
   updateMultiCtorMsg,
+  variantUpdateBaseHelp,
+  variantUpdateBaseMsg,
+  variantUpdateOtherCtorMsg,
 }
-import types.tc_env.{lookupRecordByName, recordCandInfo}
+import types.tc_env.{lookupBuiltBy, lookupRecordByName, recordCandInfo}
 import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt
@@ -70,8 +74,8 @@ import types.effect_authority.{
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
 import frontend.ast.{
-  Expr(..), FieldAssign(..), Ident(..), TabKey(..), TyConOrigin(..),
-  identityName
+  Expr(..), FieldAssign(..), Ident(..), Loc, NameRef(..), Ns(..), TabKey(..),
+  TyConOrigin(..), identModule, identityName, mkIdent, stripLocE
 }
 import types.registry.{
   HeadKey(..),
@@ -546,6 +550,62 @@ recordUpdateWellTyped mctx bt rname ri fn = match headTyconMono bt
             (filterList (/= fn) (recordFieldNames ri))
             ctors)
       _ => ()
+
+-- `C { base | … }` copies a `C`, so [base] must be known to hold one: its type
+-- has no other constructor, or it is a name an as-pattern bound over a pattern
+-- of `C` (`x@(C ..)`).  Nothing else that could be worked out about [base] is
+-- accepted.  [loc] is where [base] stands, and [name] the name it was written
+-- as, where it is one.
+export
+variantUpdateBase : TcEnv ->
+  Option Loc ->
+  Option String ->
+  String ->
+  TyConOrigin ->
+  RecordInfo ->
+  Expr ->
+  List FieldAssign ->
+  Unit
+variantUpdateBase env loc name cname origin ri base fields =
+  let mctx = env.teDyn.dcModule
+  let result = recordResultMono ri
+  match headTyconMono result
+    None => ()
+    Some hk => match ctorsOfHead mctx hk
+      Some (ctors@(_ :: _ :: _)) =>
+        let built = builtCtor env (stripLocE base)
+        let wanted = mkIdent NsCtor origin cname
+        if isSome wanted && built == wanted then
+          ()
+        else match (name, built)
+          (Some x, Some (ctor@(Ident _ _ other))) =>
+            pushTypeErrorAt
+              mctx
+              TVariantUpdateBase
+              loc
+              (variantUpdateOtherCtorMsg x cname other (identModule ctor))
+          _ =>
+            pushTypeErrorHelpFixAt
+              mctx
+              TVariantUpdateBase
+              loc
+              (variantUpdateBaseMsg
+                name
+                cname
+                (optionOr cname (headTyconNameMono result))
+                ctors)
+              (variantUpdateBaseHelp name cname (firstFieldName fields))
+              None
+      _ => ()
+
+-- The constructor an as-pattern says built the value [base] names.  A stamped
+-- occurrence names its binder, and the binding in scope must be that binder's.
+builtCtor : TcEnv -> Expr -> Option Ident
+builtCtor env (ERef x (Local binder)) = match lookupBuiltBy env x
+  Some (bound, ctor) if bound == binder => Some ctor
+  _ => None
+builtCtor env (EVar x) = map snd (lookupBuiltBy env x)
+builtCtor _ _ = None
 
 -- field_owners: every registry KEY whose RecordInfo declares `fname`,
 -- sorted + deduped.  For a plain record the key is its type name; for a
@@ -1426,15 +1486,15 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identityName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -1507,6 +1567,12 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "pushCtorFieldConflict" ((PVar "mctx") (PVar "fname") (PVar "tname") (PCon "CtorTypesDiffer" (PVar "a") (PVar "ta") (PVar "b") (PVar "tb"))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TFieldTypeDiffers")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fieldTypeDiffersMsg") (EVar "fname")) (EVar "tname")) (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tb"))))
 (DTypeSig true "recordUpdateWellTyped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "recordUpdateWellTyped" ((PVar "mctx") (PVar "bt") (PVar "rname") (PVar "ri") (PVar "fn")) (EMatch (EApp (EVar "headTyconMono") (EVar "bt")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EIf (EBinOp "==" (EApp (EVar "Some") (EVar "hk")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUpdateMultiCtor")) (EApp (EApp (EApp (EApp (EApp (EVar "updateMultiCtorMsg") (EVar "fn")) (EApp (EApp (EVar "optionOr") (EVar "rname")) (EApp (EVar "headTyconNameMono") (EVar "bt")))) (EVar "rname")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "fn")))) (EApp (EVar "recordFieldNames") (EVar "ri")))) (EVar "ctors")))) (arm PWild () (ELit LUnit))) (ELit LUnit)))))
+(DTypeSig true "variantUpdateBase" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit"))))))))))
+(DFunDef false "variantUpdateBase" ((PVar "env") (PVar "loc") (PVar "name") (PVar "cname") (PVar "origin") (PVar "ri") (PVar "base") (PVar "fields")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "result") (EApp (EVar "recordResultMono") (EVar "ri"))) (DoExpr (EMatch (EApp (EVar "headTyconMono") (EVar "result")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "built") (EApp (EApp (EVar "builtCtor") (EVar "env")) (EApp (EVar "stripLocE") (EVar "base")))) (DoLet false false (PVar "wanted") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "cname"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "wanted")) (EBinOp "==" (EVar "built") (EVar "wanted"))) (ELit LUnit) (EMatch (ETuple (EVar "name") (EVar "built")) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PAs "ctor" (PCon "Ident" PWild PWild (PVar "other"))))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TVariantUpdateBase")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "variantUpdateOtherCtorMsg") (EVar "x")) (EVar "cname")) (EVar "other")) (EApp (EVar "identModule") (EVar "ctor"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TVariantUpdateBase")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "variantUpdateBaseMsg") (EVar "name")) (EVar "cname")) (EApp (EApp (EVar "optionOr") (EVar "cname")) (EApp (EVar "headTyconNameMono") (EVar "result")))) (EVar "ctors"))) (EApp (EApp (EApp (EVar "variantUpdateBaseHelp") (EVar "name")) (EVar "cname")) (EApp (EVar "firstFieldName") (EVar "fields")))) (EVar "None")))))))) (arm PWild () (ELit LUnit))))))))
+(DTypeSig false "builtCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Ident")))))
+(DFunDef false "builtCtor" ((PVar "env") (PCon "ERef" (PVar "x") (PCon "Local" (PVar "binder")))) (EMatch (EApp (EApp (EVar "lookupBuiltBy") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PTuple (PVar "bound") (PVar "ctor"))) ((GBool (EBinOp "==" (EVar "bound") (EVar "binder")))) (EApp (EVar "Some") (EVar "ctor"))) (arm PWild () (EVar "None"))))
+(DFunDef false "builtCtor" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "lookupBuiltBy") (EVar "env")) (EVar "x"))))
+(DFunDef false "builtCtor" (PWild PWild) (EVar "None"))
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "fieldOwnerDeclares") (EVar "mctx")) (EVar "fname"))) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")))))))
 (DTypeSig false "fieldOwnerDeclares" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -1638,15 +1704,15 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identityName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -1719,6 +1785,12 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "pushCtorFieldConflict" ((PVar "mctx") (PVar "fname") (PVar "tname") (PCon "CtorTypesDiffer" (PVar "a") (PVar "ta") (PVar "b") (PVar "tb"))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TFieldTypeDiffers")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fieldTypeDiffersMsg") (EVar "fname")) (EVar "tname")) (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tb"))))
 (DTypeSig true "recordUpdateWellTyped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "recordUpdateWellTyped" ((PVar "mctx") (PVar "bt") (PVar "rname") (PVar "ri") (PVar "fn")) (EMatch (EApp (EVar "headTyconMono") (EVar "bt")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EIf (EBinOp "==" (EApp (EVar "Some") (EVar "hk")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUpdateMultiCtor")) (EApp (EApp (EApp (EApp (EApp (EVar "updateMultiCtorMsg") (EVar "fn")) (EApp (EApp (EVar "optionOr") (EVar "rname")) (EApp (EVar "headTyconNameMono") (EVar "bt")))) (EVar "rname")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "fn")))) (EApp (EVar "recordFieldNames") (EVar "ri")))) (EVar "ctors")))) (arm PWild () (ELit LUnit))) (ELit LUnit)))))
+(DTypeSig true "variantUpdateBase" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit"))))))))))
+(DFunDef false "variantUpdateBase" ((PVar "env") (PVar "loc") (PVar "name") (PVar "cname") (PVar "origin") (PVar "ri") (PVar "base") (PVar "fields")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "result") (EApp (EVar "recordResultMono") (EVar "ri"))) (DoExpr (EMatch (EApp (EVar "headTyconMono") (EVar "result")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "built") (EApp (EApp (EVar "builtCtor") (EVar "env")) (EApp (EVar "stripLocE") (EVar "base")))) (DoLet false false (PVar "wanted") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "cname"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "wanted")) (EBinOp "==" (EVar "built") (EVar "wanted"))) (ELit LUnit) (EMatch (ETuple (EVar "name") (EVar "built")) (arm (PTuple (PCon "Some" (PVar "x")) (PCon "Some" (PAs "ctor" (PCon "Ident" PWild PWild (PVar "other"))))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TVariantUpdateBase")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "variantUpdateOtherCtorMsg") (EVar "x")) (EVar "cname")) (EVar "other")) (EApp (EVar "identModule") (EVar "ctor"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TVariantUpdateBase")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "variantUpdateBaseMsg") (EVar "name")) (EVar "cname")) (EApp (EApp (EVar "optionOr") (EVar "cname")) (EApp (EVar "headTyconNameMono") (EVar "result")))) (EVar "ctors"))) (EApp (EApp (EApp (EVar "variantUpdateBaseHelp") (EVar "name")) (EVar "cname")) (EApp (EVar "firstFieldName") (EVar "fields")))) (EVar "None")))))))) (arm PWild () (ELit LUnit))))))))
+(DTypeSig false "builtCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Ident")))))
+(DFunDef false "builtCtor" ((PVar "env") (PCon "ERef" (PVar "x") (PCon "Local" (PVar "binder")))) (EMatch (EApp (EApp (EVar "lookupBuiltBy") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PTuple (PVar "bound") (PVar "ctor"))) ((GBool (EBinOp "==" (EVar "bound") (EVar "binder")))) (EApp (EVar "Some") (EVar "ctor"))) (arm PWild () (EVar "None"))))
+(DFunDef false "builtCtor" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "lookupBuiltBy") (EVar "env")) (EVar "x"))))
+(DFunDef false "builtCtor" (PWild PWild) (EVar "None"))
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "fieldOwnerDeclares") (EVar "mctx")) (EVar "fname"))) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")))))))
 (DTypeSig false "fieldOwnerDeclares" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))

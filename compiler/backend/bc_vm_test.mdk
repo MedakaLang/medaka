@@ -1649,7 +1649,9 @@ userConstructorSuite dir = expectAll [
     dir
     """
       data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
-      bump e = Click { e | ex = 20 }
+      bump e = match e
+        click@(Click { ... }) => Click { click | ex = 20 }
+        other => other
       main = match bump (Click { ex = 0, ey = 22 })
         Click { ex = x, ey = y } => x + y
         Scroll { dx = x, dy = y } => x + y
@@ -1680,23 +1682,6 @@ userConstructorSuite dir = expectAll [
       """
     42
     8,
-  match (runSource
-    dir
-    """
-      data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
-      bump e = Click { e | ex = 20 }
-      main = match bump (Scroll { dx = 0, dy = 22 })
-        Click { ex = x, ey = y } => x + y
-        Scroll { dx = x, dy = y } => x + y
-      """)
-    Ok (status, _, err) => expectAll [
-      expectEqual 1 status,
-      expectTrue
-        (contains
-          "runtime error [E-VARIANT-UPDATE]: variant update expects a value built by constructor Click"
-          err),
-    ]
-    Err e => fail e,
   checkBoundedSourceWith
     []
     dir

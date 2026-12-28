@@ -46,7 +46,9 @@ main =
   let a2 = { a | r = bump "u.r" 30, p = bump "u.p" 10 }
   let b2 = { b | p = bump "u2.p" 77 }
   let e = Click { ex = 1, ey = 2, ez = 3 }
-  let e2 = Click { e | ez = bump "v.ez" 9, ex = bump "v.ex" 8 }
+  let e2 = match e
+    c@(Click { ... }) => Click { c | ez = bump "v.ez" 9, ex = bump "v.ex" 8 }
+    other => other
   let a3 = { pass "base" a | q = bump "w.q" 5, p = bump "w.p" 4 }
   println a2.p
   println a2.q

@@ -12,6 +12,7 @@ argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 armIsUnguarded : List Guard -> Bool
 armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> Pat -> Bool
 armsOracle : ModuleCtx -> List Arm -> Oracle
+baseName : Expr -> Option String
 beginsWithSpan : Option Loc -> Loc -> Bool
 binderMarker : String
 binderPlace : List Arm -> Option Loc
@@ -227,4 +228,5 @@ unopSpanLoc : Loc -> Expr -> Option Loc
 valueSpanLoc : Expr -> Option Loc
 wideFitsI64 : Int -> Int -> Bool -> Bool
 wordOperatorOf : Expr -> Option String
+writtenName : String -> Option String
 writtenPredicates : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List PredicateSlot
