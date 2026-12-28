@@ -1,0 +1,14 @@
+#!/bin/sh
+# run.sh TAG ARGS...: run the prototype compiler, capped. RGN_ENV holds extra
+# environment ("MEDAKA_RGN=0 ..."). Writes rgn/TAG.{out,err,time}.
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad
+W="$S/wt-rgn"
+D="$S/rgn"
+TAG=$1; shift
+cd "$W" || exit 2
+env MEDAKA_ROOT="$W" MEDAKA_NO_CHECK_STORE=1 MEDAKA_NO_RUN_CACHE=1 ${RGN_ENV:-} \
+  systemd-run --quiet --scope -p MemoryMax="${RGN_MEM:-8G}" -p MemorySwapMax=0 \
+  timeout "${RGN_TIMEOUT:-1200}" nice /usr/bin/time -v -o "$D/$TAG.time" "${BIN:-$W/medaka}" "$@" \
+  > "$D/$TAG.out" 2> "$D/$TAG.err"
+echo "$TAG exit=$? stdout=$(sha256sum < "$D/$TAG.out" | cut -c1-10) stderr-lines=$(wc -l < "$D/$TAG.err")"
+grep -E "User time|System time|Elapsed|Maximum resident" "$D/$TAG.time" | tr -s ' \t' ' ' | paste -sd';'

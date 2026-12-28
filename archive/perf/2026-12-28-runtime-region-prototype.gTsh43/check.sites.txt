@@ -1,0 +1,4 @@
+rgn-site 1: regions 520, arena bytes 1580173488 (largest 69630488), copied out 116540376, close 0.449 s
+rgn-site 2: regions 520, arena bytes 581122872 (largest 12112184), copied out 31211016, close 0.070 s
+rgn-site 4: regions 479, arena bytes 4821606360 (largest 185422720), copied out 385000960, close 1.861 s
+rgn-stats: regions 1519 (skipped 0, unwound 0), arena bytes 6982902720 (largest 185422720), copied out 17926311 cells 532752352 bytes (532752352 to the heap), listed: stores 92796 notes 14059 runtime cells 4268576 (123708736 bytes), words fixed 22717447, not cells 0, unknown listed 0, barrier: stores 9157279 notes 70139, close 2.380 s

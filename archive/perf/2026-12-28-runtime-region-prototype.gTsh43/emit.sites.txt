@@ -1,0 +1,13 @@
+rgn-site 1: regions 520, arena bytes 1680531544 (largest 69629696), copied out 122569760, close 0.350 s
+rgn-site 2: regions 520, arena bytes 599958016 (largest 12112184), copied out 32183256, close 0.063 s
+rgn-site 3: regions 520, arena bytes 302500112 (largest 14358680), copied out 56217896, close 0.089 s
+rgn-site 4: regions 521, arena bytes 5233976248 (largest 185249544), copied out 418507600, close 1.788 s
+rgn-site 5: regions 30, arena bytes 5474050232 (largest 971515824), copied out 1110966624, close 3.794 s
+rgn-site 6: regions 1, arena bytes 1890194104 (largest 1890194104), copied out 528530336, close 1.539 s
+rgn-site 7: regions 1, arena bytes 156182720 (largest 156182720), copied out 4349552, close 0.012 s
+rgn-site 8: regions 34112, arena bytes 1886056808 (largest 8622744), copied out 371522880, close 2.768 s
+rgn-site 9: regions 1, arena bytes 330818256 (largest 330818256), copied out 58353800, close 0.133 s
+rgn-site 10: regions 1, arena bytes 1015793864 (largest 1015793864), copied out 0, close 0.031 s
+rgn-site 11: regions 1, arena bytes 962425208 (largest 962425208), copied out 13852456, close 0.157 s
+rgn-site 12: regions 1, arena bytes 374220344 (largest 374220344), copied out 24966200, close 0.111 s
+rgn-stats: regions 36229 (skipped 0, unwound 0), arena bytes 19906707456 (largest 1890194104), copied out 97962374 cells 2742020360 bytes (1631053736 to the heap), listed: stores 333169 notes 17770 runtime cells 15144277 (390428360 bytes), words fixed 112297846, not cells 0, unknown listed 0, barrier: stores 21131560 notes 109397, close 10.837 s

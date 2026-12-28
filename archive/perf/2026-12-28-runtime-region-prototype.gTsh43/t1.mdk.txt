@@ -1,0 +1,152 @@
+import list.{range}
+import map as M
+import hash_map as H
+import string as S
+import array as A
+
+withRegion : (Unit -> a) -> a
+withRegion f =
+  let opened = regionEnter 0
+  if opened == 0 then regionLeave (f ()) else regionLeave (f ())
+
+data Tree
+  = Leaf
+  | Node Tree Int Tree
+
+build : Int -> Int -> Tree
+build lo hi =
+  if lo > hi then Leaf
+  else
+    let mid = (lo + hi) / 2
+    Node (build lo (mid - 1)) mid (build (mid + 1) hi)
+
+total : Tree -> Int
+total Leaf = 0
+total (Node l v r) = total l + v + total r
+
+-- 1. everything dies: only an Int leaves.
+dies n = withRegion (_ => total (build 1 n))
+
+-- 2. the whole structure leaves.
+leaves n = withRegion (_ => build 1 n)
+
+-- 3. part leaves: a big temporary, a small result that shares cells.
+part n =
+  let body _ =
+    let t = build 1 n
+    match t
+      Node l v _ => (l, l, v)
+      Leaf => (Leaf, Leaf, 0)
+  withRegion body
+
+-- 4. a Ref made before the region is written inside it.
+outerRef n =
+  let cell = Ref []
+  let body _ =
+    let xs = map (x => x * 2) (range 1 n)
+    cell := xs
+    sum xs
+  let s = withRegion body
+  (s, sum !cell)
+
+-- 5. a Ref made inside leaves twice: both names must be the one cell.
+sharedRef u =
+  let body _ =
+    let r = Ref [1, 2, 3]
+    (r, r)
+  let (a, b) = withRegion body
+  a := [10, 20]
+  sum !b
+
+-- 6. a closure leaves, holding region cells.
+closure n =
+  let body _ =
+    let xs = range 1 n
+    let m = M.fromList (map (x => (x, x * x)) xs)
+    k => M.getOr 0 k m + sum xs
+  let f = withRegion body
+  f 7
+
+-- 7. strings and floats inside region cells.
+texts n =
+  let ws =
+    withRegion
+      (_ => map (i => ("w" ++ intToString i, intToFloat i * 1.5)) (range 1 n))
+  fold (acc (w, x) => acc + S.length w + floatToInt x) 0 ws
+
+-- 8. nested regions, the inner result kept by the outer, then dropped or kept.
+firstOr : List Tree -> Tree
+firstOr (p :: _) = p
+firstOr [] = Leaf
+
+nested n =
+  let body _ =
+    let parts = map (i => withRegion (_ => build 1 (i * 10))) (range 1 n)
+    let keep = map total parts
+    (sum keep, firstOr parts)
+  withRegion body
+
+-- 9. an outer mutable table filled from inside regions, one per insert.
+table n =
+  let h = H.new ()
+  let put i _ =
+    let key = "k" ++ intToString i
+    let val = map (x => x + i) (range 1 5)
+    H.insertInPlace key val h
+  let go i =
+    if i > n then ()
+    else
+      withRegion (put i)
+      go (i + 1)
+  go 1
+  let get i = match H.get ("k" ++ intToString i) h
+    Some v => sum v
+    None => -1
+  (H.size h, get 1, get n, get (n / 2))
+
+-- 10. an outer array written inside a region, an array made inside that leaves.
+arrays n =
+  let outer = A.make n []
+  let body _ =
+    let made = A.make n 0
+    let fill i =
+      if i >= n then ()
+      else
+        A.setInPlace i (i * 3) made
+        A.setInPlace i (range 1 (i % 7)) outer
+        fill (i + 1)
+    fill 0
+    made
+  let inner = withRegion body
+  let s1 = fold (acc i => acc + optOr 0 (A.get i inner)) 0 (range 0 (n - 1))
+  let s2 = fold (acc i => acc + sum (optOr [] (A.get i outer))) 0 (range 0 (n - 1))
+  (s1, s2)
+
+-- 11. deeper than the runtime's limit of open regions.
+deep : Int -> Int
+deep d = if d == 0 then sum (range 1 100) else withRegion (_ => 1 + deep (d - 1))
+
+-- 12. many short regions in a row reuse the arena.
+churn n = fold (acc i => acc + dies (i % 50 + 1)) 0 (range 1 n)
+
+main =
+  println (dies 2000)
+  println (total (leaves 2000))
+  let (a, b, v) = part 5000
+  println (total a + total b + v)
+  println (outerRef 3000)
+  println (sharedRef ())
+  println (closure 500)
+  println (texts 2000)
+  let (s, p) = nested 60
+  println (s + total p)
+  println (table 4000)
+  println (arrays 3000)
+  println (deep 40)
+  println (churn 20000)
+  println (total (leaves 200000))
+  println (outerRef 300000)
+
+optOr : a -> Option a -> a
+optOr d None = d
+optOr _ (Some x) = x

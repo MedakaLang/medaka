@@ -1,0 +1,33 @@
+#!/bin/sh
+# measure.sh WORKLOAD ROUNDS: the baseline tree, then the prototype with regions
+# off/on, each with generational mode off and at 64 MiB, interleaved.
+# One line a run in rgn/measure.WORKLOAD.tsv: config round user sys wall_s rss_kb sha rc.
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad
+D="$S/rgn"
+WL=$1; ROUNDS=${2:-3}
+OUT="$D/measure.$WL.tsv"
+: > "$OUT"
+case "$WL" in
+  check) ARGS="check compiler/driver/medaka_cli.mdk"; EXTRA="" ;;
+  emit) ARGS="stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib"; EXTRA="MEDAKA_EMITTER_MODE=1" ;;
+  *) echo "unknown workload"; exit 2 ;;
+esac
+CFGS=${CFGS:-"base:wt-base:MEDAKA_RGN=0 off:wt-rgn:MEDAKA_RGN=0 on:wt-rgn:MEDAKA_RGN=1 base-gen:wt-base:MEDAKA_GC_GENERATIONAL=64 off-gen:wt-rgn:MEDAKA_RGN=0+MEDAKA_GC_GENERATIONAL=64 on-gen:wt-rgn:MEDAKA_RGN=1+MEDAKA_GC_GENERATIONAL=64"}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  for cfg in $CFGS; do
+    name=${cfg%%:*}; rest=${cfg#*:}; tree=${rest%%:*}; envs=$(echo "${rest#*:}" | tr '+' ' ')
+    W="$S/$tree"
+    cd "$W" || exit 2
+    env MEDAKA_ROOT="$W" MEDAKA_NO_CHECK_STORE=1 $EXTRA $envs \
+      systemd-run --quiet --scope -p MemoryMax="${RGN_MEM:-10G}" -p MemorySwapMax=0 \
+      timeout 1800 nice /usr/bin/time -f "%U\t%S\t%e\t%M" -o "$D/m.time" "$W/medaka" $ARGS > "$D/m.out" 2> "$D/m.err"
+    rc=$?
+    sha=$(sha256sum < "$D/m.out" | cut -c1-10)
+    printf '%s\t%s\t%s\t%s\trc=%s\n' "$name" "$r" "$(tail -1 "$D/m.time")" "$sha" "$rc" >> "$OUT"
+    : > "$D/m.out"
+  done
+  r=$((r + 1))
+done
+awk -F'\t' '{cpu=$3+$4; k=$1; n[k]++; if(!(k in mn)||cpu<mn[k]){mn[k]=cpu} s[k]+=cpu; if(!(k in w)||$5<w[k])w[k]=$5; if($6>rss[k])rss[k]=$6; if(!(k in sha))sha[k]=$7; else if(sha[k]!=$7)sha[k]=sha[k] "/" $7; if($8!="rc=0")bad[k]=bad[k] " " $8}
+  END{for(k in n) printf "%-9s runs %d  cpu-s min %6.2f mean %6.2f  wall min %6.2f  rss max %5.0f MiB  out %s%s\n", k, n[k], mn[k], s[k]/n[k], w[k], rss[k]/1024, sha[k], bad[k]}' "$OUT" | sort
