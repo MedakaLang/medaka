@@ -6,7 +6,8 @@
 **Sources:** compiler IR of main `6602904113535b0d9d127db83ceb04755e1a4e35` (2026-12-23) with the
 shadow counts and frame hooks of local branch `proto/frame-lifetime`
 (`8214dc739d2389666508b38a8f5f5abf97f262b8`); the census is one commit on it, local branch
-`proto/region-extent` (`901cbed755`), `runtime/medaka_shadow_rc.c` only.
+`proto/region-extent` (`901cbed755`, and `62e182e56d` for the table by allocating
+function), `runtime/medaka_shadow_rc.c` only.
 **Related work:** the frame-lifetime report of 2026-12-25 ("how many cells die before the
 function that allocated them returns") and the nursery screen of the same day, both on
 branch `perf/frame-lifetime-record` and not on main. This census reuses their harness.
@@ -118,12 +119,44 @@ pass over the whole program).
 A function is a poor region when its result is most of what it builds: `lexSource`
 would copy 47.9% of its arena, `emitFns` 42.2%.
 
+### By allocating function (`check`)
+
+A rule in types must name, per function, where its result is allocated. 3,672
+functions allocate. Cells that are not mutable and were never held by a mutable
+cell:
+
+| Die | Share of all bytes |
+|---|---:|
+| in the allocating activation | 18.6% (before what LLVM deletes) |
+| one frame up | 33.3% |
+| two or three frames up | 22.3% |
+| four or more frames up | 11.7% |
+| mutable, held by a mutable cell, or never freed | 14.2% |
+
+The 67.2% that die in a caller are allocated by few functions: half by 39, 80% by
+197, 90% by 374, 95% by 560. By kind of function: 38.4% of all bytes from the
+compiler's top-level functions, 14.5% from local helpers and lambdas, 14.3% from
+the library.
+
+Most of these functions are uniform. 2,056 functions give at least 95% of what they
+allocate to a caller that drops it, and they carry 42.8% of all bytes; 145 more give
+80 to 95% (6.1%). 457 functions give 50 to 80% and carry 16.2%: their result is
+dropped by some callers and kept by others. The balancing functions of `map`
+(`balanceL`, `balanceR`, `singleton`, `bin`, `buildRange`) allocate 9.9% of all
+bytes, about a fifth of it kept or held by a mutable cell and most of the rest dying
+two or more frames up.
+
+The count is of allocating functions. A function that only passes such a result up,
+and one that takes it as an argument, is not counted.
+
 ## Evidence and validation
 
 - [`check.summary.txt`](check.summary.txt), [`emit.summary.txt`](emit.summary.txt): every
   table, with the hosts and the candidate functions by name.
 - [`check-4.set.txt`](check-4.set.txt), [`check-9.set.txt`](check-9.set.txt),
   [`emit-12.set.txt`](emit-12.set.txt): the written sets, by arena size.
+- [`check.alloc.txt`](check.alloc.txt): the table by allocating function, with the top
+  functions by name; [`alloc.mdk.txt`](alloc.mdk.txt) prints it.
 - [`summ.mdk.txt`](summ.mdk.txt), [`ids.mdk.txt`](ids.mdk.txt): the summarizer and the
   name lookup. [`link.sh.txt`](link.sh.txt), [`run.sh.txt`](run.sh.txt): how the binary
   was linked and run.

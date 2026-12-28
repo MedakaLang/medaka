@@ -1,0 +1,148 @@
+-- Summarize the `ext.alloc` rows of a region-extent census: for each allocating
+-- function, the bytes that die in its own activation, in a caller's, or are kept.
+--
+--   ./medaka run --policy scripts/agent/read.toml alloc.mdk EXT REP NAMES [TOP]
+--
+-- "plain" = not a mutable cell and never held by one.
+
+import float.{toFixed}
+import fs.{readLines}
+import hex.{decodeString}
+import int.{groupThousands, toFloat}
+import io.{eprintln}
+import list.{Down(..), sortOn, take}
+import map as Map
+import regex as R
+import string.{contains, join, padLeft, split, startsWith, words}
+
+num s = optionOr 0 (Int.parse s)
+
+load path =
+  match readLines path
+    Ok ls => map words ls
+    Err e =>
+      eprintln "cannot read \{path}: \{display e}"
+      exit 2
+
+pct part whole = if whole == 0 then "-" else toFixed 1 (100.0 * toFloat part / toFloat whole)
+
+mib n = toFixed 1 (toFloat n / 1048576.0)
+
+cell w s = padLeft w ' ' s
+
+demangle modRe sym =
+  let parts = map (p => resultOr p (decodeString p)) (split "." sym)
+  let shown = join "." (filter (p => p /= "@mdk" && p /= "user") parts)
+  R.replaceAllWith
+    modRe
+    (m => match decodeString (String.sliceClamped 1 (String.length m.text - 2) m.text)
+      Ok name => name ++ "."
+      Err _ => m.text)
+    shown
+
+sumOn f xs = fold (acc x => acc + f x) 0 xs
+
+compilerDirs =
+  ["types.", "frontend.", "ir.", "backend.", "driver.", "tools.", "support.", "entries.", "eval."]
+
+-- What kind of function a decoded name is.
+kindOf name =
+  if startsWith "nativebridge" name || startsWith "vectorcall" name || startsWith "program_main" name then
+    "bridge"
+  else if contains "$lb" name || startsWith "go$" name || contains "$worker$" name || contains "gen.lambda" name || contains "$static$" name || contains "$$" name then
+    "local helper or lambda"
+  else if any (d => startsWith d name) compilerDirs || startsWith "impl.zZ" name then
+    "compiler top-level"
+  else
+    "library"
+
+main =
+  match args ()
+    ext :: rep :: names :: rest => report ext rep names (optionOr 40 (flatMap Int.parse (List.head rest)))
+    _ =>
+      eprintln "usage: alloc.mdk EXT REP NAMES [TOP]"
+      exit 2
+
+report extPath repPath namesPath top =
+  let rows = load extPath
+  let repRows = load repPath
+  let repVal key = sumOn (r => match r
+    [k, v] => if k == key then num v else 0
+    _ => 0) repRows
+  let bornBytes = repVal "born.bytes.fields" + repVal "born.bytes.atomic"
+  let modRe = R.compileOrPanic r"m(?:[0-9a-f][0-9a-f])+__"
+  let nameOf =
+    let table = Map.fromList (flatMap (r => match r
+      [id, sym] => [(num id, sym)]
+      _ => []) (load namesPath))
+    id => demangle modRe (Map.getOr "?" id table)
+  let bornOf = Map.fromList (flatMap (r => match r
+    "ext.fn" :: id :: _ :: bytes :: _ => [(num id, num bytes)]
+    _ => []) rows)
+  -- (id, own, one, mid, far, held, born): plain bytes that die 0, 1, 2-3, 4+
+  -- frames up; held = mutable or held by a mutable cell, or never freed.
+  let fns = flatMap (r => match r
+    ["ext.alloc", id, p0, p1, p2, p3, p4, m0, m1, m2, m3, m4] =>
+      let died = num p0 + num p1 + num p2 + num p3 + num p4 + num m0 + num m1 + num m2 + num m3 + num m4
+      let born = max died (Map.getOr 0 (num id) bornOf)
+      [(num id, num p0, num p1, num p2 + num p3, num p4, born - (num p0 + num p1 + num p2 + num p3 + num p4), born)]
+    _ => []) rows
+  let own = sumOn ((_, a, _, _, _, _, _) => a) fns
+  let one = sumOn ((_, _, a, _, _, _, _) => a) fns
+  let mid = sumOn ((_, _, _, a, _, _, _) => a) fns
+  let far = sumOn ((_, _, _, _, a, _, _) => a) fns
+  let held = sumOn ((_, _, _, _, _, a, _) => a) fns
+  let up (_, _, a, b, c, _, _) = a + b + c
+  let upAll = one + mid + far
+  println "== by allocating function (% of all bytes born, \{mib bornBytes} MiB)"
+  println "functions that allocate: \{groupThousands (length fns)}"
+  println "plain, die in the allocating activation   \{pct own bornBytes}"
+  println "plain, die one frame up                   \{pct one bornBytes}"
+  println "plain, die 2-3 frames up                  \{pct mid bornBytes}"
+  println "plain, die 4+ frames up                   \{pct far bornBytes}"
+  println "mutable, held by a mutable cell, or kept  \{pct held bornBytes}"
+  println ""
+  println "== how many functions allocate the bytes that die in a caller (\{pct upAll bornBytes}% of born)"
+  let ranked = sortOn (f => Down (up f)) fns
+  let cover share =
+    let want = upAll * share / 100
+    let go acc n rest = match rest
+      [] => n
+      f :: more => if acc >= want then n else go (acc + up f) (n + 1) more
+    go 0 0 ranked
+  each (s => println "\{cell 3 (display s)}% of them: \{groupThousands (cover s)} functions") [50, 80, 90, 95, 99]
+  println ""
+  println "== the same bytes by what the allocating function is"
+  let kinds = ["compiler top-level", "local helper or lambda", "library", "bridge"]
+  each
+    (k =>
+      let mine = filter (f => kindOf (nameOf (fst7 f)) == k) fns
+      println
+        "\{cell 24 k}  \{cell 6 (groupThousands (length mine))} fns  die in a caller \{cell 5 (pct (sumOn up mine) bornBytes)}  own \{cell 5 (pct (sumOn ((_, a, _, _, _, _, _) => a) mine) bornBytes)}  held \{cell 5 (pct (sumOn ((_, _, _, _, _, a, _) => a) mine) bornBytes)}")
+    kinds
+  println ""
+  println "== the same bytes by how uniform the allocating function is"
+  println "share of a function's bytes that die in a caller (plain) | functions | % of born that dies in a caller"
+  let bucket lo hi =
+    let mine = filter ((f) => let (_, _, _, _, _, _, b) = f in b > 0 && up f * 100 >= lo * b && up f * 100 < hi * b) fns
+    println "\{cell 4 (display lo)}-\{cell 3 (display hi)}%  \{cell 7 (groupThousands (length mine))}  \{cell 6 (pct (sumOn up mine) bornBytes)}"
+  each ((lo, hi) => bucket lo hi) [(95, 101), (80, 95), (50, 80), (20, 50), (0, 20)]
+  println ""
+  println "== top allocating functions by bytes that die in a caller"
+  println "  born MiB  %born   own%   1up%  2-3up%   4+up%  held%  kind / function"
+  each
+    (f =>
+      let (id, a, b, c, d, h, born) = f
+      println
+        (cell 10 (mib born)
+          ++ cell 7 (pct born bornBytes)
+          ++ cell 7 (pct a born)
+          ++ cell 7 (pct b born)
+          ++ cell 8 (pct c born)
+          ++ cell 8 (pct d born)
+          ++ cell 7 (pct h born)
+          ++ "  "
+          ++ nameOf id))
+    (take top ranked)
+
+fst7 (a, _, _, _, _, _, _) = a

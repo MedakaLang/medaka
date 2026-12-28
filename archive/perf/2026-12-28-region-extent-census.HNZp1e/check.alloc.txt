@@ -1,0 +1,76 @@
+== by allocating function (% of all bytes born, 11247.4 MiB)
+functions that allocate: 3,672
+plain, die in the allocating activation   18.6
+plain, die one frame up                   33.3
+plain, die 2-3 frames up                  22.3
+plain, die 4+ frames up                   11.7
+mutable, held by a mutable cell, or kept  14.2
+
+== how many functions allocate the bytes that die in a caller (67.2% of born)
+ 50% of them: 39 functions
+ 80% of them: 197 functions
+ 90% of them: 374 functions
+ 95% of them: 560 functions
+ 99% of them: 994 functions
+
+== the same bytes by what the allocating function is
+      compiler top-level   2,220 fns  die in a caller  38.4  own  17.2  held   9.1
+  local helper or lambda   1,232 fns  die in a caller  14.5  own   1.2  held   1.9
+                 library     220 fns  die in a caller  14.3  own   0.2  held   3.1
+                  bridge       0 fns  die in a caller   0.0  own   0.0  held   0.0
+
+== the same bytes by how uniform the allocating function is
+share of a function's bytes that die in a caller (plain) | functions | % of born that dies in a caller
+  95-101%    2,056    42.8
+  80- 95%      145     6.1
+  50- 80%      457    16.2
+  20- 50%      253     1.9
+   0- 20%      761     0.3
+
+== top allocating functions by bytes that die in a caller
+  born MiB  %born   own%   1up%  2-3up%   4+up%  held%  kind / function
+     357.5    3.2    0.0    1.6    31.7    46.3   20.3  map.balanceR
+     305.9    2.7    0.0    1.3    29.4    48.6   20.7  map.balanceL
+     228.6    2.0    0.0   31.0    67.5     1.4    0.2  gen.lambda.impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0
+     205.8    1.8    0.0   48.0    32.6    18.7    0.7  frontend.ast.tabKeyOf
+     166.0    1.5    0.0   91.2     8.0     0.0    0.8  types.tc_state.envAt
+     188.3    1.7    0.0    1.7    39.8    40.2   18.3  map.singleton
+     248.2    2.2   45.2   54.8     0.0     0.0    0.0  support.util.lenKey
+     122.3    1.1    0.0   67.6    30.6     1.9    0.0  $specialize$12:map.get17:core::Ord|String|19:16:core::Eq|String|
+     116.3    1.0    0.0  100.0     0.0     0.0    0.0  types.effect_rows.rowFlatGo
+     144.9    1.3    0.0    0.5    18.2    59.7   21.5  map.bin
+     146.6    1.3    0.0    0.0    71.9     0.0   28.1  frontend.lexer.lexSource
+     109.1    1.0    0.0   42.1    35.4    11.2   11.3  types.tc_solve.walkDispatch
+      98.5    0.9    0.0   41.0    45.0     4.5    9.5  list.reverseOnto
+      89.0    0.8    0.0  100.0     0.0     0.0    0.0  types.effect_rows.rowFlat
+      84.9    0.8    0.0   21.4    78.6     0.0    0.0  $worker$frontend.parse_engine.expectTok
+     114.9    1.0    0.0    0.0     3.5    70.3   26.2  map.buildRange
+      80.8    0.7    0.0   88.5    10.8     0.0    0.7  $static$ee9941c24c8b866c$map
+     104.3    0.9    0.0   16.5    59.0     0.0   24.5  revOnto$$7$lb$fcfa3cc08
+     130.8    1.2   40.0   58.4     0.0     0.6    1.0  types.repr.tupleHeadTagTc
+      76.3    0.7    0.0   57.0    42.9     0.0    0.0  types.registry.regKeyOfTab
+      75.0    0.7    0.0    0.1     2.1    97.8    0.0  types.tc_env.funDefs
+      73.5    0.7    0.0   54.1     0.0    43.2    2.7  frontend.ast.mapTyInExpr
+      98.5    0.9    0.0   25.5    24.0    21.9   28.5  impl.List.map
+     122.6    1.1    3.2    1.2     0.8    54.3   40.4  frontend.ast_walk.mapChildExprs
+      68.1    0.6    0.0   86.2    13.8     0.0    0.0  types.tc_mono.tyAppSpineOnto
+      67.5    0.6    0.0  100.0     0.0     0.0    0.0  tailapply.3
+      63.6    0.6    0.0    9.1    90.8     0.0    0.1  frontend.ast_walk.childExprs
+      62.9    0.6    0.0   54.4    45.6     0.0    0.0  frontend.parse_engine.failP
+      62.9    0.6    0.0   44.5    48.1     7.2    0.1  $worker$frontend.parse_engine.failP
+      62.0    0.6    0.0   48.2    51.6     0.0    0.2  list.zip
+      58.7    0.5    0.0  100.0     0.0     0.0    0.0  frontend.ast.identOriginOf
+     115.9    1.0    0.0   50.4     0.0     0.0   49.6  support.ordmap.unitPairs
+      56.2    0.5    0.0    0.0   100.0     0.0    0.0  frontend.lex_scan.scan
+      81.0    0.7   32.1    0.0    67.9     0.0    0.0  frontend.lex_layout.layoutWith
+      55.0    0.5    0.0    0.0   100.0     0.0    0.0  gen.lambda.module.66726f6e74656e642e6c65785f6c61796f7574..8
+      54.9    0.5    0.0  100.0     0.0     0.0    0.0  frontend.lex_layout.filterWith
+      54.9    0.5    0.0   99.2     0.0     0.0    0.8  types.effect_authority.collect
+      51.2    0.5    0.0    0.2     4.3    95.5    0.0  map.entriesOnto
+      46.7    0.4    0.0  100.0     0.0     0.0    0.0  types.tc_scope.memberSuffix
+      44.1    0.4    0.0  100.0     0.0     0.0    0.0  types.registry.tabKeys
+      44.3    0.4    0.0   33.3    64.8     1.0    0.9  types.tc_solve.collectByParamGo
+      43.2    0.4    0.0    0.0   100.0     0.0    0.0  types.registry.identKey
+      43.1    0.4    0.0   70.1    29.9     0.0    0.0  frontend.parse_engine.emit
+      40.4    0.4    0.0   79.8    18.5     1.4    0.4  go$string$16$lb$inl7
+      38.3    0.3    0.0  100.0     0.0     0.0    0.0  go$frontend.parse_engine$0$lb
