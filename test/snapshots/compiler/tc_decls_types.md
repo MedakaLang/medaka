@@ -1,5 +1,5 @@
 # META
-source_lines=4056
+source_lines=4071
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -2024,21 +2024,36 @@ refuseImplHeadRows mctx near tys =
   each (refuseHeadRow mctx "an impl's head" near) tys
 
 -- The same for each predicate of a context, and of the contexts a type is
--- written under.
-refusePredicateRows : ModuleCtx -> List Constraint -> Unit
-refusePredicateRows mctx cs =
-  each
-    (c =>
-      each
-        (refuseHeadRow mctx "a constraint's argument" c.constraintLoc)
-        c.constraintArgs)
-    cs
+-- written under.  A predicate's argument is a type that is written, so the
+-- rest of it is read as any is ([read], `readForReports` in the scope of the
+-- type the context is on): a row under its head, in an alias's argument or a
+-- type's, is refused there.
+refusePredicateRows : ModuleCtx -> (Ty -> Unit) -> List Constraint -> Unit
+refusePredicateRows mctx read cs = each (c => each (refuseArg c.constraintLoc) c.constraintArgs) cs
+  where
+    refuseArg near arg =
+      refuseHeadRow mctx "a constraint's argument" near arg
+      read arg
 
-refuseContextRows : ModuleCtx -> Ty -> Unit
-refuseContextRows mctx (TyConstrained cs under) =
-  refusePredicateRows mctx cs
-  refuseContextRows mctx under
-refuseContextRows _ _ = ()
+-- A written type read for its reports alone.  What a predicate asks for is
+-- read where its context is discharged, and an expression's annotation
+-- discharges none.
+-- PERF: nearly every predicate is over a bare variable, which reports nothing.
+readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
+readForReports _ _ _ (TyVar _) = ()
+readForReports mctx etbl tvs arg = reported (fromAstTypeE mctx etbl tvs arg)
+
+reported : Mono -> Unit
+reported _ = ()
+
+-- PERF: every written type passes here and few have a context, so the reader
+-- is built only under one.
+-- lint-disable-next-line rule-threaded-invariant
+refuseContextRows : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
+refuseContextRows mctx etbl tvs (TyConstrained cs under) =
+  refusePredicateRows mctx (readForReports mctx etbl tvs) cs
+  refuseContextRows mctx etbl tvs under
+refuseContextRows _ _ _ _ = ()
 
 -- The tail cell of a written row.  No names is a closed row; one name is that
 -- var's shared cell; several (#821) is their JOIN, so `<Stdout | e | e2>`
@@ -2073,7 +2088,7 @@ fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 export
 fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeE mctx etbl tvs written =
-  refuseContextRows mctx written
+  refuseContextRows mctx etbl tvs written
   let ty = underContext written
   match leadingRowE mctx etbl tvs ty
     Some (labels, tail, etbl2, tvs2, inner) =>
@@ -2140,7 +2155,7 @@ fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
   refuseStrayRow mctx (rowPlaceOf etbl ty) etbl labels tail
   fromAstPartE mctx etbl tvs t
 fromAstPartE mctx etbl tvs (TyConstrained cs t) =
-  refusePredicateRows mctx cs
+  refusePredicateRows mctx (readForReports mctx etbl tvs) cs
   fromAstPartE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
 -- type still elaborates so inference can continue.
@@ -4444,11 +4459,16 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "refuseHeadRow" ((PVar "mctx") (PVar "place") (PVar "near") (PVar "written")) (EBlock (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "emptySigVars")) (EListLit)) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl") PWild (PVar "inner"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "shownRow") (EVar "None")) (EVar "etbl")) (EVar "labels")) (EVar "tail")) (arm (PCon "ShownRow" (PList) (PList) PWild) () (ELit LUnit)) (arm (PVar "shown") () (EBlock (DoLet false false (PVar "at") (EMatch (EVar "ty") (arm (PCon "TyEffect" PWild PWild PWild) () (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "inner"))) (EApp (EApp (EVar "orElseLoc") (EVar "near")) (EApp (EVar "rowSiteOf") (EVar "ty"))))) (arm PWild () (EApp (EVar "firstTyLoc") (EVar "ty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EApp (EVar "orElseLoc") (EVar "at")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EApp (EApp (EVar "headRowMsg") (EVar "place")) (EVar "shown")))))))) (arm (PCon "None") () (ELit LUnit))))))
 (DTypeSig true "refuseImplHeadRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit")))))
 (DFunDef false "refuseImplHeadRows" ((PVar "mctx") (PVar "near") (PVar "tys")) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "an impl's head"))) (EVar "near"))) (EVar "tys")))
-(DTypeSig false "refusePredicateRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Unit"))))
-(DFunDef false "refusePredicateRows" ((PVar "mctx") (PVar "cs")) (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "a constraint's argument"))) (EFieldAccess (EVar "c") "constraintLoc"))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs")))
-(DTypeSig false "refuseContextRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
-(DFunDef false "refuseContextRows" ((PVar "mctx") (PCon "TyConstrained" (PVar "cs") (PVar "under"))) (EBlock (DoExpr (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "under")))))
-(DFunDef false "refuseContextRows" (PWild PWild) (ELit LUnit))
+(DTypeSig false "refusePredicateRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Ty") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Unit")))))
+(DFunDef false "refusePredicateRows" ((PVar "mctx") (PVar "read") (PVar "cs")) (ELetGroup ((lgb "refuseArg" (clause ((PVar "near") (PVar "arg")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "a constraint's argument"))) (EVar "near")) (EVar "arg"))) (DoExpr (EApp (EVar "read") (EVar "arg"))))))) (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EApp (EApp (EVar "each") (EApp (EVar "refuseArg") (EFieldAccess (EVar "c") "constraintLoc"))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs"))))
+(DTypeSig false "readForReports" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
+(DFunDef false "readForReports" (PWild PWild PWild (PCon "TyVar" PWild)) (ELit LUnit))
+(DFunDef false "readForReports" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "arg")) (EApp (EVar "reported") (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "arg"))))
+(DTypeSig false "reported" (TyFun (TyCon "Mono") (TyCon "Unit")))
+(DFunDef false "reported" (PWild) (ELit LUnit))
+(DTypeSig false "refuseContextRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
+(DFunDef false "refuseContextRows" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "under"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EApp (EApp (EApp (EVar "readForReports") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "under")))))
+(DFunDef false "refuseContextRows" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "tailCell" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "tailCell" ((PVar "_gctx") PWild (PList)) (EVar "None"))
 (DFunDef false "tailCell" ((PVar "_gctx") (PVar "etbl") (PList (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svRows")))
@@ -4459,7 +4479,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "fromAstType" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono")))))
 (DFunDef false "fromAstType" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "emptySigVars")) (EVar "tvs")) (EVar "ty")))
 (DTypeSig true "fromAstTypeE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
-(DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
+(DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
 (DTypeSig false "fromAstPartE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConLoc" (PVar "loc")) (rf "tyConOrigin" (PVar "o"))) false)) (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EBlock (DoLet false false (PVar "use") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "aliasUseOf") (EVar "mctx")) (EVar "etbl")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "n")) (EVar "loc")) (EListLit)) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "aliasPartE") (EVar "mctx")) (EVariantUpdate "SigVars" (EVar "etbl") ((fa "svAlias" (EApp (EVar "Some") (EVar "use")))))) (EVar "tvs")) (EVar "use")) (EVar "rhs"))))) (arm (PCon "Some" (PTuple (PVar "params") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EVar "mctx")) (EVar "TAliasArity")) (EApp (EApp (EApp (EVar "aliasArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EVar "tconFrom") (EVar "o")) (EVar "n"))))) (arm PWild () (EApp (EApp (EVar "tconFrom") (EVar "o")) (EVar "n")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "tvs")) (arm (PCon "Some" (PVar "t")) () (EVar "t")) (arm (PCon "None") () (EBlock (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "None")) (EApp (EVar "authorityAsTypeMsg") (EVar "n"))) (ELit LUnit))) (DoExpr (EApp (EVar "TRigid") (EVar "n")))))))
@@ -4468,7 +4488,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EApp (EApp (EVar "fromAstDomainE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "a"))) (DoLet false false (PTuple (PVar "row") (PVar "etbl2") (PVar "tvs2") (PVar "under")) (EApp (EApp (EApp (EApp (EVar "returnRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "TFun") (EVar "domain")) (EVar "row")) (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl2")) (EVar "tvs2")) (EVar "under"))))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "tupleMono") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "ts"))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PAs "ty" (PCon "TyEffect" (PVar "labels") (PVar "tail") (PVar "t")))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "refuseStrayRow") (EVar "mctx")) (EApp (EApp (EVar "rowPlaceOf") (EVar "etbl")) (EVar "ty"))) (EVar "etbl")) (EVar "labels")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
-(DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoExpr (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
+(DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EApp (EApp (EApp (EVar "readForReports") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "loc"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "refuseBoundOffText") (EVar "mctx")) (EVar "t")) (EVar "ps")) (EVar "loc")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "qualifyByTerms") (EVar "mctx")) (EVar "etbl")) (EVar "ps")) (EVar "loc")) (EVar "inner")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "_etbl") (PVar "_tvs") (PCon "TyRow" (PVar "labels") (PVar "tail") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EVar "loc")) (EApp (EApp (EVar "rowKindMismatchMsg") (EVar "labels")) (EVar "tail")))) (DoExpr (EApp (EVar "tconBuiltin") (ELit (LString "Unit"))))))
@@ -5181,11 +5201,16 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "refuseHeadRow" ((PVar "mctx") (PVar "place") (PVar "near") (PVar "written")) (EBlock (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "emptySigVars")) (EListLit)) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl") PWild (PVar "inner"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "shownRow") (EVar "None")) (EVar "etbl")) (EVar "labels")) (EVar "tail")) (arm (PCon "ShownRow" (PList) (PList) PWild) () (ELit LUnit)) (arm (PVar "shown") () (EBlock (DoLet false false (PVar "at") (EMatch (EVar "ty") (arm (PCon "TyEffect" PWild PWild PWild) () (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "inner"))) (EApp (EApp (EVar "orElseLoc") (EVar "near")) (EApp (EVar "rowSiteOf") (EVar "ty"))))) (arm PWild () (EApp (EVar "firstTyLoc") (EVar "ty"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EApp (EVar "orElseLoc") (EVar "at")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EApp (EApp (EVar "headRowMsg") (EVar "place")) (EVar "shown")))))))) (arm (PCon "None") () (ELit LUnit))))))
 (DTypeSig true "refuseImplHeadRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit")))))
 (DFunDef false "refuseImplHeadRows" ((PVar "mctx") (PVar "near") (PVar "tys")) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "an impl's head"))) (EVar "near"))) (EVar "tys")))
-(DTypeSig false "refusePredicateRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Unit"))))
-(DFunDef false "refusePredicateRows" ((PVar "mctx") (PVar "cs")) (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "a constraint's argument"))) (EFieldAccess (EVar "c") "constraintLoc"))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs")))
-(DTypeSig false "refuseContextRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
-(DFunDef false "refuseContextRows" ((PVar "mctx") (PCon "TyConstrained" (PVar "cs") (PVar "under"))) (EBlock (DoExpr (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "under")))))
-(DFunDef false "refuseContextRows" (PWild PWild) (ELit LUnit))
+(DTypeSig false "refusePredicateRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Ty") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Unit")))))
+(DFunDef false "refusePredicateRows" ((PVar "mctx") (PVar "read") (PVar "cs")) (ELetGroup ((lgb "refuseArg" (clause ((PVar "near") (PVar "arg")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "a constraint's argument"))) (EVar "near")) (EVar "arg"))) (DoExpr (EApp (EVar "read") (EVar "arg"))))))) (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EApp (EApp (EDictApp "each") (EApp (EVar "refuseArg") (EFieldAccess (EVar "c") "constraintLoc"))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs"))))
+(DTypeSig false "readForReports" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
+(DFunDef false "readForReports" (PWild PWild PWild (PCon "TyVar" PWild)) (ELit LUnit))
+(DFunDef false "readForReports" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "arg")) (EApp (EVar "reported") (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "arg"))))
+(DTypeSig false "reported" (TyFun (TyCon "Mono") (TyCon "Unit")))
+(DFunDef false "reported" (PWild) (ELit LUnit))
+(DTypeSig false "refuseContextRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
+(DFunDef false "refuseContextRows" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "under"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EApp (EApp (EApp (EVar "readForReports") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "under")))))
+(DFunDef false "refuseContextRows" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "tailCell" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "tailCell" ((PVar "_gctx") PWild (PList)) (EVar "None"))
 (DFunDef false "tailCell" ((PVar "_gctx") (PVar "etbl") (PList (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svRows")))
@@ -5196,7 +5221,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "fromAstType" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono")))))
 (DFunDef false "fromAstType" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "emptySigVars")) (EVar "tvs")) (EVar "ty")))
 (DTypeSig true "fromAstTypeE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
-(DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
+(DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
 (DTypeSig false "fromAstPartE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConLoc" (PVar "loc")) (rf "tyConOrigin" (PVar "o"))) false)) (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EBlock (DoLet false false (PVar "use") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "aliasUseOf") (EVar "mctx")) (EVar "etbl")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "n")) (EVar "loc")) (EListLit)) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "aliasPartE") (EVar "mctx")) (EVariantUpdate "SigVars" (EVar "etbl") ((fa "svAlias" (EApp (EVar "Some") (EVar "use")))))) (EVar "tvs")) (EVar "use")) (EVar "rhs"))))) (arm (PCon "Some" (PTuple (PVar "params") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EVar "mctx")) (EVar "TAliasArity")) (EApp (EApp (EApp (EVar "aliasArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EVar "tconFrom") (EVar "o")) (EVar "n"))))) (arm PWild () (EApp (EApp (EVar "tconFrom") (EVar "o")) (EVar "n")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "tvs")) (arm (PCon "Some" (PVar "t")) () (EVar "t")) (arm (PCon "None") () (EBlock (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "None")) (EApp (EVar "authorityAsTypeMsg") (EVar "n"))) (ELit LUnit))) (DoExpr (EApp (EVar "TRigid") (EVar "n")))))))
@@ -5205,7 +5230,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EApp (EApp (EVar "fromAstDomainE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "a"))) (DoLet false false (PTuple (PVar "row") (PVar "etbl2") (PVar "tvs2") (PVar "under")) (EApp (EApp (EApp (EApp (EVar "returnRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "TFun") (EVar "domain")) (EVar "row")) (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl2")) (EVar "tvs2")) (EVar "under"))))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "tupleMono") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "ts"))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PAs "ty" (PCon "TyEffect" (PVar "labels") (PVar "tail") (PVar "t")))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "refuseStrayRow") (EVar "mctx")) (EApp (EApp (EVar "rowPlaceOf") (EVar "etbl")) (EVar "ty"))) (EVar "etbl")) (EVar "labels")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
-(DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoExpr (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
+(DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refusePredicateRows") (EVar "mctx")) (EApp (EApp (EApp (EVar "readForReports") (EVar "mctx")) (EVar "etbl")) (EVar "tvs"))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t")))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "loc"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "t"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "refuseBoundOffText") (EVar "mctx")) (EVar "t")) (EVar "ps")) (EVar "loc")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "qualifyByTerms") (EVar "mctx")) (EVar "etbl")) (EVar "ps")) (EVar "loc")) (EVar "inner")))))
 (DFunDef false "fromAstPartE" ((PVar "mctx") (PVar "_etbl") (PVar "_tvs") (PCon "TyRow" (PVar "labels") (PVar "tail") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EVar "loc")) (EApp (EApp (EVar "rowKindMismatchMsg") (EVar "labels")) (EVar "tail")))) (DoExpr (EApp (EVar "tconBuiltin") (ELit (LString "Unit"))))))

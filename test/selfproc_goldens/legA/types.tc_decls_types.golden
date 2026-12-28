@@ -156,6 +156,7 @@ qualifierTermsAt : List (String, EffLabel) -> List (String, Ty) -> List EffParam
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyByAll : SigVars -> List String -> Mono -> Mono
 qualifyByTerms : ModuleCtx -> SigVars -> List EffParamTy -> Option Loc -> Mono -> Mono
+readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
 recFieldMono : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> (String, Mono)
 recoverAll : ModuleCtx -> KindJudge -> Int -> List Ty -> (List Ty, Int)
 recoverArgs : ModuleCtx -> KindJudge -> Ty -> List (Option Kind) -> Int -> List Ty -> (Ty, Int)
@@ -169,10 +170,10 @@ recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Va
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseBoundOffText : ModuleCtx -> Ty -> List EffParamTy -> Option Loc -> Mono -> Unit
-refuseContextRows : ModuleCtx -> Ty -> Unit
+refuseContextRows : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
 refuseHeadRow : ModuleCtx -> String -> Option Loc -> Ty -> Unit
 refuseImplHeadRows : ModuleCtx -> Option Loc -> List Ty -> Unit
-refusePredicateRows : ModuleCtx -> List Constraint -> Unit
+refusePredicateRows : ModuleCtx -> (Ty -> Unit) -> List Constraint -> Unit
 refuseStrayRow : ModuleCtx -> RowPlace -> SigVars -> List EffAtomTy -> List String -> Unit
 refuseUnplacedParams : ModuleCtx -> Ty -> Unit
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
@@ -185,6 +186,7 @@ reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> (String -> Option Param) -> List (String, Option Loc) -> Unit
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
 reportWrittenKinds : ModuleCtx -> KindScope -> List (String, Kind) -> Option Loc -> List (Option Kind, Ty) -> Unit
+reported : Mono -> Unit
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono
 returnRowE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> (EffRow, SigVars, List (String, Mono), Ty)
 rowArgNames : ModuleCtx -> Ty -> List String
