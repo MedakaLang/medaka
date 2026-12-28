@@ -302,7 +302,7 @@ link = "production"
 [[gate]]
 name = "build_cmd"
 area = "backend"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -984,7 +984,7 @@ link = "production"
 [[gate]]
 name = "pds/test/secp256k1_point_vectors"
 area = "engines"
-shard = "gates_4"
+shard = "gates_5"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1018,7 +1018,7 @@ link = "production"
 [[gate]]
 name = "pds/test/sha256_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_5"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1171,7 +1171,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/inlang_test_oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1835,7 +1835,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_check_policy"
 area = "types"
-shard = "gates_1"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1958,7 +1958,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2415,7 +2415,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_ir_scaling"
 area = "infra"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2886,7 +2886,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_preflight_base"
 area = "infra"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3124,7 +3124,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_run_check_agreement"
 area = "infra"
-shard = "gates_5"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 # Measured 183-292s per run; the cheap class's 300s kill timeout sits inside that spread.
@@ -3281,7 +3281,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_wasm_single_traversal"
 area = "wasm"
-shard = "gates_3"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3672,7 +3672,7 @@ link = "production"
 [[gate]]
 name = "native_fixtures/run"
 area = "infra"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 # `nightly`: nightly.yml's macos-smoke job also runs it, on macOS, where the
 # wasm arm is required as it is in the merge tier's shard.
@@ -3759,7 +3759,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_build_fixpoint"
 area = "backend"
-shard = "gates_5"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4587,7 +4587,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_partition_edits"
 area = "infra"
-shard = "gates_4"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4638,7 +4638,7 @@ link = "production"
 [[gate]]
 name = "diff_interface_onoff"
 area = "types"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge", "nightly/ONOFF_TIER=full"]
 cost = "medium"
