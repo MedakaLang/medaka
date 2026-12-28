@@ -862,7 +862,12 @@ path. Three things are settled before that reading:
    matched by the element's *written* text is admitted only while that text,
    its links followed, still leads to the directory just opened. If the link
    has been pointed elsewhere the call is a refusal, as it is today, and not
-   a call on the old directory in silence.
+   a call on the old directory in silence. The same holds where the directory
+   could not be opened at all, removed since the element was fixed: that
+   failure is the element's answer only while the written text still names
+   the directory (`mdk_names_now`, by its canonical form or by where its link
+   points), and a text that has come to name another directory is refused, so
+   a file standing there is not answered for with "no file".
 3. *The rest is walked beneath that directory.* One name at a time, each
    opened relative to the descriptor of the one before (`openat`), with the
    descriptors kept on a stack. A `..` pops the stack, and at the bottom it is

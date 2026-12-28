@@ -568,8 +568,14 @@ patternPlaceFrom root dir stem text entry = match textBeneath text root
         let token = fst (hostError e)
         if isEmptyL names && (token == "ENOENT" || token == "ENOTDIR") then
           ownEntry root dir
-        else
+        -- The directory cannot be opened.  That is the element's answer only
+        -- while the written text still names it: a link pointed at another
+        -- directory since, or replaced by one, is not this element's to
+        -- answer for.
+        else if root == dir || namesNow root dir False then
           failed e
+        else
+          Outside
       Linked => Outside
       Held =>
         if root /= dir && not (leadsTo root dir) then
@@ -582,7 +588,15 @@ patternPlaceFrom root dir stem text entry = match textBeneath text root
 -- directory above it, and not when its own last name is the link.
 ownEntry : String -> String -> <FileRead | e> Said
 ownEntry root dir =
-  if root == dir || sameEntry root dir then namedPlace dir else Outside
+  if root == dir then
+    namedPlace dir
+  else match namedPlace dir
+    -- The directory that holds the entry cannot be walked to.  That is the
+    -- element's answer only while the written text still names the entry.
+    Failed token said =>
+      if namesNow root dir True then Failed token said else Outside
+    At place => if sameEntry root dir then At place else Outside
+    other => other
 
 beneathPattern : String -> String -> List String -> Bool -> <FileRead | e> Said
 beneathPattern dir stem names entry =

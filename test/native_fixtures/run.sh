@@ -382,7 +382,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved pattern_repointed slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -1176,6 +1176,20 @@ and a file made there: Err ENOENT, Ok, Err ENOTCAPABLE: dl/a5 $outside [\"dl/a5\
 # A reader opened at such a link once its target is there is held by the place
 # the link pointed at when the bound was entered.  The wasm host has no streams.
 confine_case dangling_stream . "a reader at the link, its target made since: Ok, Ok, Ok, Ok" interp
+# A pattern whose directory was removed answers "no file" only while its
+# written text still names that directory: a link pointed at another directory
+# since, or a directory moved to where the link was, is refused.
+confine_case pattern_repointed . "planted: Ok
+pointed at another directory: Ok, Ok, Ok, Err ENOTCAPABLE: rp1/cur/f $outside [\"rp1/cur/*\"], Err ENOTCAPABLE: rp1/cur/f $outside [\"rp1/cur/*\"], Err ENOTCAPABLE: rp1/cur $outside [\"rp1/cur/*\"]
+and read under no bound: Ok
+its own directory, the link above it: Ok, Ok, Ok, Err ENOTCAPABLE: rp2/cur/sub $outside [\"rp2/cur/sub/*\"]
+its own directory removed, the link as it was: Ok, Err ENOENT
+two names below the link removed: Ok, Ok, Err ENOENT
+made again where it was: Ok, Ok, Ok
+a directory where the link was: Ok, Ok, Err ENOTCAPABLE: rp4/cur/f $outside [\"rp4/cur/*\"]
+under a stem: Ok, Ok, Ok, Err ENOTCAPABLE: rp5/cur/f $outside [\"rp5/cur/f*\"]
+a write beneath the link: Ok, Ok, Ok, Err ENOTCAPABLE: rp6/cur/sub/g $outside [\"rp6/cur\", \"rp6/cur/sub/*\", \"rp6/r/*\"]
+no link, not made yet: Err ENOENT, Ok, Ok" interp
 confine_case descriptor_text . "refused
 Ok
 refused

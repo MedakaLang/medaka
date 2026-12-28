@@ -1,0 +1,170 @@
+-- A pattern whose directory was reached through a link names the directory the
+-- link led to when the bound was entered.  Where that directory cannot be
+-- opened, "no file" is the pattern's answer only while its written text still
+-- names the directory: a link pointed at another directory since, or replaced
+-- by one, is not this pattern's to answer for, and the call is refused.  A
+-- directory made again where it was is the pattern's, and a pattern written
+-- with no link whose directory is not made yet keeps its "no file".
+import fs.{errCode}
+import string.{join}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if errCode e == "ENOTCAPABLE" then "Err \{e}" else "Err \{errCode e}"
+
+-- "Ok" where every step was, else each step.
+steps : List String -> String
+steps done = if all (== "Ok") done then "Ok" else "[\{join ", " done}]"
+
+-- The tree a case acts in: `<at>/r/v1` and `<at>/r/v2`, each holding `f` and
+-- `sub/f`, and `<at>/cur`, a link to `r/v1`.
+plant : String -> <FileWrite, FileLink> String
+plant at =
+  steps
+    ([said (makeDir at), said (makeDir "\{at}/r")]
+      ++ flatMap
+        (v => [
+          said (makeDir "\{at}/r/\{v}"),
+          said (makeDir "\{at}/r/\{v}/sub"),
+          said (writeFile "\{at}/r/\{v}/f" v),
+          said (writeFile "\{at}/r/\{v}/sub/f" v),
+        ])
+        ["v1", "v2"]
+      ++ [said (createSymlink "r/v1" "\{at}/cur")])
+
+-- The link is the last name of the pattern's directory.
+repointed : String ->
+  <FileRead "rp1/cur/*", FileWrite "rp1/r/*", FileWrite "rp1/cur", FileLink> List String
+repointed name =
+  let before = said (readFile "rp1/cur/f")
+  let gone = steps [
+    said (removeFile "rp1/r/v1/sub/f"),
+    said (removeDir "rp1/r/v1/sub"),
+    said (removeFile "rp1/r/v1/f"),
+    said (removeDir "rp1/r/v1"),
+  ]
+  let moved =
+    steps [said (removeFile "rp1/cur"), said (createSymlink "r/v2" "rp1/cur")]
+  [
+    before,
+    gone,
+    moved,
+    said (readFile "rp1/cur/f"),
+    said (readFile ("rp1/cur/" ++ name)),
+    said (listDir "rp1/cur"),
+  ]
+
+-- The link is above the pattern's directory, and the call is on that directory.
+ownDirectory : Unit ->
+  <FileRead "rp2/cur/sub/*", FileWrite "rp2/r/*", FileWrite "rp2/cur", FileLink> List String
+ownDirectory () =
+  let before = said (listDir "rp2/cur/sub")
+  let gone = steps [
+    said (removeFile "rp2/r/v1/sub/f"),
+    said (removeDir "rp2/r/v1/sub"),
+    said (removeFile "rp2/r/v1/f"),
+    said (removeDir "rp2/r/v1"),
+  ]
+  let moved =
+    steps [said (removeFile "rp2/cur"), said (createSymlink "r/v2" "rp2/cur")]
+  [before, gone, moved, said (listDir "rp2/cur/sub")]
+
+-- Only the pattern's directory is removed, and the link is as it was.
+ownDirectoryGone : Unit ->
+  <FileRead "rp8/cur/sub/*", FileWrite "rp8/r/*"> List String
+ownDirectoryGone () =
+  let gone =
+    steps [said (removeFile "rp8/r/v1/sub/f"), said (removeDir "rp8/r/v1/sub")]
+  [gone, said (listDir "rp8/cur/sub")]
+
+-- The directory above the pattern's is removed too, two names below the link.
+deeperGone : Unit ->
+  <FileRead "rp9/cur/a/sub/*", FileWrite "rp9/r/*"> List String
+deeperGone () =
+  let before = said (listDir "rp9/cur/a/sub")
+  let gone =
+    steps [said (removeDir "rp9/r/v1/a/sub"), said (removeDir "rp9/r/v1/a")]
+  [before, gone, said (listDir "rp9/cur/a/sub")]
+
+-- The directory is removed and made again where it was: the link leads there.
+remade : String -> <FileRead "rp3/cur/*", FileWrite "rp3/r/*"> List String
+remade name =
+  let gone = steps [
+    said (removeFile "rp3/r/v1/sub/f"),
+    said (removeDir "rp3/r/v1/sub"),
+    said (removeFile "rp3/r/v1/f"),
+    said (removeDir "rp3/r/v1"),
+  ]
+  let made =
+    steps [said (makeDir "rp3/r/v1"), said (writeFile "rp3/r/v1/f" "again")]
+  [gone, made, said (readFile ("rp3/cur/" ++ name))]
+
+-- A directory is moved to where the link was.
+replaced : String ->
+  <FileRead "rp4/cur/*", FileWrite "rp4/r/*", FileWrite "rp4/cur"> List String
+replaced name =
+  let gone = steps [
+    said (removeFile "rp4/r/v1/sub/f"),
+    said (removeDir "rp4/r/v1/sub"),
+    said (removeFile "rp4/r/v1/f"),
+    said (removeDir "rp4/r/v1"),
+  ]
+  let moved =
+    steps [said (removeFile "rp4/cur"), said (rename "rp4/r/v2" "rp4/cur")]
+  [gone, moved, said (readFile ("rp4/cur/" ++ name))]
+
+stemmed : String ->
+  <FileRead "rp5/cur/f*", FileWrite "rp5/r/*", FileWrite "rp5/cur", FileLink> List String
+stemmed name =
+  let before = said (readFile ("rp5/cur/f" ++ name))
+  let gone = steps [
+    said (removeFile "rp5/r/v1/sub/f"),
+    said (removeDir "rp5/r/v1/sub"),
+    said (removeFile "rp5/r/v1/f"),
+    said (removeDir "rp5/r/v1"),
+  ]
+  let moved =
+    steps [said (removeFile "rp5/cur"), said (createSymlink "r/v2" "rp5/cur")]
+  [before, gone, moved, said (readFile ("rp5/cur/f" ++ name))]
+
+-- The link is above the pattern's directory, and the call is a write.
+written : String ->
+  <FileWrite "rp6/cur/sub/*", FileWrite "rp6/r/*", FileWrite "rp6/cur", FileLink> List String
+written name =
+  let before = said (writeFile ("rp6/cur/sub/" ++ name) "new")
+  let gone = steps [
+    said (removeFile "rp6/r/v1/sub/g"),
+    said (removeFile "rp6/r/v1/sub/f"),
+    said (removeDir "rp6/r/v1/sub"),
+    said (removeFile "rp6/r/v1/f"),
+    said (removeDir "rp6/r/v1"),
+  ]
+  let moved =
+    steps [said (removeFile "rp6/cur"), said (createSymlink "r/v2" "rp6/cur")]
+  [before, gone, moved, said (writeFile ("rp6/cur/sub/" ++ name) "new")]
+
+notMadeYet : String -> <FileRead "rp7/out/*", FileWrite "rp7/*"> List String
+notMadeYet name =
+  let before = said (readFile ("rp7/out/" ++ name))
+  let made =
+    steps [said (makeDir "rp7/out"), said (writeFile "rp7/out/f" "made")]
+  [before, made, said (readFile ("rp7/out/" ++ name))]
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  let planted =
+    map plant ["rp1", "rp2", "rp3", "rp4", "rp5", "rp6", "rp8", "rp9"]
+      ++ [said (makeDir "rp9/r/v1/a"), said (makeDir "rp9/r/v1/a/sub")]
+  println "planted: \{steps (planted ++ [said (makeDir "rp7")])}"
+  println "pointed at another directory: \{join ", " (repointed "f")}"
+  println "and read under no bound: \{said (readFile "rp1/cur/f")}"
+  println "its own directory, the link above it: \{join ", " (ownDirectory ())}"
+  println
+    "its own directory removed, the link as it was: \{join ", " (ownDirectoryGone ())}"
+  println "two names below the link removed: \{join ", " (deeperGone ())}"
+  println "made again where it was: \{join ", " (remade "f")}"
+  println "a directory where the link was: \{join ", " (replaced "f")}"
+  println "under a stem: \{join ", " (stemmed "")}"
+  println "a write beneath the link: \{join ", " (written "g")}"
+  println "no link, not made yet: \{join ", " (notMadeYet "f")}"
