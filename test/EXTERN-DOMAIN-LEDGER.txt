@@ -225,6 +225,8 @@ floatToSignificant	TOTAL	total: every digit count and Float (NaN and the infinit
 # ── EXEMPT: not a value-comparable function ───────────────────────────────────
 Ref	EXEMPT	mutable-cell constructor — reference identity, not a comparable value
 setRef	EXEMPT	mutation, returns Unit
+regionEnter	EXEMPT	memory-management plumbing: its result is a count of the thread's own calls on a native binary and the VM, and -1 on the other engines, so it is not a comparable value
+regionLeave	EXEMPT	memory-management plumbing: returns its second argument, or ends the process on a first argument that is not the last regionEnter's result
 panic	EXEMPT	aborting control flow, produces no value (returns bottom)
 socketFd	EXEMPT	native-only socket handle; its argument exists only from a live socket extern
 listenSocketFd	EXEMPT	native-only listener handle; its argument exists only from a live socket extern

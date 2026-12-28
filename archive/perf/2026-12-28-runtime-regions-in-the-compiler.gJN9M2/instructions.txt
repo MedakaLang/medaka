@@ -1,0 +1,9 @@
+== base
+54168670220,,instructions:u,22998120505,100.00,0.85,insn per cycle
+63840320744,,cycles:u,22998120505,100.00,,
+== regions off
+54236470830,,instructions:u,21699999317,100.00,0.90,insn per cycle
+60450949218,,cycles:u,21699999317,100.00,,
+== regions on
+53631443477,,instructions:u,16916961988,100.00,1.15,insn per cycle
+46573697456,,cycles:u,16916961988,100.00,,

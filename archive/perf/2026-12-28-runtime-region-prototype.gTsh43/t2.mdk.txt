@@ -1,0 +1,38 @@
+import list.{range}
+
+withRegionAt : Int -> (Unit -> a) -> a
+withRegionAt site f =
+  let _ = regionEnter site
+  regionLeave (f ())
+
+data Tree
+  = Leaf
+  | Node Tree Int Tree
+
+build : Int -> Int -> Tree
+build lo hi =
+  if lo > hi then Leaf
+  else
+    let mid = (lo + hi) / 2
+    Node (build lo (mid - 1)) mid (build (mid + 1) hi)
+
+total : Tree -> Int
+total Leaf = 0
+total (Node l v r) = total l + v + total r
+
+-- Sites 1, 2 and 3 nest; any of them may be switched off.
+inner : Int -> Tree
+inner n = withRegionAt 3 (_ => build 1 n)
+
+middle : Int -> List Tree
+middle n = withRegionAt 2 (_ => map (i => inner (i * 3)) (range 1 n))
+
+outer : Int -> Int
+outer n = withRegionAt 1 (_ => sum (map total (middle n)))
+
+keep : Int -> List Tree
+keep n = withRegionAt 1 (_ => middle n)
+
+main =
+  println (outer 300)
+  println (sum (map total (keep 300)))

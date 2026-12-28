@@ -1,0 +1,26 @@
+#!/bin/sh
+# bench.sh ROUNDS: each program as built by the baseline compiler, by the
+# prototype compiler, and with its one-line region; with the region verified.
+B=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/rgn-bench
+ROUNDS=${1:-5}
+OUT="$B/bench.tsv"
+: > "$OUT"
+cd "$B" || exit 2
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  for p in bintrees listsum listops; do
+    for v in base proto rgn rgn-gen; do
+      bin=$v; envs=""
+      if [ "$v" = rgn-gen ]; then bin=rgn; envs="MEDAKA_GC_GENERATIONAL=1"; fi
+      env $envs systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 \
+        timeout 300 nice /usr/bin/time -f "%U\t%S\t%e\t%M" -o "$B/b.time" "$B/$p.$bin" > "$B/b.out" 2> "$B/b.err"
+      printf '%s\t%s\t%s\t%s\t%s\trc=%s\n' "$p" "$v" "$r" "$(tail -1 "$B/b.time")" "$(cat "$B/b.out")" "$?" >> "$OUT"
+    done
+  done
+  r=$((r + 1))
+done
+awk -F'\t' '{cpu=$4+$5; k=$1 "\t" $2; n[k]++; if(!(k in mn)||cpu<mn[k])mn[k]=cpu; s[k]+=cpu; if($7>rss[k])rss[k]=$7; o[k]=$8}
+  END{for(k in n) printf "%s\tcpu-s min %5.2f mean %5.2f\trss max %5.0f MiB\tout %s\n", k, mn[k], s[k]/n[k], rss[k]/1024, o[k]}' "$OUT" | sort
+for p in bintrees listsum listops; do
+  MEDAKA_RGN_VERIFY=1 MEDAKA_RGN_STATS=1 timeout 300 "$B/$p.rgn" > "$B/v.out" 2> "$B/v.err"; echo "$p verify rc=$? out=$(cat "$B/v.out") $(cut -c1-150 "$B/v.err")"
+done

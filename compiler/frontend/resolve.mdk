@@ -26,6 +26,7 @@ import support.foreign_names.{
   haskellValueAliases, interfaceAliases, libraryRenames
 }
 import support.stage_count.{stageBump}
+import support.region.{RegionSite(..), withRegion}
 import frontend.ast.{
   locLine,
   patBindings,
@@ -852,7 +853,7 @@ internalExterns = [
   "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
   "fileCloseWriteRaw", "signalWatchRaw", "signalPendingRaw", "signalUnwatchRaw",
   "isTerminalFd", "terminalWidthFd", "terminalHeightFd", "processSubmitRaw",
-  "processStartRaw", "ioWatch", "ioWatchEnd"
+  "processStartRaw", "ioWatch", "ioWatchEnd", "regionEnter", "regionLeave"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is
@@ -5631,35 +5632,39 @@ resolveModuleUnder : Bool ->
   List Decl ->
   (ModuleExports, List ResError, NameScope)
 resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
-  stageBump "resolve"
-  let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
-  let seen = withSubjectView ps.psCoreExports known subject
-  let scope =
-    nameScopeWith
-      modId
-      ps.psNames
-      prog
-      (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
-  let adds = collectImports seen prog
-  let importErrs =
-    map (preludeNameImport ps.psNames) adds.iaErrors
-      ++ importOwnNameErrors prog scope
-      ++ map duplicateReexport (reexportClashes (surfaceOfModule ps known) prog)
-      ++ privilegedReexportErrors known seen subject prog
-  let errors =
-    if checked then
-      importErrs
-    else
-      let env = buildEnvMM modId scope ps seen prog adds internalGuard
-      buildErrors modId scope preludeDecls ps.psCoreExports prog
-        ++ importErrs
-        ++ flatMap (checkDecl env) prog
-  let errs =
-    dedupResErrors
-      (map
-        (hintPastSubject known subject << privateAmbiguity known subject)
-        errors)
-  (buildExports ps.psCoreExports known modId prog, errs, scope)
+  let body _ =
+    stageBump "resolve"
+    let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
+    let seen = withSubjectView ps.psCoreExports known subject
+    let scope =
+      nameScopeWith
+        modId
+        ps.psNames
+        prog
+        (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
+    let adds = collectImports seen prog
+    let importErrs =
+      map (preludeNameImport ps.psNames) adds.iaErrors
+        ++ importOwnNameErrors prog scope
+        ++ map
+          duplicateReexport
+          (reexportClashes (surfaceOfModule ps known) prog)
+        ++ privilegedReexportErrors known seen subject prog
+    let errors =
+      if checked then
+        importErrs
+      else
+        let env = buildEnvMM modId scope ps seen prog adds internalGuard
+        buildErrors modId scope preludeDecls ps.psCoreExports prog
+          ++ importErrs
+          ++ flatMap (checkDecl env) prog
+    let errs =
+      dedupResErrors
+        (map
+          (hintPastSubject known subject << privateAmbiguity known subject)
+          errors)
+    (buildExports ps.psCoreExports known modId prog, errs, scope)
+  withRegion ResolveModule body
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
 -- decls among [mods].

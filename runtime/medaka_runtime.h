@@ -187,13 +187,27 @@ void mdk_signal_end_as(int sig);
 void mdk_signal_test_grace(long long ms);
 #endif
 
+/* A cleared cell of the collected heap for a program value: word 0 is its
+ * header and every later word is a value (a tagged immediate, an `Option`
+ * word, a cell's address).  A region's exit reads those words and rewrites the
+ * ones that are its cells (medaka_rt.c, "regions"), so raw words belong in
+ * mdk_alloc_atomic and a struct or a scratch buffer in mdk_alloc_private. */
 void *mdk_alloc(long long n);
+/* A pointer-free cell, not cleared: the collector does not scan it. */
+void *mdk_alloc_atomic(long long n);
+/* A cleared cell the collector scans and a region's exit does not: a struct or
+ * a scratch buffer of the runtime's own.  It must not hold a cell built in a
+ * region past the call that stored it. */
+void *mdk_alloc_private(long long n);
 /* The collector's write barrier: call after storing a pointer into a cell that
  * the storing function did not hold since it allocated it (a cell read from
- * another cell, or passed in).  `cell` is any address inside it.  Generated
- * code calls the second, with the cell's start and the word it stored. */
+ * another cell, or passed in).  `cell` is any address inside a value cell.
+ * Generated code calls the second, with the cell's start and the word it
+ * stored.  The third is the barrier after a store into a cell of
+ * mdk_alloc_private, or into storage on the stack. */
 void mdk_gc_wb(void *cell);
 void mdk_gc_wb_val(void *base, long long value);
+void mdk_gc_wb_private(void *cell);
 void mdk_gc_barriers_emitted(void);
 void mdk_gc_generational_off(void);
 /* Set by a client that registers a 16-byte displacement with the collector. */

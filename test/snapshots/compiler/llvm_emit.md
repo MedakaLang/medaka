@@ -1,7 +1,8 @@
 # META
-source_lines=16113
+source_lines=16115
 stages=DESUGAR,MARK
 # SOURCE
+import support.region.{RegionSite(..), withRegion}
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
@@ -11826,8 +11827,9 @@ emitFns e ((b@(CBind name _ site _)) :: rest) =
   setSymOrigin e name site
   -- PROGRAM half (issue #118): a prelude bind's define already lives in prelude.o,
   -- so emit it, keep the side effects, and ship only its `declare`.
-  let _ =
+  let emitOne _ =
     if hiddenBind e name then emitAsDeclares e (_ => emitFn e b) else emitFn e b
+  let _ = withRegion EmitFunction emitOne
   emitFns e rest
 
 -- (b′) routing first (mirrors wasm's emitRefFnBind precedence: a multi-member
@@ -16117,6 +16119,7 @@ runtimeName : Emit -> String -> String
 runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "NativeCall" false) (mem "emitterCall" false))))
 (DUse false (UseGroup ("backend" "float_reads") ((mem "FloatReads" false) (mem "floatReads" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
@@ -18062,7 +18065,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
 (DTypeSig false "emitFns" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Unit"))))
 (DFunDef false "emitFns" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitFns" ((PVar "e") (PCons (PAs "b" (PCon "CBind" (PVar "name") PWild (PVar "site") PWild)) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "hiddenBind") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitFns" ((PVar "e") (PCons (PAs "b" (PCon "CBind" (PVar "name") PWild (PVar "site") PWild)) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false true (PVar "emitOne") (ELam (PWild) (EIf (EApp (EApp (EVar "hiddenBind") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b"))))) (DoLet false false PWild (EApp (EApp (EVar "withRegion") (EVar "EmitFunction")) (EVar "emitOne"))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EVar "rest")))))
 (DTypeSig false "emitFn" (TyFun (TyCon "Emit") (TyFun (TyCon "CBind") (TyCon "Unit"))))
 (DFunDef false "emitFn" ((PVar "e") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) (PVar "site") PWild)) (EMatch (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")) (arm (PCon "Some" (PVar "grp")) () (EApp (EApp (EApp (EVar "emitGDispFor") (EVar "e")) (EVar "grp")) (EVar "name"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "rawWorkers"))) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EApp (EApp (EVar "emitRawWorkerFn") (EVar "e")) (EVar "name")) (EListLit (ETuple (EVar "pats") (EVar "body")))) (EVar "site")) (EVar "w"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "emitFnSingle") (EVar "e")) (EVar "name")) (EVar "pats")) (EApp (EApp (EApp (EVar "siteFtBody") (EVar "e")) (EVar "site")) (EVar "body"))) (EVar "site")))))))
 (DFunDef false "emitFn" ((PVar "e") (PCon "CBind" (PVar "name") (PCons (PVar "c") (PVar "rest")) (PVar "site") PWild)) (EMatch (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")) (arm (PCon "Some" (PVar "grp")) () (EApp (EApp (EApp (EVar "emitGDispFor") (EVar "e")) (EVar "grp")) (EVar "name"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "clauses") (EApp (EVar "clausePairs") (EBinOp "::" (EVar "c") (EVar "rest")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "rawWorkers"))) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EApp (EApp (EVar "emitRawWorkerFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "site")) (EVar "w"))) (arm (PCon "None") () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "trmcTryFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "False")) (EVar "site"))) (EApp (EApp (EApp (EApp (EVar "emitMultiClauseFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "site")) (ELit LUnit)))))))))
@@ -18817,6 +18820,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "runtimeName" ((PVar "e") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "e") "externFacts")) (EVar "symbol"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "NativeCall" false) (mem "emitterCall" false))))
 (DUse false (UseGroup ("backend" "float_reads") ((mem "FloatReads" false) (mem "floatReads" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
@@ -20762,7 +20766,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
 (DTypeSig false "emitFns" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Unit"))))
 (DFunDef false "emitFns" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitFns" ((PVar "e") (PCons (PAs "b" (PCon "CBind" (PVar "name") PWild (PVar "site") PWild)) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "hiddenBind") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitFns" ((PVar "e") (PCons (PAs "b" (PCon "CBind" (PVar "name") PWild (PVar "site") PWild)) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "setScopeOfBind") (EVar "e")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EVar "setSymOrigin") (EVar "e")) (EVar "name")) (EVar "site"))) (DoLet false true (PVar "emitOne") (ELam (PWild) (EIf (EApp (EApp (EVar "hiddenBind") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "emitAsDeclares") (EVar "e")) (ELam (PWild) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "emitFn") (EVar "e")) (EVar "b"))))) (DoLet false false PWild (EApp (EApp (EVar "withRegion") (EVar "EmitFunction")) (EVar "emitOne"))) (DoExpr (EApp (EApp (EVar "emitFns") (EVar "e")) (EVar "rest")))))
 (DTypeSig false "emitFn" (TyFun (TyCon "Emit") (TyFun (TyCon "CBind") (TyCon "Unit"))))
 (DFunDef false "emitFn" ((PVar "e") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) (PVar "site") PWild)) (EMatch (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")) (arm (PCon "Some" (PVar "grp")) () (EApp (EApp (EApp (EVar "emitGDispFor") (EVar "e")) (EVar "grp")) (EVar "name"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "rawWorkers"))) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EApp (EApp (EVar "emitRawWorkerFn") (EVar "e")) (EVar "name")) (EListLit (ETuple (EVar "pats") (EVar "body")))) (EVar "site")) (EVar "w"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "emitFnSingle") (EVar "e")) (EVar "name")) (EVar "pats")) (EApp (EApp (EApp (EVar "siteFtBody") (EVar "e")) (EVar "site")) (EVar "body"))) (EVar "site")))))))
 (DFunDef false "emitFn" ((PVar "e") (PCon "CBind" (PVar "name") (PCons (PVar "c") (PVar "rest")) (PVar "site") PWild)) (EMatch (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")) (arm (PCon "Some" (PVar "grp")) () (EApp (EApp (EApp (EVar "emitGDispFor") (EVar "e")) (EVar "grp")) (EVar "name"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "clauses") (EApp (EVar "clausePairs") (EBinOp "::" (EVar "c") (EVar "rest")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EUnOp "!" (EFieldAccess (EVar "e") "rawWorkers"))) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EApp (EApp (EVar "emitRawWorkerFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "site")) (EVar "w"))) (arm (PCon "None") () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "trmcTryFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "False")) (EVar "site"))) (EApp (EApp (EApp (EApp (EVar "emitMultiClauseFn") (EVar "e")) (EVar "name")) (EVar "clauses")) (EVar "site")) (ELit LUnit)))))))))

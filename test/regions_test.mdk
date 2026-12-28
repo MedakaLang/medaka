@@ -1,0 +1,382 @@
+{- | Gate for run-time regions (`MEDAKA_REGIONS=1`,
+   docs/design/RUNTIME-REGIONS-DESIGN.md).  A program that opens regions must
+   print with them what it prints without, with the runtime's check on
+   (`MEDAKA_REGIONS_VERIFY=1`: a cell left behind in a closed region is a
+   fault when it is used) and a collection forced at every second refill
+   (`MDK_GC_STRESS=2`).  The check must stop a run whose exit skips one of
+   the three kinds of cell it follows (`MEDAKA_REGIONS_BREAK`): without those
+   rows a check that finds nothing reads as a sound exit.  The compiler, whose
+   passes are the regions' only users, is run the same way.
+
+   The mode needs the vendored libgc.  Elsewhere the runtime leaves it off
+   whatever the environment says, and the rows here have nothing to grade:
+   `offered` decides that from a run's counters, and on Linux the mode must
+   be offered.
+
+   Runs under `medaka test --native`: it spawns `medaka build` and the
+   programs it builds, which the interpreter does not bind. -}
+
+import test_process.{medakaBin, underRoot, boundedVerbSeconds, withScratchDir}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  expectTextContainsAll, fail, labelFail, pass
+}
+import string.{contains, split, takeWhile, trim, unwords}
+import char.{isDigit}
+import int as Int
+
+fixture : String -> <Env {"MEDAKA_ROOT"}> String
+fixture name = underRoot "test/regions_fixtures/\{name}.mdk"
+
+modeEnv : List String
+modeEnv =
+  ["MEDAKA_REGIONS=1", "MEDAKA_REGIONS_VERIFY=1", "MEDAKA_REGIONS_STATS=1"]
+
+stressEnv : List String
+stressEnv = modeEnv ++ ["MDK_GC_STRESS=2"]
+
+-- With the collector's generational mode and its own check: both modes share
+-- the write barrier, and a copy out of a region is a store into a cell a
+-- partial collection may already have marked.
+generationalEnv : List String
+generationalEnv =
+  stressEnv ++ ["MEDAKA_GC_GENERATIONAL=1", "MEDAKA_GC_GEN_VERIFY=1"]
+
+-- The fixtures call the two externs, which are for the stdlib and the compiler
+-- alone, so their build is told to allow them.
+build : String -> String -> <Exec, IO, FileRead> Expectation
+build src out =
+  let args = ["build", "--allow-internal", src, "-o", out]
+  match boundedVerbSeconds 300 (medakaBin ()) args
+    Err e => fail "could not spawn the build of \{src}: \{e}"
+    Ok (0, _, _) => pass
+    Ok (code, o, e) =>
+      fail "the build of \{src} exited \{intToString code}: \{o}\{e}"
+
+-- The number after `label` on the runtime's counter line, 0 when the line has
+-- no such label: a run with regions off prints no counter line at all.
+counter : String -> String -> Int
+counter label err = match split label err
+  _ :: rest :: _ => optionOr 0 (Int.parse (takeWhile isDigit rest))
+  _ => 0
+
+opened : String -> Int
+opened = counter "regions: opened "
+
+-- Whether the link of `command`'s program offers regions at all, from the
+-- counters of one run of it.  The command must reach a `regionEnter` and end:
+-- the runtime reads the environment at the first one and prints the counters
+-- as the program ends.
+offered : List String -> <Exec, IO, FileRead> Result String Bool
+offered command = match boundedVerbSeconds 300 "env" (modeEnv ++ command)
+  Err e => Err e
+  Ok (code, _, err) =>
+    if code == 127 then
+      Err "env found no program"
+    else
+      Ok (contains "regions: opened " err)
+
+onLinux : Unit -> <Exec> Bool
+onLinux () = match boundedVerbSeconds 60 "uname" ["-s"]
+  Ok (0, out, _) => trim out == "Linux"
+  _ => False
+
+-- `rows ()`, or a pass where the link does not offer regions.  A Linux build
+-- links the vendored libgc, so there the mode missing is a failure.
+whereOffered : List String ->
+  (Unit -> <Exec, IO, FileRead> Expectation) ->
+  <Exec, IO, FileRead> Expectation
+whereOffered command rows = match offered command
+  Err e => fail "could not spawn \{unwords command}: \{e}"
+  Ok True => rows ()
+  Ok False =>
+    if onLinux () then
+      fail
+        "this link does not offer regions: MEDAKA_REGIONS=1 printed no counters"
+    else
+      pass
+
+sameExit : Int -> Int -> String -> Expectation
+sameExit plainCode code err =
+  if code /= plainCode then
+    fail
+      "exited \{intToString code} with regions and \{intToString plainCode} without: \{err}"
+  else
+    pass
+
+-- `bin args` under `env` prints what it prints with no variable set, and at
+-- least `floor` regions were opened.
+sameUnder : Int ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+sameUnder floor bin args env = match (
+  boundedVerbSeconds 300 bin args,
+  boundedVerbSeconds 300 "env" (env ++ [bin] ++ args),
+)
+  (Err e, _) => fail "could not spawn \{bin}: \{e}"
+  (_, Err e) => fail "could not spawn \{bin} with regions: \{e}"
+  (Ok (plainCode, plainOut, _), Ok (code, out, err)) => expectAll [
+    sameExit plainCode code err,
+    labelFail "stdout" (expectEqual plainOut out),
+    labelFail "regions opened" (expectAtLeast floor (opened err)),
+  ]
+
+-- The three environments every fixture is run under.
+modes : List (String, List String)
+modes = [
+  ("checked", modeEnv),
+  ("forced collections", stressEnv),
+  ("generational", generationalEnv),
+]
+
+inEachMode : String -> List String -> <Exec, IO, FileRead> Expectation
+inEachMode bin args =
+  expectEach (map ((name, env) => (name, sameUnder 1 bin args env)) modes)
+
+test "regions: a program prints the same with every cell that leaves a region copied out" = withScratchDir
+  (w =>
+    let bin = "\{w}/scenarios"
+    expectAll [
+      build (fixture "scenarios") bin,
+      whereOffered
+        [bin, fixture "scenarios"]
+        (_ => inEachMode bin [fixture "scenarios"]),
+    ])
+
+-- On Linux the child must really have run with what the region built: a
+-- fixture that printed "refused" in every mode would compare equal.
+launched : String -> <Exec, IO, FileRead> Expectation
+launched bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok (_, out, _) =>
+    if onLinux () then
+      expectTextContainsAll
+        [
+          "the first child printed its variable and its arguments back; Exited 0\n",
+          "the second child printed its variable and its arguments back; Exited 0\n",
+        ]
+        out
+    else
+      pass
+
+-- `submit` returns before the launch thread starts the child, so the thread
+-- must not read the arguments from cells of the region, which is left by then.
+test "regions: a child submitted in a region is started with the arguments built there" = withScratchDir
+  (w =>
+    let bin = "\{w}/launch"
+    expectAll [
+      build (fixture "launch") bin,
+      whereOffered [bin] (_ => expectAll [inEachMode bin [], launched bin]),
+    ])
+
+-- `bin` ends for want of memory with regions as it does without.
+outOfMemoryAlike : String -> <Exec, IO, FileRead> Expectation
+outOfMemoryAlike bin = match (
+  boundedVerbSeconds 300 bin [],
+  boundedVerbSeconds 300 "env" (modeEnv ++ [bin]),
+)
+  (Err e, _) => fail "could not spawn \{bin}: \{e}"
+  (_, Err e) => fail "could not spawn \{bin} with regions: \{e}"
+  (Ok (plainCode, _, plainErr), Ok (code, _, err)) => expectAll [
+    sameExit plainCode code err,
+    labelFail
+      "without regions"
+      (expectTextContainsAll ["E-OUT-OF-MEMORY"] plainErr),
+    labelFail "with regions" (expectTextContainsAll ["E-OUT-OF-MEMORY"] err),
+  ]
+
+test "regions: an array no arena can hold fails as it does with no region open" = withScratchDir
+  (w =>
+    let bin = "\{w}/too_big"
+    expectAll [
+      build (fixture "too_big") bin,
+      whereOffered [bin, "small"] (_ => outOfMemoryAlike bin),
+    ])
+
+test "regions: an array of more than 1 GiB made in a region is the same array after it" = withScratchDir
+  (w =>
+    let bin = "\{w}/big_cell"
+    expectAll [
+      build (fixture "big_cell") bin,
+      whereOffered [bin] (_ => sameUnder 1 bin [] modeEnv),
+    ])
+
+-- `bin` with the copy of a region's result skipped is stopped where it writes
+-- the result into a cell.
+stoppedAtWrite : String -> <Exec, IO, FileRead> Expectation
+stoppedAtWrite bin =
+  match (boundedVerbSeconds
+    300
+    "env"
+    (modeEnv ++ ["MEDAKA_REGIONS_BREAK=2", bin]))
+    Err e => fail "could not spawn \{bin}: \{e}"
+    Ok (0, _, err) => fail "\{bin} ran to the end: \{err}"
+    Ok (_, out, err) => expectAll [
+      expectTextContainsAll
+        ["a region's cell is stored after its region closed"]
+        err,
+      labelFail "stdout" (expectEqual "" out),
+    ]
+
+test "regions: the check stops a program at the write of a cell its exit missed" = withScratchDir
+  (w =>
+    let bin = "\{w}/stale_store"
+    expectAll [
+      build (fixture "stale_store") bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [sameUnder 1 bin [] modeEnv, stoppedAtWrite bin]),
+    ])
+
+-- What the exit follows, and the value of `MEDAKA_REGIONS_BREAK` that makes it
+-- skip each.
+kinds : List (String, String)
+kinds = [
+  ("the cells a store wrote a region's cell into", "1"),
+  ("the result", "2"),
+  ("the cells the C runtime built", "3"),
+]
+
+-- With one kind of cell skipped the check stops the run at the use of a cell
+-- that was left behind.
+stoppedWithout : String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+stoppedWithout bin args kind =
+  let broken = modeEnv ++ ["MEDAKA_REGIONS_BREAK=\{kind}", bin] ++ args
+  match boundedVerbSeconds 300 "env" broken
+    Err e => fail "could not spawn \{bin}: \{e}"
+    Ok (0, _, err) => fail "\{bin} ran to the end: \{err}"
+    Ok (_, _, err) =>
+      expectTextContainsAll ["E-FATAL-SIGNAL", "fatal memory fault"] err
+
+test "regions: the check stops a program whose exit skips a kind of cell" = withScratchDir
+  (w =>
+    let bin = "\{w}/scenarios"
+    let args = [fixture "scenarios"]
+    expectAll [
+      build (fixture "scenarios") bin,
+      whereOffered (bin :: args) (_ =>
+        expectEach
+          (map ((what, kind) => (what, stoppedWithout bin args kind)) kinds)),
+    ])
+
+-- The sites of test/regions_fixtures/nested_sites.mdk that are opened: each
+-- row leaves the others unopened, so a cell leaves through fewer arenas.
+siteSets : List String
+siteSets = ["1", "2", "3", "1,2", "1,3", "2,3", "1,2,3"]
+
+test "regions: nested regions give the same whichever of their sites are opened" = withScratchDir
+  (w =>
+    let bin = "\{w}/nested_sites"
+    let row sites = (
+      "sites \{sites}",
+      sameUnder 1 bin [] (stressEnv ++ ["MEDAKA_REGIONS_SITES=\{sites}"]),
+    )
+    expectAll [
+      build (fixture "nested_sites") bin,
+      whereOffered [bin] (_ => expectEach (map row siteSets)),
+    ])
+
+-- `bin wrong` under `env` is stopped, says why, and what it printed before
+-- that is written out.
+wrongTokenStopped : String -> List String -> <Exec, IO, FileRead> Expectation
+wrongTokenStopped bin env =
+  match boundedVerbSeconds 300 "env" (env ++ [bin, "wrong"])
+    Err e => fail "could not spawn \{bin}: \{e}"
+    Ok (0, _, err) => fail "\{bin} ran to the end: \{err}"
+    Ok (_, out, err) => expectAll [
+      expectTextContainsAll
+        ["`regionLeave` is not given what the last `regionEnter` returned"]
+        err,
+      labelFail "stdout" (expectEqual "two regions\n" out),
+    ]
+
+-- The token is checked whether or not regions are opened: most runs open
+-- none, and a mispaired `regionLeave` must not wait for one that does.
+test "regions: a region left with another's token stops the program, with regions off too" = withScratchDir
+  (w =>
+    let bin = "\{w}/wrong_token"
+    expectAll [
+      build (fixture "wrong_token") bin,
+      labelFail "regions off" (wrongTokenStopped bin []),
+      labelFail "regions on" (wrongTokenStopped bin ["MEDAKA_REGIONS=1"]),
+      labelFail
+        "left in order"
+        (whereOffered [bin] (_ => sameUnder 2 bin [] modeEnv)),
+    ])
+
+-- A run of the compiler that opens regions and is over at once.
+compilerProbe : Unit -> <Env {"MEDAKA", "MEDAKA_ROOT"}> List String
+compilerProbe () = [
+  "MEDAKA_NO_CHECK_STORE=1",
+  medakaBin (),
+  "check",
+  fixture "plain",
+]
+
+-- The compiler is the program regions are for.  `check` of one of its own
+-- modules opens a region for each module parsed, resolved and checked.
+test "regions: the compiler checks one of its modules the same" =
+  let self = medakaBin ()
+  whereOffered (compilerProbe ()) (_ =>
+    sameUnder
+      10
+      "env"
+      [
+        "MEDAKA_NO_CHECK_STORE=1",
+        self,
+        "check",
+        underRoot "compiler/backend/llvm_emit.mdk",
+      ]
+      modeEnv)
+
+-- The IR a build of the first fixture keeps, and the regions it opened.
+keptIr : String ->
+  List String ->
+  <Exec, IO, FileRead> Result String (String, Int)
+keptIr out env =
+  let args = ["build", "--allow-internal", "--keep-ir", fixture "scenarios"]
+  match (boundedVerbSeconds
+    300
+    "env"
+    (env ++ [medakaBin ()] ++ args ++ ["-o", out]))
+    Err e => Err "could not spawn the build: \{e}"
+    Ok (0, _, err) => match readFile "\{out}.ll"
+      Ok ir => Ok (ir, opened err)
+      Err e => Err "the build kept no IR: \{e}"
+    Ok (code, o, e) => Err "the build exited \{intToString code}: \{o}\{e}"
+
+-- `build` adds a region for each module desugared and each function emitted.
+-- The IR a build prints is every cell its passes handed on.
+test "regions: the compiler emits the same IR for a program" = withScratchDir
+  (w => whereOffered (compilerProbe ()) (_ => match (
+    keptIr "\{w}/plain" [],
+    keptIr "\{w}/regions" modeEnv,
+  )
+    (Ok (plain, _), Ok (ir, count)) => expectAll [
+      labelFail "the IR" (expectEqual plain ir),
+      labelFail "regions opened" (expectAtLeast 10 count),
+    ]
+    (Err e, _) => fail e
+    (_, Err e) => fail e))
+
+-- `medaka run` compiles in regions and then loads bytecode, which ends the
+-- mode: the VM stores without the barrier.  The load must come after the last
+-- region is left.
+test "regions: a program run by the VM prints the same" =
+  let self = medakaBin ()
+  whereOffered (compilerProbe ()) (_ =>
+    sameUnder
+      1
+      "env"
+      [
+        "MEDAKA_NO_RUN_CACHE=1",
+        self,
+        "run",
+        fixture "plain",
+      ]
+      modeEnv)

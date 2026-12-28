@@ -1,0 +1,52 @@
+-- An array of more than 1 GiB made in a region.  No arena holds a cell of
+-- that size: it is a cell of the collected heap from the start, and the exit
+-- must still copy out the lists of the region that it holds.  Run by
+-- test/regions_test.mdk; built with `--allow-internal`.
+
+import array as A
+import list.{range}
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+optOr : a -> Option a -> a
+optOr d o = match o
+  Some x => x
+  None => d
+
+-- `n` slots that hold one list built in the region, 2,000 of them set to
+-- other lists built there.
+big : Int -> Array (List Int)
+big n =
+  let body _ =
+    let made = A.make n (range 1 5)
+    let fill i =
+      if i >= 2000 then
+        ()
+      else
+        A.setInPlace (i * 60000) (range 1 (i % 9)) made
+        fill (i + 1)
+    fill 0
+    made
+  withRegion body
+
+-- Regions opened after `big` returned: they build over the arena its lists
+-- were in.
+reuse : Int -> Int
+reuse n =
+  fold
+    (acc i => acc + withRegion (_ => sum (map (x => x * i) (range 1 2000))))
+    0
+    (range 1 n)
+
+main =
+  let a = big 135000000
+  println (reuse 200)
+  println (length a)
+  println
+    (fold
+      (acc i => acc + sum (optOr [] (A.get (i * 30000) a)))
+      0
+      (range 0 3999))

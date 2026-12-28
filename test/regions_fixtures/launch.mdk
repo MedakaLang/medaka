@@ -1,0 +1,117 @@
+-- Two children started from a region.  `submit` returns before the launch
+-- thread starts a program, so the arguments and the environment it was given,
+-- built in the region, must not be read once the region is left.  The one
+-- launch thread starts the second child after the first, by when the region
+-- is long left.  A child prints its `REGION` variable and then each argument,
+-- on a line each.  Run by test/regions_test.mdk in every mode; built with
+-- `--allow-internal`.
+
+import process as P
+import process.{LaunchProgress(..), OutputStream(..), PipeChoice(..)}
+import bytes as B
+import list.{range}
+import string.{concat}
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+-- The two tickets and the text a child is to print are all that leave the
+-- region.  Every string a child is given is built here, at run time, and the
+-- two calls of `submit` are the last thing done here.
+queued : Int ->
+  <Exec "/bin/sh"> Option (LaunchTicket "/bin/sh", LaunchTicket "/bin/sh", String)
+queued n =
+  let body _ =
+    let words = map (i => "word" ++ intToString i) (range 1 n)
+    let region = "left" ++ intToString n
+    let script = concat ["printf '%s\\n' ", "\"$REGION\"", " \"$@\""]
+    let opts = { P.spawnOptions |
+      arguments = ["-c", script, "sh"] ++ words,
+      environment = [("REGION", region)],
+      stdout = Piped,
+    }
+    let expected = concat (map (w => w ++ "\n") (region :: words))
+    match (P.submit "/bin/sh" opts, P.submit "/bin/sh" opts)
+      (Ok first, Ok second) => Some (first, second, expected)
+      _ => None
+  withRegion body
+
+-- Regions opened after `queued` returned: they build over the arena its
+-- arguments were in.
+reuse : Int -> Int
+reuse n =
+  fold
+    (acc i => acc + withRegion (_ => sum (map (x => x * i) (range 1 2000))))
+    0
+    (range 1 n)
+
+started : LaunchTicket "/bin/sh" ->
+  Int ->
+  <Exec "/bin/sh", Clock> Result String (Process "/bin/sh")
+started ticket tries = match P.checkStart ticket
+  Ok LaunchPending =>
+    if tries == 0 then
+      Err "its launch is still pending"
+    else
+      sleepMs 1
+      started ticket (tries - 1)
+  Ok (LaunchStarted p) => Ok p
+  Ok (LaunchFailed e) => Err "its launch failed: \{display e}"
+  Ok LaunchAborted => Err "its launch was aborted"
+  Err e => Err "checkStart: \{display e}"
+
+-- What the child wrote before it closed its output.
+printed : Process "/bin/sh" ->
+  Int ->
+  String ->
+  <Exec "/bin/sh", Clock> Result String String
+printed p tries text = match P.tryRead p ChildStdout 65536
+  Err e => Err "tryRead: \{display e}"
+  Ok None =>
+    if tries == 0 then
+      Err "its output did not end"
+    else
+      sleepMs 1
+      printed p (tries - 1) text
+  Ok (Some block) =>
+    if B.isEmpty block then
+      Ok text
+    else
+      printed p tries (text ++ B.decodeUtf8Lossy block)
+
+exited : Process "/bin/sh" -> Int -> <Exec "/bin/sh", Clock> String
+exited p tries = match P.pollExit p
+  Err e => "pollExit: \{display e}"
+  Ok None =>
+    if tries == 0 then
+      "still running"
+    else
+      sleepMs 1
+      exited p (tries - 1)
+  Ok (Some status) => debug status
+
+-- What became of one child, on a line.
+ran : String -> LaunchTicket "/bin/sh" -> <Exec "/bin/sh", Clock> String
+ran expected ticket = match started ticket 20000
+  Err why => why
+  Ok p =>
+    let said = match printed p 20000 ""
+      Err why => why
+      Ok text =>
+        if text == expected then
+          "printed its variable and its arguments back"
+        else
+          "printed \{intToString (stringLength text)} bytes that are not what it was given"
+    let status = exited p 20000
+    match P.dispose p
+      Ok _ => "\{said}; \{status}"
+      Err e => "\{said}; \{status}; dispose: \{display e}"
+
+main = match queued 3000
+  None => println "refused"
+  Some (first, second, expected) =>
+    println (reuse 200)
+    println ("the first child " ++ ran expected first)
+    println ("the second child " ++ ran expected second)

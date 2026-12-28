@@ -1,0 +1,15 @@
+#!/bin/sh
+# run.sh TAG ARGS...: run the census compiler from the prototype tree, capped.
+# Writes ext/TAG.{rep,frames,ext,out,err,time}.
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad
+W="$S/wt-frm"
+D="$S/ext"
+TAG=$1; shift
+cd "$W" || exit 2
+env MEDAKA_ROOT="$W" MEDAKA_SRC_REPORT="$D/$TAG.rep" MEDAKA_SRC_FRAMES="$D/$TAG.frames" \
+  MEDAKA_SRC_EXTENT="$D/$TAG.ext" MEDAKA_SRC_NOSCAN=1 GC_MARKERS=1 ${SRC_ENV:-} \
+  systemd-run --quiet --scope -p MemoryMax="${SRC_MEM:-8G}" -p MemorySwapMax=0 \
+  timeout "${SRC_TIMEOUT:-2400}" nice /usr/bin/time -v -o "$D/$TAG.time" "$D/${BIN:-medaka_ext}" "$@" \
+  > "$D/$TAG.out" 2> "$D/$TAG.err"
+echo "$TAG exit=$? stdout=$(sha256sum < "$D/$TAG.out" | cut -c1-10)"
+grep -E "Elapsed|Maximum resident" "$D/$TAG.time"

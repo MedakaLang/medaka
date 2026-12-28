@@ -136,6 +136,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`REFERENCES-RENAME-DESIGN.md`](design/REFERENCES-RENAME-DESIGN.md) | Cross-file `references` + `rename` (#254) — Design / Scoping | DESIGN |
 | [`REGEX-DESIGN.md`](design/REGEX-DESIGN.md) | Regular expressions in the stdlib | — |
 | [`REVIEW-WORKFLOW-DESIGN.md`](design/REVIEW-WORKFLOW-DESIGN.md) | Review workflow: a cheap reviewer and the benchmark that measures it | — |
+| [`RUNTIME-REGIONS-DESIGN.md`](design/RUNTIME-REGIONS-DESIGN.md) | Run-time regions for the compiler's passes | in the tree, off by default, for the compiler's own passes only |
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
 | [`SEPARATE-COMPILATION-DESIGN.md`](design/SEPARATE-COMPILATION-DESIGN.md) | Separate compilation of the compiler: units and stored checks | the default of a compiler build outside CI since 2026-12-24 |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |

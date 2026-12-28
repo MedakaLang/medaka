@@ -147,6 +147,7 @@ support.name_index
 support.opcount
 support.ordmap
 support.path
+support.region
 support.scc
 support.sexp_value
 support.source_index

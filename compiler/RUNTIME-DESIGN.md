@@ -952,6 +952,26 @@ compiling itself among them. A red there is read as a missed barrier first.
 
 Measured: `archive/perf/2026-12-24-generational-mode-stage1.cEdUho/REPORT.md`.
 
+### 9.2 Regions (opt-in, the compiler's passes only)
+
+`MEDAKA_REGIONS=1` lets a pass of the compiler run in a region: the cells it builds
+come from a bump arena, and when the pass returns the runtime copies out what is
+still reached and empties the arena, so what the pass left behind is never marked or
+swept. The collector is unchanged and still owns every cell that is not in an open
+region. Regions use the write barrier of §9.1 to learn which older cells were
+stored into, and unlike the collector they move cells, so their exit reads only
+words it knows to be values. The design, the three requirements that follow from
+moving, the sites and the measurements are in
+`docs/design/RUNTIME-REGIONS-DESIGN.md`; the contract is the comment above
+`MDK_RGN_MAX_DEPTH` in `runtime/medaka_rt.c`.
+
+For a C helper this adds two rules to §9.1's. A struct or buffer of the runtime's
+own is allocated with `mdk_alloc_private`, never `mdk_alloc`, which is for value cells
+(a header word, then values) and is read by a region's exit. And a value that
+another thread will read, or that a static keeps past the call, is copied to native
+memory before the call returns: its cells may be a region's, gone when the region is
+left.
+
 ---
 
 ## 10. FFI value-crossing ABI — see `compiler/FFI-ABI.md`

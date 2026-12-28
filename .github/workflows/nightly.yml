@@ -840,6 +840,10 @@ jobs:
   #       the environment asks for it, so nothing at merge runs a partial collection:
   #       built programs and the compiler's `check` print the same in the mode, with
   #       the runtime's check of the write barrier on.
+  #   regions (nightly only)  a region is opened only when the environment asks for
+  #       it, so nothing at merge runs a region's exit: programs that open regions
+  #       and the compiler print the same with them, with the runtime's check of
+  #       the exit on.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -923,6 +927,10 @@ jobs:
       - name: Generational collection, with the write barrier checked
         if: success() || failure()
         run: ./medaka test --native test/gc_generational_test.mdk
+
+      - name: Regions, with the exit checked
+        if: success() || failure()
+        run: ./medaka test --native test/regions_test.mdk
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()
@@ -1024,6 +1032,85 @@ jobs:
         with:
           job-name: "generational collection soak (merge gates with the mode and its barrier check on)"
           gate-label: "generational collection soak"
+
+  # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs — every gate below also runs at merge with no region opened; this job runs them with the compiler's passes in regions, which nothing turns on by default) + N1 (cost above threshold).
+  # Under the two variables every compiler process of these gates runs its
+  # passes in regions (docs/design/RUNTIME-REGIONS-DESIGN.md), and the runtime
+  # makes the pages of a region unreadable when it is left: the use of a cell an
+  # exit did not copy out stops the process that made it, and the gate that
+  # started the process reds. So a red here is read as a cell the exit missed
+  # first. The build of `./medaka` runs under them too.
+  #
+  # Regions are not compiled into a binary linked against an installed libgc,
+  # and such a binary ignores the variables: the second step fails the job when
+  # this build's `./medaka` opened no region.
+  #
+  # The gates are the ones that run the compiler's verbs over the most inputs
+  # (`check`, `build`, `fmt`, `lint`, `doc`, `test`, the two servers, the
+  # compiler compiling itself). A built program opens no region, so the gates
+  # that only run built programs are absent. `medaka run` is here for its
+  # compile alone: the VM ends the mode.
+  regions-soak:
+    name: "regions soak (merge gates with the compiler's passes in regions and the exit checked)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      MEDAKA_ROOT: ${{ github.workspace }}
+      MEDAKA_REGIONS: "1"
+      MEDAKA_REGIONS_VERIFY: "1"
+    steps:
+      # Full history: `typecheck_compiler_source` runs test/arch_ratchet.sh, which grades a
+      # commit range and refuses one that a shallow clone may have cut short.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup medaka (toolchain + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+
+      # The check store is off, so that a second run of this job does the same work.
+      - name: This build opens regions, with the exit checked
+        env:
+          MEDAKA_REGIONS_STATS: "1"
+          MEDAKA_NO_CHECK_STORE: "1"
+        run: |
+          set -u
+          stats="$(./medaka check compiler/frontend/lex_token.mdk 2>&1 >/dev/null | grep '^regions: opened' || true)"
+          echo "$stats"
+          case "$stats" in
+            "regions: opened "[1-9]*) ;;
+            *)
+              echo "::error title=the soak would test nothing::./medaka opened no region"
+              exit 1
+              ;;
+          esac
+
+      - name: Merge gates with regions
+        run: |
+          sh test/run_gates.sh --build \
+            diff_compiler_check diff_compiler_check_json diff_compiler_dict_semantics \
+            typecheck_compiler_source bootstrap_typecheck diff_interface_onoff \
+            diff_compiler_build build_cmd build_construct_coverage \
+            diff_compiler_package_identity diff_compiler_selfproc selfcompile_build_fixpoint \
+            diff_compiler_llvm diff_compiler_llvm_modules \
+            diff_compiler_eval diff_compiler_test_native \
+            diff_compiler_fmt diff_compiler_fmt_roundtrip diff_compiler_lint_multi \
+            diff_compiler_lint_rule_fixtures diff_compiler_doc \
+            diff_compiler_lsp lsp_harness lsp_warm_session diff_compiler_mcp
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "regions soak (merge gates with the compiler's passes in regions and the exit checked)"
+          gate-label: "regions soak"
 
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   must-fail-census:

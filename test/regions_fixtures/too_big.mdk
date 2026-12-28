@@ -1,0 +1,20 @@
+-- An array no arena, and no heap, can hold, asked for in a region.  The
+-- request must fail as it does with no region open.  `too_big small` asks for
+-- ten words instead and ends, which is how the test learns that the build
+-- opens regions: a run that ends for want of memory prints no counters.  Run
+-- by test/regions_test.mdk; built with `--allow-internal`.
+
+import array as A
+
+withRegion : (Unit -> <e> a) -> <e> a
+withRegion f =
+  let token = regionEnter 1
+  regionLeave token (f ())
+
+-- A length the compiler cannot fold: a hundred thousand million million words.
+words : Unit -> Int
+words () = stringLength (intToString 5) * 100000000000000000
+
+main = match args ()
+  ["small"] => println (withRegion (_ => length (A.make 10 0)))
+  _ => println (withRegion (_ => length (A.make (words ()) 0)))

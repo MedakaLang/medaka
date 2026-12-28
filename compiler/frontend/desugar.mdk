@@ -9,6 +9,7 @@
 -- post-order (children first, then the node).
 
 import support.stage_count.{stageBump}
+import support.region.{RegionSite(..), withRegion}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
   variantFieldTys,
@@ -1621,7 +1622,7 @@ desugarPrelude prog = desugarStamped preludeModuleId "" prog
 
 export
 desugarIn : String -> List Decl -> List Decl
-desugarIn mid prog = desugarStamped mid mid prog
+desugarIn mid prog = withRegion DesugarModule (_ => desugarStamped mid mid prog)
 
 -- The module [mid], its binders stamped under [stamp].  Only the id tells the
 -- prelude from another module: a program may declare any of the prelude's names.

@@ -11,6 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
+import support.region.{RegionSite(..), withRegion}
 import support.content_digest.{sha256Hex}
 import support.path.{
   hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
@@ -1457,7 +1458,8 @@ parsedModule : ModuleParser ->
   <IO> Result LoadError (List Decl)
 parsedModule parseFn path src =
   noteLoadedSource path src
-  mapErr (LoadParseFailed path src) (parseFn path src)
+  withRegion ParseModule (_ =>
+    mapErr (LoadParseFailed path src) (parseFn path src))
 
 -- ── loaded-source side table ───────────────────────────────────────────────
 -- What the loader recorded for its most recent loads, in one cell:

@@ -106,15 +106,15 @@ static long long launch_result(MdkLaunchStep step, MdkProcess *p, MdkProcessErro
 }
 static void root(MdkProcess *p) {
   p->next = process_roots;
-  mdk_gc_wb(p);
-  if (process_roots) { process_roots->previous = p; mdk_gc_wb(process_roots); }
+  mdk_gc_wb_private(p);
+  if (process_roots) { process_roots->previous = p; mdk_gc_wb_private(process_roots); }
   process_roots = p;
 }
 static void unroot(MdkProcess *p) {
-  if (p->previous) { p->previous->next = p->next; mdk_gc_wb(p->previous); }
+  if (p->previous) { p->previous->next = p->next; mdk_gc_wb_private(p->previous); }
   else if (process_roots == p) process_roots = p->next;
   else return;
-  if (p->next) { p->next->previous = p->previous; mdk_gc_wb(p->next); }
+  if (p->next) { p->next->previous = p->previous; mdk_gc_wb_private(p->next); }
   p->next = p->previous = NULL;
 }
 static int close_once(int *slot) {
@@ -338,10 +338,11 @@ typedef struct {
   size_t bytes, argc, envc;
   /* The launch's `image`, set at submission and freed with the slot. */
   char *image;
+  /* Why the options were not copied, or NULL.  Set at submission; the launch
+     thread reports it. */
+  const char *refused;
 } Submission;
 static Submission submissions[8];
-/* Boehm scans static storage; malloc-only sidecars would not retain these graphs. */
-static long long submission_inputs[8][4];
 static MdkProcess *submission_owners[8];
 static sem_t submission_jobs;
 static int submission_available, submission_init_error;
@@ -608,7 +609,7 @@ cleanup:
 }
 
 static MdkProcess *new_owner(void) {
-  MdkProcess *p = mdk_alloc(sizeof(*p));
+  MdkProcess *p = mdk_alloc_private(sizeof(*p));
   memset(p, 0, sizeof(*p));
   p->mark = &owner_mark;
   p->pidfd = p->error_fd = -1;
@@ -685,43 +686,54 @@ static char *snapshot_string(char **cursor, long long word) {
   memcpy(out, (const char *)cell + MDK_STRING_BYTES_OFFSET, length);
   out[length] = 0; *cursor += length + 1; return out;
 }
-/* NULL when the submission is copied, otherwise why its options are refused. */
-static const char *snapshot_submission(unsigned i) {
-  Submission *q = &submissions[i];
+/* NULL when the submission's strings are copied, otherwise why they are not.
+   Called by the submitting thread before the slot is queued: the launch thread
+   is handed these copies and reads no cell of the program's, which may be gone
+   (a region left, runtime/medaka_rt.c) by the time it runs.  An environment
+   entry is left as its name and its value, each terminated, for
+   join_environment. */
+static const char *snapshot_submission(Submission *q, long long program, long long argv,
+                                       long long cwd, long long env) {
   NativeLaunch *n = &q->launch;
-#ifdef MDK_PROCESS_TESTING
-  n->child_gate = atomic_load_explicit(&test_child_gate, memory_order_acquire);
-  n->child_ready = atomic_load_explicit(&test_child_ready, memory_order_acquire);
-#endif
   free_copies(q);
   q->arena = malloc(q->bytes);
   q->argv = calloc(q->argc + 2, sizeof(char *)); q->env = calloc(q->envc + 1, sizeof(char *));
   if (!q->arena || !q->argv || !q->env) { free_copies(q); return refused_memory; }
   char *cursor = q->arena;
-  n->spec.program = snapshot_string(&cursor, submission_inputs[i][0]);
-  n->spec.cwd = snapshot_string(&cursor, submission_inputs[i][2]);
+  n->spec.program = snapshot_string(&cursor, program);
+  n->spec.cwd = snapshot_string(&cursor, cwd);
   n->spec.argv = q->argv; n->spec.env = q->env;
   q->argv[0] = n->spec.program;
-  long long list = submission_inputs[i][1]; unsigned count = 1;
+  long long list = argv; unsigned count = 1;
   while (!(list & 1)) {
     const long long *cell = (const long long *)list;
     q->argv[count++] = snapshot_string(&cursor, cell[1]); list = cell[2];
   }
   q->argv[count] = NULL;
-  list = submission_inputs[i][3]; count = 0;
+  list = env; count = 0;
   while (!(list & 1)) {
     const long long *cell = (const long long *)list, *pair = (const long long *)cell[1];
-    char *key = snapshot_string(&cursor, pair[1]);
+    q->env[count++] = snapshot_string(&cursor, pair[1]);
+    snapshot_string(&cursor, pair[2]);
+    list = cell[2];
+  }
+  q->env[count] = NULL; return NULL;
+}
+/* NULL when each entry of the copied environment is joined into `name=value`,
+   otherwise why the environment is refused.  Called by the launch thread: the
+   search for a name given twice is quadratic in the entries, and a submission
+   does not wait for it. */
+static const char *join_environment(Submission *q) {
+  for (unsigned count = 0; q->env[count]; ++count) {
+    char *key = q->env[count];
     size_t length = strlen(key);
     if (!length || strchr(key, '=')) return refused_name;
     for (unsigned j = 0; j < count; ++j)
       if (!strncmp(q->env[j], key, length) && q->env[j][length] == '=') return refused_twice;
     /* Reuse the key terminator for '='; the validated two-string budget is exact. */
     key[length] = '=';
-    snapshot_string(&cursor, pair[2]);
-    q->env[count++] = key; list = cell[2];
   }
-  q->env[count] = NULL; return NULL;
+  return NULL;
 }
 static void *wait_submission(void *unused) {
   (void)unused;
@@ -743,7 +755,11 @@ static void *submission_worker(void *number) {
       Submission *q = &submissions[i]; int expected = SUBMISSION_QUEUED;
       if (!atomic_compare_exchange_strong_explicit(&q->phase, &expected, SUBMISSION_WORKING,
                                                     memory_order_acquire, memory_order_relaxed)) continue;
-      const char *refused = snapshot_submission(i);
+#ifdef MDK_PROCESS_TESTING
+      q->launch.child_gate = atomic_load_explicit(&test_child_gate, memory_order_acquire);
+      q->launch.child_ready = atomic_load_explicit(&test_child_ready, memory_order_acquire);
+#endif
+      const char *refused = q->refused ? q->refused : join_environment(q);
       if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
@@ -761,7 +777,6 @@ static void release_submission(MdkProcess *p) {
   submission_owners[i] = NULL;
   free_copies(q);
   free(q->image); q->image = NULL;
-  memset(submission_inputs[i], 0, sizeof(submission_inputs[i]));
   p->submission_slot = 0;
   atomic_store_explicit(&q->phase, SUBMISSION_FREE, memory_order_release);
 }
@@ -1136,8 +1151,7 @@ long long mdk_process_submit_granted(long long program, long long argv, long lon
   q->launch.spec.mode[1] = (int)(out >> 1);
   q->launch.spec.mode[2] = (int)(err >> 1);
   q->launch.spec.group = (int)(group >> 1);
-  submission_inputs[i][0] = program; submission_inputs[i][1] = argv;
-  submission_inputs[i][2] = cwd; submission_inputs[i][3] = env;
+  q->refused = snapshot_submission(q, program, argv, cwd, env);
   submission_owners[i] = p;
   p->state = SUBMITTED; p->submission_slot = i + 1; p->submission_generation = q->generation;
   root(p);
@@ -1405,7 +1419,7 @@ long long mdk_process_try_read(long long word, long long stream_word, long long 
   if (n < 0 && (e == EAGAIN || e == EWOULDBLOCK || e == EINTR)) return mdk_ok(mdk_none());
   if (n < 0) return error_result(MDK_PROCESS_READ_FAILED, e, "read process stream");
   size_t size = 16 + ((size_t)n + 7) / 8 * 8;
-  long long *block = mdk_alloc(size);
+  long long *block = mdk_alloc_atomic((long long)size);
   memset(block, 0, size); block[0] = MDK_BYTEBLOCK_TAG; block[1] = n;
   memcpy((char *)block + 16, buf, (size_t)n);
   return mdk_ok(mdk_some((long long)block));

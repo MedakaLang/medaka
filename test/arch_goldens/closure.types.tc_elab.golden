@@ -18,6 +18,7 @@ support.name_index
 support.opcount
 support.ordmap
 support.path
+support.region
 support.scc
 support.stage_count
 support.util

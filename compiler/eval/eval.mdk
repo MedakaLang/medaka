@@ -3875,6 +3875,14 @@ pSleepMs _ = panic "sleepMs: expected Int"
 pAllocBytes : Value e -> <e> Value e
 pAllocBytes _ = VFloat 0.0
 
+-- The tree evaluator opens no region: `regionEnter` answers -1, which
+-- `regionLeave` does not read, and `regionLeave` its second argument.
+pRegionEnter : Value e -> <e> Value e
+pRegionEnter _ = VInt (-1)
+
+pRegionLeave : Value e -> Value e -> <e> Value e
+pRegionLeave _ x = x
+
 -- flushStdout is a genuine no-op under the interpreter's output model: stdout
 -- is buffered into `outputChunks` and printed only after `main` returns (see
 -- `stashRunStdout`/`enableRunStdoutFlush` below), so there is nothing to flush
@@ -3912,6 +3920,8 @@ externBindings _ = [
   ("monotonicSec", prim1M pMonotonicSec),
   ("sleepMs", prim1M pSleepMs),
   ("allocBytes", prim1M pAllocBytes),
+  ("regionEnter", prim1 pRegionEnter),
+  ("regionLeave", prim2 pRegionLeave),
   ("flushStdout", prim1M pFlushStdout),
   ("buildTarget", prim1M pBuildTarget),
   ("processIdRaw", prim1M (_ => VInt 1)),

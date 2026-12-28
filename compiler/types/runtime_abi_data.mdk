@@ -1294,6 +1294,26 @@ runtimeAbiRows = [
     },
   ),
   (
+    "regionEnter",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Int"],
+      resultHead = "Int",
+      canonicalSignature = "v1:Int -> Int",
+    },
+  ),
+  (
+    "regionLeave",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["Int", "a"],
+      resultHead = "a",
+      canonicalSignature = "v1:Int -> a -> a",
+    },
+  ),
+  (
     "randomInt",
     CallableShape {
       writtenValueArity = 2,
