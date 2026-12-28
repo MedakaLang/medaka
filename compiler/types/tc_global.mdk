@@ -301,8 +301,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI,
-  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
+  TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), binderBound,
+  lookupAssocI, normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{
@@ -326,7 +326,7 @@ import support.util.{
 }
 import list.{drop, get, indexed, partition, range, reverse, zip, take}
 import string.{join}
-import types.effect_authority.{Authority(..)}
+import types.effect_authority.{Authority(..), boundAuthvar}
 import types.effect_rows.{EffRow(..), effrowNorm}
 import frontend.desugar.{exprSpanLoc}
 import frontend.ast_walk.{firstExprLoc}
@@ -2617,6 +2617,11 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
 instantiateMethodBody mctx DefaultBody _ mty dscope =
   let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
   let descriptor = instantiateMethodTracked mctx scheme
+  -- The body is judged over this instance's variables as a declaration's own,
+  -- so a binder's written bound is theirs to assume.
+  each
+    ((cell, bound) => boundAuthvar cell bound)
+    (filterMap binderBound descriptor.mtiResidual)
   let subst = descriptor.mtiSubstitution.misTypeSubst
   let survivors = defaultSurvivorMap tvs subst
   let instanceVars = instantiateSigVars sigVars descriptor.mtiSubstitution

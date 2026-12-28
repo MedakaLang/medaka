@@ -13,11 +13,11 @@
 -- Effect domains and rows have their own owners. Import those representations
 -- directly from effect_domain/effect_rows rather than through this module.
 
-import types.effect_domain.{Param(..)}
+import types.effect_domain.{Param(..), orderKey}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
-  authvarName, authNorm, authIsTop, authHolds, renderAuthorityWith,
-  renderQualifierWith
+  authvarName, authDomainTop, authHasVars, authNorm, authIsTop, authHolds,
+  authRetag, authSubN, renderAuthorityWith, renderQualifierWith
 }
 import types.effect_rows.{
   renderAtoms,
@@ -389,20 +389,88 @@ eachIndexPair onRows onAuthorities a b = go a b
 -- ── rendering ─────────────────────────────────────────────────────────────
 export
 ppScheme : Scheme -> String
-ppScheme (Forall _ _ _ residual force t) = match openResiduals residual
-  [] => ppBinding (Ref noTypeNames) (Ref 0) force t
-  live =>
-    let ctx = Ref noTypeNames
-    let cnt = Ref 0
-    let body = ppBinding ctx cnt force t
-    "\{contextText [] (renderResiduals ctx cnt live)} => \{body}"
+ppScheme (Forall _ _ _ residual force t) =
+  let ctx = Ref (namesWithBounds residual)
+  let cnt = Ref 0
+  let body = ppBinding ctx cnt force t
+  match openResiduals !ctx residual
+    [] => body
+    live => "\{contextText [] (renderResiduals ctx cnt live)} => \{body}"
 
--- The residuals a scheme still states: one whose relation already holds (an
--- upper bound the root solved to the domain's top, a lower one it solved to
--- the empty authority) constrains no use, and is not printed.
-openResiduals : List AuthResidual -> List AuthResidual
-openResiduals residual =
-  filterList (r => not (authHolds r.arLower r.arUpper)) residual
+-- The residuals a scheme's context still states, after its body was rendered
+-- under [names].  A binder's bound that the body printed on the binder is not
+-- one.  Nor is any other whose relation already holds (an upper bound the root
+-- solved to the domain's top, a lower one it solved to the empty authority):
+-- it constrains no use.  A binder's bound is not judged that way, since a
+-- declaration's own variable holds within its bound by assumption.
+openResiduals : TypeNames -> List AuthResidual -> List AuthResidual
+openResiduals names residual =
+  filterList
+    (r => match binderBound r
+      Some (cell, upper) => not (boundShown names cell upper)
+      None => not (authHolds r.arLower r.arUpper))
+    residual
+
+-- Whether a named argument printed the bound [upper] of [cell]: the bound it
+-- wrote, or that bound as a path reads it, which a use of a text bound is held
+-- to as well.
+boundShown : TypeNames -> Ref Authvar -> Authority -> Bool
+boundShown names cell upper =
+  IdMap.has (authvarId cell) names.tnBoundShown
+    && any
+      (written => sameBound written upper || pathReadingOf written upper)
+      (IdMap.get (authvarId cell) names.tnBounds)
+
+sameBound : Authority -> Authority -> Bool
+sameBound a b = boundOrder a == boundOrder b && authSubN a b && authSubN b a
+
+boundOrder : Authority -> String
+boundOrder a = orderKey (authDomainTop a)
+
+-- Whether [other] is the text bound [text] as a path reads it.
+pathReadingOf : Authority -> Authority -> Bool
+pathReadingOf text other =
+  boundOrder text == ""
+    && boundOrder other == "path"
+    && sameBound (authNorm (authRetag (PPath None) text)) other
+
+-- A residual that bounds one binder by a term with no variable, the relation a
+-- signature writes on the binder: `(p : String @FileRead "cfg/*")`.
+export
+binderBound : AuthResidual -> Option (Ref Authvar, Authority)
+binderBound r = match (authNorm r.arLower, authNorm r.arUpper)
+  (AVar cell, upper) if not
+    (r.arExact || authIsTop upper || authHasVars upper) => Some (cell, upper)
+  _ => None
+
+-- A naming context that knows the bound a named argument writes for each
+-- binder [residual] bounds, so the body's named argument prints it
+-- (`ppDomain`).
+namesWithBounds : List AuthResidual -> TypeNames
+namesWithBounds residual =
+  let bounds = filterMap binderBound residual
+  let boundsOn cell =
+    map snd (filterList (b => authvarId (fst b) == authvarId cell) bounds)
+  { noTypeNames |
+    tnBounds =
+      IdMap.fromList
+        (filterMap
+          ((cell, _) =>
+            map
+              (written => (authvarId cell, written))
+              (writtenBound (boundsOn cell)))
+          bounds),
+  }
+
+-- The one bound a named argument writes for a binder bounded by [bounds]: the
+-- only one, or of a text bound and its path reading the text.  A binder
+-- bounded any other way keeps its bounds in the context.
+writtenBound : List Authority -> Option Authority
+writtenBound [only] = Some only
+writtenBound [a, b]
+  | pathReadingOf a b = Some a
+  | pathReadingOf b a = Some b
+writtenBound _ = None
 
 -- A scheme's context: one class constraint alone reads bare (`Num a =>`); a
 -- residual, or several entries, are parenthesised (`(p <= d) =>`,
@@ -456,11 +524,11 @@ export
 ppSchemeCon : List VecObl -> Scheme -> String
 ppSchemeCon [] s = ppScheme s
 ppSchemeCon cons (Forall _ _ _ residual force t) =
-  let ctx = Ref noTypeNames
+  let ctx = Ref (namesWithBounds residual)
   let cnt = Ref 0
   let body = ppBinding ctx cnt force t
   let classes = sortUniqS (renderConstraintCtx ctx cnt cons)
-  "\{contextText classes (renderResiduals ctx cnt (openResiduals residual))} => \{body}"
+  "\{contextText classes (renderResiduals ctx cnt (openResiduals !ctx residual))} => \{body}"
 
 -- a predicate renders with its WHOLE argument vector — `Ix a i =>`, not the
 -- `(Ix a, Ix i) =>` two-1-ary-facts rendering the shattered representation produced
@@ -543,16 +611,25 @@ letters = "abcdefghijklmnopqrstuvwxyz"
 
 -- The names one rendering has given its variables: by variable, the names in use, and
 -- the number the next effect variable's name is tried at, below which every one is taken.
+-- [tnBounds] is the bound a scheme states for a binder, by the binder's variable, and
+-- [tnBoundShown] those of them a named argument has printed.
 export data TypeNames = TypeNames {
   tnById : Map Int String,
   tnTaken : Map String Unit,
   tnEffect : Int,
+  tnBounds : Map Int Authority,
+  tnBoundShown : Map Int Unit,
 }
 
 export
 noTypeNames : TypeNames
-noTypeNames =
-  TypeNames { tnById = IdMap.empty, tnTaken = IdMap.empty, tnEffect = 1 }
+noTypeNames = TypeNames {
+  tnById = IdMap.empty,
+  tnTaken = IdMap.empty,
+  tnEffect = 1,
+  tnBounds = IdMap.empty,
+  tnBoundShown = IdMap.empty,
+}
 
 -- The names [given] states, the first for a variable listed twice.
 export
@@ -768,8 +845,9 @@ ppFun ctx cnt prec a eff b =
   wrapIf (prec > 1) "\{sa} -> \{se}\{sb}"
 
 -- A qualified arrow domain renders as the named argument that introduces
--- it, `(p : T)`, with the domain the binder writes, `(p : T @L*)`, so a printed
--- scheme is the signature a user would write.
+-- it, `(p : T)`, with the bound the scheme states for the binder,
+-- `(p : T @FileRead "cfg/*")`, and the domain the binder writes, `(p : T @L*)`,
+-- so a printed scheme is the signature a user would write.
 ppDomain : Ref TypeNames -> Ref Int -> Mono -> String
 ppDomain ctx cnt a = match normalize a
   -- the qualifier read through its links: a cell solved to another variable
@@ -780,9 +858,25 @@ ppDomain ctx cnt a = match normalize a
         ppGo ctx cnt 2 a
       else
         let domain = optionOr "" (map (b => b.abDomain) (authvarBinder cell))
-        "(\{ppAuthvarName ctx cnt cell} : \{ppGo ctx cnt 0 inner}\{domain})"
+        let bound = ppBinderBound ctx cnt cell
+        "(\{ppAuthvarName ctx cnt cell} : \{ppGo ctx cnt 0 inner}\{bound}\{domain})"
     _ => ppGo ctx cnt 2 a
   _ => ppGo ctx cnt 2 a
+
+-- The bound the scheme states for the binder [cell], as its named argument
+-- writes it after the type, noted as printed there.
+ppBinderBound : Ref TypeNames -> Ref Int -> Ref Authvar -> String
+ppBinderBound ctx cnt cell =
+  let names = !ctx
+  match IdMap.get (authvarId cell) names.tnBounds
+    -- a type takes one `@`, so a binder that writes its domain keeps its bound
+    -- in the context
+    Some bound if all (b => b.abDomain == "") (authvarBinder cell) =>
+      ctx := { names |
+        tnBoundShown = IdMap.insert (authvarId cell) () names.tnBoundShown,
+      }
+      " @\{ppQualTerm ctx cnt bound}"
+    _ => ""
 
 export
 effStr : List Atom -> String

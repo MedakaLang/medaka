@@ -27,6 +27,8 @@ authTermIds : Authority -> Map Int Unit -> Map Int Unit
 authorityKeyNaming : (Int -> String) -> Authority -> String
 authvarIdOf : (String, Ref Authvar) -> Int
 boundTyvarIds : List Int -> List Mono -> Option (List Int)
+boundedCells : EffRow -> Mono -> List (Ref Authvar)
+boundsOf : List (Ref Authvar) -> List AuthResidual
 cellIdSet : List (Ref Effvar) -> Map Int Unit
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 cohApply : Ref (List (Int, Mono)) -> Mono -> Mono

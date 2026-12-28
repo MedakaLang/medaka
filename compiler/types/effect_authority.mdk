@@ -47,15 +47,26 @@ public export data Authvar =
 -- A binder as its declaration writes it: its name, and the domain written after
 -- its type (` @Store*`), empty where none is.  Both are for printing; the
 -- variable's own domain and range decide what it admits.
+-- [abBound] is the bound the declaration writes on the binder,
+-- `(p : String @FileRead "cfg/*")`, in canonical form with no variable.  It
+-- is what the declaration's body may assume of the variable (`authSubN`), so
+-- only a declaration's own variable has one: a use's copy has none
+-- (`withoutBound`), and the scheme's residual holds the use to the bound.
 public export data AuthBinder = AuthBinder {
   abName : String,
   abDomain : String,
+  abBound : Option Authority,
 }
 
 -- A binder that writes no domain of its own.
 export
 plainBinder : String -> AuthBinder
-plainBinder n = AuthBinder { abName = n, abDomain = "" }
+plainBinder n = AuthBinder { abName = n, abDomain = "", abBound = None }
+
+-- [b] as a use's copy of the variable carries it.
+export
+withoutBound : AuthBinder -> AuthBinder
+withoutBound b = { b | abBound = None }
 
 export
 authvarId : Ref Authvar -> Int
@@ -115,6 +126,39 @@ authvarBinder cell = match !cell
 export
 authvarName : Ref Authvar -> Option String
 authvarName cell = map (b => b.abName) (authvarBinder cell)
+
+-- The bound a declaration writes on the binder [cell] is, if it writes one.
+export
+authvarBound : Ref Authvar -> Option Authority
+authvarBound cell = do
+  b <- authvarBinder cell
+  b.abBound
+
+-- Whether the bound [cell] carries lies within [upper] as a value's does, in
+-- the path order too where [upper] holds text: a value qualified by the binder
+-- is then within [upper] already.
+export
+boundWithin : Ref Authvar -> Authority -> Bool
+boundWithin cell upper = match authvarBound cell
+  Some bound => authHolds bound upper
+  None => False
+
+-- [cell], a declaration's own binder, with the bound it writes.
+export
+boundAuthvar : Ref Authvar -> Authority -> Unit
+boundAuthvar cell bound = match !cell
+  AUnbound id level top pat (Some b) =>
+    let bounded = { b | abBound = Some (authNorm bound) }
+    cell := AUnbound id level top pat (Some bounded)
+  AUnbound _ _ _ _ None | ALink _ _ _ _ => ()
+
+-- [cell] with no bound, as a variable inference may solve has none.
+export
+unboundAuthvar : Ref Authvar -> Unit
+unboundAuthvar cell = match !cell
+  AUnbound id level top pat (Some b) =>
+    cell := AUnbound id level top pat (Some (withoutBound b))
+  AUnbound _ _ _ _ None | ALink _ _ _ _ => ()
 
 -- Whether an unbound variable ranges over its domain's patterns only. A
 -- linked cell is no longer a variable; its target answers for it.
@@ -790,6 +834,11 @@ authSubN (AConst c) (AConst d) = dsub c d
 authSubN _ (AConst d)
   | isSubTop d = True
 authSubN (AJoin ms) hi = allSub ms hi
+-- A binder with a written bound is within what holds the binder itself, and
+-- within what holds its bound.
+authSubN (AVar v) hi
+  | isSome (authvarBound v) =
+    holdsVariable v hi || authSubN (optionOr (AJoin []) (authvarBound v)) hi
 -- One tuple lies within another when each axis does, and a tuple is a single
 -- element, so a tuple that holds a variable is within a constant only when
 -- that one constant covers it pointwise.
@@ -900,6 +949,12 @@ constantsOf : List Authority -> List Param
 constantsOf [] = []
 constantsOf ((AConst p) :: ms) = p :: constantsOf ms
 constantsOf (_ :: ms) = constantsOf ms
+
+-- Whether [hi], in canonical form, is [v] or a set with [v] in it.
+holdsVariable : Ref Authvar -> Authority -> Bool
+holdsVariable v (AVar w) = authvarId v == authvarId w
+holdsVariable v (AJoin ms) = anyList (holdsVariable v) ms
+holdsVariable _ (AConst _ | AProduct _) = False
 
 allSub : List Authority -> Authority -> Bool
 allSub [] _ = True

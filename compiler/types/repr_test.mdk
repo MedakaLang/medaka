@@ -3,9 +3,10 @@ import test.{
   expectAtMost
 }
 import types.repr.{
-  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy, spineParts,
-  typeNameOf, typeNamesOf, tupleTagArity
+  AuthResidual(..), Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy,
+  spineParts, typeNameOf, typeNamesOf, tupleTagArity
 }
+import types.effect_authority.{AuthBinder(..), Authority(..), Authvar(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
 import frontend.ast.{Ty(..), tyConBuiltin}
@@ -158,3 +159,57 @@ test "asking a name that is no tuple tag for its arity builds no tag strings" =
   let tags = countTupleTags "Map" 4096 0
   let bytes = allocBytes () - before
   expectAll [expectEqual 0 tags, expectAtMost 4096.0 bytes]
+
+-- A scheme `(n : String) -> String @n` whose binder is written with [domain]
+-- and bounded by each of [uppers].
+boundedBinderScheme : String -> List Authority -> Scheme
+boundedBinderScheme domain uppers =
+  let binder = AuthBinder { abName = "p", abDomain = domain, abBound = None }
+  let cell = Ref (AUnbound 5 0 (PPath None) False (Some binder))
+  let text = TQual (TRigid "String") (AVar cell)
+  Forall
+    []
+    []
+    [5]
+    (map
+      (upper =>
+        AuthResidual { arLower = AVar cell, arUpper = upper, arExact = False })
+      uppers)
+    (EffRow [] None)
+    (TFun text (EffRow [] None) text)
+
+test "a binder's one bound prints on the named argument, any other in the context" = expectAll
+  [
+    expectEqual
+      "(p : String @FileRead \"cfg/*\") -> String @p"
+      (ppScheme (boundedBinderScheme "" [AConst (PPath (Some "cfg/*"))])),
+    -- a text bound's path reading is the same written bound
+    expectEqual
+      "(p : String @\"cfg/*\") -> String @p"
+      (ppScheme
+        (boundedBinderScheme
+          ""
+          [
+            AConst (PPrefix (Some "cfg/*")),
+            AConst (PPath (Some "cfg/*")),
+          ])),
+    -- a binder writes one bound
+    expectEqual
+      "(p <= \"cfg/*\", p <= \"etc/*\") => (p : String) -> String @p"
+      (ppScheme
+        (boundedBinderScheme
+          ""
+          [
+            AConst (PPath (Some "cfg/*")),
+            AConst (PPath (Some "etc/*")),
+          ])),
+    -- a type takes one `@`, and this binder's is its domain
+    expectEqual
+      "(p <= \"cfg/*\") => (p : String @FileRead) -> String @p"
+      (ppScheme
+        (boundedBinderScheme " @FileRead" [AConst (PPath (Some "cfg/*"))])),
+    -- the domain's top bounds nothing
+    expectEqual
+      "(p : String) -> String @p"
+      (ppScheme (boundedBinderScheme "" [AConst (PPath None)])),
+  ]

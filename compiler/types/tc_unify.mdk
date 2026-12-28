@@ -150,6 +150,9 @@ import types.effect_authority.{
   authvarIsPattern,
   authvarLevel,
   authvarBinder,
+  authvarBound,
+  renderQualifierWith,
+  withoutBound,
   authvarName,
   plainBinder,
   authVars,
@@ -885,7 +888,7 @@ absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
           (authvarLevel cell)
           (authvarDomain cell)
           False
-          (authvarBinder cell))
+          (map withoutBound (authvarBinder cell)))
     if anyList isCell members && isNone (indexOrders variable joined) then
       substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
   _ => ()
@@ -2103,8 +2106,22 @@ boundFailureMsg mctx name label lower lo hi upper written =
       if indexFixedUpper mctx written
         && not (signatureWritesIndex mctx name) then
         "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
-      else
-        "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+      else match boundedBinderIn lower
+        Some (binder, bound) =>
+          "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, and its signature bounds `\{binder}` by `@\{bound}`, which is wider; narrow the bound written on `\{binder}`, or widen the bound it is passed to\{why}"
+        None =>
+          "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+
+-- The first binder of [lower] that its signature writes a bound on, by name,
+-- with the bound as a qualifier spells it.
+boundedBinderIn : Authority -> Option (String, String)
+boundedBinderIn lower =
+  head
+    (filterMap
+      (cell => match (authvarName cell, authvarBound cell)
+        (Some n, Some bound) => Some (n, renderQualifierWith (_ => "_") bound)
+        _ => None)
+      (authVars lower))
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -2914,7 +2931,7 @@ freshInferenceAuthvar mctx _ (Some source) =
     mctx
     (authvarDomain source)
     (authvarIsPattern source)
-    (authvarBinder source)
+    (map withoutBound (authvarBinder source))
 freshInferenceAuthvar mctx id None =
   if IdMap.has id mctx.mcGraph.graphRun.patternAuthIdsRef.value
     && not (IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value) then
@@ -3010,7 +3027,7 @@ withWrittenDomain written (n, cell) =
           level
           top
           pat
-          (Some AuthBinder { abName = n, abDomain = domain })
+          (Some AuthBinder { abName = n, abDomain = domain, abBound = None })
     ALink _ _ _ _ => ()
   (n, cell)
 

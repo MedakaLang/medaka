@@ -51,6 +51,7 @@ import types.repr.{
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authvarBound,
   authEqual,
   authSub,
   authIsTop,
@@ -1054,6 +1055,27 @@ sourcesBeside force body cells
         arExact = False,
       })
       (IdMap.values (IdMap.difference cells typed))
+
+-- The bound each of [cells] carries, as the residual a use of a scheme over
+-- them is held to: the use's copy of the variable has no bound of its own.
+export
+boundsOf : List (Ref Authvar) -> List AuthResidual
+boundsOf cells =
+  flatMap
+    (cell => match authvarBound cell
+      Some bound =>
+        [AuthResidual { arLower = AVar cell, arUpper = bound, arExact = False }]
+      None => [])
+    cells
+
+-- The variables of [force] and [body] that carry a bound: a declaration's own
+-- binders, each written with one.
+export
+boundedCells : EffRow -> Mono -> List (Ref Authvar)
+boundedCells force body =
+  filterList
+    (cell => isSome (authvarBound cell))
+    (IdMap.values (authCellsIn body (authCellsIn (TEff force) IdMap.empty)))
 
 export
 authRoots : Mono -> Map Int Unit -> Map Int Unit

@@ -33,8 +33,8 @@ authorityParamNames : List String -> List (Option KindAnn) -> List String
 authorityTermsAt : List (String, EffLabel) -> List (String, Ty) -> EffParamTy -> List EffParamTy
 authorityUsesOf : ModuleCtx -> Ty -> List (String, Param)
 axisAtomBinders : GraphCtx -> EffAtomTy -> List (String, Param)
-axisNamesArgument : List (String, EffParamTy) -> Bool
 binderAtDomain : Param -> String -> SigVars -> Option (Ref Authvar)
+binderBoundOf : Ty -> Option (List EffParamTy)
 binderDomainsIn : GraphCtx -> Ty -> List (String, Param)
 bindingForceFromAst : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
 boundOnLastText : Ty -> List EffParamTy -> Option Ty
@@ -98,13 +98,12 @@ fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 headKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 headParamKinds : KindScope -> TyConOrigin -> String -> List String -> List (String, Kind)
+heldLiterals : Param -> List EffParamTy -> List Authority
 ifaceArityError : KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Option KindError
 ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
 implHeadStands : KindScope -> Decl -> Bool
 implOwnerOf : GraphCtx -> String -> ImplOwner
-isEPName : EffParamTy -> Bool
-isEPProduct : EffParamTy -> Bool
-isEPSet : EffParamTy -> Bool
+isBinderTy : Ty -> Bool
 isLiteralTerm : EffParamTy -> Bool
 isOrdinaryBinder : SigVars -> String -> Bool
 isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
@@ -130,7 +129,7 @@ labelledTops : GraphCtx -> List EffParamTy -> List Param
 lastTyLoc : Ty -> Option Loc
 leadingRowE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option (List EffAtomTy, List String, SigVars, List (String, Mono), Ty)
 leadsWithRow : AliasTable -> Ty -> Bool
-literalDomainTop : List EffParamTy -> Param
+literalsAuthority : GraphCtx -> List EffParamTy -> (Param, Authority)
 namedArgTypes : Ty -> List (String, Ty)
 namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinders : GraphCtx -> Ty -> List (String, Param)
@@ -151,7 +150,6 @@ pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> Unit
 qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List (List Kind) -> List Ty -> List (String, List Kind)
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
-qualifierDomainTop : List Param -> List EffParamTy -> Param
 qualifierLiteralProblems : ModuleCtx -> (String -> Option Param) -> List EffParamTy -> List String
 qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifierTermsAt : List (String, EffLabel) -> List (String, Ty) -> List EffParamTy -> List EffParamTy
@@ -199,7 +197,6 @@ rowSiteOf : Ty -> Option Loc
 rowSlotArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 sameDomainTop : Param -> Param -> Bool
 seedEffectDomains : GraphCtx -> Unit -> Unit
-shapeOf : Param -> String
 shownRow : Option AliasUse -> SigVars -> List EffAtomTy -> List String -> ShownRow
 sigConstraintsOf : Ty -> List Constraint
 sigVarsUnion : SigVars -> SigVars -> SigVars
@@ -223,7 +220,6 @@ typeHeadsOf : Ty -> List TabKey
 underContext : Ty -> Ty
 underRowsE : ModuleCtx -> List EffAtomTy -> List String -> SigVars -> List (String, Mono) -> Ty -> (SigVars, List (String, Mono), Ty)
 unkindedVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
-unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
 unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
 unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
 unplacedName : Option Loc -> String -> List (String, Option Loc)
@@ -235,6 +231,7 @@ writesParam : EffAtomTy -> Bool
 writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
 writtenAtomsOf : Ty -> List EffAtomTy
 writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
+writtenBinderBounds : GraphCtx -> Ty -> List String -> List (String, (Param, Authority))
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param
 writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
@@ -242,6 +239,5 @@ writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : EffLabel -> Param -> List EffParamTy -> List String
 writtenTypeRecovers : ModuleCtx -> Ty -> Bool
 writtenTypeSpan : Option Loc -> Ty -> Option Loc
-wrongShape : Param -> EffParamTy -> Bool
 zipCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (Variant, List (String, KindAnn))
 zipParamKinds : List String -> List (Option KindAnn) -> List (String, Option KindAnn)

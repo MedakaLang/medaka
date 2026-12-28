@@ -1,4 +1,7 @@
 assignName : Ref TypeNames -> Ref Int -> Int -> String
+binderBound : AuthResidual -> Option (Ref Authvar, Authority)
+boundOrder : Authority -> String
+boundShown : TypeNames -> Ref Authvar -> Authority -> Bool
 commaStr : Int -> String
 contextText : List String -> List String -> String
 eachIndexPair : (EffRow -> EffRow -> Unit) -> (Authority -> Authority -> Unit) -> Mono -> Mono -> Unit
@@ -12,14 +15,17 @@ letters : String
 lookupAssocI : Int -> List (Int, a) -> Option a
 nameOf : Ref TypeNames -> Ref Int -> Int -> String
 nameTaken : String -> TypeNames -> Bool
+namesWithBounds : List AuthResidual -> TypeNames
 noTypeNames : TypeNames
 normalize : Mono -> Mono
 normalizeLink : Ref Tyvar -> Mono -> Mono
-openResiduals : List AuthResidual -> List AuthResidual
+openResiduals : TypeNames -> List AuthResidual -> List AuthResidual
+pathReadingOf : Authority -> Authority -> Bool
 ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
 ppAuthArg : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthority : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
+ppBinderBound : Ref TypeNames -> Ref Int -> Ref Authvar -> String
 ppBinding : Ref TypeNames -> Ref Int -> EffRow -> Mono -> String
 ppConName : String -> String
 ppConstraint : Constraint -> String
@@ -51,6 +57,7 @@ qualifiedIfaceLabel : IfaceRef -> String
 qualifiedLabel : TyConOrigin -> String -> String
 renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
 renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
+sameBound : Authority -> Authority -> Bool
 sharesSpelling : IfaceRef -> IfaceRef -> Bool
 spineParts : Mono -> (Mono, List Mono)
 standInId : String -> Option Int
@@ -64,3 +71,4 @@ typeNamesOf : List (Int, String) -> TypeNames
 vecOblTypes : VecObl -> List Mono
 withTypeName : Int -> String -> TypeNames -> TypeNames
 wrapIf : Bool -> String -> String
+writtenBound : List Authority -> Option Authority

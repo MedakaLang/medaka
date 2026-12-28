@@ -8,6 +8,7 @@ import test.{
   fail,
   pass,
   expectAll,
+  expectEach,
   expectEqual,
   expectNotEqual,
   expectSatisfies,
@@ -25,8 +26,8 @@ import types.typecheck.{
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
 import types.effect_authority.{
-  Authority(..), Authvar(..), plainBinder, authBeyond, authSub, authJoin,
-  renderAuthority, authSplit, authExtend, authAppend, authIsTop,
+  Authority(..), Authvar(..), plainBinder, boundAuthvar, authBeyond, authSub,
+  authJoin, renderAuthority, authSplit, authExtend, authAppend, authIsTop,
   authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar,
   authDomainTop
 }
@@ -4349,3 +4350,495 @@ test "a variable solved from a variable of another order is its own domain's top
     expectEqual (authOrder (AConst (PProgram None))) (authOrder (AVar program)),
     expectEqual (authOrder (AConst (PPrefix None))) (authOrder (AVar other)),
   ]
+
+-- A bound written on a binder, `(a : String @Store "cfg/*")`.  The slots the
+-- rows below pass the argument to: one the bound admits, one narrower.
+slots : String
+slots =
+  """
+    only : String @Store "cfg/*" -> Int
+    only _ = 1
+    narrow : String @Store "cfg/x/*" -> Int
+    narrow _ = 1
+    g : (a : String @Store "cfg/*") -> String @a
+    g x = if only x == 1 then x else x
+    """
+
+test "a bound written on a binder is the body's to assume and a use's to meet" = expectEach
+  [
+    ("the body passes the argument where the bound admits it", accepts slots),
+    (
+      "a use within the bound",
+      accepts (slots ++ "ok = g \"cfg/a\"\n"),
+    ),
+    (
+      "a use outside the bound",
+      rejects (slots ++ "bad = g \"etc/a\"\n"),
+    ),
+    (
+      "a use through an unsigned wrapper",
+      rejects (slots ++ "via x = g x\nbad = via \"etc/a\"\n"),
+    ),
+    (
+      "a use as a function over any text",
+      rejects
+        (slots
+          ++ """
+            apply : (String -> String) -> String -> String
+            apply f x = f x
+            bad = apply g "cfg/a"
+            """),
+    ),
+    (
+      "the body performs on the argument inside a row that writes the bound",
+      accepts
+        """
+          rd : (a : String @Store "cfg/*") -> <Store "cfg/*"> Int
+          rd p = load p
+          """,
+    ),
+    (
+      "the body performs on the argument inside a row that names it",
+      accepts
+        """
+          rd : (a : String @Store "cfg/*") -> <Store a> Int
+          rd p = load p
+          ok : Unit -> <Store "cfg/a"> Int
+          ok _ = rd "cfg/a"
+          """,
+    ),
+    (
+      "a slot narrower than the bound",
+      rejects
+        (slots
+          ++ """
+            h : (a : String @Store "cfg/*") -> String @a
+            h x = if narrow x == 1 then x else x
+            """),
+    ),
+    (
+      "a result narrower than the bound",
+      rejects
+        """
+          h : (a : String @Store "cfg/*") -> String @Store "cfg/a"
+          h x = x
+          """,
+    ),
+    (
+      "a result that is not the argument",
+      rejects
+        """
+          h : (a : String @Store "cfg/*") -> String @a
+          h x = "cfg/b"
+          """,
+    ),
+    (
+      "a recursive use",
+      accepts
+        """
+          again : (a : String @Store "cfg/*") -> Int -> String @a
+          again x n = if n == 0 then x else again x (n - 1)
+          """,
+    ),
+    -- a local binding with one type mentions the binder and does not own it
+    (
+      "a local binding that is not a value leaves the binder its bound",
+      accepts
+        (slots
+          ++ """
+            k : (a : String @Store "cfg/*") -> String @a
+            k x =
+              let pickIt _ = x
+              let z = pickIt ()
+              if only z == 1 then z else x
+            """),
+    ),
+    (
+      "a use outside the bound, past such a local binding",
+      rejects
+        (slots
+          ++ """
+            k : (a : String @Store "cfg/*") -> String @a
+            k x =
+              let n = only x
+              let pickIt _ = x
+              let z = pickIt ()
+              z
+            bad = k "etc/a"
+            """),
+    ),
+    (
+      "an alias that writes the binder",
+      accepts
+        """
+          type Pick = (a : String @Store "cfg/*") -> String @a
+          f : Pick
+          f x = x
+          ok = f "cfg/a"
+          """,
+    ),
+    (
+      "a use outside the bound an alias writes",
+      rejects
+        """
+          type Pick = (a : String @Store "cfg/*") -> String @a
+          f : Pick
+          f x = x
+          bad = f "etc/a"
+          """,
+    ),
+    (
+      "a bound of text on a binder a path label names",
+      expectTrue
+        (contains
+          "T-AUTHORITY-DOMAIN"
+          (codes
+            """
+              rd : (a : String @"cfg/*") -> <FileRead a> Result String String
+              rd p = readFile p
+              """)),
+    ),
+  ]
+-- One argument writes a binder's bound.  Another of its name is, as before, a
+-- text held to the qualifier it writes and to the binder's authority.
+test "a second argument of a binder's name keeps the bound it writes" = expectEach
+  [
+    (
+      "a second argument outside its own bound",
+      rejects
+        """
+          f : (a : String @Store "etc/*") -> (a : String @Store "cfg/*") -> String @a
+          f x y = y
+          bad = f "etc/a" "etc/b"
+          """,
+    ),
+    (
+      "a second argument of an alias, outside its own bound",
+      rejects
+        """
+          type Pick = (a : String @Store "cfg/*") -> String @a
+          f : (a : String @Store "etc/*") -> Pick
+          f x y = y
+          bad = f "etc/a" "etc/b"
+          """,
+    ),
+    (
+      "an annotation's second argument outside its own bound",
+      rejects
+        """
+          bad =
+            ((f : (a : String @Store "etc/*") -> (a : String @Store "cfg/*") -> String @a) =>
+              f "etc/a" "etc/b")
+              (x y => y)
+          """,
+    ),
+    (
+      "a callback's argument of the binder's name keeps its bound",
+      rejects
+        """
+          f : (a : String @Store) -> ((a : String @Store "etc/*") -> Int) -> String @a
+          f x k = if k x == 1 then x else x
+          """,
+    ),
+    (
+      "the control: the callback's argument under another name",
+      rejects
+        """
+          f : (a : String @Store) -> ((b : String @Store "etc/*") -> Int) -> String @a
+          f x k = if k x == 1 then x else x
+          """,
+    ),
+    -- as text `"cfg/../etc"` is within `"cfg/*"`, and as a path it is not
+    (
+      "a second argument whose bound holds the first as text alone",
+      rejects
+        """
+          f : (a : String @"cfg/../etc") -> (a : String @"cfg/*") -> String @a
+          f x y = y
+          bad = f "cfg/../etc" "cfg/../etc"
+          """,
+    ),
+    (
+      "two arguments that write one bound share the binder",
+      accepts
+        (slots
+          ++ """
+            f : (a : String @Store "cfg/*") -> (a : String @Store "cfg/*") -> String @a
+            f x y = if only x == 1 then y else x
+            ok = f "cfg/a" "cfg/b"
+            """),
+    ),
+    (
+      "a use of them outside the bound",
+      rejects
+        (slots
+          ++ """
+            f : (a : String @Store "cfg/*") -> (a : String @Store "cfg/*") -> String @a
+            f x y = if only x == 1 then y else x
+            bad = f "cfg/a" "etc/b"
+            """),
+    ),
+  ]
+
+-- An annotation declares no variable, and a binding with one type keeps its
+-- binder as a variable its uses solve: neither may assume the bound.
+test "a bound on a binder nothing declares is an obligation" = expectEach [
+  (
+    "an annotated expression used within the bound",
+    accepts
+      (slots
+        ++ """
+          ok =
+            let f = ((x => if only x == 1 then x else x) : (a : String @Store "cfg/*") -> String @a)
+            f "cfg/a"
+          """),
+  ),
+  (
+    "an annotated expression used outside the bound",
+    rejects
+      (slots
+        ++ """
+          bad =
+            let f = ((x => x) : (a : String @Store "cfg/*") -> String @a)
+            f "etc/a"
+          """),
+  ),
+  (
+    "a signed binding that is not a value",
+    rejects
+      """
+        mk : Unit -> (String -> String)
+        mk _ = x => x
+        r : (a : String @Store "cfg/*") -> String @a
+        r = mk ()
+        bad = r "etc/a"
+        """,
+  ),
+]
+
+test "a method's binder keeps its bound in every body and at every use" = expectEach
+  [
+    (
+      "an impl's body assumes it",
+      accepts
+        (slots
+          ++ """
+            interface Opener t where
+              pick : t -> (a : String @Store "cfg/*") -> String @a
+            data K = K
+            impl Opener K where
+              pick _ p = if only p == 1 then p else p
+            ok = pick K "cfg/a"
+            """),
+    ),
+    (
+      "a default body assumes it",
+      accepts
+        (slots
+          ++ """
+            interface Opener t where
+              pick : t -> (a : String @Store "cfg/*") -> String @a
+              pick _ p = if only p == 1 then p else p
+            data K = K
+            impl Opener K
+            """),
+    ),
+    (
+      "an impl's body cannot assume a narrower one",
+      rejects
+        (slots
+          ++ """
+            interface Opener t where
+              pick : t -> (a : String @Store "cfg/*") -> String @a
+            data K = K
+            impl Opener K where
+              pick _ p = if narrow p == 1 then p else p
+            """),
+    ),
+    (
+      "a default body cannot assume a narrower one",
+      rejects
+        (slots
+          ++ """
+            interface Opener t where
+              pick : t -> (a : String @Store "cfg/*") -> String @a
+              pick _ p = if narrow p == 1 then p else p
+            """),
+    ),
+    (
+      "a use outside the bound",
+      rejects
+        (slots
+          ++ """
+            interface Opener t where
+              pick : t -> (a : String @Store "cfg/*") -> String @a
+            data K = K
+            impl Opener K where
+              pick _ p = p
+            bad = pick K "etc/a"
+            """),
+    ),
+  ]
+
+-- What `check --types` prints for a bounded binder is the form a signature
+-- writes, whether the bound was written or inferred.
+inferredBound : String -> String
+inferredBound label =
+  """
+    only : String @\{label}"cfg/*" -> Int
+    only _ = 1
+    i x = if only x == 1 then x else x
+    """
+
+-- [source] with a second binding `j`, the body of its `i` under the signature
+-- [scheme].
+signedAs : String -> String -> String
+signedAs scheme source =
+  "\{source}j : \{scheme}\nj x = if only x == 1 then x else x\n"
+
+test "a binder's bound prints on the binder, the form a signature writes" = expectEach
+  [
+    (
+      "a written bound",
+      expectEqual
+        "(a : String @FileRead \"cfg/*\") -> String @a"
+        (schemeOf
+          "g : (a : String @FileRead \"cfg/*\") -> String @a\ng x = x\n"
+          "g"),
+    ),
+    (
+      "an inferred bound of paths",
+      expectEqual
+        "(a : String @FileRead \"cfg/*\") -> String @a"
+        (schemeOf (inferredBound "FileRead ") "i"),
+    ),
+    (
+      "an inferred bound of program names",
+      expectEqual
+        "(a : String @Exec \"cfg/*\") -> String @a"
+        (schemeOf (inferredBound "Exec ") "i"),
+    ),
+    (
+      "an inferred bound of text, which a use is held to as a path too",
+      expectEqual
+        "(a : String @\"cfg/*\") -> String @a"
+        (schemeOf (inferredBound "") "i"),
+    ),
+    (
+      "the printed scheme of an inferred binding is a signature it checks under",
+      expectAll
+        (map
+          (label =>
+            accepts
+              (signedAs
+                (schemeOf (inferredBound label) "i")
+                (inferredBound label)))
+          ["FileRead ", "FileWrite ", "Exec ", "Store ", ""]),
+    ),
+  ]
+
+test "a bounded binder is within what holds it or holds its bound" =
+  let cfg = AConst (PPath (Some "cfg/*"))
+  let inner = AConst (PPath (Some "cfg/x/*"))
+  let etc = AConst (PPath (Some "etc/*"))
+  let cell = Ref (AUnbound 1 0 (PPath None) False (Some (plainBinder "a")))
+  let wide = Ref (AUnbound 2 0 (PPath None) False (Some (plainBinder "b")))
+  let free =
+    AVar (Ref (AUnbound 3 0 (PPath None) False (Some (plainBinder "c"))))
+  boundAuthvar cell cfg
+  boundAuthvar wide (authJoin cfg etc)
+  let a = AVar cell
+  expectEach [
+    ("its bound", expectTrue (authSub a cfg)),
+    ("a set that holds its bound", expectTrue (authSub a (authJoin cfg etc))),
+    ("the domain's top", expectTrue (authSub a (AConst (PPath None)))),
+    ("itself", expectTrue (authSub a a)),
+    ("a set with it", expectTrue (authSub a (authJoin free a))),
+    ("a narrower bound", expectFalse (authSub a inner)),
+    ("another variable", expectFalse (authSub a free)),
+    ("its bound is not within it", expectFalse (authSub cfg a)),
+    ("a set of it and an element", expectTrue (authSub (authJoin a inner) cfg)),
+    (
+      "a set of it and an element outside",
+      expectFalse (authSub (authJoin a etc) cfg),
+    ),
+    (
+      "a bound of two elements, within the set of both",
+      expectTrue (authSub (AVar wide) (authJoin etc cfg)),
+    ),
+    (
+      "a bound of two elements, within neither alone",
+      expectFalse (authSub (AVar wide) cfg),
+    ),
+    ("a variable with no bound assumes none", expectFalse (authSub free cfg)),
+  ]
+
+-- An importer reads the exporter's scheme, whose variables carry no bound of
+-- their own: the scheme's residual holds the use.
+importerCodes : String -> String -> List String
+importerCodes exporter body =
+  flatMap
+    moduleCodes
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        ("provider", desugar (parseLocated exporter)),
+        ("entry", desugar (parseLocated body)),
+      ]))
+
+boundExporter : String
+boundExporter =
+  """
+    export
+    only : String @FileRead "cfg/*" -> Int
+    only _ = 1
+    export
+    g : (a : String @FileRead "cfg/*") -> String @a
+    g x = if only x == 1 then x else x
+    export interface Opener t where
+      pick : t -> (a : String @FileRead "cfg/*") -> String @a
+    """
+
+test "an importer is held to an exported binder's bound" = expectEach [
+  (
+    "a use within the bound",
+    expectEqual
+      []
+      (importerCodes boundExporter "import provider.{g}\nok = g \"cfg/a\"\n"),
+  ),
+  (
+    "a use outside the bound",
+    expectEqual
+      ["T-AUTHORITY"]
+      (importerCodes boundExporter "import provider.{g}\nbad = g \"etc/a\"\n"),
+  ),
+  (
+    "an impl in the importer assumes the bound",
+    expectEqual
+      []
+      (importerCodes
+        boundExporter
+        """
+          import provider.{only, Opener, pick}
+          data K = K
+          impl Opener K where
+            pick _ p = if only p == 1 then p else p
+          """),
+  ),
+  (
+    "a use of the importer's impl outside the bound",
+    expectEqual
+      ["T-AUTHORITY"]
+      (importerCodes
+        boundExporter
+        """
+          import provider.{Opener, pick}
+          data K = K
+          impl Opener K where
+            pick _ p = p
+          bad = pick K "etc/a"
+          """),
+  ),
+]

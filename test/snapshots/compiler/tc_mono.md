@@ -1,5 +1,5 @@
 # META
-source_lines=2702
+source_lines=2724
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -55,6 +55,7 @@ import types.repr.{
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authvarBound,
   authEqual,
   authSub,
   authIsTop,
@@ -1058,6 +1059,27 @@ sourcesBeside force body cells
         arExact = False,
       })
       (IdMap.values (IdMap.difference cells typed))
+
+-- The bound each of [cells] carries, as the residual a use of a scheme over
+-- them is held to: the use's copy of the variable has no bound of its own.
+export
+boundsOf : List (Ref Authvar) -> List AuthResidual
+boundsOf cells =
+  flatMap
+    (cell => match authvarBound cell
+      Some bound =>
+        [AuthResidual { arLower = AVar cell, arUpper = bound, arExact = False }]
+      None => [])
+    cells
+
+-- The variables of [force] and [body] that carry a bound: a declaration's own
+-- binders, each written with one.
+export
+boundedCells : EffRow -> Mono -> List (Ref Authvar)
+boundedCells force body =
+  filterList
+    (cell => isSome (authvarBound cell))
+    (IdMap.values (authCellsIn body (authCellsIn (TEff force) IdMap.empty)))
 
 export
 authRoots : Mono -> Map Int Unit -> Map Int Unit
@@ -2708,7 +2730,7 @@ implDeclWithReqs _ = []
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarBound" false) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "MintMarks" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -2955,6 +2977,10 @@ implDeclWithReqs _ = []
 (DFunDef false "authTermCells" ((PVar "q") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "cell")) (EVar "m")))) (EVar "acc")) (EApp (EVar "authVars") (EVar "q"))))
 (DTypeSig true "sourcesBeside" (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "List") (TyCon "AuthResidual"))))))
 (DFunDef false "sourcesBeside" ((PVar "force") (PVar "body") (PVar "cells")) (EIf (EApp (EVar "IdMap.isEmpty") (EVar "cells")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "TEff") (EVar "force"))) (EVar "IdMap.empty")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EVar "AVar") (EVar "cell"))) (fa "arUpper" (EApp (EVar "AVar") (EVar "cell"))) (fa "arExact" (EVar "False")))))) (EApp (EVar "IdMap.values") (EApp (EApp (EVar "IdMap.difference") (EVar "cells")) (EVar "typed")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "boundsOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
+(DFunDef false "boundsOf" ((PVar "cells")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "cell")) (EMatch (EApp (EVar "authvarBound") (EVar "cell")) (arm (PCon "Some" (PVar "bound")) () (EListLit (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EVar "AVar") (EVar "cell"))) (fa "arUpper" (EVar "bound")) (fa "arExact" (EVar "False")))))) (arm (PCon "None") () (EListLit))))) (EVar "cells")))
+(DTypeSig true "boundedCells" (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "boundedCells" ((PVar "force") (PVar "body")) (EApp (EApp (EVar "filterList") (ELam ((PVar "cell")) (EApp (EVar "isSome") (EApp (EVar "authvarBound") (EVar "cell"))))) (EApp (EVar "IdMap.values") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "TEff") (EVar "force"))) (EVar "IdMap.empty"))))))
 (DTypeSig true "authRoots" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "authRoots" ((PVar "t") (PVar "roots")) (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "roots")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))))
 (DTypeSig true "substMono" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyCon "Mono") (TyCon "Mono")))))))
@@ -3396,7 +3422,7 @@ implDeclWithReqs _ = []
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarBound" false) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "MintMarks" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -3643,6 +3669,10 @@ implDeclWithReqs _ = []
 (DFunDef false "authTermCells" ((PVar "q") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "cell")) (EVar "m")))) (EVar "acc")) (EApp (EVar "authVars") (EVar "q"))))
 (DTypeSig true "sourcesBeside" (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "List") (TyCon "AuthResidual"))))))
 (DFunDef false "sourcesBeside" ((PVar "force") (PVar "body") (PVar "cells")) (EIf (EApp (EVar "IdMap.isEmpty") (EVar "cells")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "TEff") (EVar "force"))) (EVar "IdMap.empty")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EVar "AVar") (EVar "cell"))) (fa "arUpper" (EApp (EVar "AVar") (EVar "cell"))) (fa "arExact" (EVar "False")))))) (EApp (EVar "IdMap.values") (EApp (EApp (EVar "IdMap.difference") (EVar "cells")) (EVar "typed")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "boundsOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
+(DFunDef false "boundsOf" ((PVar "cells")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cell")) (EMatch (EApp (EVar "authvarBound") (EVar "cell")) (arm (PCon "Some" (PVar "bound")) () (EListLit (ERecordCreate "AuthResidual" ((fa "arLower" (EApp (EVar "AVar") (EVar "cell"))) (fa "arUpper" (EVar "bound")) (fa "arExact" (EVar "False")))))) (arm (PCon "None") () (EListLit))))) (EVar "cells")))
+(DTypeSig true "boundedCells" (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "boundedCells" ((PVar "force") (PVar "body")) (EApp (EApp (EVar "filterList") (ELam ((PVar "cell")) (EApp (EVar "isSome") (EApp (EVar "authvarBound") (EVar "cell"))))) (EApp (EVar "IdMap.values") (EApp (EApp (EVar "authCellsIn") (EVar "body")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "TEff") (EVar "force"))) (EVar "IdMap.empty"))))))
 (DTypeSig true "authRoots" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "authRoots" ((PVar "t") (PVar "roots")) (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "roots")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))))
 (DTypeSig true "substMono" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyCon "Mono") (TyCon "Mono")))))))

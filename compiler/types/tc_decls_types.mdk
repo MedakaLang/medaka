@@ -151,6 +151,7 @@ import types.effect_authority.{
   authTop,
   authvarDomain,
   authvarIsPattern,
+  boundWithin,
   plainBinder,
   isPatternParam,
   linkAuthvar,
@@ -233,6 +234,14 @@ import list.{drop, filterMap, findMap, get, mapWithIndex, take, zipWith}
 import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
+  axisNamesArgument,
+  isEPName,
+  isEPProduct,
+  namesNoArgument,
+  qualifierDomainTop,
+  shapeOf,
+  unlabelledBeside,
+  wrongShape,
   authorityAtomicLabelMsg,
   effectParamFault,
   effectParamMsg,
@@ -1362,7 +1371,7 @@ checkAuthorityBinder mctx n a rest =
   match filterList (u => fst u == n) (authorityUsesOf mctx rest)
     [] => ()
     (_, top) :: others =>
-      if isStringTy a then
+      if isBinderTy a then
         ()
       else
         pushTypeError mctx TAuthorityBinder (binderTypeMsg n (ppTy a))
@@ -1374,7 +1383,7 @@ checkBinderDomain _mctx _ _ None = ()
 checkBinderDomain outer n a (Some l) =
   let mctx = mctxAtIfSome l.eatLoc outer
   let label = EffLabel l.eatLabel l.eatOrigin
-  if isStringTy a then match dtopFor mctx.mcGraph label
+  if isBinderTy a then match dtopFor mctx.mcGraph label
     PUnit =>
       pushTypeError
         mctx
@@ -1406,6 +1415,46 @@ checkBinderDomains mctx ty =
 isStringTy : Ty -> Bool
 isStringTy (TyCon { tyConName = n }) = n == "String"
 isStringTy _ = False
+
+-- The bound a named argument's type writes for its binder,
+-- `(p : String @FileRead "cfg/*")`: a qualifier of literals alone on `String`.
+-- A qualifier that names another argument is not one.
+binderBoundOf : Ty -> Option (List EffParamTy)
+binderBoundOf (TyQual t ps _)
+  | isStringTy t && isNonEmptyL ps && allList namesNoArgument ps = Some ps
+binderBoundOf _ = None
+
+-- Whether a named argument of this type can be an authority binder: a `String`,
+-- with or without a bound written on it.
+isBinderTy : Ty -> Bool
+isBinderTy a = isStringTy a || isSome (binderBoundOf a)
+
+-- The named arguments of [spine] that write a bound and that [named] names as
+-- an authority, each with the domain the bound is read in and the bound.  One
+-- that nothing names binds no authority, and its type is the bounded text.
+export
+writtenBinderBounds : GraphCtx ->
+  Ty ->
+  List String ->
+  List (String, (Param, Authority))
+writtenBinderBounds gctx spine named =
+  filterMap
+    ((n, a) => match binderBoundOf a
+      Some lits if contains n named => Some (n, literalsAuthority gctx lits)
+      _ => None)
+    (namedArgTypes spine)
+
+-- The authority a qualifier of literals alone writes, with the domain it is read
+-- in: its labels', or without one the domain the literals' shape gives.
+literalsAuthority : GraphCtx -> List EffParamTy -> (Param, Authority)
+literalsAuthority gctx lits =
+  let top = qualifierDomainTop (labelledTops gctx lits) lits
+  (top, authJoinAll (heldLiterals top lits))
+
+-- Each of [lits] as an element of the domain whose top is [top].
+heldLiterals : Param -> List EffParamTy -> List Authority
+heldLiterals top lits =
+  map (p => AConst (writtenParam top (unlabelledTerm p))) lits
 
 -- Two Products are one domain only when their schemas agree, and two Prefix
 -- labels only when they compare elements in one order.
@@ -1465,7 +1514,7 @@ domainClashMsg n p q
 export
 authorityBinderBound : List (String, Ty) -> List String -> String -> Bool
 authorityBinderBound named authNames n = match lookupAssoc n named
-  Some a => isStringTy a
+  Some a => isBinderTy a
   None => contains n authNames
 
 -- Every authority name the signature writes (`<L n>`, `String @n`) must be
@@ -1520,7 +1569,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty domainOf written =
         ()
       else match lookupAssoc n named
         Some a =>
-          if isStringTy a && not (namesAtomicDomain mctx.mcGraph domains n) then
+          if isBinderTy a && not (namesAtomicDomain mctx.mcGraph domains n) then
             pushTypeErrorAt mctx TAuthorityDomain loc (unboundArgument n)
         None => pushTypeErrorAt mctx TAuthorityKind loc (if contains
           n
@@ -1537,7 +1586,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty domainOf written =
       fold
         (_ n => match lookupAssoc n named
           Some a =>
-            if isStringTy a then
+            if isBinderTy a then
               ()
             else
               pushTypeErrorAt
@@ -1593,6 +1642,7 @@ writtenQualifiers (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The names written in authority position, atom parameters and qualifiers,
 -- each with the span of the atom or qualifier that writes it.
+export
 authorityNamesWritten : GraphCtx -> Ty -> List (String, Option Loc)
 authorityNamesWritten gctx (TyQual t ps l) =
   map (n => (n, l)) (authTermNames ps) ++ authorityNamesWritten gctx t
@@ -1648,9 +1698,15 @@ namedArgTypes _ = []
 -- is diagnosed by `checkAuthorityBinder`; the first use decides here.
 authorityUsesOf : ModuleCtx -> Ty -> List (String, Param)
 authorityUsesOf mctx ty =
-  binderDomainsIn mctx.mcGraph ty
-    ++ namedAtomBinders mctx.mcGraph ty
-    ++ authArgBindersIn mctx [] ty
+  let stated =
+    binderDomainsIn mctx.mcGraph ty
+      ++ namedAtomBinders mctx.mcGraph ty
+      ++ authArgBindersIn mctx [] ty
+  let named = map fst stated ++ map fst (authorityNamesWritten mctx.mcGraph ty)
+  stated
+    ++ map
+      ((n, (top, _)) => (n, top))
+      (writtenBinderBounds mctx.mcGraph ty named)
 
 -- The binders a signature writes a domain for, `(n : String @L)`, each with
 -- the domain its authority is drawn from: the label's, or for a Product label
@@ -2110,8 +2166,17 @@ fromAstPartE mctx _etbl _tvs (TyRow labels tail loc) =
 -- An arrow's domain: a named argument whose name an effect atom refers to is
 -- qualified by that binder's authority; an unreferenced name binds nothing.
 fromAstDomainE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
+-- A binder that writes a bound is qualified by its own authority alone: the
+-- bound is the variable's (`writtenBinderBounds`), not a second qualifier.
+-- Another argument of that name keeps the qualifier it writes beside the
+-- binder's, unless the variable's bound lies within it already.
 fromAstDomainE mctx etbl tvs (TyNamed n t _) =
-  qualifyBy etbl n (fromAstPartE mctx etbl tvs t)
+  let written = fromAstPartE mctx etbl tvs t
+  let own lits = snd (literalsAuthority mctx.mcGraph lits)
+  match (lookupAssoc n etbl.svAuths, binderBoundOf t, written)
+    (Some cell, Some lits, TQual inner _) if boundWithin cell (own lits) =>
+      TQual inner (AVar cell)
+    _ => qualifyBy etbl n written
 fromAstDomainE mctx etbl tvs t = fromAstPartE mctx etbl tvs t
 
 -- A bound is an authority over a text, so the type a qualifier is written on is
@@ -2185,7 +2250,7 @@ qualifyByTerms mctx etbl ps loc t =
           if isNonEmptyL problems && isNonEmptyL cells then
             []
           else
-            map (p => AConst (writtenParam top (unlabelledTerm p))) lits
+            heldLiterals top lits
         TQual t (authJoinAll (map AVar cells ++ held))
 
 -- A qualifier's literals as elements of its names' domain.  The qualifier writes
@@ -2195,23 +2260,6 @@ qualifierTermProblems (n :: _) top lits
   | anyList (wrongShape top) lits = [qualifierShapeMsg n (shapeOf top)]
 qualifierTermProblems _ top lits =
   writtenTermProblems (EffLabel "qualifier" OriginUnresolved) top lits
-
-wrongShape : Param -> EffParamTy -> Bool
-wrongShape (PProduct _) lit = isEPSet lit
-wrongShape (PSet _) lit = isEPProduct lit
-wrongShape _ lit = isEPSet lit || isEPProduct lit
-
--- What an element of the domain [top] is, with one written out.
-shapeOf : Param -> String
-shapeOf (PProduct _) = "axes; write them by name, as in `Host=\"example.com\"`"
-shapeOf (PSet _) = "sets of names; write one such as `{\"GET\"}`"
-shapeOf _ = "patterns; write one such as `\"example.com/*\"`"
-
--- The domain a qualifier's literals are read in: its names' or its labels'
--- (the first of [tops]), or without either the one the literals' shape gives.
-qualifierDomainTop : List Param -> List EffParamTy -> Param
-qualifierDomainTop (top :: _) _ = top
-qualifierDomainTop [] lits = literalDomainTop lits
 
 -- Each literal term of a written qualifier is an element of the qualifier's domain.
 -- A name [domainOf] knows no domain for is reported where names are.
@@ -2243,27 +2291,6 @@ qualifierLiteralProblems mctx domainOf ps =
     let src = qualifierSource escStr ps
     map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
 
--- An unlabelled literal is text (EFFECTS-SEMANTICS §4.1), so it is no term
--- of a qualifier whose labels compare paths or program names.  Beside a
--- binder's name it is read in the binder's domain, and is not refused here.
-unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
-unlabelledBeside (_ :: _) _ _ = []
-unlabelledBeside [] top lits = match (
-  filterMap labelOf lits,
-  filterMap literalOf lits,
-)
-  (l :: _, s :: _) if orderKey top /= "" => [
-    "the literal \{escStr s} has no label, so it compares text, and `\{l}` compares another way; write `\{l} \{escStr s}`",
-  ]
-  _ => []
-  where
-    labelOf p = match p
-      EPIn l _ _ => Some l
-      _ => None
-    literalOf p = match p
-      EPLit s => Some s
-      _ => None
-
 -- The domain of each labelled literal, `@FileRead "a/*"`, whose label takes a
 -- parameter.
 labelledTops : GraphCtx -> List EffParamTy -> List Param
@@ -2290,17 +2317,6 @@ labelledProblems gctx here top (EPIn l o s) =
       problems => whose problems
 labelledProblems _ _ _ _ = []
 
--- The domain a qualifier that names no binder is written in, read from its
--- literals' shape: a set is a Set domain's element, and anything else a
--- Prefix pattern (a string's own domain). Product axes have no schema to
--- read without a binder, so a Product literal needs one to name its label.
-literalDomainTop : List EffParamTy -> Param
-literalDomainTop lits = if allList isEPSet lits then PSet None else PPrefix None
-
-isEPSet : EffParamTy -> Bool
-isEPSet (EPSet _) = True
-isEPSet _ = False
-
 -- The problems of a written authority term's literals, as elements of the
 -- domain whose top is [top]: each literal as an atom's parameter is checked,
 -- and all of them together as a bound (`writtenSetProblem`). A term with a
@@ -2314,18 +2330,6 @@ writtenTermProblems l top lits =
       Some why => [why]
       None => []
     _ => each
-
-isEPProduct : EffParamTy -> Bool
-isEPProduct (EPProduct _) = True
-isEPProduct _ = False
-
-isEPName : EffParamTy -> Bool
-isEPName (EPName _) = True
-isEPName _ = False
-
--- A written product one of whose axes names an argument.
-axisNamesArgument : List (String, EffParamTy) -> Bool
-axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 
 -- A qualifier's names are bounded by the join of their authorities.  A name
 -- that is not an authority binder here is reported by
