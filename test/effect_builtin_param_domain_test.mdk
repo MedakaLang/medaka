@@ -1892,7 +1892,7 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
   "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
   "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:31:42: the alias `Under` cannot take this argument for its parameter `p`",
+  "alias_authority_method_reject.mdk:35:15: the alias `Under` cannot take this argument for its parameter `p`",
   "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
   "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
   "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
@@ -1900,6 +1900,18 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
   "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
 ]
+
+test "a report through an alias of another module is placed where the alias is used" = expectCheckReject
+  (fixture "alias_imported_reject.mdk")
+  [
+    "alias_imported_reject.mdk:6:15: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_imported_reject.mdk:10:30: performs <FileRead \"etc/passwd\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_imported_lib.mdk:36:21: invalid effect parameter on <Net>: element \"/etc/*/x\"",
+    "alias_imported_reject.mdk:19:17: invalid effect parameter on <Net>: element \"/etc/*/x\"",
+    "alias_imported_lib.mdk:38:29: invalid effect parameter on <Net>: element \"/etc/*/y\"",
+    "alias_imported_reject.mdk:24:17: invalid effect parameter on <Net>: element \"/etc/*/y\"",
+    "alias_imported_reject.mdk:25:10: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+  ]
 
 test "a mismatch inside an argument built for a bounded parameter names the parameter" = expectCheckReject
   (fixture "argument_part_mismatch_reject.mdk")

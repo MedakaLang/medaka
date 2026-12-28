@@ -185,6 +185,7 @@ import types.tc_decls_types.{
   sigVarsWithAuths,
   typeHeadsOf,
   aliasExpansion,
+  atomUnplaced,
   writtenBindingForce,
   kindScopeOf,
   recoveredScope,
@@ -228,9 +229,11 @@ import frontend.ast.{
   firstTyLoc,
   firstTyLocList,
   identOriginFold,
+  locateTyAt,
+  mapRowAtomLocs,
   mapTyFull,
   mkIdent,
-  orElseLoc,
+  tyWithLoc,
   tabKeyEq,
   tabKeyName,
 }
@@ -397,7 +400,8 @@ buildDeclEnvs gctx acc coreRow modRows =
 -- first, which are the rows `aliasUniverseAt` gives at its ordinal.  [aliases] are the
 -- graph's in declaration order.  One table grows along the modules and each module
 -- holds it as it stood, so the read is one lookup and no module pays for the aliases
--- of those before it.
+-- of those before it.  A right-hand side is held without its spans: each is a place in
+-- the alias's file, and a report made where the alias is used names the user's file.
 aliasSeedChain : List DeclEnvModule ->
   List (TabKey, AliasDecl) ->
   OrdMap AliasTable
@@ -409,7 +413,10 @@ aliasSeedChain mods0 aliases0 = go mods0 aliases0 (aliasTable []) omEmpty
       go rest later table2 (omInsert m.demId table acc)
     declared ord ((key, ad) :: rest) table
       | ad.adOrd == ord =
-        declared ord rest (aliasTableWith (key, (ad.adParams, ad.adRhs)) table)
+        declared
+          ord
+          rest
+          (aliasTableWith (key, (ad.adParams, spanlessTy ad.adRhs)) table)
     declared _ rest table = (table, rest)
 
 -- [env] with its superinterface cycles decided over the whole graph.  A module sees
@@ -2087,14 +2094,25 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
     let key = tyTabKey o n
     match aliasRow aliases.gaTable key
-      Some (params, rhs) if listLen params == listLen args => Some (
-        key,
-        aliasExpansion
-          n
-          (optionOr [] (tabNameLookup aliases.gaLabels key))
-          (zipL params args)
-          (unlocatedTy rhs),
-      )
+      Some (params, rhs) if listLen params == listLen args =>
+        -- An atom of an alias of the module being read keeps its span, since
+        -- what is wrong with it is reported at the alias.  One of another
+        -- module's alias has a span in another file, and one that holds a
+        -- parameter the expansion did not place is wrong by its argument: both
+        -- are placed where the alias is used.
+        let own = isSome aliases.gaHome && tabKeyModule key == aliases.gaHome
+        let written = if own then unlocatedTy rhs else spanlessTy rhs
+        let atomSpan atom = if atomUnplaced atom then None else atom.eatLoc
+        let expanded =
+          aliasExpansion
+            n
+            (optionOr [] (tabNameLookup aliases.gaLabels key))
+            (zipL params args)
+            written
+        Some (
+          key,
+          fst (mapTyFull (t => (mapRowAtomLocs atomSpan t, True)) expanded),
+        )
       _ => None
   _ => None
 
@@ -2102,23 +2120,18 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
 unlocatedTy : Ty -> Ty
 unlocatedTy = mapTyLocs (_ => None)
 
--- [ty] with each part that has no span of its own located at [loc]: the parts of an
--- expansion the alias wrote, the occurrence's arguments keeping theirs.
-locateTyAt : Option Loc -> Ty -> Ty
-locateTyAt None ty = ty
-locateTyAt loc ty = mapTyLocs (own => orElseLoc own loc) ty
+-- [ty] with no span at all, an effect atom's included: an alias's right-hand side
+-- as a module other than its own reads it.
+spanlessTy : Ty -> Ty
+spanlessTy ty =
+  fst
+    (mapTyFull
+      (t => (mapRowAtomLocs (_ => None) (tyWithLoc (_ => None) t), True))
+      ty)
 
 -- An effect atom keeps its span: what is wrong with it is reported at the alias.
 mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
 mapTyLocs f ty = fst (mapTyFull (t => (tyWithLoc f t, True)) ty)
-
-tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
-tyWithLoc f (t@(TyCon { tyConLoc = loc })) = TyCon { t | tyConLoc = f loc }
-tyWithLoc f (TyRow atoms tails loc) = TyRow atoms tails (f loc)
-tyWithLoc f (TyAuth p loc) = TyAuth p (f loc)
-tyWithLoc f (TyQual t names loc) = TyQual t names (f loc)
-tyWithLoc _ (t@(TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyConstrained _ _)) =
-  t
 
 -- Interface method rows: each method's declaration identity, bare scheme, and
 -- method-level predicate slots are constructed together.  The walk deliberately admits
@@ -2596,15 +2609,18 @@ graphAliasRow _ = []
 -- label, which says how a literal argument is read where the right-hand side
 -- names the parameter in a qualifier, and whether it is a pattern parameter
 -- (`aliasExpansion`).
+-- [gaHome] is the module whose declarations are being read, when one is.
 data GraphAliases = GraphAliases {
   gaTable : AliasTable,
   gaLabels : OrdMap (List (TabKey, List (String, (EffLabel, Bool)))),
+  gaHome : Option String,
 }
 
 graphAliases : List Decl -> GraphAliases
 graphAliases decls = GraphAliases {
   gaTable = aliasTable (flatMap graphAliasRow decls),
   gaLabels = tabNameIndex (flatMap graphAliasLabels decls),
+  gaHome = None,
 }
 
 graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
@@ -2674,7 +2690,10 @@ stampGraphDecls inputs coreDecls0 modules0 =
   else
     (
       map (aliasNormalDecl aliases) coreDecls,
-      map (m => (fst m, map (aliasNormalDecl aliases) (snd m))) modules,
+      map
+        ((mid, decls) =>
+          (mid, map (aliasNormalDecl { aliases | gaHome = Some mid }) decls))
+        modules,
     )
 
 export

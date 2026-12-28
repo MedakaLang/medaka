@@ -191,6 +191,7 @@ import frontend.ast.{
   firstTyLoc,
   firstTyLocList,
   lookupTab,
+  locateTyAt,
   mapTyFull,
   orElseLoc,
   patternMark,
@@ -2452,20 +2453,24 @@ fromAstTypeApp mctx etbl tvs o loc n args =
 
 -- An alias's right-hand side, in its scope, where no reader takes a row: a
 -- row it leads with is refused where the alias is used ([use]), and the type
--- under it is what the alias means there.
+-- under it is what the alias means there.  A part with no span is placed at
+-- the use: one of another module's alias has none, its own being a place in
+-- that module's file.
 aliasPartE : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   AliasUse ->
   Ty ->
   Mono
-aliasPartE mctx etbl tvs use rhs = match leadingRowE mctx etbl tvs rhs
-  Some (labels, tail, etbl2, tvs2, inner) =>
-    checkEffectAtoms mctx labels
-    refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
-    let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
-    fromAstPartE mctx etbl3 tvs3 under
-  None => fromAstPartE mctx etbl tvs rhs
+aliasPartE mctx etbl tvs use written =
+  let rhs = locateTyAt use.auLoc written
+  match leadingRowE mctx etbl tvs rhs
+    Some (labels, tail, etbl2, tvs2, inner) =>
+      checkEffectAtoms mctx labels
+      refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
+      let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
+      fromAstPartE mctx etbl3 tvs3 under
+    None => fromAstPartE mctx etbl tvs rhs
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
 -- with the alias's parameters bound to the arguments (alias parameters shadow
@@ -2524,7 +2529,7 @@ aliasScopeE mctx etbl tvs ty =
         Some (params, rhs) if listLen params == listLen args =>
           let use = aliasUseOf mctx etbl key n loc params args
           let (etbl2, tvs2) = aliasArgScope mctx etbl tvs key use params args
-          Some (etbl2, tvs2, rhs)
+          Some (etbl2, tvs2, locateTyAt loc rhs)
         _ => None
     _ => None
 
@@ -3299,6 +3304,13 @@ aliasExpansion alias auths sub rhs =
         _ => [(renamed p, arg)])
       sub
   substAliasArgs placeable given (renameAuthorityNames apart rhs)
+
+-- Whether [atom] holds a parameter of an alias the expansion did not place.
+-- What is wrong with it is the argument, so it is reported where the alias is
+-- used and not at the alias.
+export
+atomUnplaced : EffAtomTy -> Bool
+atomUnplaced atom = isNonEmptyL (unplacedTerm None atom.eatParam)
 
 -- [ty] with each authority name of [names] renamed, wherever a parameter of
 -- an alias can be named: an atom, a qualifier, a join, an axis of any of

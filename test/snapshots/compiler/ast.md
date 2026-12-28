@@ -1,5 +1,5 @@
 # META
-source_lines=3368
+source_lines=3401
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1506,6 +1506,39 @@ export
 orElseLoc : Option Loc -> Option Loc -> Option Loc
 orElseLoc (Some l) _ = Some l
 orElseLoc None fallback = fallback
+
+-- The type node [ty] with the span of each atom of the row it writes given by
+-- [f].  A node that writes no row is itself.
+export
+mapRowAtomLocs : (EffAtomTy -> Option Loc) -> Ty -> Ty
+mapRowAtomLocs f (TyEffect atoms tails t) =
+  TyEffect (map (atom => { atom | eatLoc = f atom }) atoms) tails t
+mapRowAtomLocs f (TyRow atoms tails l) =
+  TyRow (map (atom => { atom | eatLoc = f atom }) atoms) tails l
+mapRowAtomLocs _ (t@(TyCon {} | TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyAuth _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyConstrained _ _)) =
+  t
+
+-- [ty] with each part that has no span of its own located at [loc], at any
+-- depth: a constructor, a row, an authority, a qualifier and an effect atom.
+-- The parts of an alias's expansion are placed with it where the alias is
+-- used, and the use's arguments keep their own.
+export
+locateTyAt : Option Loc -> Ty -> Ty
+locateTyAt None ty = ty
+locateTyAt loc ty =
+  let fill own = orElseLoc own loc
+  let located t = mapRowAtomLocs (atom => fill atom.eatLoc) (tyWithLoc fill t)
+  fst (mapTyFull (t => (located t, True)) ty)
+
+-- The type node [ty] with its own span given by [f], where it holds one.
+export
+tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
+tyWithLoc f (t@(TyCon { tyConLoc = loc })) = TyCon { t | tyConLoc = f loc }
+tyWithLoc f (TyRow atoms tails loc) = TyRow atoms tails (f loc)
+tyWithLoc f (TyAuth p loc) = TyAuth p (f loc)
+tyWithLoc f (TyQual t names loc) = TyQual t names (f loc)
+tyWithLoc _ (t@(TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyConstrained _ _)) =
+  t
 
 -- Whether a written constraint takes a dictionary parameter: every predicate does, over
 -- type variables, over a row alone or over neither, so that the binder's own given
@@ -3741,6 +3774,19 @@ unopMethod _ = None
 (DTypeSig true "orElseLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "orElseLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "orElseLoc" ((PCon "None") (PVar "fallback")) (EVar "fallback"))
+(DTypeSig true "mapRowAtomLocs" (TyFun (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "mapRowAtomLocs" ((PVar "f") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EApp (EApp (EVar "map") (ELam ((PVar "atom")) (ERecordUpdate (EVar "atom") ((fa "eatLoc" (EApp (EVar "f") (EVar "atom"))))))) (EVar "atoms"))) (EVar "tails")) (EVar "t")))
+(DFunDef false "mapRowAtomLocs" ((PVar "f") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EApp (EApp (EVar "map") (ELam ((PVar "atom")) (ERecordUpdate (EVar "atom") ((fa "eatLoc" (EApp (EVar "f") (EVar "atom"))))))) (EVar "atoms"))) (EVar "tails")) (EVar "l")))
+(DFunDef false "mapRowAtomLocs" (PWild (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyAuth" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyConstrained" PWild PWild)))) (EVar "t"))
+(DTypeSig true "locateTyAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "locateTyAt" ((PCon "None") (PVar "ty")) (EVar "ty"))
+(DFunDef false "locateTyAt" ((PVar "loc") (PVar "ty")) (EBlock (DoLet false true (PVar "fill") (ELam ((PVar "own")) (EApp (EApp (EVar "orElseLoc") (EVar "own")) (EVar "loc")))) (DoLet false true (PVar "located") (ELam ((PVar "t")) (EApp (EApp (EVar "mapRowAtomLocs") (ELam ((PVar "atom")) (EApp (EVar "fill") (EFieldAccess (EVar "atom") "eatLoc")))) (EApp (EApp (EVar "tyWithLoc") (EVar "fill")) (EVar "t"))))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EVar "located") (EVar "t")) (EVar "True")))) (EVar "ty"))))))
+(DTypeSig true "tyWithLoc" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PAs "t" (PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false))) (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConLoc" (EApp (EVar "f") (EVar "loc"))))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyRow") (EVar "atoms")) (EVar "tails")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyAuth" (PVar "p") (PVar "loc"))) (EApp (EApp (EVar "TyAuth") (EVar "p")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyQual" (PVar "t") (PVar "names") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EVar "names")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" (PWild (PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyConstrained" PWild PWild)))) (EVar "t"))
 (DTypeSig true "constraintTakesSlot" (TyFun (TyCon "Constraint") (TyCon "Bool")))
 (DFunDef false "constraintTakesSlot" ((PVar "c")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "c") "constraintArgs"))))
 (DTypeSig true "methodLevelConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
@@ -4497,6 +4543,19 @@ unopMethod _ = None
 (DTypeSig true "orElseLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "orElseLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "orElseLoc" ((PCon "None") (PVar "fallback")) (EVar "fallback"))
+(DTypeSig true "mapRowAtomLocs" (TyFun (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "mapRowAtomLocs" ((PVar "f") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EApp (EApp (EMethodRef "map") (ELam ((PVar "atom")) (ERecordUpdate (EVar "atom") ((fa "eatLoc" (EApp (EVar "f") (EVar "atom"))))))) (EVar "atoms"))) (EVar "tails")) (EVar "t")))
+(DFunDef false "mapRowAtomLocs" ((PVar "f") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EApp (EApp (EMethodRef "map") (ELam ((PVar "atom")) (ERecordUpdate (EVar "atom") ((fa "eatLoc" (EApp (EVar "f") (EVar "atom"))))))) (EVar "atoms"))) (EVar "tails")) (EVar "l")))
+(DFunDef false "mapRowAtomLocs" (PWild (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyAuth" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyConstrained" PWild PWild)))) (EVar "t"))
+(DTypeSig true "locateTyAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "locateTyAt" ((PCon "None") (PVar "ty")) (EVar "ty"))
+(DFunDef false "locateTyAt" ((PVar "loc") (PVar "ty")) (EBlock (DoLet false true (PVar "fill") (ELam ((PVar "own")) (EApp (EApp (EVar "orElseLoc") (EVar "own")) (EVar "loc")))) (DoLet false true (PVar "located") (ELam ((PVar "t")) (EApp (EApp (EVar "mapRowAtomLocs") (ELam ((PVar "atom")) (EApp (EVar "fill") (EFieldAccess (EVar "atom") "eatLoc")))) (EApp (EApp (EVar "tyWithLoc") (EVar "fill")) (EVar "t"))))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EVar "located") (EVar "t")) (EVar "True")))) (EVar "ty"))))))
+(DTypeSig true "tyWithLoc" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PAs "t" (PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false))) (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConLoc" (EApp (EVar "f") (EVar "loc"))))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyRow") (EVar "atoms")) (EVar "tails")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyAuth" (PVar "p") (PVar "loc"))) (EApp (EApp (EVar "TyAuth") (EVar "p")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" ((PVar "f") (PCon "TyQual" (PVar "t") (PVar "names") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EVar "names")) (EApp (EVar "f") (EVar "loc"))))
+(DFunDef false "tyWithLoc" (PWild (PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyConstrained" PWild PWild)))) (EVar "t"))
 (DTypeSig true "constraintTakesSlot" (TyFun (TyCon "Constraint") (TyCon "Bool")))
 (DFunDef false "constraintTakesSlot" ((PVar "c")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "c") "constraintArgs"))))
 (DTypeSig true "methodLevelConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
