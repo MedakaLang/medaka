@@ -7,7 +7,10 @@
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
-import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
+import test.{
+  expectAll, expectEach, expectEqual, expectFalse, expectTrue, fail, pass
+}
+import types.tc_mono.{rowSame}
 import frontend.ast.{
   EvId(..),
   Expr(..),
@@ -537,10 +540,11 @@ test "a call is bound under its callee's key by the row it is made at" =
   let m = scoped ()
   let callee = ELoc here (EVar "f")
   beginEffectSummaryScope m ()
-  recordCallFileBound m False callee (EffRow [narrowRead] None)
+  recordCallFileBound m False None callee (EffRow [narrowRead] None)
   recordCallFileBound
     m
     False
+    None
     (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g"))
     (EffRow [topRead] None)
   let unsettled = valueBoundKeys m
@@ -568,7 +572,7 @@ test "a call at an open narrow row is bound by that row, and by its atoms alone 
   let boundsWhen forcing =
     let m = scoped ()
     beginEffectSummaryScope m ()
-    recordCallFileBound m forcing callee open
+    recordCallFileBound m forcing None callee open
     finishFileValueScope m ()
     settleModuleFileBounds m
     (valueBoundKeys m, valueBoundTails m)
@@ -584,7 +588,7 @@ test "a call at a row the module settles is bound once, by the settled row" =
   let tail = Ref (EUnbound 834 0)
   let settled = EffRow [narrowRead] None
   beginEffectSummaryScope m ()
-  recordCallFileBound m False callee (EffRow [] (Some tail))
+  recordCallFileBound m False None callee (EffRow [] (Some tail))
   finishFileValueScope m ()
   let unsettled = valueBoundKeys m
   tail := ELink 834 settled
@@ -592,6 +596,61 @@ test "a call at a row the module settles is bound once, by the settled row" =
   expectAll [
     expectEqual [] unsettled,
     expectEqual [fileValueKey "probe" callee] (valueBoundKeys m),
+  ]
+
+-- Of a call at the row [called], made in a function body bounded by [bodyRow]:
+-- for each bound recorded under the callee's key, newest first, whether it is
+-- the function's own narrow read.
+ownCallBounds : EffRow -> EffRow -> List Bool
+ownCallBounds bodyRow called =
+  let m = scoped ()
+  let body = ELoc (Loc "m.mdk" 9 1 9 2) (EVar "b")
+  let callee = ELoc here (EVar "f")
+  recordFileBound m body bodyRow
+  recordCallFileBound m False (Some body) callee called
+  settleModuleFileBounds m
+  map
+    ((ty, _) => match ty
+      TFun _ row _ => rowSame row (EffRow [narrowRead] None)
+      _ => False)
+    (match fileValueKey "probe" callee
+      Some key =>
+        optionOr [] (omLookup key m.mcGraph.graphRun.grants.gsValueBounds.value)
+      None => [])
+
+test "a call at a row with no tail is also bound by its function's elements of the labels it names, where the function's row has a tail" =
+  let tailed n = EffRow [narrowRead] (Some (Ref (EUnbound n 0)))
+  let inner = atomBuiltin "FileRead" (PPrefix (Some "config/sub/"))
+  let write = atomBuiltin "FileWrite" (PPrefix (Some "config/sub/"))
+  expectEach [
+    (
+      "a narrower read",
+      expectEqual
+        [True, False]
+        (ownCallBounds (tailed 835) (EffRow [inner] None)),
+    ),
+    (
+      "the function's very element",
+      expectEqual [True] (ownCallBounds (tailed 836) (EffRow [narrowRead] None)),
+    ),
+    (
+      "a function whose row has no tail",
+      expectEqual
+        [False]
+        (ownCallBounds (EffRow [narrowRead] None) (EffRow [inner] None)),
+    ),
+    (
+      "a call whose row has a tail",
+      expectEqual
+        [False]
+        (ownCallBounds
+          (tailed 837)
+          (EffRow [inner] (Some (Ref (EUnbound 838 0))))),
+    ),
+    (
+      "a call that names another label",
+      expectEqual [False] (ownCallBounds (tailed 839) (EffRow [write] None)),
+    ),
   ]
 
 -- ── method grants ─────────────────────────────────────────────────────────

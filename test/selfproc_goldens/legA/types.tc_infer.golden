@@ -71,7 +71,7 @@ headsLeaveRoom : Option (Option Int) -> Map String (List HeadRows) -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inArgumentBuilt : TcEnv -> TcEnv
-inBodyOf : List Pat -> TcEnv -> TcEnv
+inBodyOf : List Pat -> Expr -> TcEnv -> TcEnv
 inDoChain : TcEnv -> Loc -> Expr -> TcEnv
 inPlaceIndexMutTypes : List (Option HeadKey)
 infer : TcEnv -> Expr -> Mono

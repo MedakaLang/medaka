@@ -1241,6 +1241,7 @@ fieldOwnersRef W -- OrdMap keyed by field name to owning registry keys; this mod
 fieldReadsHeld W -- list of field reads and record updates awaiting their receiver`s type; not keyed
 fileBoundCandidates W -- list of values awaiting the row their slot ends with; not keyed
 moduleBoundCandidates W -- list of the same values whose row the module`s end settles; not keyed
+ownCalls W -- list of the calls made inside a function`s body, read at the module`s end; not keyed
 fileValueFlows - -- windowed list of value flows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef
 funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef, same key and scope; emptied by every whole-table write

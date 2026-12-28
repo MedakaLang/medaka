@@ -6,8 +6,13 @@ shown : Result String String -> String
 shown (Ok s) = s
 shown (Err e) = "Err \{e}"
 
+-- A read made by a call that also runs the callback, which the join bounds; a
+-- function's call at a row with no tail is tail_grant_own's.
+through : (p : String) -> (String -> <r> String) -> <FileRead p | r> String
+through p k = k (shown (readFile p))
+
 own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
-own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+own f = through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
 
 -- A method whose row has the whole label: its bodies call a narrower function.
 interface Runner a where
@@ -31,7 +36,7 @@ impl Runner R where
   go _ f = own f
 
 impl Source R where
-  pull _ f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+  pull _ f = through "cfg/link/a.txt" (s => s ++ " | " ++ f ())
 
 impl Named R where
   readAt _ p f = shown (readFile p) ++ " | " ++ f ()

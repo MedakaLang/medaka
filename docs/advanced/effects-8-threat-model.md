@@ -448,12 +448,18 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   program's manifest does too.
 - **A function that takes a callback, under a narrow file row.** A function
   typed `(String -> <e> a) -> <FileRead "notes/*" | e> a` makes its own reads
-  and its callback's, and runs inside `notes/*` joined with what the callback
-  may read. The bound does not tell the two apart. Given a callback that reads
-  nothing, the function's own read through a link out of `notes/` is refused;
-  given a callback that may read every file, it is not. To hold a read to
-  `notes/*` whatever the callback is, make it in a function whose row is
-  `<FileRead "notes/*">` alone and run the callback afterwards.
+  and its callback's. Its own calls are held to `notes/*` whatever the callback
+  may read: a read through a link out of `notes/` is refused even when the
+  callback may read every file. The exception is a read made in the same call
+  that runs the callback. Four shapes are that call: `withReader path (r =>
+  ...)` with the callback inside; a lambda that reads and runs the callback,
+  handed to another function; a composition of a reader and the callback
+  (`readIt >> callback`); and a step of a `do` block after the first, when it
+  or a later step runs the callback. A method with no parameters, which reads
+  where it is mentioned, is not held to `notes/*` either. Such a read runs inside `notes/*`
+  joined with what the callback may read, so a callback that may read every
+  file leaves it without a bound. To hold it to `notes/*`, read first, in a
+  call that does not involve the callback, and run the callback on the result.
 - **Moving files inside a directory the program may write.** `rename` needs
   `FileWrite` on both names and nothing more. A program that may write `logs/*`
   and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and

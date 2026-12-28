@@ -1,0 +1,115 @@
+-- Inside a function whose row has a tail, a call whose row has none runs inside
+-- the function's own elements, whatever the tail stands for at the call
+-- (EFFECTS-SEMANTICS §2.3).  run.sh installs cfg/link -> ../outdir/sub, so a
+-- path through it is in `cfg/*` only by its text.
+shown : Result String String -> String
+shown (Ok s) = s
+shown (Err e) = "Err \{e}"
+
+wrote : Result String a -> String
+wrote (Ok _) = "Ok"
+wrote (Err e) = "Err \{e}"
+
+own : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+own f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+-- No link: the function reads its own file beside a callback that reads another.
+inside : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+inside f = shown (readFile "cfg/a.txt") ++ " | " ++ f ()
+
+-- The callback's call is an argument: it has returned before the read begins.
+named : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+named f = shown (readFile ("cfg/" ++ f ()))
+
+piped : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+piped f = ("cfg/link/a.txt" |> readFile |> shown) ++ " | " ++ f ()
+
+-- A local function at a closed row is the function's own call too.
+local : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+local f = mine () ++ " | " ++ f ()
+  where
+    mine () = shown (readFile "cfg/link/a.txt")
+
+-- Each clause, and each side of a guard, is the function's body.
+clauses : Int -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+clauses 0 f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+clauses n f
+  | n > 1 = shown (readFile "cfg/link/a.txt") ++ " || " ++ f ()
+  | otherwise = f ()
+
+put : (Unit -> <e> String) -> <FileWrite "cfg/*" | e> String
+put f = wrote (writeFile "cfg/link/stolen.txt" "x") ++ " | " ++ f ()
+
+-- Two labels, the callback with the whole of one: the other keeps its join.
+both : (Unit -> <e> String) -> <FileRead "cfg/*", FileWrite "cfg/*" | e> String
+both f =
+  shown (readFile "cfg/link/a.txt")
+    ++ " | "
+    ++ wrote (writeFile "cfg/link/stolen.txt" "x")
+    ++ " | "
+    ++ f ()
+
+-- The stated limit: a read made inside a call that also runs the callback, by
+-- the call itself or by a lambda handed to it.
+readIn : (p : String) -> (String -> <r> String) -> <FileRead p | r> String
+readIn p k = match readFile p
+  Ok s => k s
+  Err e => "Err \{e}"
+
+lambda : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+lambda f = readIn "cfg/a.txt" (s =>
+  s ++ " | " ++ shown (readFile "cfg/link/a.txt") ++ " | " ++ f ())
+
+mixed : (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+mixed f = readIn "cfg/link/a.txt" (s => s ++ " | " ++ f ())
+
+-- A `do` block's first step is the function's call.  A later step is a lambda
+-- handed to the bind, and one that also runs the callback is under that limit.
+steps : (Unit -> <e> String) -> <FileRead "cfg/*" | e> Result String String
+steps f = do
+  a <- Ok (shown (readFile "cfg/link/a.txt"))
+  b <- Ok (shown (readFile "cfg/link/a.txt"))
+  Ok (a ++ " | " ++ b ++ " | " ++ f ())
+
+interface Runner a where
+  go : a -> (Unit -> <e> String) -> <FileRead "cfg/*" | e> String
+
+data R = R
+
+impl Runner R where
+  go _ f = shown (readFile "cfg/link/a.txt") ++ " | " ++ f ()
+
+whole : Unit -> <FileRead> String
+whole () = shown (readFile "other/cfg/a.txt")
+
+everything : Unit -> <IO> String
+everything () = shown (readFile "other/cfg/a.txt")
+
+-- Reads where the function may not, then names a file the function may read.
+pick : Unit -> <FileRead "other/*"> String
+pick () = match readFile "other/cfg/a.txt"
+  Ok _ => "a.txt"
+  Err _ => "missing.txt"
+
+writer : Unit -> <FileWrite> String
+writer () = wrote (writeFile "other/cfg/b.txt" "x")
+
+viaOwn : (Unit -> <e> String) -> <FileRead | e> String
+viaOwn f = own f
+
+main =
+  println "own: \{own whole}"
+  println "own, IO: \{own everything}"
+  println "own, forwarded: \{viaOwn whole}"
+  println "inside: \{inside whole}"
+  println "named: \{named pick}"
+  println "piped: \{piped whole}"
+  println "local: \{local whole}"
+  println
+    "clauses: \{clauses 0 whole} / \{clauses 2 whole} / \{clauses 1 whole}"
+  println "put: \{put writer}"
+  println "both: \{both whole}"
+  println "lambda: \{lambda whole}"
+  println "method: \{go R whole}"
+  println "mixed: \{mixed whole}"
+  println "steps: \{shown (steps whole)}"

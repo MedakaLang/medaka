@@ -382,7 +382,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_count spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -1042,6 +1042,23 @@ narrow method: $join_refusal | other granted
 narrow method, forwarded: $join_refusal | other granted
 named, inside: granted | other granted
 whole callback: outside | other granted" interp
+# A function's call at a row with no tail runs inside the function's own elements,
+# whatever its callback may reach; `lambda`, `mixed` and the second step of
+# `steps` are the stated limit.
+confine_case tail_grant_own . "own: $slot_refusal | other granted
+own, IO: $slot_refusal | other granted
+own, forwarded: $slot_refusal | other granted
+inside: granted | other granted
+named: granted
+piped: $slot_refusal | other granted
+local: $slot_refusal | other granted
+clauses: $slot_refusal | other granted / $slot_refusal || other granted / other granted
+put: $write_refusal | Ok
+both: $slot_refusal | $write_refusal | other granted
+lambda: granted | outside | other granted
+method: $slot_refusal | other granted
+mixed: outside | other granted
+steps: $slot_refusal | outside | other granted" interp
 # What forcing an `Async` main performs runs before the bound of its index.
 confine_case async_forced . "forcing: Ok
 driven inside: Ok
