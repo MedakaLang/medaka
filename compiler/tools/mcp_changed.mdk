@@ -24,7 +24,7 @@ import frontend.ast.{Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import json.{Json(..), jArray, jObject}
-import list.{drop, head, last, reverse, sort, take, unique}
+import list.{drop, head, last, partition, reverse, sort, take, unique, zip}
 import path.{normalize}
 import string.{
   contains, endsWith, join, split, splitOnce, startsWith, stripPrefix,
@@ -238,33 +238,40 @@ changedSince dir since =
       filter isManifest paths
         ++ filter (manifest => not (any (== manifest) unknown)) governing
     let counted = unique (sort (filter isManifest paths ++ map fst naming))
-    Ok Change {
-      chFiles = filter fileExists (filter (endsWith ".mdk") paths),
-      chManifests =
-        counted ++ filter (above => not (any (== above) counted)) governing,
-      chReached =
-        filter
-          (reached =>
-            not (any (== fst reached) differs)
-              && not (editedInPlace from (fst reached)))
-          naming,
-      chAdded = fresh,
-      chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
-      chGone = gone,
-      chLinks = links,
-      chOutside =
-        unique
-          (sort
-            (outside
-              ++ option [] (found => map fromDir found.srOutside) sources)),
-      chRepos = repos,
-      chAbsent = absent,
-      chTurned = turned,
-      chNames = names,
-      chImporters =
-        option [] (found => map fromDir (importersAmong names found)) sources,
-      chSearched = map fst project,
-    }
+    Ok
+      Change {
+        chFiles = filter fileExists (filter (endsWith ".mdk") paths),
+        chManifests =
+          counted ++ filter (above => not (any (== above) counted)) governing,
+        chReached =
+          filter
+            (reached =>
+              not (any (== fst reached) differs)
+                && not (editedInPlace from (fst reached)))
+            naming,
+        chAdded = fresh,
+        chFreed = unique (sort (flatMap identity freed ++ freedBelow)),
+        chGone = gone,
+        chLinks = links,
+        chOutside =
+          unique
+            (sort
+              (outside
+                ++ option [] (found => map fromDir found.srOutside) sources)),
+        chRepos = repos,
+        chAbsent = absent,
+        chTurned = turned,
+        chNames = names,
+        -- The search for importers enters no directory whose name starts
+        -- with a dot; the files git lists in one are searched by the same
+        -- names.
+        chImporters =
+          option [] (found => map fromDir (importersAmong names found)) sources
+            ++ map
+              fromDir
+              (dotReaders (dotSources (option dir fst project)) names),
+        chSearched = map fst project,
+      }
 
 -- The directory of the manifest that governs [dir] from above, and the path of
 -- [dir] below it.  The nearest manifest inside the repository decides, and
@@ -1354,6 +1361,7 @@ checkWithDependents session toolchain limit within dir change =
       Err _ => []
   let around = hmNew ()
   let readingRoots = Ref []
+  let reaching = Ref []
   let partial = Ref []
   -- A project that reads a reached package is read to find the files that
   -- import it, which takes the time a check of it would.  Of the projects
@@ -1370,6 +1378,7 @@ checkWithDependents session toolchain limit within dir change =
           [] => ()
           _ if bounded && not (mayStart ()) => late := home :: !late
           packages =>
+            reaching := (home, packages) :: !reaching
             let snap = openSnapshot session stdlibDir home
             match packageReaders snap packages
               -- A walk that stopped at its limit found no importer among the
@@ -1395,6 +1404,7 @@ checkWithDependents session toolchain limit within dir change =
     homes => [
       "INCOMPLETE: these projects depend on a package the change reaches and were NOT read, so their files that import it were not checked, the \{intToString (optionOr 0 within)} seconds of the call being over (`seconds` gives it more): \{joinWith ", " (take mostNamed homes)}\{if length homes > mostNamed then " and \{intToString (length homes - mostNamed)} more" else ""}",
     ]
+  let partRoots = changedRoots ++ reverse !readingRoots
   let parts =
     map
       (root =>
@@ -1417,7 +1427,77 @@ checkWithDependents session toolchain limit within dir change =
             extent
             (reverse (optionOr [] (hmGet root roots)))
         (real, reading, extent, part))
-      (changedRoots ++ reverse !readingRoots)
+      partRoots
+  -- A project's walk enters no directory whose name starts with a dot, and
+  -- neither does the search for the readers of a file with no manifest above
+  -- it, so a program in one is no dependent of a file it reads.  It is found
+  -- by the names its imports write: an import that reads a file writes the
+  -- file's name, and one that reads a package writes the package's.  A
+  -- changed file in such a directory is a name as well: the walk does not
+  -- hold it, so no dependent of it is known.  The importers of a path that
+  -- is gone are changed files already ([chImporters]), and so is every such
+  -- file of a project whose manifest changed.
+  let partNames =
+    map
+      ((root, (_, _, extent, part)) =>
+        if isWhole extent then
+          (root, [])
+        else
+          (
+            root,
+            map
+              moduleStem
+              (part.pkHeld
+                ++ part.pkOutside
+                ++ part.pkImporting
+                ++ part.pkScope.skDependents),
+          ))
+      (zip partRoots parts)
+  let packageNames =
+    filter
+      ((home, _) => isNone (hmGet (canonicalOrSelf home) governed))
+      (reverse !reaching)
+  let ownDots =
+    root =>
+      let real = canonicalOrSelf root
+      filter
+        (file => canonicalOrSelf (rootOf stdlibDir file) == real)
+        (dotSources root)
+  let partDots =
+    flatMap
+      ((root, names) =>
+        if isEmpty names then [] else dotReaders (ownDots root) names)
+      (partNames ++ packageNames)
+  -- A file with no manifest above it is read by the files under the
+  -- directory.
+  let aloneNames = map moduleStem (reverse !alone ++ readers)
+  let bare =
+    if isEmpty aloneNames then
+      []
+    else
+      filter
+        (file => not (isProject stdlibDir (rootOf stdlibDir file)))
+        (dotSources dir)
+  -- A file is one file under every spelling of its path, and a changed one
+  -- is checked already.
+  let met = hmNew ()
+  let unlisted =
+    file =>
+      let real = canonicalOrSelf file
+      if isSome (hmGet real met)
+        || isSome (hmGet real listed)
+        || isSome (hmGet (placeOf file) standing) then
+        False
+      else
+        hmSet real () met
+        True
+  let dotted = filter unlisted (unique (sort partDots))
+  let dottedBare = filter unlisted (dotReaders bare aloneNames)
+  let dottedLines = match dotted ++ dottedBare
+    [] => []
+    files => [
+      "In a directory whose name starts with a dot, where no dependent is looked for, \{counted (length files) "file"} \{if length files == 1 then "writes" else "write"} an import that names what the change reaches: \{joinWith ", " (take mostNamed files)}\{if length files > mostNamed then " and \{intToString (length files - mostNamed)} more" else ""}",
+    ]
   -- One mistake is told once.  A part reports an error of a file of another
   -- project it reads, which that project's part reports as well: it is told
   -- under the project its file is in when that part has it, and under the
@@ -1460,6 +1540,7 @@ checkWithDependents session toolchain limit within dir change =
         ++ addedLines
         ++ importerLines
         ++ readerLines
+        ++ dottedLines
         ++ reverse !partial
         ++ lateLines
         ++ flatMap
@@ -1468,9 +1549,44 @@ checkWithDependents session toolchain limit within dir change =
     cdProjects = map (r => r.prJson) reports,
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
-    cdUnread = flatMap (r => r.prOutside) reports,
-    cdReaders = readers,
+    cdUnread = flatMap (r => r.prOutside) reports ++ dotted,
+    cdReaders = readers ++ dotted ++ dottedBare,
   }
+
+-- The files among [files] whose imports write one of [names] as a segment
+-- of a module's name, and those whose imports write the name of one of these
+-- in turn.  A file that does not parse writes no import that is known.
+dotReaders : List String -> List String -> <IO> List String
+dotReaders [] _ = []
+dotReaders _ [] = []
+dotReaders files names =
+  let wanted = hmNew ()
+  each (name => hmSet name () wanted) names
+  let importsOf file =
+    optionOr
+      []
+      (andThen (toOption (readFile file)) (text =>
+        map importSpellings (toOption (parseLocatedResult text))))
+  let isWanted module =
+    any (segment => isSome (hmGet segment wanted)) (split "." module)
+  importClosure
+    (name => hmSet name () wanted)
+    ((_, spellings) => any (any isWanted) spellings)
+    (map (file => (file, importsOf file)) files)
+
+-- The files of [rest] that [reads] admits, each adding its module's name
+-- through [add], and then those it admits for that, until none is added.
+importClosure : (String -> <IO> Unit) ->
+  ((String, List (List String)) -> <IO> Bool) ->
+  List (String, List (List String)) ->
+  <IO> List String
+importClosure add reads rest = go rest
+  where
+    go left = match partition reads left
+      ([], _) => []
+      (hit, miss) =>
+        each ((file, _) => add (moduleStem file)) hit
+        map fst hit ++ go miss
 
 -- [names] as an answer writes them: the first few, each in backticks.
 quoted : List String -> String

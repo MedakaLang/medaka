@@ -1012,6 +1012,145 @@ test "an error in a file two projects read is told once, under its own project" 
         ),
       ])
 
+test "a program in a dot directory that imports what a change reaches is checked alone" =
+  editedRepository
+    [
+      ("medaka.toml", "[package]\nname = \"job\"\n"),
+      ("util.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("main.mdk", "import util.{size}\n\nmain = println (debug size)\n"),
+      (".s/t.mdk", "import util.{size}\n\nmain = println (size + 1)\n"),
+      (".s/via.mdk", "import t\n\nmain = println 1\n"),
+      (".s/far.mdk", "main = println 1\n"),
+    ]
+    [("util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    (dir =>
+      let found = dependentsOf dir (change ["\{dir}/util.mdk"] [] [])
+      [
+        (
+          "the file that imports the changed one, and the file that imports that",
+          expectEqual ["\{dir}/.s/t.mdk", "\{dir}/.s/via.mdk"] found.cdReaders,
+        ),
+        (
+          "as files the project's walk did not read",
+          expectEqual ["\{dir}/.s/t.mdk", "\{dir}/.s/via.mdk"] found.cdUnread,
+        ),
+        (
+          "and the answer says why",
+          expectTextContainsAll
+            [
+              "where no dependent is looked for, 2 files write an import that names what the change reaches",
+            ]
+            (unlines found.cdLines),
+        ),
+      ])
+
+test "a program in a dot directory that imports a package a change reaches is checked alone" =
+  editedRepository
+    [
+      ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
+      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
+      ),
+      ("app/main.mdk", "main = println 1\n"),
+      (
+        "app/.scripts/t.mdk",
+        "import lib.util.{size}\n\nmain = println (size + 1)\n",
+      ),
+      ("app/.scripts/far.mdk", "main = println 1\n"),
+      (
+        "lib/.scripts/own.mdk",
+        "import util.{size}\n\nmain = println (size + 1)\n",
+      ),
+    ]
+    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    (dir =>
+      let found = dependentsOf dir (change ["\{dir}/lib/util.mdk"] [] [])
+      [
+        (
+          "the dependent project's, which no file of its walk leads to, and the changed project's own",
+          expectEqual
+            ["\{dir}/app/.scripts/t.mdk", "\{dir}/lib/.scripts/own.mdk"]
+            found.cdReaders,
+        ),
+      ])
+
+test "a changed file in a dot directory leads to the dot-directory files that import it" =
+  editedRepository
+    [
+      ("medaka.toml", "[package]\nname = \"job\"\n"),
+      ("main.mdk", "main = println 1\n"),
+      (".s/helper.mdk", "export\nsize : Int\nsize = 1\n"),
+      (".s/t.mdk", "import helper.{size}\n\nmain = println (size + 1)\n"),
+      ("bare/.s/helper.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("bare/.s/t.mdk", "import helper.{size}\n\nmain = println (size + 1)\n"),
+    ]
+    [(".s/helper.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    (dir =>
+      let found = dependentsOf dir (change ["\{dir}/.s/helper.mdk"] [] [])
+      [
+        (
+          "the walk holds neither, so the importer is found by the name, as is one that imports another file of that name",
+          expectEqual
+            ["\{dir}/.s/t.mdk", "\{dir}/bare/.s/t.mdk"]
+            found.cdReaders,
+        ),
+        (
+          "and the changed file is checked alone as before",
+          expectEqual ["\{dir}/.s/helper.mdk"] found.cdAlone,
+        ),
+      ])
+
+test "a path that is gone names the dot-directory files that import through it, with a manifest above or none" =
+  editedRepository
+    [
+      ("proj/medaka.toml", "[package]\nname = \"job\"\n"),
+      ("proj/main.mdk", "main = println 1\n"),
+      ("proj/vendor/x.mdk", "export\nsize : Int\nsize = 1\n"),
+      (
+        "proj/.s/t.mdk",
+        "import vendor.x.{size}\n\nmain = println (size + 1)\n",
+      ),
+      ("proj/.s/via.mdk", "import t\n\nmain = println 1\n"),
+      ("bare/.s/t.mdk", "import x.{size}\n\nmain = println (size + 1)\n"),
+      ("bare/.s/far.mdk", "main = println 1\n"),
+    ]
+    []
+    (dir =>
+      let removed = ran ["-C", dir, "rm", "-q", "proj/vendor/x.mdk"]
+      let seen = resultOrElse (_ => change [] [] []) (changedSince dir "HEAD")
+      let found = dependentsOf dir seen
+      [
+        ("setup", expectTrue removed),
+        (
+          "each that writes the name is an importer, and so is the one that imports one",
+          expectEqual
+            [
+              "\{dir}/bare/.s/t.mdk",
+              "\{dir}/proj/.s/t.mdk",
+              "\{dir}/proj/.s/via.mdk",
+            ]
+            seen.chImporters,
+        ),
+        (
+          "all are checked alone",
+          expectEqual
+            [
+              "\{dir}/bare/.s/t.mdk",
+              "\{dir}/proj/.s/t.mdk",
+              "\{dir}/proj/.s/via.mdk",
+            ]
+            found.cdAlone,
+        ),
+        (
+          "and those under a manifest are files their project did not read",
+          expectEqual
+            ["\{dir}/proj/.s/t.mdk", "\{dir}/proj/.s/via.mdk"]
+            found.cdUnread,
+        ),
+      ])
+
 test "a broken manifest above a program in a dot directory is left to the program's check" =
   editedRepository
     [
@@ -1615,13 +1754,16 @@ test "a program that is a link is an importer of the module it imports" =
     (dir => unlinked dir "proj/util.mdk")
     (dir found => expectEqual ["\{dir}/proj/main.mdk"] found.chImporters)
 
-test "a program that is a link into a directory with a dot is an importer too" =
+test "a program that is a link into a directory with a dot is an importer, and so is the file there" =
   changedUnder
     "."
     [("util.mdk", shoutOf "String"), (".impl/main.mdk", usesShout "util")]
     (dir => isOk (createSymlink ".impl/main.mdk" "\{dir}/main.mdk"))
     (dir => unlinked dir "util.mdk")
-    (dir found => expectEqual ["\{dir}/./main.mdk"] found.chImporters)
+    (dir found =>
+      expectEqual
+        ["\{dir}/./main.mdk", "\{dir}/./.impl/main.mdk"]
+        found.chImporters)
 
 -- A file a program reads from the program's own directory does not load from
 -- the directory it is in: a check of it alone fails for no change, and that is
