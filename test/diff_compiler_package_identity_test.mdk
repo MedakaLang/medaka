@@ -12,7 +12,7 @@ test "persisted package identities execute on both targets" =
     Err e => fail "could not run identity tests: \{e}"
     Ok (code, out, err) =>
       if code /= 0 || err /= "" then
-        fail "identity tests exited \{code}: \{err}"
+        fail "identity tests exited \{code}; stderr: \{err}\nstdout:\n\{out}"
       else
         expectAll [
           expectAtLeast 7 (countOccurrences "  ok   " out),

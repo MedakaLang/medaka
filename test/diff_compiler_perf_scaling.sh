@@ -2140,20 +2140,6 @@ TIME_STAGES="parse desugar resolve mark typecheck elaborate dce mangle fmt lint 
 #     not subtracted), and it is a WEAKER bound than `emit`'s: wasm's constant is ~10x
 #     llvm's, so it dilutes harder.
 #
-# manydefs:lint (TIME) — the per-file lint tier is mildly SUPERLINEAR in TIME on the
-# `manydefs` shape (DEEP-only; QUICK skips manydefs, so this entry is inert per-PR).
-# Measured on a QUIET box (min-of-5, GC heap pinned, load ~1.5) at N=4000->8000->16000:
-# r1=2.82 r2=3.37 — r2 comfortably over the 3.0 threshold and strengthening (an
-# under-LOAD DEEP run read 3.04/3.31, the same signal). It is REAL, not a flap: TIME is
-# the only arm that sees it (lint's alloc dilutes to ~2.0; the `manydefs:typecheck` OP
-# quadratic that used to be its SEPARATE op-arm sibling was fixed by #907). Pre-existing —
-# unrelated to #883's shapes. Ledgered self-drainingly: ceiling 4.3
-# clears the observed r2=3.37 by ~28% (op counts... n/a here, TIME, so this absorbs
-# runner noise too — hence the wider margin), TFIXED 2.10. Tracked in
-# #956 (the TIME-arm fragility issue); self-drains when the lint cost is made linear.
-# One entry per line so draining a single row is a conflict-free one-line deletion
-# (see #880 follow-up; the vars are word-split by `for k in $VAR`, newlines are IFS).
-#
 # nestedparens:parse / nestedparens:fmt / nestedparens:lint (TIME) — #164, S-4. The
 # deep-paren-nesting shape (`main = ((...N...1...))`, NOT `gen_nesting`'s flat
 # let-chain — S-3 confirmed the two shapes hit different substrates) is
@@ -2198,18 +2184,11 @@ TIME_STAGES="parse desugar resolve mark typecheck elaborate dce mangle fmt lint 
 # One entry per line so draining a single row is a conflict-free one-line deletion
 # (see #880 follow-up; the vars are word-split by `for k in $VAR`, newlines are IFS).
 KNOWN_SLOW_TIME="
-manydefs:lint
 nestedparens:lint
 xref:lint
 "
 KNOWN_TCEIL_match_typecheck="4.6";    KNOWN_TFIXED_match_typecheck="2.60"
 KNOWN_TCEIL_listlit_typecheck="4.8";  KNOWN_TFIXED_listlit_typecheck="2.60"
-# manydefs:lint (TIME) — see the block above KNOWN_SLOW_TIME. Ceiling 4.3 clears the
-# quiet-box r2=3.37 by ~28% (TIME is noisy, so the margin is wider than an op-arm ceiling);
-# TFIXED is 2.10, not the 2.60 file convention: nightly runs of an unchanged `lint` read r2
-# from 2.39 to 3.44, so 2.60 is inside the noise band and the row PROMOTED on the low run.
-# 2.10 sits ~12% under that floor. Promotes out (#956) when the lint per-file cost is linear.
-KNOWN_TCEIL_manydefs_lint="4.3";      KNOWN_TFIXED_manydefs_lint="2.10"
 # ⚠️ THIS ROW IS MEASURED AT TWO DIFFERENT BANDS depending on PERF_DEEP, and the entry
 # below has to hold for BOTH:
 #     DEEP  (nightly)  xref @ 4000->8000->16000   observed r2 3.85-4.15  (r1 3.57-3.82)
@@ -2245,7 +2224,7 @@ KNOWN_TCEIL_xref_emit="5.6";          KNOWN_TFIXED_xref_emit="2.60"
 # TFIXED grades r2 ONLY (the PROMOTE branch compares r2), so r1's wider spread does not
 # threaten it: 2.60 sits 0.77 under the observed r2 floor (3.37).
 # Promotes out when the lint per-file cost on a wide cross-reference shape is linear;
-# that is the same underlying cost manydefs:lint (#956) ledgers on a different shape.
+# the `manydefs` shape grades the same per-file cost at its own band with no ledger row.
 # ⚠️ TFIXED IS 2.20, NOT 2.60 (band re-measured on CI, QUICK xref @ 2000->4000->8000,
 # min-of-5, heap pinned): three consecutive runs of the same tree read r2 2.45-2.48, under
 # the 2.60 line, so the row PROMOTED on every run while nothing in `lint` had changed. The

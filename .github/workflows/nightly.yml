@@ -1070,10 +1070,13 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Setup medaka (toolchain + build)
+      # The wasm arm is for `diff_compiler_package_identity`, which runs a probe
+      # through `wasm-tools` and node.
+      - name: Setup medaka (toolchain + wasm arm + build)
         uses: ./.github/actions/setup-medaka
         with:
           binary: build
+          wasm: 'true'
 
       # The check store is off, so that a second run of this job does the same work.
       - name: This build opens regions, with the exit checked
