@@ -1,5 +1,5 @@
 # META
-source_lines=658
+source_lines=666
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -56,7 +56,7 @@ import tools.test_report.{
   cliCountFailedGradedTests, cliCountPassedGradedProps,
   cliCountPassedGradedTests, gradedTestHumanFailureCounts, noTally,
   printGradedPropRows, printGradedTestRows, printPropSummary, printTotalLine,
-  quietPropRows, reportDoctests, tallyAdd
+  notRunClosing, quietPropRows, reportDoctests, tallyAdd
 }
 import tools.test_seed.{armAbortReport, seedHintUnless}
 import tools.test_selection.{
@@ -292,12 +292,20 @@ laterPhaseRows options prelude target pins trees merged =
   let tests = testDeclsReportPinned options target pins rows
   (gradeProps pins props, gradeTests pins (testRowsForPins tests))
 
--- Ends a printed report: the total over its phases, then the seed line when
--- something failed.  Returns [ok].
+-- Ends a printed report: the total over its phases, the seed line when a test
+-- failed, then how many lines read as an example and were not run.  Such a
+-- line compared its result with nothing, so the file did not pass whatever
+-- its tests did, and that is the report's last line.  Returns whether the
+-- file passed.
 closeReport : TestOptions -> TestTarget -> Bool -> List Tally -> <IO> Bool
 closeReport options target ok tallies =
   printTotalLine options.engines target.path tallies
-  seedHintUnless ok
+  let tested = seedHintUnless ok
+  match notRunLines options.filter target
+    [] => tested
+    missed =>
+      putStrLn (notRunClosing target.path (listLen missed))
+      False
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
@@ -683,7 +691,7 @@ runTestOne options report target =
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true) (mem "gateRefusal" false) (mem "loadFailure" false) (mem "renderTestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false) (mem "engineNotReady" false) (mem "enginesReady" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "nativePropPhase" false) (mem "propsReportPinned" false))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "Tally" true) (mem "cliCountFailedGradedProps" false) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedProps" false) (mem "cliCountPassedGradedTests" false) (mem "gradedTestHumanFailureCounts" false) (mem "noTally" false) (mem "printGradedPropRows" false) (mem "printGradedTestRows" false) (mem "printPropSummary" false) (mem "printTotalLine" false) (mem "quietPropRows" false) (mem "reportDoctests" false) (mem "tallyAdd" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "Tally" true) (mem "cliCountFailedGradedProps" false) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedProps" false) (mem "cliCountPassedGradedTests" false) (mem "gradedTestHumanFailureCounts" false) (mem "noTally" false) (mem "printGradedPropRows" false) (mem "printGradedTestRows" false) (mem "printPropSummary" false) (mem "printTotalLine" false) (mem "notRunClosing" false) (mem "quietPropRows" false) (mem "reportDoctests" false) (mem "tallyAdd" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "armAbortReport" false) (mem "seedHintUnless" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingNotice" false) (mem "loadTargetPins" false) (mem "notRunLines" false) (mem "runsLaterPhases" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" true) (mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "heldByGroup" false) (mem "holdTestPrelude" false) (mem "phaseTrees" false) (mem "prepareMulti" false) (mem "singleExamplesResolved" false) (mem "singleFileGate" false) (mem "singlePhaseTrees" false) (mem "testPrelude" false) (mem "treeUseOf" false) (mem "unreadTrees" false))))
@@ -708,7 +716,7 @@ runTestOne options report target =
 (DTypeSig false "laterPhaseRows" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "GradedProp")) (TyApp (TyCon "List") (TyCon "GradedTest")))))))))))
 (DFunDef false "laterPhaseRows" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "pins") (PVar "trees") (PVar "merged")) (EBlock (DoLet false false (PVar "worker") (EApp (EApp (EApp (EApp (EApp (EVar "evalWorkerFor") (EVar "options")) (EVar "prelude")) (EVar "target")) (EVar "pins")) (EVar "trees"))) (DoLet false false (PVar "rows") (EHeadAnnot (EApp (EVar "$core.fromEntries") (EListLit (EVar "merged") (EVar "worker"))) (TyApp (TyCon "EngineRows") (TyVar "_a")))) (DoLet false false (PVar "props") (EApp (EApp (EApp (EApp (EApp (EVar "propsReportPinned") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "trees")) (EVar "rows"))) (DoLet false false (PVar "tests") (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "rows"))) (DoExpr (ETuple (EApp (EApp (EVar "gradeProps") (EVar "pins")) (EVar "props")) (EApp (EApp (EVar "gradeTests") (EVar "pins")) (EApp (EVar "testRowsForPins") (EVar "tests")))))))
 (DTypeSig false "closeReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Tally")) (TyEffect ("IO") None (TyCon "Bool")))))))
-(DFunDef false "closeReport" ((PVar "options") (PVar "target") (PVar "ok") (PVar "tallies")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printTotalLine") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "target") "path")) (EVar "tallies"))) (DoExpr (EApp (EVar "seedHintUnless") (EVar "ok")))))
+(DFunDef false "closeReport" ((PVar "options") (PVar "target") (PVar "ok") (PVar "tallies")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printTotalLine") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "target") "path")) (EVar "tallies"))) (DoLet false false (PVar "tested") (EApp (EVar "seedHintUnless") (EVar "ok"))) (DoExpr (EMatch (EApp (EApp (EVar "notRunLines") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (arm (PList) () (EVar "tested")) (arm (PVar "missed") () (EBlock (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "notRunClosing") (EFieldAccess (EVar "target") "path")) (EApp (EVar "listLen") (EVar "missed"))))) (DoExpr (EVar "False"))))))))
 (DTypeSig false "mergingEngine" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "DoctestBatch") (TyApp (TyCon "Option") (TyCon "Engine")))))))
 (DFunDef false "mergingEngine" ((PVar "options") (PVar "target") (PVar "pins") (PVar "batch")) (EMatch (EFieldAccess (EVar "options") "engines") (arm (PList (PVar "engine")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "probeBackendOf") (EVar "engine"))) (EBinOp "/=" (EFieldAccess (EVar "target") "moduleId") (EVar "preludeModuleId"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EApp (EVar "isNone") (EApp (EVar "exampleExpected") (EVar "e"))))) (EFieldAccess (EVar "batch") "examples")))) (EBinOp ">=" (EApp (EApp (EApp (EApp (EApp (EVar "nativeProbeCount") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "batch")) (ELit (LInt 2)))))) (EApp (EVar "Some") (EVar "engine"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "nativeProbeCount" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "DoctestBatch") (TyCon "Int")))))))
@@ -766,7 +774,7 @@ runTestOne options report target =
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true) (mem "gateRefusal" false) (mem "loadFailure" false) (mem "renderTestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false) (mem "engineNotReady" false) (mem "enginesReady" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "nativePropPhase" false) (mem "propsReportPinned" false))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "Tally" true) (mem "cliCountFailedGradedProps" false) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedProps" false) (mem "cliCountPassedGradedTests" false) (mem "gradedTestHumanFailureCounts" false) (mem "noTally" false) (mem "printGradedPropRows" false) (mem "printGradedTestRows" false) (mem "printPropSummary" false) (mem "printTotalLine" false) (mem "quietPropRows" false) (mem "reportDoctests" false) (mem "tallyAdd" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "Tally" true) (mem "cliCountFailedGradedProps" false) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedProps" false) (mem "cliCountPassedGradedTests" false) (mem "gradedTestHumanFailureCounts" false) (mem "noTally" false) (mem "printGradedPropRows" false) (mem "printGradedTestRows" false) (mem "printPropSummary" false) (mem "printTotalLine" false) (mem "notRunClosing" false) (mem "quietPropRows" false) (mem "reportDoctests" false) (mem "tallyAdd" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "armAbortReport" false) (mem "seedHintUnless" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingNotice" false) (mem "loadTargetPins" false) (mem "notRunLines" false) (mem "runsLaterPhases" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" true) (mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "heldByGroup" false) (mem "holdTestPrelude" false) (mem "phaseTrees" false) (mem "prepareMulti" false) (mem "singleExamplesResolved" false) (mem "singleFileGate" false) (mem "singlePhaseTrees" false) (mem "testPrelude" false) (mem "treeUseOf" false) (mem "unreadTrees" false))))
@@ -791,7 +799,7 @@ runTestOne options report target =
 (DTypeSig false "laterPhaseRows" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "GradedProp")) (TyApp (TyCon "List") (TyCon "GradedTest")))))))))))
 (DFunDef false "laterPhaseRows" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "pins") (PVar "trees") (PVar "merged")) (EBlock (DoLet false false (PVar "worker") (EApp (EApp (EApp (EApp (EApp (EVar "evalWorkerFor") (EVar "options")) (EVar "prelude")) (EVar "target")) (EVar "pins")) (EVar "trees"))) (DoLet false false (PVar "rows") (EHeadAnnot (EApp (EVar "$core.fromEntries") (EListLit (EVar "merged") (EVar "worker"))) (TyApp (TyCon "EngineRows") (TyVar "_a")))) (DoLet false false (PVar "props") (EApp (EApp (EApp (EApp (EApp (EVar "propsReportPinned") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "trees")) (EVar "rows"))) (DoLet false false (PVar "tests") (EApp (EApp (EApp (EApp (EVar "testDeclsReportPinned") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "rows"))) (DoExpr (ETuple (EApp (EApp (EVar "gradeProps") (EVar "pins")) (EVar "props")) (EApp (EApp (EVar "gradeTests") (EVar "pins")) (EApp (EVar "testRowsForPins") (EVar "tests")))))))
 (DTypeSig false "closeReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Tally")) (TyEffect ("IO") None (TyCon "Bool")))))))
-(DFunDef false "closeReport" ((PVar "options") (PVar "target") (PVar "ok") (PVar "tallies")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printTotalLine") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "target") "path")) (EVar "tallies"))) (DoExpr (EApp (EVar "seedHintUnless") (EVar "ok")))))
+(DFunDef false "closeReport" ((PVar "options") (PVar "target") (PVar "ok") (PVar "tallies")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printTotalLine") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "target") "path")) (EVar "tallies"))) (DoLet false false (PVar "tested") (EApp (EVar "seedHintUnless") (EVar "ok"))) (DoExpr (EMatch (EApp (EApp (EVar "notRunLines") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (arm (PList) () (EVar "tested")) (arm (PVar "missed") () (EBlock (DoExpr (EApp (EVar "putStrLn") (EApp (EApp (EVar "notRunClosing") (EFieldAccess (EVar "target") "path")) (EApp (EVar "listLen") (EVar "missed"))))) (DoExpr (EVar "False"))))))))
 (DTypeSig false "mergingEngine" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "DoctestBatch") (TyApp (TyCon "Option") (TyCon "Engine")))))))
 (DFunDef false "mergingEngine" ((PVar "options") (PVar "target") (PVar "pins") (PVar "batch")) (EMatch (EFieldAccess (EVar "options") "engines") (arm (PList (PVar "engine")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "probeBackendOf") (EVar "engine"))) (EBinOp "/=" (EFieldAccess (EVar "target") "moduleId") (EVar "preludeModuleId"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EApp (EVar "isNone") (EApp (EVar "exampleExpected") (EVar "e"))))) (EFieldAccess (EVar "batch") "examples")))) (EBinOp ">=" (EApp (EApp (EApp (EApp (EApp (EVar "nativeProbeCount") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "batch")) (ELit (LInt 2)))))) (EApp (EVar "Some") (EVar "engine"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "nativeProbeCount" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "DoctestBatch") (TyCon "Int")))))))

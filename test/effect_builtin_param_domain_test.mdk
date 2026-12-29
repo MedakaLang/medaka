@@ -1901,6 +1901,20 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
 ]
 
+test "an alias parameter at labels of two orders is reported once, at the row" = expectCheckRejectLine
+  (fixture "alias_two_orders_reject.mdk")
+  [
+    "alias_two_orders_reject.mdk:4:39:",
+    "authority `p` is used at a label that compares text and at one that compares paths",
+  ]
+
+test "an order mismatch of one name at two labels makes up no second name" = expectCheckRejectLine
+  (fixture "order_unnamed_reject.mdk")
+  [
+    "order_unnamed_reject.mdk:7:10:",
+    "authority index mismatch: p is used at a label that compares text and at one that compares paths;",
+  ]
+
 test "a report through an alias of another module is placed where the alias is used" = expectCheckReject
   (fixture "alias_imported_reject.mdk")
   [

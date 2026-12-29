@@ -158,7 +158,7 @@ import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{
-  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName
+  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName, noneNotRun
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{
@@ -2356,6 +2356,7 @@ testReportOk (Ok graded) =
   allDoctestRunsOk graded.doctests
     && allPropsPass graded.props
     && cliCountFailedGradedTests graded.tests == 0
+    && noneNotRun graded.notRun
 
 allDoctestRunsOk : List (Engine, RunResult) -> Bool
 allDoctestRunsOk [] = True

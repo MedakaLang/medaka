@@ -1,5 +1,5 @@
 # META
-source_lines=504
+source_lines=516
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_report.mdk — the graded rows of a run and the human report
@@ -178,6 +178,18 @@ summaryCounts passed total =
 export
 countsSep : String
 countsSep = "/"
+
+-- The last line of the report of a file with [n] lines that read as examples
+-- and were not run: the file did not pass, whatever its tests did.  A walk
+-- of a directory reads it as a line that closes the file's report.
+export
+notRunClosing : String -> Int -> String
+notRunClosing target n =
+  "\{summaryLead target plainKind}\{intToString n} \{notRunWords}"
+
+export
+notRunWords : String
+notRunWords = "not run, which fails the run"
 
 -- A property result row opens with this prefix and carries no file name.
 propRowPrefix : String -> String -> String
@@ -549,6 +561,10 @@ cliCountFailedGradedTests (row :: rest) =
 (DFunDef false "summaryCounts" ((PVar "passed") (PVar "total")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "passed")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "countsSep"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " passed"))))
 (DTypeSig true "countsSep" (TyCon "String"))
 (DFunDef false "countsSep" () (ELit (LString "/")))
+(DTypeSig true "notRunClosing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "notRunClosing" ((PVar "target") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "summaryLead") (EVar "target")) (EVar "plainKind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "notRunWords"))) (ELit (LString ""))))
+(DTypeSig true "notRunWords" (TyCon "String"))
+(DFunDef false "notRunWords" () (ELit (LString "not run, which fails the run")))
 (DTypeSig false "propRowPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "propRowPrefix" ((PVar "name") (PVar "engine")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "propRowLead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\" ["))) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "propRowArrow"))) (ELit (LString ""))))
 (DTypeSig true "propRowLead" (TyCon "String"))
@@ -678,6 +694,10 @@ cliCountFailedGradedTests (row :: rest) =
 (DFunDef false "summaryCounts" ((PVar "passed") (PVar "total")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "passed")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "countsSep"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " passed"))))
 (DTypeSig true "countsSep" (TyCon "String"))
 (DFunDef false "countsSep" () (ELit (LString "/")))
+(DTypeSig true "notRunClosing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "notRunClosing" ((PVar "target") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "summaryLead") (EVar "target")) (EVar "plainKind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "notRunWords"))) (ELit (LString ""))))
+(DTypeSig true "notRunWords" (TyCon "String"))
+(DFunDef false "notRunWords" () (ELit (LString "not run, which fails the run")))
 (DTypeSig false "propRowPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "propRowPrefix" ((PVar "name") (PVar "engine")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "propRowLead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\" ["))) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "propRowArrow"))) (ELit (LString ""))))
 (DTypeSig true "propRowLead" (TyCon "String"))

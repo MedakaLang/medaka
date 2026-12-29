@@ -1,5 +1,5 @@
 # META
-source_lines=247
+source_lines=255
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_json.mdk — the `medaka test --json` envelope: the graded
@@ -117,6 +117,14 @@ cliGradedTestReportOk (Ok graded) =
   cliAllDoctestRunsOk graded.doctests
     && allGradedPropsPass graded.props
     && allGradedTestsPass graded.tests
+    && noneNotRun graded.notRun
+
+-- A line that reads as an example and was not run compared its result with
+-- nothing, so a report that names one is not a pass.
+export
+noneNotRun : List NotRun -> Bool
+noneNotRun [] = True
+noneNotRun _ = False
 
 allGradedPropsPass : List GradedProp -> Bool
 allGradedPropsPass [] = True
@@ -283,7 +291,10 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliPrimaryEngineName" ((PCons (PVar "e") PWild)) (EApp (EVar "engineName") (EVar "e")))
 (DTypeSig true "cliGradedTestReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "cliGradedTestReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "cliGradedTestReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "cliAllDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allGradedPropsPass") (EFieldAccess (EVar "graded") "props"))) (EApp (EVar "allGradedTestsPass") (EFieldAccess (EVar "graded") "tests"))))
+(DFunDef false "cliGradedTestReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "cliAllDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allGradedPropsPass") (EFieldAccess (EVar "graded") "props"))) (EApp (EVar "allGradedTestsPass") (EFieldAccess (EVar "graded") "tests"))) (EApp (EVar "noneNotRun") (EFieldAccess (EVar "graded") "notRun"))))
+(DTypeSig true "noneNotRun" (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyCon "Bool")))
+(DFunDef false "noneNotRun" ((PList)) (EVar "True"))
+(DFunDef false "noneNotRun" (PWild) (EVar "False"))
 (DTypeSig false "allGradedPropsPass" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Bool")))
 (DFunDef false "allGradedPropsPass" ((PList)) (EVar "True"))
 (DFunDef false "allGradedPropsPass" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "gradedPropPassed") (EVar "row")) (EApp (EVar "allGradedPropsPass") (EVar "rest"))))
@@ -342,7 +353,10 @@ cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
 (DFunDef false "cliPrimaryEngineName" ((PCons (PVar "e") PWild)) (EApp (EVar "engineName") (EVar "e")))
 (DTypeSig true "cliGradedTestReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "cliGradedTestReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "cliGradedTestReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "cliAllDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allGradedPropsPass") (EFieldAccess (EVar "graded") "props"))) (EApp (EVar "allGradedTestsPass") (EFieldAccess (EVar "graded") "tests"))))
+(DFunDef false "cliGradedTestReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "cliAllDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allGradedPropsPass") (EFieldAccess (EVar "graded") "props"))) (EApp (EVar "allGradedTestsPass") (EFieldAccess (EVar "graded") "tests"))) (EApp (EVar "noneNotRun") (EFieldAccess (EVar "graded") "notRun"))))
+(DTypeSig true "noneNotRun" (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyCon "Bool")))
+(DFunDef false "noneNotRun" ((PList)) (EVar "True"))
+(DFunDef false "noneNotRun" (PWild) (EVar "False"))
 (DTypeSig false "allGradedPropsPass" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Bool")))
 (DFunDef false "allGradedPropsPass" ((PList)) (EVar "True"))
 (DFunDef false "allGradedPropsPass" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "gradedPropPassed") (EVar "row")) (EApp (EVar "allGradedPropsPass") (EVar "rest"))))

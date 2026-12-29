@@ -211,7 +211,7 @@ printNotRun target lines =
       putStrLn "  NOT RUN \{target}:\{intToString line}: \{text}")
     lines
   putStrLn
-    "        an example's line is `-- > expr`, or `> expr` on a line of its own in a block comment"
+    "        an example's line is `-- > expr`, or `> expr` on a line of its own in a block comment; where the line is prose, an empty comment line under it says so"
 
 -- Where the expected and the actual text first part, with the code point each
 -- has there: two texts can print alike, as a combining mark after a letter

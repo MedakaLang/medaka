@@ -36,7 +36,13 @@ name. That is why the first expectation is `"hello, Ada"` with its quotes.
 In a `--` comment the line is written `-- > expr`, with one space on each side of the
 `>`. In a block comment `> expr` stands on a line of its own, at any indentation. A
 line that looks like an example with its result and is written another way, such as
-`--  > expr` or `{- | > expr`, does not run, and the report names it as `NOT RUN`.
+`--  > expr`, `-- >expr`, `--> expr` or `{- | > expr`, does not run: the report names
+it as `NOT RUN` and ends with `<file>: 1 not run, which fails the run`. The run exits
+1 (`"ok": false` under `--json`), since the result under that line was compared with
+nothing. Write it as an example. Prose can read this way too: an arrow at the start
+of a comment line, a quoted reply, a shell prompt. Reword such a line, or put an
+empty comment line (a bare `--`) under it, which says no result follows. Under
+`--filter`, a line the filter selects is named and fails the run as well.
 
 The third example is wrong on purpose. A failed doctest reports both sides:
 

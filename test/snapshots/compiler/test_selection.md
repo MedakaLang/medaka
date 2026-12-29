@@ -1,5 +1,5 @@
 # META
-source_lines=171
+source_lines=174
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_selection.mdk — which doctests, properties and
@@ -33,12 +33,15 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- props, `test "…"`) would otherwise report `0/0 passed` and exit 0, so a filter
 -- typo would look like a clean run.  A module that declares no doctest, prop or
 -- test at all stays a vacuous pass: this
--- answers True only when a filter was given and matched nothing anywhere.
+-- answers True only when a filter was given and matched nothing anywhere.  A
+-- line the filter selects that reads as an example and is not run is a match:
+-- the run names it and fails.
 export
 filterMatchedNothing : Option String -> TestTarget -> Bool
 filterMatchedNothing None _ = False
 filterMatchedNothing filterOpt target =
   selectedCounts filterOpt target == (0, 0, 0)
+    && listLen (notRunLines filterOpt target) == 0
 
 -- How many doctests, properties and `test "…"` declarations a run selects.
 export
@@ -188,7 +191,7 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "filterMatchedNothing" ((PCon "None") PWild) (EVar "False"))
-(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))))
+(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "notRunLines") (EVar "filterOpt")) (EVar "target"))) (ELit (LInt 0)))))
 (DTypeSig true "selectedCounts" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "selectedCounts" ((PVar "filterOpt") (PVar "target")) (ETuple (EApp (EVar "listLen") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))))
 (DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
@@ -243,7 +246,7 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "filterMatchedNothing" ((PCon "None") PWild) (EVar "False"))
-(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))))
+(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "notRunLines") (EVar "filterOpt")) (EVar "target"))) (ELit (LInt 0)))))
 (DTypeSig true "selectedCounts" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "selectedCounts" ((PVar "filterOpt") (PVar "target")) (ETuple (EApp (EVar "listLen") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))))
 (DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))

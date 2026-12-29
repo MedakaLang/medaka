@@ -29,12 +29,15 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- props, `test "…"`) would otherwise report `0/0 passed` and exit 0, so a filter
 -- typo would look like a clean run.  A module that declares no doctest, prop or
 -- test at all stays a vacuous pass: this
--- answers True only when a filter was given and matched nothing anywhere.
+-- answers True only when a filter was given and matched nothing anywhere.  A
+-- line the filter selects that reads as an example and is not run is a match:
+-- the run names it and fails.
 export
 filterMatchedNothing : Option String -> TestTarget -> Bool
 filterMatchedNothing None _ = False
 filterMatchedNothing filterOpt target =
   selectedCounts filterOpt target == (0, 0, 0)
+    && listLen (notRunLines filterOpt target) == 0
 
 -- How many doctests, properties and `test "…"` declarations a run selects.
 export

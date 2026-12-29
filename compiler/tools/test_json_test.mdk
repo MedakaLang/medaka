@@ -39,6 +39,30 @@ test "a line that looks like an example and was not run is in the envelope" =
     (Some 4)
     (intAt ["notRun", "0", "line"] (twoEngineReport [EngNative]))
 
+-- The verdict of a file whose one example passed, with [notRun].  The run has
+-- no rows: `Pass` is also a constructor of `test`'s `Expectation`.
+verdictWith : List NotRun -> Option Bool
+verdictWith notRun = match (J.atPath
+  ["summary", "ok"]
+  (cliGradedTestReportJson
+    "f.mdk"
+    [EngNative]
+    (Ok GradedReport {
+      doctests = [(EngNative, RunResult 1 1 0 0 [])],
+      props = [],
+      propLines = [],
+      tests = [],
+      notRun = notRun,
+    })))
+  Ok j => J.asBool j
+  Err _ => None
+
+test "a line that was not run makes the verdict a failure, though every example passed" = expectAll
+  [
+    expectEqual (Some True) (verdictWith []),
+    expectEqual (Some False) (verdictWith [NotRun 4 "> f 1"]),
+  ]
+
 intAt : List String -> Json -> Option Int
 intAt path doc = match J.atPath path doc
   Ok j => J.asInt j

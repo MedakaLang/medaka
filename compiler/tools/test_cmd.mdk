@@ -52,7 +52,7 @@ import tools.test_report.{
   cliCountFailedGradedTests, cliCountPassedGradedProps,
   cliCountPassedGradedTests, gradedTestHumanFailureCounts, noTally,
   printGradedPropRows, printGradedTestRows, printPropSummary, printTotalLine,
-  quietPropRows, reportDoctests, tallyAdd
+  notRunClosing, quietPropRows, reportDoctests, tallyAdd
 }
 import tools.test_seed.{armAbortReport, seedHintUnless}
 import tools.test_selection.{
@@ -288,12 +288,20 @@ laterPhaseRows options prelude target pins trees merged =
   let tests = testDeclsReportPinned options target pins rows
   (gradeProps pins props, gradeTests pins (testRowsForPins tests))
 
--- Ends a printed report: the total over its phases, then the seed line when
--- something failed.  Returns [ok].
+-- Ends a printed report: the total over its phases, the seed line when a test
+-- failed, then how many lines read as an example and were not run.  Such a
+-- line compared its result with nothing, so the file did not pass whatever
+-- its tests did, and that is the report's last line.  Returns whether the
+-- file passed.
 closeReport : TestOptions -> TestTarget -> Bool -> List Tally -> <IO> Bool
 closeReport options target ok tallies =
   printTotalLine options.engines target.path tallies
-  seedHintUnless ok
+  let tested = seedHintUnless ok
+  match notRunLines options.filter target
+    [] => tested
+    missed =>
+      putStrLn (notRunClosing target.path (listLen missed))
+      False
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or

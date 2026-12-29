@@ -1557,7 +1557,8 @@ methodLevelConstraints _ = []
 -- carries none.  Only `TyCon` and `TyRow` carry a span of their own; `TyVar`
 -- has none (that residual gap is why a fully-parametric `impl Foo a` head
 -- still falls back to the file-start caret), so a type built only from type
--- variables yields `None`.
+-- variables yields `None`.  A row over such a type gives the span of its
+-- first atom: `<FileRead p> a` is placed at `FileRead`.
 export
 firstTyLoc : Ty -> Option Loc
 firstTyLoc (TyCon { tyConLoc = loc }) = loc
@@ -1565,7 +1566,8 @@ firstTyLoc (TyVar _) = None
 firstTyLoc (TyApp f x) = orElseLoc (firstTyLoc f) (firstTyLoc x)
 firstTyLoc (TyFun f x) = orElseLoc (firstTyLoc f) (firstTyLoc x)
 firstTyLoc (TyTuple ts) = firstTyLocList ts
-firstTyLoc (TyEffect _ _ t) = firstTyLoc t
+firstTyLoc (TyEffect atoms _ t) =
+  orElseLoc (firstTyLoc t) (firstTyLocBy (atom => atom.eatLoc) atoms)
 firstTyLoc (TyNamed _ t _) = firstTyLoc t
 firstTyLoc (TyQual t _ l) = orElseLoc (firstTyLoc t) l
 firstTyLoc (TyConstrained _ t) = firstTyLoc t
@@ -1576,8 +1578,12 @@ firstTyLoc (TyAuth _ l) = l
 -- (`impl Iface Ty1 Ty2…`), a tuple's elements, a method's signature parts.
 export
 firstTyLocList : List Ty -> Option Loc
-firstTyLocList [] = None
-firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
+firstTyLocList = firstTyLocBy firstTyLoc
+
+-- The first span [f] finds in [xs], left to right.
+firstTyLocBy : (a -> Option Loc) -> List a -> Option Loc
+firstTyLocBy _ [] = None
+firstTyLocBy f (x :: rest) = orElseLoc (f x) (firstTyLocBy f rest)
 
 -- a resolved typeclass-dispatch route (filled by the typed-pipeline typechecker).
 -- RNone = no route.  On a method occurrence with no interface word it is a
