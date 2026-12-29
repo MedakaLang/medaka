@@ -1124,24 +1124,20 @@ test "a path that is gone names the dot-directory files that import through it, 
       [
         ("setup", expectTrue removed),
         (
-          "each that writes the name is an importer, and so is the one that imports one",
+          "each that writes the name is an importer",
           expectEqual
-            [
-              "\{dir}/bare/.s/t.mdk",
-              "\{dir}/proj/.s/t.mdk",
-              "\{dir}/proj/.s/via.mdk",
-            ]
+            ["\{dir}/bare/.s/t.mdk", "\{dir}/proj/.s/t.mdk"]
             seen.chImporters,
         ),
         (
-          "all are checked alone",
+          "they are checked alone",
           expectEqual
-            [
-              "\{dir}/bare/.s/t.mdk",
-              "\{dir}/proj/.s/t.mdk",
-              "\{dir}/proj/.s/via.mdk",
-            ]
+            ["\{dir}/bare/.s/t.mdk", "\{dir}/proj/.s/t.mdk"]
             found.cdAlone,
+        ),
+        (
+          "the file that imports one is found by its name",
+          expectEqual ["\{dir}/proj/.s/via.mdk"] found.cdReaders,
         ),
         (
           "and those under a manifest are files their project did not read",
@@ -1150,6 +1146,57 @@ test "a path that is gone names the dot-directory files that import through it, 
             found.cdUnread,
         ),
       ])
+
+-- A link is read from its own directory, so each link reads its own sibling.
+linkedPrograms : List (String, String)
+linkedPrograms = [
+  ("medaka.toml", package "job"),
+  ("shared/t.mdk", usesShout "helper"),
+  ("shared/helper.mdk", shoutOf "String"),
+  (".a/helper.mdk", shoutOf "String"),
+  (".b/helper.mdk", shoutOf "String"),
+]
+
+linkedTwice : String -> <IO> Bool
+linkedTwice dir =
+  all
+    isOk
+    (map
+      (at => createSymlink "../shared/t.mdk" "\{dir}/\{at}/t.mdk")
+      [
+        ".a",
+        ".b",
+      ])
+
+test "two links to one file in two dot directories are two programs that read a changed file" =
+  afterEdit
+    linkedPrograms
+    linkedTwice
+    (dir => isOk (writeIn dir (".b/helper.mdk", shoutOf "Int")))
+    (readersAre [".a/t.mdk", ".b/t.mdk"])
+
+test "two links to one file in two dot directories are two importers of a path that is gone" =
+  afterEdit
+    linkedPrograms
+    linkedTwice
+    (dir => unlinked dir ".b/helper.mdk")
+    (dir found =>
+      expectEqual ["\{dir}/.a/t.mdk", "\{dir}/.b/t.mdk"] (sort found.cdAlone))
+
+test "a link the walk met and the changed file it leads to are one checked file" =
+  afterEdit
+    [
+      ("medaka.toml", "[package]\nname = \"job\"\n"),
+      ("m.mdk", shoutOf "String"),
+      ("u.mdk", usesShout "n"),
+    ]
+    (dir => isOk (createSymlink "m.mdk" "\{dir}/n.mdk"))
+    (dir => isOk (writeIn dir ("m.mdk", shoutOf "Int")))
+    (dir found => expectAll [
+      expectEqual 1 found.cdErrors,
+      expectEqual [] found.cdAlone,
+      expectTextContainsAll ["Checked 2 files which"] (unlines found.cdLines),
+    ])
 
 test "a broken manifest above a program in a dot directory is left to the program's check" =
   editedRepository

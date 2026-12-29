@@ -155,7 +155,10 @@ a tool error. The server continues handling subsequent requests.
   of that directory. A project's walk
   enters no directory whose name starts with a dot, so a `.mdk` file git
   lists in one is checked as a program of its own (`Checked alone`), under
-  the manifest above it. When the manifest did not change, such a file is
+  the manifest above it. A link there to a file of the project is such a
+  program too: it reads its imports from the link's directory, so two links
+  to one file in two directories are two programs, each checked. When the
+  manifest did not change, such a file is
   checked alone if one of its imports writes a name the change reaches: a
   changed file of the project (one in a dot directory as well) or a file
   that depends on one, a package the change reaches, or another such file
