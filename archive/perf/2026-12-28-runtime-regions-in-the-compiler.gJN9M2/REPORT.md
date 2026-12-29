@@ -20,7 +20,10 @@ and a `check` of the compiler executes 0.13% more user instructions.
 
 Regions and the generational mode remove the same cost. On `check`, regions alone
 are faster than the two together (15.6 against 16.7 CPU-s), and faster than the
-generational mode alone (18.4). On the emitter the two together are as fast as
+generational mode alone (18.4). Ten rounds on a later tree do not show the first of
+those differences:
+[2026-12-29-regions-with-generational-on-check.7BPK0B](../2026-12-29-regions-with-generational-on-check.7BPK0B/REPORT.md).
+On the emitter the two together are as fast as
 regions alone, with 8% less peak memory.
 
 These are whole-compiler results. They are the prototype's sites 1 to 4 and 8, with
