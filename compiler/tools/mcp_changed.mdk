@@ -269,7 +269,7 @@ changedSince dir since =
           option [] (found => map fromDir (importersAmong names found)) sources
             ++ map
               fromDir
-              (dotReaders (dotSources (option dir fst project)) names),
+              (dotImporters (dotSources (option dir fst project)) names),
         chSearched = map fst project,
       }
 
@@ -1182,12 +1182,14 @@ checkWithDependents session toolchain limit within dir change =
       if isNone (hmGet place standing) then
         hmSet place () standing
         alone := file :: !alone
+  -- A file is listed once for each place it is read at ([placeOf]): a link
+  -- to it in another directory is another program.
   let listed = hmNew ()
   let changedIn =
     root file =>
-      let real = canonicalOrSelf file
-      if isNone (hmGet real listed) then
-        hmSet real () listed
+      let place = placeOf file
+      if isNone (hmGet place listed) then
+        hmSet place () listed
         if isNone (hmGet root roots) then order := root :: !order
         hmSet root (file :: optionOr [] (hmGet root roots)) roots
   each
@@ -1435,8 +1437,9 @@ checkWithDependents session toolchain limit within dir change =
   -- file's name, and one that reads a package writes the package's.  A
   -- changed file in such a directory is a name as well: the walk does not
   -- hold it, so no dependent of it is known.  The importers of a path that
-  -- is gone are changed files already ([chImporters]), and so is every such
-  -- file of a project whose manifest changed.
+  -- is gone are changed files already ([chImporters]), found here by their
+  -- names as the others are, and so is every such file of a project whose
+  -- manifest changed.
   let partNames =
     map
       ((root, (_, _, extent, part)) =>
@@ -1483,13 +1486,13 @@ checkWithDependents session toolchain limit within dir change =
   let met = hmNew ()
   let unlisted =
     file =>
-      let real = canonicalOrSelf file
-      if isSome (hmGet real met)
-        || isSome (hmGet real listed)
-        || isSome (hmGet (placeOf file) standing) then
+      let place = placeOf file
+      if isSome (hmGet place met)
+        || isSome (hmGet place listed)
+        || isSome (hmGet place standing) then
         False
       else
-        hmSet real () met
+        hmSet place () met
         True
   let dotted = filter unlisted (unique (sort partDots))
   let dottedBare = filter unlisted (dotReaders bare aloneNames)
@@ -1557,9 +1560,19 @@ checkWithDependents session toolchain limit within dir change =
 -- of a module's name, and those whose imports write the name of one of these
 -- in turn.  A file that does not parse writes no import that is known.
 dotReaders : List String -> List String -> <IO> List String
-dotReaders [] _ = []
-dotReaders _ [] = []
-dotReaders files names =
+dotReaders = filesNaming True
+
+-- The files among [files] whose imports write one of [names] themselves.
+dotImporters : List String -> List String -> <IO> List String
+dotImporters = filesNaming False
+
+-- The files among [files] whose imports write one of [names] as a segment of
+-- a module's name; with [inTurn], those that write the name of one of these
+-- as well.
+filesNaming : Bool -> List String -> List String -> <IO> List String
+filesNaming _ [] _ = []
+filesNaming _ _ [] = []
+filesNaming inTurn files names =
   let wanted = hmNew ()
   each (name => hmSet name () wanted) names
   let importsOf file =
@@ -1570,7 +1583,7 @@ dotReaders files names =
   let isWanted module =
     any (segment => isSome (hmGet segment wanted)) (split "." module)
   importClosure
-    (name => hmSet name () wanted)
+    (name => if inTurn then hmSet name () wanted)
     ((_, spellings) => any (any isWanted) spellings)
     (map (file => (file, importsOf file)) files)
 
@@ -1717,16 +1730,27 @@ partCheck session toolchain limit mayStart root reading extent files =
   let manifestChanged = isWhole extent
   let stdlibDir = toolchain.tcStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr root (head files))
-  let held = filterMap (pathInSnapshot snap) files
-  let outside = filter (f => isNone (pathInSnapshot snap f)) files
+  -- A path the walk did not meet is no file of the project's check, though
+  -- it is a link to one: a program that starts there reads its imports from
+  -- the link's directory.
+  let second = hmNew ()
+  each ((path, _) => hmSet (placeOf path) () second) (secondPaths snap)
+  let metAt file path =
+    let place = placeOf file
+    placeOf path == place || isSome (hmGet place second)
+  let heldAs file = match pathInSnapshot snap file
+    Some path if metAt file path => Some path
+    _ => None
   let named = hmNew ()
-  each (p => hmSet p () named) held
   let fresh p =
     if isSome (hmGet p named) then
       False
     else
       hmSet p () named
       True
+  -- A link the walk met and the file it leads to are one held path.
+  let held = filter fresh (filterMap heldAs files)
+  let outside = filter (f => isNone (heldAs f)) files
   -- Every other file of a project whose manifest changed: the manifest decides
   -- the target and the dependencies each is checked under.
   let underManifest =
