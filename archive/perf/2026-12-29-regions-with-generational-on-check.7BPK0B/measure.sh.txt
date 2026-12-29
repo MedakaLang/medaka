@@ -1,0 +1,25 @@
+#!/bin/sh
+# measure.sh ROUNDS: `check` of the compiler by one binary under four settings of
+# the two modes, interleaved inside each round.
+# One line a run in m2/check.tsv: config round user sys wall_s rss_kb sha rc.
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad
+D="$S/m2"
+W=/root/medaka/.claude/worktrees/rippling-dancing-rocket
+ROUNDS=${1:-10}
+OUT="$D/check.tsv"
+: > "$OUT"
+CFGS=${CFGS:-"off:X=0 on:MEDAKA_REGIONS=1 off-gen:MEDAKA_GC_GENERATIONAL=64 on-gen:MEDAKA_REGIONS=1+MEDAKA_GC_GENERATIONAL=64"}
+cd "$W" || exit 2
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  for cfg in $CFGS; do
+    name=${cfg%%:*}; envs=$(echo "${cfg#*:}" | tr '+' ' ')
+    env MEDAKA_ROOT="$W" MEDAKA_NO_CHECK_STORE=1 $envs \
+      systemd-run --user --quiet --scope -p MemoryMax=10G -p MemorySwapMax=0 \
+      timeout 1800 nice /usr/bin/time -f "%U\t%S\t%e\t%M" -o "$D/m.time" "$W/medaka" check compiler/driver/medaka_cli.mdk > "$D/m.out" 2> "$D/m.err"
+    rc=$?
+    sha=$(cat "$D/m.out" "$D/m.err" | grep -v '^regions' | sha256sum | cut -c1-10)
+    printf '%s\t%s\t%s\t%s\trc=%s\t%s\n' "$name" "$r" "$(tail -1 "$D/m.time")" "$sha" "$rc" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$OUT"
+  done
+  r=$((r + 1))
+done
