@@ -9,7 +9,7 @@ import list.{findIndex, head, lookup}
 import map as Map
 import map.{Map, fromList}
 import path as Path
-import string.{contains, endsWith, join, lines, unlines}
+import string.{contains, endsWith, join, lines, startsWith, unlines}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectSatisfies, expectTextContainsAll, expectTrue, fail
@@ -19,7 +19,10 @@ import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
 import tools.agent_explain.{
   Answer(..), Finding(..), Observation(..), Place(..), explainAt
 }
-import tools.mcp_dispatch.{Checked(..), Tok(..), check, explainReply, tokensOf}
+import tools.mcp_dispatch.{
+  Checked(..), Declared(..), Tok(..), check, declarationsOf, explainReply,
+  refusedLines, tokensOf
+}
 import tools.mcp_summary.{items}
 import types.dispatch_evidence.{
   DispatchSite(..), ImplHead(..), Owner(..), SitePlace(..), SiteUse(..)
@@ -838,6 +841,258 @@ test "a withheld answer says the errors are why, and an unanswered goal carries 
       expectEqual (Some 3) (andThen (get "errorCount" absent) asInt),
     ]
     _ => fail "no answer")
+
+-- `g` states a row its body does not keep, `f` has a type error and no
+-- signature, and `oops` has no error of its own.
+refusedDecls : String
+refusedDecls =
+  """
+  oops : Int
+  oops = 1
+
+  f () =
+    println (1 + "s")
+    match readFile "cfg/a"
+      Ok _ => ()
+      Err _ => ()
+
+  g : Unit -> <Stdout> Unit
+  g () = f ()
+  """
+
+-- What an answer says of the declarations with an error of their own: how each
+-- is asked about, its name, whether it is signed, and where its errors are.
+refusedBrief : Result String (String, Json) -> List String
+refusedBrief (Err e) = ["error: \{e}"]
+refusedBrief (Ok (_, doc)) =
+  map
+    (row =>
+      let places =
+        map
+          (e => optionOr 0 (andThen (get "line" e) asInt))
+          (items "errors" row)
+      "\{text "asked" row} \{text "name" row} signed=\{debug (get "signed" row == Some (JBool True))} at \{debug places}")
+    (items "refusedDeclarations" doc)
+
+test "an answer names the declaration asked about that has an error of its own, and how it is asked about" = withScratchDir
+  (dir => match writeFile (Path.join dir "refused.mdk") refusedDecls
+    Err e => fail (debug e)
+    Ok _ =>
+      let at line token =
+        ask dir "refused.mdk" (lineOf line refusedDecls) (Some token) None
+      let lineNo line = lineOf line refusedDecls + 1
+      expectEach [
+        (
+          "the declaration itself, with a signature",
+          expectEqual
+            ["declaration g signed=True at [\{lineNo "g () = f ()"}]"]
+            (refusedBrief (at "g : Unit" "g")),
+        ),
+        (
+          "the declaration itself, with none",
+          expectEqual
+            ["declaration f signed=False at [\{lineNo "println (1"}]"]
+            (refusedBrief (at "f () =" "f")),
+        ),
+        (
+          "a use of the name in another declaration, which has an error too",
+          expectEqual
+            [
+              "name f signed=False at [\{lineNo "println (1"}]",
+              "enclosing g signed=True at [\{lineNo "g () = f ()"}]",
+            ]
+            (refusedBrief (at "g () = f ()" "f")),
+        ),
+        (
+          "a declaration with no error of its own",
+          expectEqual [] (refusedBrief (at "oops = 1" "oops")),
+        ),
+        (
+          "the answer's text says whose type it is",
+          match at "g : Unit" "g"
+            Ok (said, _) =>
+              expectTextContainsAll
+                [
+                  "`g`, declared at line \{lineNo "g : Unit"}, has an error of its own, so the type given for it is not one the check accepted:",
+                  "  \{lineNo "g () = f ()"}:9: performs <FileRead \"cfg/a\"> where only <Stdout> is allowed",
+                ]
+                said
+            Err e => fail e,
+        ),
+      ])
+
+test "a name that may be a local's is said to be the top-level one only where it is" =
+  expectEqual
+    [
+      "A top-level `f`, declared at line 4, has an error of its own. Where this name is that one, the type given for it is not one the check accepted:",
+      "  5:11: no impl of Num for String",
+      "  and 2 more",
+    ]
+    (refusedLines
+      (JObject
+        (arrayFromList [
+          ("name", JString "f"),
+          ("line", JInt 4),
+          ("signed", JBool False),
+          ("asked", JString "name"),
+          ("errorCount", JInt 3),
+          (
+            "errors",
+            JArray
+              (arrayFromList [
+                JObject
+                  (arrayFromList [
+                    ("line", JInt 5),
+                    ("col", JInt 11),
+                    ("message", JString "no impl of Num for String"),
+                  ]),
+              ]),
+          ),
+        ])))
+
+test "a name's signature and clauses are one declaration wherever they stand, and a declaration that binds no name joins none" =
+  expectEqual
+    [
+      (Some "f", [(1, 1), (2, 2), (3, 3), (12, 12)], True),
+      (None, [(4, 5)], False),
+      (None, [(6, 7)], False),
+      (Some "g", [(8, 8), (9, 9)], False),
+      (Some "h", [(10, 10), (11, 11)], True),
+    ]
+    (map
+      (d => (d.dcName, d.dcParts, d.dcSigned))
+      (declarationsOf
+        "f : Int -> Int\nf 0 = 1\nf 1 = 2\nimpl A Int where\n  a _ = 1\nimpl A Bool where\n  a _ = 2\ng 0 = 0\ng n = n\nh : Int\nh = 1\nf n = n\n"))
+
+-- The check accepts a signature that stands apart from its clauses.  The
+-- error of the clause is the declaration's, and not that of the one between.
+apart : String
+apart = """
+  first = 1
+
+  f : Int -> Int
+  between = 2
+  f n = "x"
+  """
+
+test "a signature apart from its clause is where the declaration is, and what stands between is not part of it" = withScratchDir
+  (dir => match writeFile (Path.join dir "apart.mdk") apart
+    Err e => fail (debug e)
+    Ok _ =>
+      let at line token =
+        ask dir "apart.mdk" (lineOf line apart) (Some token) None
+      expectEach [
+        (
+          "the signature",
+          expectEqual
+            ["declaration f signed=True at [5]"]
+            (refusedBrief (at "f : Int" "f")),
+        ),
+        (
+          "what stands between",
+          expectEqual [] (refusedBrief (at "between" "between")),
+        ),
+      ])
+
+test "an error over the place itself is said once, as the error here" = withScratchDir
+  (dir => match writeFile (Path.join dir "one.mdk") "f n = n + \"s\"\n"
+    Err e => fail (debug e)
+    Ok _ => match (
+      ask dir "one.mdk" 0 (Some "n") (Some 6),
+      ask dir "one.mdk" 0 (Some "f") None,
+    )
+      (Ok (_, over), Ok (_, beside)) => expectAll [
+        expectEqual [] (refusedBrief (Ok ("", over))),
+        expectEqual 1 (length (items "diagnostics" over)),
+        expectEqual
+          ["declaration f signed=False at [1]"]
+          (refusedBrief (Ok ("", beside))),
+      ]
+      _ => fail "no answer")
+
+test "each place of a name that is on the line more than once has its own error and its own list" = withScratchDir
+  (dir =>
+    let source = "f : Int -> Int -> Int\nf n m = (n + \"s\") + n + m\n"
+    match writeFile (Path.join dir "two.mdk") source
+      Err e => fail (debug e)
+      Ok _ => match ask dir "two.mdk" 1 (Some "n") None
+        Ok (_, doc) =>
+          expectEqual
+            [(2, 0, 1), (9, 1, 0), (20, 0, 1)]
+            (map
+              (place => (
+                optionOr (-1) (andThen (get "col" place) asInt),
+                option
+                  0
+                  (result => length (items "diagnostics" result))
+                  (get "result" place),
+                option
+                  0
+                  (result => length (items "refusedDeclarations" result))
+                  (get "result" place),
+              ))
+              (items "matches" doc))
+        Err e => fail e)
+
+test "an error of a file the program imports is given with that file" = withScratchDir
+  (dir =>
+    let written = do
+      _ <- writeFile
+        (Path.join dir "dep.mdk")
+        "-- a\n-- b\n-- c\nimport nosuchmod\nexport one = 1\n"
+      writeFile
+        (Path.join dir "user.mdk")
+        "import dep.{one}\n\n\nuse n = n + one\n"
+    match written
+      Err e => fail (debug e)
+      Ok _ => match ask dir "user.mdk" 3 (Some "use") None
+        Ok (_, doc) =>
+          expectEqual
+            [(True, Some 4)]
+            (map
+              (e => (
+                any (endsWith "dep.mdk") (andThen (get "file" e) asString),
+                andThen (get "line" e) asInt,
+              ))
+              (items "firstErrors" doc))
+        Err e => fail e)
+
+test "a file that does not parse gives its parse error" = withScratchDir
+  (dir => match writeFile (Path.join dir "gap.mdk") "f = [1, 2\n\ng = 3\n"
+    Err e => fail (debug e)
+    Ok _ => match ask dir "gap.mdk" 2 (Some "g") None
+      Ok (_, doc) =>
+        expectEqual
+          [(None, Some 3)]
+          (map
+            (e => (
+              andThen (get "file" e) asString,
+              andThen (get "line" e) asInt,
+            ))
+            (items "firstErrors" doc))
+      Err e => fail e)
+
+test "an answer about a place of a file that does not load carries the start of its first errors" = withScratchDir
+  (dir =>
+    let written =
+      writeFile
+        (Path.join dir "unloaded.mdk")
+        "import nosuch.{a}\n\nexport inferred () = println \"x\"\n"
+    match written
+      Err e => fail (debug e)
+      Ok _ => match ask dir "unloaded.mdk" 2 (Some "inferred") None
+        Ok (_, doc) => match items "firstErrors" doc
+          [first] => expectAll [
+            expectEqual (Some 1) (andThen (get "line" first) asInt),
+            expectSatisfies
+              "starts with the load error and is cut short"
+              (said =>
+                startsWith "unknown module: nosuch" said
+                  && stringLength said <= 203)
+              (text "message" first),
+          ]
+          other => fail "expected one error, got \{debug (length other)}"
+        Err e => fail e)
 
 -- Every dispatch of [file], as a call with no line asks.
 wholeFile : String -> String -> <IO> Result String (String, Json)

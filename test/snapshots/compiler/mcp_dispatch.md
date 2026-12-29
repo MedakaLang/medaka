@@ -1,5 +1,5 @@
 # META
-source_lines=958
+source_lines=1186
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
@@ -9,10 +9,14 @@ import driver.diagnostics.{
   CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
   checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
 }
-import frontend.ast.{ImplSource(..), Loc(..)}
+import frontend.ast.{Decl(..), ImplSource(..), Loc(..), bareDecl}
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import json.{Json(..), asInt, get, jArray, jObject}
-import list.{last, lookup, partition, sort, sortOn, take, unique, zipWith}
+import frontend.parser.{
+  DeclPos, declPosEndLine, declPosLine, parseWithPositionsOpt, positionsDecls
+}
+import json.{Json(..), asArray, asInt, get, jArray, jObject, parse}
+import map as Map
+import list.{last, lookup, partition, sort, sortOn, take, unique, zip, zipWith}
 import path.{stem}
 import string.{join, startsWith, stripPrefix, trim}
 import support.path.{hostTextAt}
@@ -190,9 +194,13 @@ data Checked = Checked {
   ckObserved : Observation,
   -- the file by the id of each module the check read
   ckFiles : List (String, String),
-  -- the errors of the file asked about, with its text
+  -- the errors of the file asked about, with its text and its declarations
   ckErrors : List Diag,
   ckText : String,
+  ckDeclared : List Declared,
+  -- the errors of other files, each with its file, and those of a file that
+  -- does not parse, as an answer carries them
+  ckOther : List Json,
   -- the refusals of the project's target profile, of a program with no error
   ckRefused : Int,
 }
@@ -206,16 +214,23 @@ check runtimeSrc coreSrc stdlibDir file =
     checkJsonFileParts files False runtimeSrc coreSrc file stdlibDir
   -- The entry is the last module of a graph and the last file of its diagnostics.
   let entry = map fst (andThen drive (d => last d.cdMods))
-  let (text, errors, elsewhere) = match found
-    CjRendered _ => ("", [], 0)
-    CjParts _ triples =>
+  -- The parts name the entry by the key they carry.  A load that fails
+  -- reports the file at fault alone, which can be one the entry imports.
+  let (text, errors, others) = match found
+    CjRendered rendered => ("", [], renderedErrors file rendered)
+    CjParts key triples =>
       let errorsOf = (_, _, diags) => filter diagIsError diags
-      let all = length (flatMap errorsOf triples)
-      match last triples
-        Some (triple@(_, src, _)) =>
-          let own = errorsOf triple
-          (src, own, all - length own)
-        None => ("", [], 0)
+      let (own, rest) = partition ((path, _, _) => path == key) triples
+      (
+        join "" (map ((_, src, _) => src) (take 1 own)),
+        flatMap errorsOf own,
+        flatMap
+          ((path, _, diags) =>
+            map
+              (errorRow (Some path))
+              (flatMap eachPlace (filter diagIsError diags)))
+          rest,
+      )
   -- `medaka check` judges a program with no error by its target, and so does this.
   let refused = match drive
     Some judged if not rejected =>
@@ -224,7 +239,7 @@ check runtimeSrc coreSrc stdlibDir file =
   Checked {
     ckObserved = Observation {
       obSites = andThen entry (sitesOf !record),
-      obErrors = if rejected then max 1 (length errors + elsewhere) else 0,
+      obErrors = if rejected then max 1 (length errors + length others) else 0,
     },
     ckFiles =
       ("core", "\{stdlibDir}/core.mdk")
@@ -232,6 +247,8 @@ check runtimeSrc coreSrc stdlibDir file =
           ++ option [] (d => d.cdPaths) drive,
     ckErrors = errors,
     ckText = text,
+    ckDeclared = if isEmpty errors then [] else declarationsOf text,
+    ckOther = others,
     ckRefused = refused,
   }
 
@@ -522,10 +539,97 @@ errorNote checked =
     (
       ["Note: \{reason}."],
       [
-        ("errorCount", JInt checked.ckObserved.obErrors),
-        ("withheldBecause", JString reason),
-      ],
+          ("errorCount", JInt checked.ckObserved.obErrors),
+          ("withheldBecause", JString reason),
+        ]
+        ++ listField
+          "firstErrors"
+          (take
+            firstErrorsShown
+            (map errorAt (placedErrors checked) ++ checked.ckOther)),
     )
+
+-- The errors of a file that an answer about one place of it carries.
+firstErrorsShown : Int
+firstErrorsShown = 3
+
+-- The errors of the file asked about, one for each place of a mistake.
+placedErrors : Checked -> List Diag
+placedErrors checked = flatMap eachPlace checked.ckErrors
+
+-- An error of the file asked about as an answer carries it: where it is,
+-- from 1 and from 0 as the check prints it, and the start of what it says.
+errorAt : Diag -> Json
+errorAt = errorRow None
+
+-- An error as an answer carries it, with its file where that is not the one
+-- asked about.
+errorRow : Option String -> Diag -> Json
+errorRow file (Diag _ _ message loc _ _ _) =
+  jObject
+    (option [] (path => [("file", JString path)]) file
+      ++ (match loc
+        Some (Loc _ line col _ _) => [("line", JInt line), ("col", JInt col)]
+        None => [])
+      ++ [("message", JString (shortMessage message))])
+
+shortMessage : String -> String
+shortMessage message =
+  if stringLength message > longestMessage then
+    "\{stringSlice 0 longestMessage message}..."
+  else
+    message
+
+-- The errors of a check that is reported whole, as a file that does not
+-- parse is: each as an answer carries it, with its file where that is not
+-- [asked].
+renderedErrors : String -> String -> List Json
+renderedErrors asked rendered = match parse rendered
+  Err _ => []
+  Ok doc =>
+    let listed key j = option [] toList (andThen (get key j) asArray)
+    flatMap
+      (entry =>
+        let file = match get "file" entry
+          Some (JString path) if path /= asked => Some path
+          _ => None
+        filterMap (renderedRow file) (listed "diagnostics" entry))
+      (listed "files" doc)
+
+renderedRow : Option String -> Json -> Option Json
+renderedRow file d = match (get "severity" d, get "message" d)
+  (Some (JInt 1), Some (JString message)) =>
+    let start = andThen (get "range" d) (get "start")
+    let number key = andThen (andThen start (get key)) asInt
+    Some
+      (jObject
+        (option [] (path => [("file", JString path)]) file
+          ++ (match (number "line", number "character")
+            (Some line, Some col) =>
+              [("line", JInt (line + 1)), ("col", JInt col)]
+            _ => [])
+          ++ [("message", JString (shortMessage message))]))
+  _ => None
+
+-- The most of an error's message an answer about a place carries: medaka_check
+-- has the whole of it.
+longestMessage : Int
+longestMessage = 200
+
+-- An error of an answer as a line of text, indented under what it belongs to.
+export
+errorAtLine : Json -> String
+errorAtLine row =
+  let number key = andThen (get key row) asInt
+  let message = match get "message" row
+    Some (JString text) => text
+    _ => "?"
+  let file = match get "file" row
+    Some (JString path) => "\{path}:"
+    _ => ""
+  match (number "line", number "col")
+    (Some line, Some col) => "  \{file}\{line}:\{col}: \{message}"
+    _ => "  \{file} \{message}"
 
 -- What a program the target profile refuses adds to any answer.  Its types and
 -- dispatches are those of a program with no error, so nothing is held back, and
@@ -553,9 +657,10 @@ errorPart checked place =
     refusalNote checked
   else
     let (note, fields) = errorNote checked
-    let over = filter (errorCovers place) (flatMap eachPlace checked.ckErrors)
+    let over = filter (errorCovers place) (placedErrors checked)
+    let refused = refusedDeclarations checked place
     (
-      note ++ map errorLine over,
+      note ++ map errorLine over ++ flatMap refusedLines refused,
       fields
         ++ (match over
           [] => []
@@ -563,8 +668,131 @@ errorPart checked place =
             option
               []
               (diags => [("diagnostics", diags)])
-              (get "diagnostics" (cjFileEntry "" checked.ckText over))),
+              (get "diagnostics" (cjFileEntry "" checked.ckText over)))
+        ++ listField "refusedDeclarations" refused,
     )
+
+-- A top-level declaration: its name where it binds one, the first and last
+-- line of each of its parts, in order, and whether a signature of the name is
+-- written.  A name's signature and all of its clauses are one declaration,
+-- wherever in the file they stand.  Lines are from 1.
+data Declared = Declared {
+  dcName : Option String,
+  dcParts : List (Int, Int),
+  dcSigned : Bool,
+}
+
+-- The line a declaration starts at.
+declaredAt : Declared -> Int
+declaredAt decl = match decl.dcParts
+  (first, _) :: _ => first
+  [] => 0
+
+-- Whether [line] is in a part of [decl].
+inDeclared : Declared -> Int -> Bool
+inDeclared decl line =
+  any ((first, last) => first <= line && line <= last) decl.dcParts
+
+-- The declarations of [text], each where its first part is.
+declarationsOf : String -> List Declared
+declarationsOf text = match parseWithPositionsOpt text
+  None => []
+  Some (decls, positions) =>
+    let rows = map declaredBy (zip decls (positionsDecls positions))
+    let whole =
+      fold
+        (acc row => match row.dcName
+          Some name => Map.insert name (joined (Map.get name acc) row) acc
+          None => acc)
+        Map.empty
+        rows
+    filterMap
+      (row => match row.dcName
+        None => Some row
+        Some name => match Map.get name whole
+          Some all if declaredAt all == declaredAt row => Some all
+          _ => None)
+      rows
+
+joined : Option Declared -> Declared -> Declared
+joined None row = row
+joined (Some before) row = { before |
+  dcParts = before.dcParts ++ row.dcParts,
+  dcSigned = before.dcSigned || row.dcSigned,
+}
+
+declaredBy : (Decl, DeclPos) -> Declared
+declaredBy (decl, at) =
+  let (name, signed) = match bareDecl decl
+    DTypeSig _ bound _ _ => (Some bound, True)
+    DFunDef _ bound _ _ _ _ => (Some bound, False)
+    _ => (None, False)
+  Declared {
+    dcName = name,
+    dcParts = [(declPosLine at, declPosEndLine at)],
+    dcSigned = signed,
+  }
+
+-- The declarations [place] asks about that have an error of their own: the
+-- one its token names, then the one its line is in, so two at most.  The type
+-- given for such a name is not one the check accepted.  A token at column 0
+-- of a part of the declaration of its name is that declaration; elsewhere a
+-- local may have the name.  An error over the place itself is the answer's
+-- "error here", and is not said again.
+refusedDeclarations : Checked -> Place -> List Json
+refusedDeclarations checked place =
+  let errors = filter (d => not (errorCovers place d)) (placedErrors checked)
+  let inside decl =
+    filter
+      (d => match d
+        Diag _ _ _ (Some (Loc _ line _ _ _)) _ _ _ => inDeclared decl line
+        _ => False)
+      errors
+  let holds decl = inDeclared decl place.plLine
+  let names decl = place.plToken /= "" && decl.dcName == Some place.plToken
+  let askedAs decl =
+    if not (names decl) then
+      "enclosing"
+    else if holds decl && place.plCol == 0 then
+      "declaration"
+    else
+      "name"
+  let row decl = match inside decl
+    [] => None
+    found =>
+      Some
+        (jObject
+          (option [] (name => [("name", JString name)]) decl.dcName
+            ++ [
+              ("line", JInt (declaredAt decl)),
+              ("signed", JBool decl.dcSigned),
+              ("asked", JString (askedAs decl)),
+              ("errorCount", JInt (length found)),
+              ("errors", jArray (map errorAt (take firstErrorsShown found))),
+            ]))
+  let (named, others) = partition names checked.ckDeclared
+  filterMap row (named ++ filter holds others)
+
+-- What an answer says of a declaration with an error of its own.
+export
+refusedLines : Json -> List String
+refusedLines row =
+  let line = optionOr 0 (andThen (get "line" row) asInt)
+  let name = match get "name" row
+    Some (JString text) => "`\{text}`, declared at line \{line}"
+    _ => "the declaration that starts at line \{line}"
+  let unchecked = "the type given for it is not one the check accepted"
+  let lead = match get "asked" row
+    Some (JString "declaration") =>
+      "\{name}, has an error of its own, so \{unchecked}:"
+    Some (JString "name") =>
+      "A top-level \{name}, has an error of its own. Where this name is that one, \{unchecked}:"
+    _ => "This place is in \{name}, which has an error of its own:"
+  let shown = option [] toList (andThen (get "errors" row) asArray)
+  let more = optionOr 0 (andThen (get "errorCount" row) asInt) - length shown
+  lead
+    :: map errorAtLine shown
+      ++ (if more > 0 then ["  and \{more} more"] else [])
 
 errorCovers : Place -> Diag -> Bool
 errorCovers place (Diag _ _ _ loc _ _ _) = match loc
@@ -963,10 +1191,12 @@ implJson sources facts =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "eachPlace" false) (mem "sourceCheckFiles" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ImplSource" true) (mem "Loc" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "parseWithPositionsOpt" false) (mem "positionsDecls" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
+(DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zip" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
@@ -1006,9 +1236,9 @@ implJson sources facts =
 (DFunDef false "columnsOf" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "token")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "text"))) (EBinOp "==" (EVar "text") (EVar "token")))) (EApp (EApp (EApp (EVar "tokensOnLine") (EVar "index")) (EVar "tokens")) (EVar "line")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Place")))))))
 (DFunDef false "placeAt" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EVar "index")) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (ELet false (PVar "inside") (EApp (EApp (EVar "find") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "t") "tkStart") (EVar "offset")) (EBinOp "<" (EVar "offset") (EFieldAccess (EVar "t") "tkEnd"))))) (EVar "tokens")) (ELet false (PTuple (PVar "start") (PVar "text")) (EMatch (EApp (EApp (EVar "orElse") (EVar "inside")) (EApp (EApp (EVar "find") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkEnd") (EVar "offset")))) (EVar "tokens"))) (arm (PCon "Some" (PVar "t")) () (ETuple (EFieldAccess (EVar "t") "tkStart") (EFieldAccess (EVar "t") "tkText"))) (arm (PCon "None") () (ETuple (EVar "offset") (ELit (LString ""))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "start"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sourceLine") (PVar "sourceCol")) () (EApp (EVar "Some") (ERecordCreate "Place" ((fa "plLine" (EVar "sourceLine")) (fa "plCol" (EVar "sourceCol")) (fa "plToken" (EVar "text"))))))))))))))
-(DData Private "Checked" () ((variant "Checked" (ConNamed (field "ckObserved" (TyCon "Observation")) (field "ckFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "ckErrors" (TyApp (TyCon "List") (TyCon "Diag"))) (field "ckText" (TyCon "String")) (field "ckRefused" (TyCon "Int"))))) ())
+(DData Private "Checked" () ((variant "Checked" (ConNamed (field "ckObserved" (TyCon "Observation")) (field "ckFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "ckErrors" (TyApp (TyCon "List") (TyCon "Diag"))) (field "ckText" (TyCon "String")) (field "ckDeclared" (TyApp (TyCon "List") (TyCon "Declared"))) (field "ckOther" (TyApp (TyCon "List") (TyCon "Json"))) (field "ckRefused" (TyCon "Int"))))) ())
 (DTypeSig false "check" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Checked")))))))
-(DFunDef false "check" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "record") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "files") (ERecordUpdate (EVar "sourceCheckFiles") ((fa "cfTrace" (EApp (EVar "Some") (EApp (EVar "dispatchTrace") (EVar "record"))))))) (DoLet false false (PTuple (PVar "found") (PVar "rejected") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "False")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "entry") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "andThen") (EVar "drive")) (ELam ((PVar "d")) (EApp (EVar "last") (EFieldAccess (EVar "d") "cdMods")))))) (DoLet false false (PTuple (PVar "text") (PVar "errors") (PVar "elsewhere")) (EMatch (EVar "found") (arm (PCon "CjRendered" PWild) () (ETuple (ELit (LString "")) (EListLit) (ELit (LInt 0)))) (arm (PCon "CjParts" PWild (PVar "triples")) () (EBlock (DoLet false false (PVar "errorsOf") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")))) (DoLet false false (PVar "all") (EApp (EVar "length") (EApp (EApp (EVar "flatMap") (EVar "errorsOf")) (EVar "triples")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "triples")) (arm (PCon "Some" (PAs "triple" (PTuple PWild (PVar "src") PWild))) () (EBlock (DoLet false false (PVar "own") (EApp (EVar "errorsOf") (EVar "triple"))) (DoExpr (ETuple (EVar "src") (EVar "own") (EBinOp "-" (EVar "all") (EApp (EVar "length") (EVar "own"))))))) (arm (PCon "None") () (ETuple (ELit (LString "")) (EListLit) (ELit (LInt 0)))))))))) (DoLet false false (PVar "refused") (EMatch (EVar "drive") (arm (PCon "Some" (PVar "judged")) ((GBool (EApp (EVar "not") (EVar "rejected")))) (EApp (EVar "length") (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EFieldAccess (EVar "judged") "cdPaths")) (EVar "judged")))) (arm PWild () (ELit (LInt 0))))) (DoExpr (ERecordCreate "Checked" ((fa "ckObserved" (ERecordCreate "Observation" ((fa "obSites" (EApp (EApp (EVar "andThen") (EVar "entry")) (EApp (EVar "sitesOf") (EUnOp "!" (EVar "record"))))) (fa "obErrors" (EIf (EVar "rejected") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EBinOp "+" (EApp (EVar "length") (EVar "errors")) (EVar "elsewhere"))) (ELit (LInt 0))))))) (fa "ckFiles" (EBinOp "::" (ETuple (ELit (LString "core")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/core.mdk")))) (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "id")) (EListLit (ETuple (EVar "id") (EVar "file"))))) (EVar "entry")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EFieldAccess (EVar "d") "cdPaths"))) (EVar "drive"))))) (fa "ckErrors" (EVar "errors")) (fa "ckText" (EVar "text")) (fa "ckRefused" (EVar "refused")))))))
+(DFunDef false "check" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "record") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "files") (ERecordUpdate (EVar "sourceCheckFiles") ((fa "cfTrace" (EApp (EVar "Some") (EApp (EVar "dispatchTrace") (EVar "record"))))))) (DoLet false false (PTuple (PVar "found") (PVar "rejected") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "False")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "entry") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "andThen") (EVar "drive")) (ELam ((PVar "d")) (EApp (EVar "last") (EFieldAccess (EVar "d") "cdMods")))))) (DoLet false false (PTuple (PVar "text") (PVar "errors") (PVar "others")) (EMatch (EVar "found") (arm (PCon "CjRendered" (PVar "rendered")) () (ETuple (ELit (LString "")) (EListLit) (EApp (EApp (EVar "renderedErrors") (EVar "file")) (EVar "rendered")))) (arm (PCon "CjParts" (PVar "key") (PVar "triples")) () (EBlock (DoLet false false (PVar "errorsOf") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")))) (DoLet false false (PTuple (PVar "own") (PVar "rest")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "path") PWild PWild)) (EBinOp "==" (EVar "path") (EVar "key")))) (EVar "triples"))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "src") PWild)) (EVar "src"))) (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "own")))) (EApp (EApp (EVar "flatMap") (EVar "errorsOf")) (EVar "own")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "path") PWild (PVar "diags"))) (EApp (EApp (EVar "map") (EApp (EVar "errorRow") (EApp (EVar "Some") (EVar "path")))) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")))))) (EVar "rest")))))))) (DoLet false false (PVar "refused") (EMatch (EVar "drive") (arm (PCon "Some" (PVar "judged")) ((GBool (EApp (EVar "not") (EVar "rejected")))) (EApp (EVar "length") (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EFieldAccess (EVar "judged") "cdPaths")) (EVar "judged")))) (arm PWild () (ELit (LInt 0))))) (DoExpr (ERecordCreate "Checked" ((fa "ckObserved" (ERecordCreate "Observation" ((fa "obSites" (EApp (EApp (EVar "andThen") (EVar "entry")) (EApp (EVar "sitesOf") (EUnOp "!" (EVar "record"))))) (fa "obErrors" (EIf (EVar "rejected") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EBinOp "+" (EApp (EVar "length") (EVar "errors")) (EApp (EVar "length") (EVar "others")))) (ELit (LInt 0))))))) (fa "ckFiles" (EBinOp "::" (ETuple (ELit (LString "core")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/core.mdk")))) (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "id")) (EListLit (ETuple (EVar "id") (EVar "file"))))) (EVar "entry")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EFieldAccess (EVar "d") "cdPaths"))) (EVar "drive"))))) (fa "ckErrors" (EVar "errors")) (fa "ckText" (EVar "text")) (fa "ckDeclared" (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EListLit) (EApp (EVar "declarationsOf") (EVar "text")))) (fa "ckOther" (EVar "others")) (fa "ckRefused" (EVar "refused")))))))
 (DTypeSig false "sitesOf" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDispatches")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DispatchSite"))))))
 (DFunDef false "sitesOf" ((PVar "record") (PVar "id")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "mdModule") (EVar "id")))) (EVar "record")) (arm (PList) () (EVar "None")) (arm (PVar "found") () (EApp (EVar "Some") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "mdSites"))) (EVar "found"))))))
 (DTypeSig false "missing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "At") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "Json")))))))
@@ -1044,11 +1274,45 @@ implJson sources facts =
 (DFunDef false "listField" (PWild (PList)) (EListLit))
 (DFunDef false "listField" ((PVar "name") (PVar "items")) (EListLit (ETuple (EVar "name") (EApp (EVar "jArray") (EVar "items")))))
 (DTypeSig false "errorNote" (TyFun (TyCon "Checked") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "errorNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))))))))
+(DFunDef false "errorNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EApp (EApp (EVar "listField") (ELit (LString "firstErrors"))) (EApp (EApp (EVar "take") (EVar "firstErrorsShown")) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "errorAt")) (EApp (EVar "placedErrors") (EVar "checked"))) (EFieldAccess (EVar "checked") "ckOther"))))))))))
+(DTypeSig false "firstErrorsShown" (TyCon "Int"))
+(DFunDef false "firstErrorsShown" () (ELit (LInt 3)))
+(DTypeSig false "placedErrors" (TyFun (TyCon "Checked") (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "placedErrors" ((PVar "checked")) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))
+(DTypeSig false "errorAt" (TyFun (TyCon "Diag") (TyCon "Json")))
+(DFunDef false "errorAt" () (EApp (EVar "errorRow") (EVar "None")))
+(DTypeSig false "errorRow" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Json"))))
+(DFunDef false "errorRow" ((PVar "file") (PCon "Diag" PWild PWild (PVar "message") (PVar "loc") PWild PWild PWild)) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "path")) (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path")))))) (EVar "file")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) () (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))) (arm (PCon "None") () (EListLit)))) (EListLit (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EVar "shortMessage") (EVar "message"))))))))
+(DTypeSig false "shortMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shortMessage" ((PVar "message")) (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "message")) (EVar "longestMessage")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "longestMessage")) (EVar "message")))) (ELit (LString "..."))) (EVar "message")))
+(DTypeSig false "renderedErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "renderedErrors" ((PVar "asked") (PVar "rendered")) (EMatch (EApp (EVar "parse") (EVar "rendered")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "doc")) () (EBlock (DoLet false true (PVar "listed") (ELam ((PVar "key")) (ELam ((PVar "j")) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asArray")))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EBlock (DoLet false false (PVar "file") (EMatch (EApp (EApp (EVar "get") (ELit (LString "file"))) (EVar "entry")) (arm (PCon "Some" (PCon "JString" (PVar "path"))) ((GBool (EBinOp "/=" (EVar "path") (EVar "asked")))) (EApp (EVar "Some") (EVar "path"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EVar "renderedRow") (EVar "file"))) (EApp (EApp (EVar "listed") (ELit (LString "diagnostics"))) (EVar "entry"))))))) (EApp (EApp (EVar "listed") (ELit (LString "files"))) (EVar "doc"))))))))
+(DTypeSig false "renderedRow" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "renderedRow" ((PVar "file") (PVar "d")) (EMatch (ETuple (EApp (EApp (EVar "get") (ELit (LString "severity"))) (EVar "d")) (EApp (EApp (EVar "get") (ELit (LString "message"))) (EVar "d"))) (arm (PTuple (PCon "Some" (PCon "JInt" (PLit (LInt 1)))) (PCon "Some" (PCon "JString" (PVar "message")))) () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "range"))) (EVar "d"))) (EApp (EVar "get") (ELit (LString "start"))))) (DoLet false true (PVar "number") (ELam ((PVar "key")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "andThen") (EVar "start")) (EApp (EVar "get") (EVar "key")))) (EVar "asInt")))) (DoExpr (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "path")) (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path")))))) (EVar "file")) (EMatch (ETuple (EApp (EVar "number") (ELit (LString "line"))) (EApp (EVar "number") (ELit (LString "character")))) (arm (PTuple (PCon "Some" (PVar "line")) (PCon "Some" (PVar "col"))) () (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))) (arm PWild () (EListLit)))) (EListLit (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EVar "shortMessage") (EVar "message"))))))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "longestMessage" (TyCon "Int"))
+(DFunDef false "longestMessage" () (ELit (LInt 200)))
+(DTypeSig true "errorAtLine" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "errorAtLine" ((PVar "row")) (EBlock (DoLet false true (PVar "number") (ELam ((PVar "key")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "row"))) (EVar "asInt")))) (DoLet false false (PVar "message") (EMatch (EApp (EApp (EVar "get") (ELit (LString "message"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "text"))) () (EVar "text")) (arm PWild () (ELit (LString "?"))))) (DoLet false false (PVar "file") (EMatch (EApp (EApp (EVar "get") (ELit (LString "file"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "path"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EMatch (ETuple (EApp (EVar "number") (ELit (LString "line"))) (EApp (EVar "number") (ELit (LString "col")))) (arm (PTuple (PCon "Some" (PVar "line")) (PCon "Some" (PVar "col"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))))
 (DTypeSig false "refusalNote" (TyFun (TyCon "Checked") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "refusalNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EVar "checked") "ckRefused") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the project's target profile refuses this program, so `medaka check` exits 1 on it with ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EVar "checked") "ckRefused")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString " that medaka_check lists; what is given here is as the check decided it")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EListLit (ETuple (ELit (LString "targetRefusals")) (EApp (EVar "JInt") (EFieldAccess (EVar "checked") "ckRefused"))) (ETuple (ELit (LString "refusedBecause")) (EApp (EVar "JString") (EVar "reason")))))))))
 (DTypeSig false "errorPart" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
-(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EVar "refusalNote") (EVar "checked")) (EBlock (DoLet false false (PTuple (PVar "note") (PVar "fields")) (EApp (EVar "errorNote") (EVar "checked"))) (DoLet false false (PVar "over") (EApp (EApp (EVar "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))) (DoExpr (ETuple (EBinOp "++" (EVar "note") (EApp (EApp (EVar "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EVar "fields") (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
+(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EVar "refusalNote") (EVar "checked")) (EBlock (DoLet false false (PTuple (PVar "note") (PVar "fields")) (EApp (EVar "errorNote") (EVar "checked"))) (DoLet false false (PVar "over") (EApp (EApp (EVar "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EVar "placedErrors") (EVar "checked")))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "refusedDeclarations") (EVar "checked")) (EVar "place"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EVar "note") (EApp (EApp (EVar "map") (EVar "errorLine")) (EVar "over"))) (EApp (EApp (EVar "flatMap") (EVar "refusedLines")) (EVar "refused"))) (EBinOp "++" (EBinOp "++" (EVar "fields") (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))) (EApp (EApp (EVar "listField") (ELit (LString "refusedDeclarations"))) (EVar "refused"))))))))
+(DData Private "Declared" () ((variant "Declared" (ConNamed (field "dcName" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcParts" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "dcSigned" (TyCon "Bool"))))) ())
+(DTypeSig false "declaredAt" (TyFun (TyCon "Declared") (TyCon "Int")))
+(DFunDef false "declaredAt" ((PVar "decl")) (EMatch (EFieldAccess (EVar "decl") "dcParts") (arm (PCons (PTuple (PVar "first") PWild) PWild) () (EVar "first")) (arm (PList) () (ELit (LInt 0)))))
+(DTypeSig false "inDeclared" (TyFun (TyCon "Declared") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "inDeclared" ((PVar "decl") (PVar "line")) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "first") (PVar "last"))) (EBinOp "&&" (EBinOp "<=" (EVar "first") (EVar "line")) (EBinOp "<=" (EVar "line") (EVar "last"))))) (EFieldAccess (EVar "decl") "dcParts")))
+(DTypeSig false "declarationsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared"))))
+(DFunDef false "declarationsOf" ((PVar "text")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "text")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EVar "declaredBy")) (EApp (EApp (EVar "zip") (EVar "decls")) (EApp (EVar "positionsDecls") (EVar "positions"))))) (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EFieldAccess (EVar "row") "dcName") (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EApp (EVar "Map.insert") (EVar "name")) (EApp (EApp (EVar "joined") (EApp (EApp (EVar "Map.get") (EVar "name")) (EVar "acc"))) (EVar "row"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "Map.empty")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "row")) (EMatch (EFieldAccess (EVar "row") "dcName") (arm (PCon "None") () (EApp (EVar "Some") (EVar "row"))) (arm (PCon "Some" (PVar "name")) () (EMatch (EApp (EApp (EVar "Map.get") (EVar "name")) (EVar "whole")) (arm (PCon "Some" (PVar "all")) ((GBool (EBinOp "==" (EApp (EVar "declaredAt") (EVar "all")) (EApp (EVar "declaredAt") (EVar "row"))))) (EApp (EVar "Some") (EVar "all"))) (arm PWild () (EVar "None"))))))) (EVar "rows")))))))
+(DTypeSig false "joined" (TyFun (TyApp (TyCon "Option") (TyCon "Declared")) (TyFun (TyCon "Declared") (TyCon "Declared"))))
+(DFunDef false "joined" ((PCon "None") (PVar "row")) (EVar "row"))
+(DFunDef false "joined" ((PCon "Some" (PVar "before")) (PVar "row")) (ERecordUpdate (EVar "before") ((fa "dcParts" (EBinOp "++" (EFieldAccess (EVar "before") "dcParts") (EFieldAccess (EVar "row") "dcParts"))) (fa "dcSigned" (EBinOp "||" (EFieldAccess (EVar "before") "dcSigned") (EFieldAccess (EVar "row") "dcSigned"))))))
+(DTypeSig false "declaredBy" (TyFun (TyTuple (TyCon "Decl") (TyCon "DeclPos")) (TyCon "Declared")))
+(DFunDef false "declaredBy" ((PTuple (PVar "decl") (PVar "at"))) (EBlock (DoLet false false (PTuple (PVar "name") (PVar "signed")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "bound") PWild PWild) () (ETuple (EApp (EVar "Some") (EVar "bound")) (EVar "True"))) (arm (PCon "DFunDef" PWild (PVar "bound") PWild PWild PWild PWild) () (ETuple (EApp (EVar "Some") (EVar "bound")) (EVar "False"))) (arm PWild () (ETuple (EVar "None") (EVar "False"))))) (DoExpr (ERecordCreate "Declared" ((fa "dcName" (EVar "name")) (fa "dcParts" (EListLit (ETuple (EApp (EVar "declPosLine") (EVar "at")) (EApp (EVar "declPosEndLine") (EVar "at"))))) (fa "dcSigned" (EVar "signed")))))))
+(DTypeSig false "refusedDeclarations" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "refusedDeclarations" ((PVar "checked") (PVar "place")) (EBlock (DoLet false false (PVar "errors") (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "errorCovers") (EVar "place")) (EVar "d"))))) (EApp (EVar "placedErrors") (EVar "checked")))) (DoLet false true (PVar "inside") (ELam ((PVar "decl")) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) PWild PWild PWild) () (EApp (EApp (EVar "inDeclared") (EVar "decl")) (EVar "line"))) (arm PWild () (EVar "False"))))) (EVar "errors")))) (DoLet false true (PVar "holds") (ELam ((PVar "decl")) (EApp (EApp (EVar "inDeclared") (EVar "decl")) (EFieldAccess (EVar "place") "plLine")))) (DoLet false true (PVar "names") (ELam ((PVar "decl")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "place") "plToken") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "decl") "dcName") (EApp (EVar "Some") (EFieldAccess (EVar "place") "plToken")))))) (DoLet false true (PVar "askedAs") (ELam ((PVar "decl")) (EIf (EApp (EVar "not") (EApp (EVar "names") (EVar "decl"))) (ELit (LString "enclosing")) (EIf (EBinOp "&&" (EApp (EVar "holds") (EVar "decl")) (EBinOp "==" (EFieldAccess (EVar "place") "plCol") (ELit (LInt 0)))) (ELit (LString "declaration")) (ELit (LString "name")))))) (DoLet false true (PVar "row") (ELam ((PVar "decl")) (EMatch (EApp (EVar "inside") (EVar "decl")) (arm (PList) () (EVar "None")) (arm (PVar "found") () (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "name")) (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name")))))) (EFieldAccess (EVar "decl") "dcName")) (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EApp (EVar "declaredAt") (EVar "decl")))) (ETuple (ELit (LString "signed")) (EApp (EVar "JBool") (EFieldAccess (EVar "decl") "dcSigned"))) (ETuple (ELit (LString "asked")) (EApp (EVar "JString") (EApp (EVar "askedAs") (EVar "decl")))) (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EApp (EVar "length") (EVar "found")))) (ETuple (ELit (LString "errors")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "errorAt")) (EApp (EApp (EVar "take") (EVar "firstErrorsShown")) (EVar "found"))))))))))))) (DoLet false false (PTuple (PVar "named") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "names")) (EFieldAccess (EVar "checked") "ckDeclared"))) (DoExpr (EApp (EApp (EVar "filterMap") (EVar "row")) (EBinOp "++" (EVar "named") (EApp (EApp (EVar "filter") (EVar "holds")) (EVar "others")))))))
+(DTypeSig true "refusedLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "refusedLines" ((PVar "row")) (EBlock (DoLet false false (PVar "line") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "line"))) (EVar "row"))) (EVar "asInt")))) (DoLet false false (PVar "name") (EMatch (EApp (EApp (EVar "get") (ELit (LString "name"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`, declared at line "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "the declaration that starts at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))))) (DoLet false false (PVar "unchecked") (ELit (LString "the type given for it is not one the check accepted"))) (DoLet false false (PVar "lead") (EMatch (EApp (EApp (EVar "get") (ELit (LString "asked"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PLit (LString "declaration")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", has an error of its own, so "))) (EApp (EVar "$core.display") (EVar "unchecked"))) (ELit (LString ":")))) (arm (PCon "Some" (PCon "JString" (PLit (LString "name")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "A top-level ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", has an error of its own. Where this name is that one, "))) (EApp (EVar "$core.display") (EVar "unchecked"))) (ELit (LString ":")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "This place is in ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", which has an error of its own:")))))) (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "errors"))) (EVar "row"))) (EVar "asArray")))) (DoLet false false (PVar "more") (EBinOp "-" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "errorCount"))) (EVar "row"))) (EVar "asInt"))) (EApp (EVar "length") (EVar "shown")))) (DoExpr (EBinOp "::" (EVar "lead") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "errorAtLine")) (EVar "shown")) (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  and ")) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString " more")))) (EListLit)))))))
 (DTypeSig false "errorCovers" (TyFun (TyCon "Place") (TyFun (TyCon "Diag") (TyCon "Bool"))))
 (DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "errorLine" (TyFun (TyCon "Diag") (TyCon "String")))
@@ -1159,10 +1423,12 @@ implJson sources facts =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckFiles" true) (mem "CheckJson" true) (mem "Diag" true) (mem "cjFileEntry" false) (mem "checkJsonFileParts" false) (mem "diagIsError" false) (mem "eachPlace" false) (mem "sourceCheckFiles" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ImplSource" true) (mem "Loc" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "parseWithPositionsOpt" false) (mem "positionsDecls" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false))))
+(DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zip" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
@@ -1202,9 +1468,9 @@ implJson sources facts =
 (DFunDef false "columnsOf" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "token")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "text"))) (EBinOp "==" (EVar "text") (EVar "token")))) (EApp (EApp (EApp (EVar "tokensOnLine") (EMethodRef "index")) (EVar "tokens")) (EVar "line")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Place")))))))
 (DFunDef false "placeAt" ((PVar "index") (PVar "tokens") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EMethodRef "index")) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (ELet false (PVar "inside") (EApp (EApp (EDictApp "find") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "<=" (EFieldAccess (EVar "t") "tkStart") (EVar "offset")) (EBinOp "<" (EVar "offset") (EFieldAccess (EVar "t") "tkEnd"))))) (EVar "tokens")) (ELet false (PTuple (PVar "start") (PVar "text")) (EMatch (EApp (EApp (EMethodRef "orElse") (EVar "inside")) (EApp (EApp (EDictApp "find") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkEnd") (EVar "offset")))) (EVar "tokens"))) (arm (PCon "Some" (PVar "t")) () (ETuple (EFieldAccess (EVar "t") "tkStart") (EFieldAccess (EVar "t") "tkText"))) (arm (PCon "None") () (ETuple (EVar "offset") (ELit (LString ""))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "start"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sourceLine") (PVar "sourceCol")) () (EApp (EVar "Some") (ERecordCreate "Place" ((fa "plLine" (EVar "sourceLine")) (fa "plCol" (EVar "sourceCol")) (fa "plToken" (EVar "text"))))))))))))))
-(DData Private "Checked" () ((variant "Checked" (ConNamed (field "ckObserved" (TyCon "Observation")) (field "ckFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "ckErrors" (TyApp (TyCon "List") (TyCon "Diag"))) (field "ckText" (TyCon "String")) (field "ckRefused" (TyCon "Int"))))) ())
+(DData Private "Checked" () ((variant "Checked" (ConNamed (field "ckObserved" (TyCon "Observation")) (field "ckFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "ckErrors" (TyApp (TyCon "List") (TyCon "Diag"))) (field "ckText" (TyCon "String")) (field "ckDeclared" (TyApp (TyCon "List") (TyCon "Declared"))) (field "ckOther" (TyApp (TyCon "List") (TyCon "Json"))) (field "ckRefused" (TyCon "Int"))))) ())
 (DTypeSig false "check" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Checked")))))))
-(DFunDef false "check" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "record") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "files") (ERecordUpdate (EVar "sourceCheckFiles") ((fa "cfTrace" (EApp (EVar "Some") (EApp (EVar "dispatchTrace") (EVar "record"))))))) (DoLet false false (PTuple (PVar "found") (PVar "rejected") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "False")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "entry") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "andThen") (EVar "drive")) (ELam ((PVar "d")) (EApp (EVar "last") (EFieldAccess (EVar "d") "cdMods")))))) (DoLet false false (PTuple (PVar "text") (PVar "errors") (PVar "elsewhere")) (EMatch (EVar "found") (arm (PCon "CjRendered" PWild) () (ETuple (ELit (LString "")) (EListLit) (ELit (LInt 0)))) (arm (PCon "CjParts" PWild (PVar "triples")) () (EBlock (DoLet false false (PVar "errorsOf") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags")))) (DoLet false false (PVar "all") (EApp (EMethodRef "length") (EApp (EApp (EDictApp "flatMap") (EVar "errorsOf")) (EVar "triples")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "triples")) (arm (PCon "Some" (PAs "triple" (PTuple PWild (PVar "src") PWild))) () (EBlock (DoLet false false (PVar "own") (EApp (EVar "errorsOf") (EVar "triple"))) (DoExpr (ETuple (EVar "src") (EVar "own") (EBinOp "-" (EDictApp "all") (EApp (EMethodRef "length") (EVar "own"))))))) (arm (PCon "None") () (ETuple (ELit (LString "")) (EListLit) (ELit (LInt 0)))))))))) (DoLet false false (PVar "refused") (EMatch (EVar "drive") (arm (PCon "Some" (PVar "judged")) ((GBool (EApp (EVar "not") (EVar "rejected")))) (EApp (EMethodRef "length") (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EFieldAccess (EVar "judged") "cdPaths")) (EVar "judged")))) (arm PWild () (ELit (LInt 0))))) (DoExpr (ERecordCreate "Checked" ((fa "ckObserved" (ERecordCreate "Observation" ((fa "obSites" (EApp (EApp (EMethodRef "andThen") (EVar "entry")) (EApp (EVar "sitesOf") (EUnOp "!" (EVar "record"))))) (fa "obErrors" (EIf (EVar "rejected") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EBinOp "+" (EApp (EMethodRef "length") (EVar "errors")) (EVar "elsewhere"))) (ELit (LInt 0))))))) (fa "ckFiles" (EBinOp "::" (ETuple (ELit (LString "core")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/core.mdk")))) (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "id")) (EListLit (ETuple (EVar "id") (EVar "file"))))) (EVar "entry")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EFieldAccess (EVar "d") "cdPaths"))) (EVar "drive"))))) (fa "ckErrors" (EVar "errors")) (fa "ckText" (EVar "text")) (fa "ckRefused" (EVar "refused")))))))
+(DFunDef false "check" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "record") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "files") (ERecordUpdate (EVar "sourceCheckFiles") ((fa "cfTrace" (EApp (EVar "Some") (EApp (EVar "dispatchTrace") (EVar "record"))))))) (DoLet false false (PTuple (PVar "found") (PVar "rejected") (PVar "drive")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkJsonFileParts") (EVar "files")) (EVar "False")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "entry") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "andThen") (EVar "drive")) (ELam ((PVar "d")) (EApp (EVar "last") (EFieldAccess (EVar "d") "cdMods")))))) (DoLet false false (PTuple (PVar "text") (PVar "errors") (PVar "others")) (EMatch (EVar "found") (arm (PCon "CjRendered" (PVar "rendered")) () (ETuple (ELit (LString "")) (EListLit) (EApp (EApp (EVar "renderedErrors") (EVar "file")) (EVar "rendered")))) (arm (PCon "CjParts" (PVar "key") (PVar "triples")) () (EBlock (DoLet false false (PVar "errorsOf") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags")))) (DoLet false false (PTuple (PVar "own") (PVar "rest")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "path") PWild PWild)) (EBinOp "==" (EVar "path") (EVar "key")))) (EVar "triples"))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "src") PWild)) (EVar "src"))) (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "own")))) (EApp (EApp (EDictApp "flatMap") (EVar "errorsOf")) (EVar "own")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "path") PWild (PVar "diags"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "errorRow") (EApp (EVar "Some") (EVar "path")))) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags")))))) (EVar "rest")))))))) (DoLet false false (PVar "refused") (EMatch (EVar "drive") (arm (PCon "Some" (PVar "judged")) ((GBool (EApp (EVar "not") (EVar "rejected")))) (EApp (EMethodRef "length") (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "file")) (EFieldAccess (EVar "judged") "cdPaths")) (EVar "judged")))) (arm PWild () (ELit (LInt 0))))) (DoExpr (ERecordCreate "Checked" ((fa "ckObserved" (ERecordCreate "Observation" ((fa "obSites" (EApp (EApp (EMethodRef "andThen") (EVar "entry")) (EApp (EVar "sitesOf") (EUnOp "!" (EVar "record"))))) (fa "obErrors" (EIf (EVar "rejected") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EBinOp "+" (EApp (EMethodRef "length") (EVar "errors")) (EApp (EMethodRef "length") (EVar "others")))) (ELit (LInt 0))))))) (fa "ckFiles" (EBinOp "::" (ETuple (ELit (LString "core")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/core.mdk")))) (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "id")) (EListLit (ETuple (EVar "id") (EVar "file"))))) (EVar "entry")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EFieldAccess (EVar "d") "cdPaths"))) (EVar "drive"))))) (fa "ckErrors" (EVar "errors")) (fa "ckText" (EVar "text")) (fa "ckDeclared" (EIf (EApp (EMethodRef "isEmpty") (EVar "errors")) (EListLit) (EApp (EVar "declarationsOf") (EVar "text")))) (fa "ckOther" (EVar "others")) (fa "ckRefused" (EVar "refused")))))))
 (DTypeSig false "sitesOf" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDispatches")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DispatchSite"))))))
 (DFunDef false "sitesOf" ((PVar "record") (PVar "id")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "mdModule") (EVar "id")))) (EVar "record")) (arm (PList) () (EVar "None")) (arm (PVar "found") () (EApp (EVar "Some") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "mdSites"))) (EVar "found"))))))
 (DTypeSig false "missing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "At") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "Json")))))))
@@ -1240,11 +1506,45 @@ implJson sources facts =
 (DFunDef false "listField" (PWild (PList)) (EListLit))
 (DFunDef false "listField" ((PVar "name") (PVar "items")) (EListLit (ETuple (EVar "name") (EApp (EVar "jArray") (EVar "items")))))
 (DTypeSig false "errorNote" (TyFun (TyCon "Checked") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "errorNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))))))))
+(DFunDef false "errorNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString ", and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EBinOp "++" (EListLit (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors"))) (ETuple (ELit (LString "withheldBecause")) (EApp (EVar "JString") (EVar "reason")))) (EApp (EApp (EVar "listField") (ELit (LString "firstErrors"))) (EApp (EApp (EVar "take") (EVar "firstErrorsShown")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "errorAt")) (EApp (EVar "placedErrors") (EVar "checked"))) (EFieldAccess (EVar "checked") "ckOther"))))))))))
+(DTypeSig false "firstErrorsShown" (TyCon "Int"))
+(DFunDef false "firstErrorsShown" () (ELit (LInt 3)))
+(DTypeSig false "placedErrors" (TyFun (TyCon "Checked") (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "placedErrors" ((PVar "checked")) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))
+(DTypeSig false "errorAt" (TyFun (TyCon "Diag") (TyCon "Json")))
+(DFunDef false "errorAt" () (EApp (EVar "errorRow") (EVar "None")))
+(DTypeSig false "errorRow" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Json"))))
+(DFunDef false "errorRow" ((PVar "file") (PCon "Diag" PWild PWild (PVar "message") (PVar "loc") PWild PWild PWild)) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "path")) (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path")))))) (EVar "file")) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) () (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))) (arm (PCon "None") () (EListLit)))) (EListLit (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EVar "shortMessage") (EVar "message"))))))))
+(DTypeSig false "shortMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shortMessage" ((PVar "message")) (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "message")) (EVar "longestMessage")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "longestMessage")) (EVar "message")))) (ELit (LString "..."))) (EVar "message")))
+(DTypeSig false "renderedErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "renderedErrors" ((PVar "asked") (PVar "rendered")) (EMatch (EApp (EVar "parse") (EVar "rendered")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "doc")) () (EBlock (DoLet false true (PVar "listed") (ELam ((PVar "key")) (ELam ((PVar "j")) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asArray")))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EBlock (DoLet false false (PVar "file") (EMatch (EApp (EApp (EVar "get") (ELit (LString "file"))) (EVar "entry")) (arm (PCon "Some" (PCon "JString" (PVar "path"))) ((GBool (EBinOp "/=" (EVar "path") (EVar "asked")))) (EApp (EVar "Some") (EVar "path"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "renderedRow") (EVar "file"))) (EApp (EApp (EVar "listed") (ELit (LString "diagnostics"))) (EVar "entry"))))))) (EApp (EApp (EVar "listed") (ELit (LString "files"))) (EVar "doc"))))))))
+(DTypeSig false "renderedRow" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "renderedRow" ((PVar "file") (PVar "d")) (EMatch (ETuple (EApp (EApp (EVar "get") (ELit (LString "severity"))) (EVar "d")) (EApp (EApp (EVar "get") (ELit (LString "message"))) (EVar "d"))) (arm (PTuple (PCon "Some" (PCon "JInt" (PLit (LInt 1)))) (PCon "Some" (PCon "JString" (PVar "message")))) () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "range"))) (EVar "d"))) (EApp (EVar "get") (ELit (LString "start"))))) (DoLet false true (PVar "number") (ELam ((PVar "key")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EMethodRef "andThen") (EVar "start")) (EApp (EVar "get") (EVar "key")))) (EVar "asInt")))) (DoExpr (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "path")) (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path")))))) (EVar "file")) (EMatch (ETuple (EApp (EVar "number") (ELit (LString "line"))) (EApp (EVar "number") (ELit (LString "character")))) (arm (PTuple (PCon "Some" (PVar "line")) (PCon "Some" (PVar "col"))) () (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))) (arm PWild () (EListLit)))) (EListLit (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EApp (EVar "shortMessage") (EVar "message"))))))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "longestMessage" (TyCon "Int"))
+(DFunDef false "longestMessage" () (ELit (LInt 200)))
+(DTypeSig true "errorAtLine" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "errorAtLine" ((PVar "row")) (EBlock (DoLet false true (PVar "number") (ELam ((PVar "key")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "row"))) (EVar "asInt")))) (DoLet false false (PVar "message") (EMatch (EApp (EApp (EVar "get") (ELit (LString "message"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "text"))) () (EVar "text")) (arm PWild () (ELit (LString "?"))))) (DoLet false false (PVar "file") (EMatch (EApp (EApp (EVar "get") (ELit (LString "file"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "path"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EMatch (ETuple (EApp (EVar "number") (ELit (LString "line"))) (EApp (EVar "number") (ELit (LString "col")))) (arm (PTuple (PCon "Some" (PVar "line")) (PCon "Some" (PVar "col"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))))
 (DTypeSig false "refusalNote" (TyFun (TyCon "Checked") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "refusalNote" ((PVar "checked")) (EIf (EBinOp "==" (EFieldAccess (EVar "checked") "ckRefused") (ELit (LInt 0))) (ETuple (EListLit) (EListLit)) (EBlock (DoLet false false (PVar "reason") (EBinOp "++" (EBinOp "++" (ELit (LString "the project's target profile refuses this program, so `medaka check` exits 1 on it with ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EFieldAccess (EVar "checked") "ckRefused")) (ELit (LString "error"))) (ELit (LString "errors"))))) (ELit (LString " that medaka_check lists; what is given here is as the check decided it")))) (DoExpr (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Note: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ".")))) (EListLit (ETuple (ELit (LString "targetRefusals")) (EApp (EVar "JInt") (EFieldAccess (EVar "checked") "ckRefused"))) (ETuple (ELit (LString "refusedBecause")) (EApp (EVar "JString") (EVar "reason")))))))))
 (DTypeSig false "errorPart" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
-(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EVar "refusalNote") (EVar "checked")) (EBlock (DoLet false false (PTuple (PVar "note") (PVar "fields")) (EApp (EVar "errorNote") (EVar "checked"))) (DoLet false false (PVar "over") (EApp (EApp (EMethodRef "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EFieldAccess (EVar "checked") "ckErrors")))) (DoExpr (ETuple (EBinOp "++" (EVar "note") (EApp (EApp (EMethodRef "map") (EVar "errorLine")) (EVar "over"))) (EBinOp "++" (EVar "fields") (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))))))))
+(DFunDef false "errorPart" ((PVar "checked") (PVar "place")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EVar "refusalNote") (EVar "checked")) (EBlock (DoLet false false (PTuple (PVar "note") (PVar "fields")) (EApp (EVar "errorNote") (EVar "checked"))) (DoLet false false (PVar "over") (EApp (EApp (EMethodRef "filter") (EApp (EVar "errorCovers") (EVar "place"))) (EApp (EVar "placedErrors") (EVar "checked")))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "refusedDeclarations") (EVar "checked")) (EVar "place"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EVar "note") (EApp (EApp (EMethodRef "map") (EVar "errorLine")) (EVar "over"))) (EApp (EApp (EDictApp "flatMap") (EVar "refusedLines")) (EVar "refused"))) (EBinOp "++" (EBinOp "++" (EVar "fields") (EMatch (EVar "over") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "diags")) (EListLit (ETuple (ELit (LString "diagnostics")) (EVar "diags"))))) (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EApp (EApp (EApp (EVar "cjFileEntry") (ELit (LString ""))) (EFieldAccess (EVar "checked") "ckText")) (EVar "over"))))))) (EApp (EApp (EVar "listField") (ELit (LString "refusedDeclarations"))) (EVar "refused"))))))))
+(DData Private "Declared" () ((variant "Declared" (ConNamed (field "dcName" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcParts" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "dcSigned" (TyCon "Bool"))))) ())
+(DTypeSig false "declaredAt" (TyFun (TyCon "Declared") (TyCon "Int")))
+(DFunDef false "declaredAt" ((PVar "decl")) (EMatch (EFieldAccess (EVar "decl") "dcParts") (arm (PCons (PTuple (PVar "first") PWild) PWild) () (EVar "first")) (arm (PList) () (ELit (LInt 0)))))
+(DTypeSig false "inDeclared" (TyFun (TyCon "Declared") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "inDeclared" ((PVar "decl") (PVar "line")) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "first") (PVar "last"))) (EBinOp "&&" (EBinOp "<=" (EVar "first") (EVar "line")) (EBinOp "<=" (EVar "line") (EVar "last"))))) (EFieldAccess (EVar "decl") "dcParts")))
+(DTypeSig false "declarationsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared"))))
+(DFunDef false "declarationsOf" ((PVar "text")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "text")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EVar "declaredBy")) (EApp (EApp (EVar "zip") (EVar "decls")) (EApp (EVar "positionsDecls") (EVar "positions"))))) (DoLet false false (PVar "whole") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EFieldAccess (EVar "row") "dcName") (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EApp (EVar "Map.insert") (EVar "name")) (EApp (EApp (EVar "joined") (EApp (EApp (EVar "Map.get") (EVar "name")) (EVar "acc"))) (EVar "row"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "Map.empty")) (EVar "rows"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "row")) (EMatch (EFieldAccess (EVar "row") "dcName") (arm (PCon "None") () (EApp (EVar "Some") (EVar "row"))) (arm (PCon "Some" (PVar "name")) () (EMatch (EApp (EApp (EVar "Map.get") (EVar "name")) (EVar "whole")) (arm (PCon "Some" (PVar "all")) ((GBool (EBinOp "==" (EApp (EVar "declaredAt") (EDictApp "all")) (EApp (EVar "declaredAt") (EVar "row"))))) (EApp (EVar "Some") (EDictApp "all"))) (arm PWild () (EVar "None"))))))) (EVar "rows")))))))
+(DTypeSig false "joined" (TyFun (TyApp (TyCon "Option") (TyCon "Declared")) (TyFun (TyCon "Declared") (TyCon "Declared"))))
+(DFunDef false "joined" ((PCon "None") (PVar "row")) (EVar "row"))
+(DFunDef false "joined" ((PCon "Some" (PVar "before")) (PVar "row")) (ERecordUpdate (EVar "before") ((fa "dcParts" (EBinOp "++" (EFieldAccess (EVar "before") "dcParts") (EFieldAccess (EVar "row") "dcParts"))) (fa "dcSigned" (EBinOp "||" (EFieldAccess (EVar "before") "dcSigned") (EFieldAccess (EVar "row") "dcSigned"))))))
+(DTypeSig false "declaredBy" (TyFun (TyTuple (TyCon "Decl") (TyCon "DeclPos")) (TyCon "Declared")))
+(DFunDef false "declaredBy" ((PTuple (PVar "decl") (PVar "at"))) (EBlock (DoLet false false (PTuple (PVar "name") (PVar "signed")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "bound") PWild PWild) () (ETuple (EApp (EVar "Some") (EVar "bound")) (EVar "True"))) (arm (PCon "DFunDef" PWild (PVar "bound") PWild PWild PWild PWild) () (ETuple (EApp (EVar "Some") (EVar "bound")) (EVar "False"))) (arm PWild () (ETuple (EVar "None") (EVar "False"))))) (DoExpr (ERecordCreate "Declared" ((fa "dcName" (EVar "name")) (fa "dcParts" (EListLit (ETuple (EApp (EVar "declPosLine") (EVar "at")) (EApp (EVar "declPosEndLine") (EVar "at"))))) (fa "dcSigned" (EVar "signed")))))))
+(DTypeSig false "refusedDeclarations" (TyFun (TyCon "Checked") (TyFun (TyCon "Place") (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "refusedDeclarations" ((PVar "checked") (PVar "place")) (EBlock (DoLet false false (PVar "errors") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "errorCovers") (EVar "place")) (EVar "d"))))) (EApp (EVar "placedErrors") (EVar "checked")))) (DoLet false true (PVar "inside") (ELam ((PVar "decl")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) PWild PWild PWild) () (EApp (EApp (EVar "inDeclared") (EVar "decl")) (EVar "line"))) (arm PWild () (EVar "False"))))) (EVar "errors")))) (DoLet false true (PVar "holds") (ELam ((PVar "decl")) (EApp (EApp (EVar "inDeclared") (EVar "decl")) (EFieldAccess (EVar "place") "plLine")))) (DoLet false true (PVar "names") (ELam ((PVar "decl")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "place") "plToken") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "decl") "dcName") (EApp (EVar "Some") (EFieldAccess (EVar "place") "plToken")))))) (DoLet false true (PVar "askedAs") (ELam ((PVar "decl")) (EIf (EApp (EVar "not") (EApp (EVar "names") (EVar "decl"))) (ELit (LString "enclosing")) (EIf (EBinOp "&&" (EApp (EVar "holds") (EVar "decl")) (EBinOp "==" (EFieldAccess (EVar "place") "plCol") (ELit (LInt 0)))) (ELit (LString "declaration")) (ELit (LString "name")))))) (DoLet false true (PVar "row") (ELam ((PVar "decl")) (EMatch (EApp (EVar "inside") (EVar "decl")) (arm (PList) () (EVar "None")) (arm (PVar "found") () (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "name")) (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name")))))) (EFieldAccess (EVar "decl") "dcName")) (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EApp (EVar "declaredAt") (EVar "decl")))) (ETuple (ELit (LString "signed")) (EApp (EVar "JBool") (EFieldAccess (EVar "decl") "dcSigned"))) (ETuple (ELit (LString "asked")) (EApp (EVar "JString") (EApp (EVar "askedAs") (EVar "decl")))) (ETuple (ELit (LString "errorCount")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EVar "found")))) (ETuple (ELit (LString "errors")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "errorAt")) (EApp (EApp (EVar "take") (EVar "firstErrorsShown")) (EVar "found"))))))))))))) (DoLet false false (PTuple (PVar "named") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "names")) (EFieldAccess (EVar "checked") "ckDeclared"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EVar "row")) (EBinOp "++" (EVar "named") (EApp (EApp (EMethodRef "filter") (EVar "holds")) (EVar "others")))))))
+(DTypeSig true "refusedLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "refusedLines" ((PVar "row")) (EBlock (DoLet false false (PVar "line") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "line"))) (EVar "row"))) (EVar "asInt")))) (DoLet false false (PVar "name") (EMatch (EApp (EApp (EVar "get") (ELit (LString "name"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "`, declared at line "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "the declaration that starts at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))))) (DoLet false false (PVar "unchecked") (ELit (LString "the type given for it is not one the check accepted"))) (DoLet false false (PVar "lead") (EMatch (EApp (EApp (EVar "get") (ELit (LString "asked"))) (EVar "row")) (arm (PCon "Some" (PCon "JString" (PLit (LString "declaration")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", has an error of its own, so "))) (EApp (EVar "$core.display") (EVar "unchecked"))) (ELit (LString ":")))) (arm (PCon "Some" (PCon "JString" (PLit (LString "name")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "A top-level ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", has an error of its own. Where this name is that one, "))) (EApp (EVar "$core.display") (EVar "unchecked"))) (ELit (LString ":")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "This place is in ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ", which has an error of its own:")))))) (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "errors"))) (EVar "row"))) (EVar "asArray")))) (DoLet false false (PVar "more") (EBinOp "-" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "errorCount"))) (EVar "row"))) (EVar "asInt"))) (EApp (EMethodRef "length") (EVar "shown")))) (DoExpr (EBinOp "::" (EVar "lead") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "errorAtLine")) (EVar "shown")) (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  and ")) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString " more")))) (EListLit)))))))
 (DTypeSig false "errorCovers" (TyFun (TyCon "Place") (TyFun (TyCon "Diag") (TyCon "Bool"))))
 (DFunDef false "errorCovers" ((PVar "place") (PCon "Diag" PWild PWild PWild (PVar "loc") PWild PWild PWild)) (EMatch (EVar "loc") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) () (EBlock (DoLet false false (PVar "at") (ETuple (EFieldAccess (EVar "place") "plLine") (EFieldAccess (EVar "place") "plCol"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (ETuple (EVar "line") (EVar "col")) (EVar "at")) (EBinOp "<" (EVar "at") (ETuple (EVar "endLine") (EVar "endCol"))))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "errorLine" (TyFun (TyCon "Diag") (TyCon "String")))

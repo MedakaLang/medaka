@@ -563,7 +563,18 @@ source, as `medaka_check` does, and when that check recorded a dispatch there, t
 answer is the type, a newline and the dispatches; it decides nothing itself. Where
 there is no dispatch the answer is the type alone; the type is read from an analysis
 that goes on past an error, so for a program with errors a note follows it: `medaka
-check` refuses the file, and the type is not one of a program that checks. A program
+check` refuses the file, and the type is not one of a program that checks. Where
+the declaration asked about has an error of its own, the answer names it and lists
+its first errors (`refusedDeclarations`): at the declaration itself, "the type given
+for it is not one the check accepted"; at a use of the name elsewhere, the same of "a
+top-level" declaration of that name, since a local may have the name; and for any
+place inside such a declaration, that the place is in it. A name's signature and
+clauses are one declaration wherever they stand. An error over the place itself is
+given as "error here" and not again; of a name that is on the line more than once,
+each place's own is given under its columns ("At col 2, 20:"). A place with an identifier and no recorded type
+says so of the name, and with errors in the program gives the start of the first of
+them (`firstErrors`): a load error, a parse error (its column in UTF-16 units), or an
+error of a file the program imports, which is given with that file's path. A program
 with no error that its project's target profile refuses is judged as `medaka_check`
 judges it: a note says the profile refuses it, with every answer about it, and nothing
 is held back, its types and dispatches being those of the check (`targetRefusals`,
@@ -724,7 +735,7 @@ A `null` is left to the tool, which reads it as an argument not given or refuses
 | `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "unused"?, "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has no other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
-| `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?, "errorCount"?, "withheldBecause"?, "targetRefusals"?, "refusedBecause"?}`: `errorCount` and `withheldBecause` for a program with errors, whose table holds only the goals the compiler could not answer; the last two for a program its target profile refuses, whose table is whole |
+| `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?, "errorCount"?, "withheldBecause"?, "firstErrors"?, "targetRefusals"?, "refusedBecause"?}`: `errorCount` and `withheldBecause` for a program with errors, whose table holds only the goals the compiler could not answer, and `firstErrors` (`{"line", "col", "message"}`, at most 3, a message cut at 200 characters); a row of another file has `file`; an answer about one place adds `refusedDeclarations` (two at most: `{"name"?, "line", "signed", "asked": "declaration" \| "name" \| "enclosing", "errorCount", "errors"}`) for a declaration asked about that has an error of its own; the last two for a program its target profile refuses, whose table is whole |
 | `medaka_find` with `file` and `what: "uses"` | `{"file", "exports": [{"name", "kind", "uses", "files", "doubtful"}], "private"}` |
 | `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "compared", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
