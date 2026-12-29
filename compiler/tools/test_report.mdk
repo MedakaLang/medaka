@@ -175,6 +175,18 @@ export
 countsSep : String
 countsSep = "/"
 
+-- The last line of the report of a file with [n] lines that read as examples
+-- and were not run: the file did not pass, whatever its tests did.  A walk
+-- of a directory reads it as a line that closes the file's report.
+export
+notRunClosing : String -> Int -> String
+notRunClosing target n =
+  "\{summaryLead target plainKind}\{intToString n} \{notRunWords}"
+
+export
+notRunWords : String
+notRunWords = "not run, which fails the run"
+
 -- A property result row opens with this prefix and carries no file name.
 propRowPrefix : String -> String -> String
 propRowPrefix name engine = "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}"

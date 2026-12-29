@@ -59,6 +59,20 @@ test "a pass is a report that says so, of every selected test, from a clean exit
 summary : FileResult -> (Outcome, String)
 summary r = (r.outcome, r.why)
 
+test "a file that fails for a line that was not run says so, having no failing test" =
+  let told =
+    "{\"doctests\":{\"examples\":[]},\"properties\":[],\"tests\":[\{row "pass" ""}],\"notRun\":[{\"line\":4,\"text\":\"> 2 + 2\"}],\"summary\":{\"passed\":1,\"failed\":0,\"knownRed\":0,\"ok\":false}}"
+  let result = read badly told "" (selecting 1)
+  expectAll [
+    expectEqual
+      (
+        Failed,
+        "1 of its comment lines read as an example and did not run, which fails the run: line 4 `> 2 + 2`",
+      )
+      (summary result),
+    expectEqual [] result.failures,
+  ]
+
 test "failures, errors, known failures and tests not reached are told apart" =
   let rows = [
     row "pass" "",

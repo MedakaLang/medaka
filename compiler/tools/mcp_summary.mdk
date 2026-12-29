@@ -231,7 +231,10 @@ outcome doc = match get "summary" doc
       else
         "ok"
     let known = if held == 0 then "" else ", \{held} known red"
-    "\{verdict}, \{passed} passed, \{failed} failed\{known}"
+    let missed = match length (items "notRun" doc)
+      0 => ""
+      n => ", \{n} not run"
+    "\{verdict}, \{passed} passed, \{failed} failed\{known}\{missed}"
 
 exampleLines : List Json -> List String
 exampleLines examples =

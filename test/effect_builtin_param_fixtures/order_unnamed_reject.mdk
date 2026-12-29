@@ -1,0 +1,10 @@
+-- One name written at a label that compares text and at one that compares
+-- paths is two variables.  Where the two meet in the body, the report names
+-- the one name the program wrote and makes up no letter for the second.
+data T (p : Authority Net) = T (String @p)
+
+f : T p -> <FileRead p> Result String String
+f (T s) = readFile s
+
+main : <IO> Unit
+main = println "x"

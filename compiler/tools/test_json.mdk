@@ -113,6 +113,14 @@ cliGradedTestReportOk (Ok graded) =
   cliAllDoctestRunsOk graded.doctests
     && allGradedPropsPass graded.props
     && allGradedTestsPass graded.tests
+    && noneNotRun graded.notRun
+
+-- A line that reads as an example and was not run compared its result with
+-- nothing, so a report that names one is not a pass.
+export
+noneNotRun : List NotRun -> Bool
+noneNotRun [] = True
+noneNotRun _ = False
 
 allGradedPropsPass : List GradedProp -> Bool
 allGradedPropsPass [] = True

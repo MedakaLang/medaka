@@ -254,6 +254,7 @@ residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
 rowUnderRowMsg : ShownRow -> ShownRow -> String
+sameBinderName : Authority -> Authority -> Bool
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sequencingIfaceOf : String -> Option String
@@ -321,6 +322,7 @@ variantUpdateOtherCtorMsg : String -> String -> String -> String -> String
 whichImpl : String -> List (List Ty) -> String
 wideAnnotateHelp : String -> Bool -> String
 wordOperatorHint : String -> Option String
+writtenAuthority : Ref TypeNames -> Ref Int -> Authority -> Option String
 writtenDiag : TcDiag -> TcDiag
 writtenKindArityFix : String -> Int -> Int -> List String -> String
 writtenKindArityMsg : String -> Int -> Int -> List String -> String

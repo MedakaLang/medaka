@@ -1,5 +1,5 @@
 # META
-source_lines=2807
+source_lines=2808
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -162,7 +162,7 @@ import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{
-  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName
+  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName, noneNotRun
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{
@@ -2360,6 +2360,7 @@ testReportOk (Ok graded) =
   allDoctestRunsOk graded.doctests
     && allPropsPass graded.props
     && cliCountFailedGradedTests graded.tests == 0
+    && noneNotRun graded.notRun
 
 allDoctestRunsOk : List (Engine, RunResult) -> Bool
 allDoctestRunsOk [] = True
@@ -2862,7 +2863,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
-(DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliNotRunField" false) (mem "cliPrimaryEngineName" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliNotRunField" false) (mem "cliPrimaryEngineName" false) (mem "noneNotRun" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" true))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedTests" false) (mem "gradedRows" false) (mem "propLineField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false) (mem "seedCheckedNotice" false) (mem "servedHeadsUnlessProfile" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false))))
@@ -3137,7 +3138,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "primaryDoctestRun" ((PCons (PTuple PWild (PVar "run")) PWild)) (EVar "run"))
 (DTypeSig false "testReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "testReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))))
+(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))) (EApp (EVar "noneNotRun") (EFieldAccess (EVar "graded") "notRun"))))
 (DTypeSig false "allDoctestRunsOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult"))) (TyCon "Bool")))
 (DFunDef false "allDoctestRunsOk" ((PList)) (EVar "True"))
 (DFunDef false "allDoctestRunsOk" ((PCons (PTuple PWild (PVar "run")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "run")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "run")) (ELit (LInt 0)))) (EApp (EVar "allDoctestRunsOk") (EVar "rest"))))
@@ -3230,7 +3231,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
-(DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliNotRunField" false) (mem "cliPrimaryEngineName" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliNotRunField" false) (mem "cliPrimaryEngineName" false) (mem "noneNotRun" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" true))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedTests" false) (mem "gradedRows" false) (mem "propLineField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false) (mem "seedCheckedNotice" false) (mem "servedHeadsUnlessProfile" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false))))
@@ -3505,7 +3506,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "primaryDoctestRun" ((PCons (PTuple PWild (PVar "run")) PWild)) (EVar "run"))
 (DTypeSig false "testReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "testReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))))
+(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))) (EApp (EVar "noneNotRun") (EFieldAccess (EVar "graded") "notRun"))))
 (DTypeSig false "allDoctestRunsOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult"))) (TyCon "Bool")))
 (DFunDef false "allDoctestRunsOk" ((PList)) (EVar "True"))
 (DFunDef false "allDoctestRunsOk" ((PCons (PTuple PWild (PVar "run")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "run")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "run")) (ELit (LInt 0)))) (EApp (EVar "allDoctestRunsOk") (EVar "rest"))))

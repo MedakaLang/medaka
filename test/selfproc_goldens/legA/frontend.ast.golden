@@ -41,6 +41,7 @@ externDecls : List Decl -> List ExternDecl
 fieldName : Field -> String
 fieldTyOf : Field -> Ty
 firstTyLoc : Ty -> Option Loc
+firstTyLocBy : (a -> Option Loc) -> List a -> Option Loc
 firstTyLocList : List Ty -> Option Loc
 fixedWidthMask : String -> Option Int
 guardHasOr : Guard -> Bool

@@ -1,5 +1,5 @@
 # META
-source_lines=367
+source_lines=368
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_walk.mdk — a `medaka test` run over a directory: one child
@@ -26,7 +26,7 @@ import tools.test_gate.{
 import tools.test_options.{Report(..), TestOptions}
 import tools.test_report.{
   countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
-  summaryLead, totalKind
+  notRunWords, summaryLead, totalKind
 }
 import tools.test_seed.{dropSeedLine}
 import tools.test_selection.{filterMatchedNothingText, substringMatch}
@@ -357,6 +357,7 @@ reportClosingLine file line =
       (kind => summaryLineFor (summaryLead file kind) line)
       [plainKind, totalKind, propertyKind]
     || startsWith propRowLead line && substringMatch propRowArrow line
+    || startsWith (summaryLead file plainKind) line && endsWith notRunWords line
 
 summaryLineFor : String -> String -> Bool
 summaryLineFor lead line
@@ -384,7 +385,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "notRunWords" false) (mem "summaryLead" false) (mem "totalKind" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
@@ -435,7 +436,7 @@ summaryLineFor lead line
 (DTypeSig false "childDied" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "childDied" ((PVar "file") (PVar "code") (PVar "out")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "walkAckLine") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "out")))) (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "/=" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "reportClosingLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))))
+(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "plainKind"))) (EVar "line")) (EApp (EApp (EVar "endsWith") (EVar "notRunWords")) (EVar "line")))))
 (DTypeSig false "summaryLineFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "summaryLineFor" ((PVar "lead") (PVar "line")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "lead")) (EVar "line"))) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "lead"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (DoExpr (EMatch (EApp (EVar "words") (EVar "rest")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "count") PWild) () (EMatch (EApp (EApp (EVar "map") (EVar "Int.parse")) (EApp (EApp (EVar "split") (EVar "countsSep")) (EVar "count"))) (arm (PList (PCon "Some" (PVar "passed")) (PCon "Some" (PVar "total"))) () (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))) (EVar "rest"))) (arm PWild () (EVar "False"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
@@ -453,7 +454,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "notRunWords" false) (mem "summaryLead" false) (mem "totalKind" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
@@ -504,6 +505,6 @@ summaryLineFor lead line
 (DTypeSig false "childDied" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "childDied" ((PVar "file") (PVar "code") (PVar "out")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "walkAckLine") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "out")))) (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "/=" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "reportClosingLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))))
+(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "plainKind"))) (EVar "line")) (EApp (EApp (EVar "endsWith") (EVar "notRunWords")) (EVar "line")))))
 (DTypeSig false "summaryLineFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "summaryLineFor" ((PVar "lead") (PVar "line")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "lead")) (EVar "line"))) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "lead"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (DoExpr (EMatch (EApp (EVar "words") (EVar "rest")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "count") PWild) () (EMatch (EApp (EApp (EMethodRef "map") (EVar "Int.parse")) (EApp (EApp (EVar "split") (EVar "countsSep")) (EDictApp "count"))) (arm (PList (PCon "Some" (PVar "passed")) (PCon "Some" (PVar "total"))) () (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))) (EVar "rest"))) (arm PWild () (EVar "False"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

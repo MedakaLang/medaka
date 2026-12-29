@@ -197,6 +197,7 @@ data Report = Report {
   passed : Int,
   knownRed : Int,
   ok : Bool,
+  notRun : List String,
 }
 
 -- A test's row, with the kind of test it is.
@@ -219,7 +220,29 @@ readReport report = do
     passed = passed,
     knownRed = knownRed,
     ok = ok,
+    notRun =
+      map notRunOf (option [] toList (andThen (get "notRun" report) asArray)),
   }
+
+-- A comment line the run named as reading like an example and not run.
+notRunOf : Json -> String
+notRunOf row =
+  let line = option "?" Int.toString (andThen (get "line" row) asInt)
+  "line \{line} `\{optionOr "" (textOf "text" row)}`"
+
+-- Why a report that says the file did not pass may hold no failing test: a
+-- comment line that reads as an example and was not run fails the run.
+notRunWhy : List String -> String
+notRunWhy [] = ""
+notRunWhy lines =
+  let shown = take mostNotRunShown lines
+  let more = length lines - length shown
+  let rest = if more > 0 then ", and \{Int.toString more} more" else ""
+  shortened
+    "\{Int.toString (length lines)} of its comment lines read as an example and did not run, which fails the run: \{Str.join ", " shown}\{rest}"
+
+mostNotRunShown : Int
+mostNotRunShown = 3
 
 at : List String -> Json -> Option Json
 at keys j = toOption (atPath keys j)
@@ -271,7 +294,7 @@ conclusion : String ->
   (Outcome, String)
 conclusion how clean told counts failures
   | any (f => f.status == "error") failures = (Errored, "")
-  | not told.ok = (Failed, "")
+  | not told.ok = (Failed, notRunWhy told.notRun)
   | not clean = (Errored, "it reported a pass and then \{how}")
   | counts.unreported > 0 = (
     Errored,

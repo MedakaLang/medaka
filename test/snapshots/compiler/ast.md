@@ -1,5 +1,5 @@
 # META
-source_lines=3401
+source_lines=3407
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1561,7 +1561,8 @@ methodLevelConstraints _ = []
 -- carries none.  Only `TyCon` and `TyRow` carry a span of their own; `TyVar`
 -- has none (that residual gap is why a fully-parametric `impl Foo a` head
 -- still falls back to the file-start caret), so a type built only from type
--- variables yields `None`.
+-- variables yields `None`.  A row over such a type gives the span of its
+-- first atom: `<FileRead p> a` is placed at `FileRead`.
 export
 firstTyLoc : Ty -> Option Loc
 firstTyLoc (TyCon { tyConLoc = loc }) = loc
@@ -1569,7 +1570,8 @@ firstTyLoc (TyVar _) = None
 firstTyLoc (TyApp f x) = orElseLoc (firstTyLoc f) (firstTyLoc x)
 firstTyLoc (TyFun f x) = orElseLoc (firstTyLoc f) (firstTyLoc x)
 firstTyLoc (TyTuple ts) = firstTyLocList ts
-firstTyLoc (TyEffect _ _ t) = firstTyLoc t
+firstTyLoc (TyEffect atoms _ t) =
+  orElseLoc (firstTyLoc t) (firstTyLocBy (atom => atom.eatLoc) atoms)
 firstTyLoc (TyNamed _ t _) = firstTyLoc t
 firstTyLoc (TyQual t _ l) = orElseLoc (firstTyLoc t) l
 firstTyLoc (TyConstrained _ t) = firstTyLoc t
@@ -1580,8 +1582,12 @@ firstTyLoc (TyAuth _ l) = l
 -- (`impl Iface Ty1 Ty2…`), a tuple's elements, a method's signature parts.
 export
 firstTyLocList : List Ty -> Option Loc
-firstTyLocList [] = None
-firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
+firstTyLocList = firstTyLocBy firstTyLoc
+
+-- The first span [f] finds in [xs], left to right.
+firstTyLocBy : (a -> Option Loc) -> List a -> Option Loc
+firstTyLocBy _ [] = None
+firstTyLocBy f (x :: rest) = orElseLoc (f x) (firstTyLocBy f rest)
 
 -- a resolved typeclass-dispatch route (filled by the typed-pipeline typechecker).
 -- RNone = no route.  On a method occurrence with no interface word it is a
@@ -3799,15 +3805,17 @@ unopMethod _ = None
 (DFunDef false "firstTyLoc" ((PCon "TyApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "f"))) (EApp (EVar "firstTyLoc") (EVar "x"))))
 (DFunDef false "firstTyLoc" ((PCon "TyFun" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "f"))) (EApp (EVar "firstTyLoc") (EVar "x"))))
 (DFunDef false "firstTyLoc" ((PCon "TyTuple" (PVar "ts"))) (EApp (EVar "firstTyLocList") (EVar "ts")))
-(DFunDef false "firstTyLoc" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "firstTyLoc") (EVar "t")))
+(DFunDef false "firstTyLoc" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EApp (EVar "firstTyLocBy") (ELam ((PVar "atom")) (EFieldAccess (EVar "atom") "eatLoc"))) (EVar "atoms"))))
 (DFunDef false "firstTyLoc" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "firstTyLoc") (EVar "t")))
 (DFunDef false "firstTyLoc" ((PCon "TyQual" (PVar "t") PWild (PVar "l"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EVar "l")))
 (DFunDef false "firstTyLoc" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "firstTyLoc") (EVar "t")))
 (DFunDef false "firstTyLoc" ((PCon "TyRow" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "firstTyLoc" ((PCon "TyAuth" PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
-(DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
+(DFunDef false "firstTyLocList" () (EApp (EVar "firstTyLocBy") (EVar "firstTyLoc")))
+(DTypeSig false "firstTyLocBy" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "firstTyLocBy" (PWild (PList)) (EVar "None"))
+(DFunDef false "firstTyLocBy" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EVar "firstTyLocBy") (EVar "f")) (EVar "rest"))))
 (DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "RouteId") (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DData Public "RouteId" () ((variant "RouteId" (ConPos (TyCon "String")))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
@@ -4568,15 +4576,17 @@ unopMethod _ = None
 (DFunDef false "firstTyLoc" ((PCon "TyApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "f"))) (EApp (EVar "firstTyLoc") (EVar "x"))))
 (DFunDef false "firstTyLoc" ((PCon "TyFun" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "f"))) (EApp (EVar "firstTyLoc") (EVar "x"))))
 (DFunDef false "firstTyLoc" ((PCon "TyTuple" (PVar "ts"))) (EApp (EVar "firstTyLocList") (EVar "ts")))
-(DFunDef false "firstTyLoc" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "firstTyLoc") (EVar "t")))
+(DFunDef false "firstTyLoc" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EApp (EVar "firstTyLocBy") (ELam ((PVar "atom")) (EFieldAccess (EVar "atom") "eatLoc"))) (EVar "atoms"))))
 (DFunDef false "firstTyLoc" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "firstTyLoc") (EVar "t")))
 (DFunDef false "firstTyLoc" ((PCon "TyQual" (PVar "t") PWild (PVar "l"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EVar "l")))
 (DFunDef false "firstTyLoc" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "firstTyLoc") (EVar "t")))
 (DFunDef false "firstTyLoc" ((PCon "TyRow" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "firstTyLoc" ((PCon "TyAuth" PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
-(DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
+(DFunDef false "firstTyLocList" () (EApp (EVar "firstTyLocBy") (EVar "firstTyLoc")))
+(DTypeSig false "firstTyLocBy" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "firstTyLocBy" (PWild (PList)) (EVar "None"))
+(DFunDef false "firstTyLocBy" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EVar "firstTyLocBy") (EVar "f")) (EVar "rest"))))
 (DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "RouteId") (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DData Public "RouteId" () ((variant "RouteId" (ConPos (TyCon "String")))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))

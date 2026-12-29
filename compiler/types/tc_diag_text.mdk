@@ -110,7 +110,9 @@ import types.effect_rows.{
   atomsAsWritten, originPhrase, originPhraseIn, Atom(..), atomAuth, atomKey,
   atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
 }
-import types.effect_authority.{authConsts, authIsTop, Authority(..)}
+import types.effect_authority.{
+  authConsts, authIsTop, authNorm, authvarName, Authority(..)
+}
 import types.effect_domain.{
   Param(..), PathRefusal(..), drender, dsub, isSubTop, pathRefusal, orderKey,
   orderLabel, retagParam
@@ -568,9 +570,33 @@ authorityOrderMsg : Authority -> Authority -> (String, String) -> String
 authorityOrderMsg a b (oa, ob) =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
-  let sa = authorityTermTextIn ctx cnt a
-  let sb = authorityTermTextIn ctx cnt b
-  "authority index mismatch: \{sa} compares \{orderWord oa} and \{sb} compares \{orderWord ob}; one pattern admits different strings in each, so the two are different authorities however they are spelt"
+  let said = match (writtenAuthority ctx cnt a, writtenAuthority ctx cnt b)
+    -- One name a signature wrote at two labels is two variables, and the
+    -- second would print under a letter.
+    (Some sa, Some _) if sameBinderName a b =>
+      "\{sa} is used at a label that compares \{orderWord oa} and at one that compares \{orderWord ob}"
+    (Some sa, Some sb) =>
+      "\{sa} compares \{orderWord oa} and \{sb} compares \{orderWord ob}"
+    (Some sa, None) =>
+      "\{sa} compares \{orderWord oa} and what it meets here compares \{orderWord ob}"
+    (None, Some sb) =>
+      "\{sb} compares \{orderWord ob} and what it meets here compares \{orderWord oa}"
+    (None, None) =>
+      "an authority that compares \{orderWord oa} meets one that compares \{orderWord ob} here"
+  "authority index mismatch: \{said}; one pattern admits different strings in each, so the two are different authorities however they are spelt"
+
+-- [q] as a message names it, when the program wrote it.  A variable no
+-- signature names would be named by a letter the program does not hold.
+writtenAuthority : Ref TypeNames -> Ref Int -> Authority -> Option String
+writtenAuthority ctx cnt q = match authNorm q
+  AVar cell if isNone (authvarName cell) => None
+  _ => Some (authorityTermTextIn ctx cnt q)
+
+-- Whether [a] and [b] are two variables of one written name.
+sameBinderName : Authority -> Authority -> Bool
+sameBinderName a b = match (authNorm a, authNorm b)
+  (AVar x, AVar y) => isSome (authvarName x) && authvarName x == authvarName y
+  _ => False
 
 -- An index row's atom its other side cannot absorb must lie within that
 -- side's authority for the label: coverage, not equality.

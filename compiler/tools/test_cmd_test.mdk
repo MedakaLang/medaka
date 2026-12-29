@@ -9,14 +9,14 @@ import tools.probe_transcript.{abortLine}
 import tools.probe_backend.{ProbeBackend(..)}
 import io.{runVerb}
 import string.{
-  contains, indexOf, trim, lines, words, startsWith, join, repeat,
+  contains, endsWith, indexOf, trim, lines, words, startsWith, join, repeat,
   countOccurrences
 }
 import list.{reverse, take}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
-  expectLineContainsAll, expectNotEqual, expectTextContainsAll, expectTrue,
-  fail, labelFail
+  expectLineContainsAll, expectNotEqual, expectSatisfies, expectTextContainsAll,
+  expectTrue, fail, labelFail
 }
 import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
@@ -1208,15 +1208,111 @@ test "a doctest that panics in the compiled program is an error of its own" =
         out,
     ]))
 
-test "a line that looks like an example and is not run is named" =
+test "a line that looks like an example and is not run is named, and fails the run" =
   withFixtures
-    [("near.mdk", "--  > 1 + 1\n-- 3\nx = 1\n")]
-    (dir => withSpawn (seededTest (Some 7) [
-      "\{dir}/near.mdk",
-    ]) ((exit, out, _) => expectAll [
-      expectEqual 0 exit,
-      expectTextContainsAll ["  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n"] out,
-    ]))
+    [
+      ("near.mdk", "--  > 1 + 1\n-- 3\nx = 1\n"),
+      ("beside.mdk", "-- > 1 + 1\n-- 2\n--\n--  > 2 + 2\n-- 5\nx = 1\n"),
+      ("fine.mdk", "-- > 1 + 1\n-- 2\n--\n--  > quoted\nx = 1\n"),
+      ("match.mdk", "-- > 2 + 2\n-- 4\nx = 1\n"),
+      (
+        "later.mdk",
+        "import test.{expectEqual}\n\n-- > 1 + 1\n-- 2\n--\n--  > 3 + 3\n-- 7\nx = 1\n\ntest \"t\" = expectEqual 1 x\n",
+      ),
+    ]
+    (dir => expectAll [
+      labelFail
+        "alone"
+        (withSpawn (seededTest (Some 7) [
+          "\{dir}/near.mdk",
+        ]) ((exit, out, _) => expectAll [
+          expectEqual 1 exit,
+          expectTextContainsAll
+            [
+              "  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n",
+              "\{dir}/near.mdk: 1 not run, which fails the run\n",
+            ]
+            out,
+        ])),
+      labelFail
+        "beside an example that passes"
+        (withSpawn (seededTest (Some 7) [
+          "\{dir}/beside.mdk",
+        ]) ((exit, out, _) => expectAll [
+          expectEqual 1 exit,
+          expectTextContainsAll
+            [
+              "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
+              "\{dir}/beside.mdk: 1/1 passed\n\{dir}/beside.mdk: 1 not run, which fails the run\n",
+            ]
+            out,
+        ])),
+      labelFail
+        "as --json says it"
+        (withSpawn (seededTest (Some 7) [
+          "--json",
+          "\{dir}/near.mdk",
+        ]) ((exit, out, _) => expectAll [
+          expectEqual 1 exit,
+          expectTextContainsAll ["\"notRun\":[{\"line\":1", "\"ok\":false"] out,
+        ])),
+      labelFail
+        "in a walk of the directory, where the file's run is read as finished"
+        (withSpawn (seededTest (Some 7) [dir]) ((exit, out, err) => expectAll [
+          expectEqual 1 exit,
+          expectTextContainsAll
+            [
+              "\{dir}/near.mdk: 1 not run, which fails the run\n",
+              "\{dir}/beside.mdk: 1 not run, which fails the run\n",
+            ]
+            out,
+          expectFalse (contains "test runner died" err),
+        ])),
+      labelFail
+        "the last line of the report says so, after the sections that passed"
+        (withSpawn (seededTest (Some 7) [
+          "--engines",
+          "eval,native",
+          "\{dir}/later.mdk",
+        ]) ((exit, out, _) => expectAll [
+          expectEqual 1 exit,
+          expectSatisfies
+            "ends with the not-run line"
+            (endsWith "\{dir}/later.mdk: 1 not run, which fails the run\n")
+            out,
+        ])),
+      labelFail
+        "under a filter that selects the line, beside a file whose example the filter selects"
+        (withSpawn (seededTest (Some 7) [
+          "--filter",
+          "2 + 2",
+          dir,
+        ]) ((exit, out, _) => expectAll [
+          expectEqual 1 exit,
+          expectTextContainsAll
+            [
+              "\{dir}/match.mdk: 1/1 passed\n",
+              "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
+              "\{dir}/beside.mdk: 1 not run, which fails the run\n",
+            ]
+            out,
+        ])),
+      labelFail
+        "a filter that selects neither the line nor a test is a miss"
+        (withSpawn (seededTest (Some 7) [
+          "--filter",
+          "nothing has this",
+          "\{dir}/near.mdk",
+        ]) ((exit, out, err) => expectAll [
+          expectEqual 1 exit,
+          expectFalse (contains "NOT RUN" out),
+          expectTextContainsAll ["--filter matched no doctests"] err,
+        ])),
+      labelFail
+        "a line with no result under it is prose"
+        (withSpawn (seededTest (Some 7) ["\{dir}/fine.mdk"]) ((exit, _, _) =>
+          expectEqual 0 exit)),
+    ])
 
 test "a panic in a doctest prints the run's seed in every mode" =
   abortSeedRows panicDoctestSrc "E-PANIC"

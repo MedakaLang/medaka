@@ -1,0 +1,7 @@
+-- An alias parameter stands at a label that compares paths and at one that
+-- compares text.  The row is over a type variable, so the report is placed
+-- at the row's first atom.
+type Two (p : Authority FileRead) a = <FileRead p, Net p> a
+
+main : <IO> Unit
+main = println "x"
