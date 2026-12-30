@@ -38,8 +38,9 @@ import backend.wasm_text_coverage.{
   CoveragePolicy(..), checkCheckedFragment, finishCheckedText
 }
 import backend.wasm_preamble.{
-  plannedHelperLines, plannedImportLines, preambleHeadLines, rngStateGlobalLines
+  plannedHelperLines, plannedImportLines, preambleHeadLines
 }
+import backend.wasm_preamble_random.{rngStateGlobalLines}
 import types.capability_manifest.{ManifestRequirement}
 import backend.wasm_emit_lines.{indent, moduleInitW, symNameW, userGlobalW}
 import backend.wasm_emit_impl_entries.{ImplG(..)}
