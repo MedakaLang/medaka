@@ -58,6 +58,71 @@ theorem Auth.le_sound {a b : Auth} (h : a.le b = true) (t : Str) (ha : a.den t) 
   obtain ⟨q, hq, hc⟩ := List.any_eq_true.mp this
   exact ⟨q, hq, Pat.covers_sound hc t hd⟩
 
+/-- A pattern for what two patterns both admit, when they admit a text in common. -/
+def Pat.inter : Pat → Pat → Option Pat
+  | .exact s, .exact t => if s = t then some (.exact s) else none
+  | .exact s, .pre t => if t.isPrefixOf s then some (.exact s) else none
+  | .pre s, .exact t => if s.isPrefixOf t then some (.exact t) else none
+  | .pre s, .pre t =>
+    if s.isPrefixOf t then some (.pre t) else if t.isPrefixOf s then some (.pre s) else none
+
+theorem Pat.inter_sound {p q r : Pat} (h : p.inter q = some r) {x : Str} (hx : r.den x) :
+    p.den x ∧ q.den x := by
+  cases p with
+  | exact s =>
+    cases q with
+    | exact t =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        subst e
+        exact ⟨hx, hx⟩
+      · cases h
+    | pre t =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        simp only [Pat.den] at hx ⊢
+        subst hx
+        exact ⟨rfl, List.isPrefixOf_iff_prefix.mp e⟩
+      · cases h
+  | pre s =>
+    cases q with
+    | exact t =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        simp only [Pat.den] at hx ⊢
+        subst hx
+        exact ⟨List.isPrefixOf_iff_prefix.mp e, rfl⟩
+      · cases h
+    | pre t =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        simp only [Pat.den] at hx ⊢
+        exact ⟨List.IsPrefix.trans (List.isPrefixOf_iff_prefix.mp e) hx, hx⟩
+      · split at h
+        · rename_i e
+          cases h
+          simp only [Pat.den] at hx ⊢
+          exact ⟨hx, List.IsPrefix.trans (List.isPrefixOf_iff_prefix.mp e) hx⟩
+        · cases h
+
+/-- What two authorities both admit. -/
+def Auth.inter (a b : Auth) : Auth := a.flatMap fun p => b.filterMap fun q => p.inter q
+
+theorem Auth.inter_sound {a b : Auth} {x : Str} (h : (Auth.inter a b).den x) : a.den x ∧ b.den x := by
+  obtain ⟨r, hr, hx⟩ := h
+  obtain ⟨p, hp, hr'⟩ := List.mem_flatMap.mp hr
+  obtain ⟨q, hq, hpq⟩ := List.mem_filterMap.mp hr'
+  have := Pat.inter_sound hpq hx
+  exact ⟨⟨p, hp, this.1⟩, ⟨q, hq, this.2⟩⟩
+
 /-- What a text within `p`, followed by a text nothing is known of, is within. -/
 def Pat.open : Pat → Pat
   | .exact s => .pre s
@@ -171,6 +236,16 @@ theorem ATm.le_sound {B : List Auth} {a b : ATm} (h : ATm.le B a b = true)
       | some bd =>
         simp only [hB] at hb
         exact Or.inl (Auth.le_sound hb t (hδ k bd hB t hkd))
+
+/-- The patterns two authority terms both write.  A variable is left out: nothing
+    says what it shares with the other side. -/
+def ATm.inter (a b : ATm) : ATm := .lit (Auth.inter a.lits b.lits)
+
+theorem ATm.inter_sound {a b : ATm} {δ : Nat → Auth} {x : Str}
+    (h : ((ATm.inter a b).eval δ).den x) : (a.eval δ).den x ∧ (b.eval δ).den x := by
+  have hi : (Auth.inter a.lits b.lits).den x := h
+  have := Auth.inter_sound hi
+  exact ⟨(ATm.eval_den δ a x).mpr (Or.inl this.1), (ATm.eval_den δ b x).mpr (Or.inl this.2)⟩
 
 /-- Patterns every text within `a` is within: its own, and for each variable the
     bound it was declared with (the whole domain where it has none). -/

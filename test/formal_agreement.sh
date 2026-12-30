@@ -25,8 +25,11 @@
 #     with a diagnostic outside the effect rules (a code other than
 #     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
 #     cases the model accepts, fewer than 1 case in 10 has a run that leaves
-#     its row by a read or fewer than 1 in 50 by a print, or fewer than 1 in
-#     4 has a narrowed signature. (These are judged from 200 cases up.)
+#     its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4
+#     has a narrowed signature, or in more than 1 case in 100 the model
+#     accepts every function and refuses a driver (a driver that does not
+#     keep what the signatures say looks like that). (These are judged from
+#     200 cases up.)
 # Reports, and does not fail on, the cases the model accepts and the compiler
 # refuses: the compiler is coarser than the model where its spec says so.
 #
@@ -220,10 +223,11 @@ cut="$(count '$7 == "cut"')"
 long="$(count '$7 == "long"')"
 odd="$(count '$8 != "accept" && $8 != "refuse"')"
 syntax="$(count '$9 ~ /(^|,)[PL]-/')"
+driver_first="$(count '$2 == "refuse" && $3 ~ /^d/')"
 
 echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
-echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row)"
+echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $driver_first the model refuses a driver and no function)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure)"
 if [ "$coarse" -gt 0 ]; then
   awk -F '\t' '$2 == "accept" && $8 == "refuse" && $10 == "own" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
@@ -268,6 +272,11 @@ if [ "$COUNT" -ge 200 ]; then
   fi
   if [ $((esc_read * 10)) -lt "$COUNT" ] || [ $((esc_print * 50)) -lt "$COUNT" ]; then
     echo "formal_agreement: FAIL: of $COUNT cases, $esc_read have a run that leaves its row by a read (fewer than 1 in 10 fails) and $esc_print by a print (fewer than 1 in 50 fails): the drivers or the judge of a run no longer find a signature that lies."
+    fail=1
+  fi
+  if [ $((driver_first * 100)) -gt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: in $driver_first of $COUNT cases the model accepts every function and refuses a driver (more than 1 in 100): the drivers no longer keep what the signatures say, so a refusal by both sides shows nothing about the functions."
+    show '$2 == "refuse" && $3 ~ /^d/'
     fail=1
   fi
   if [ $((narrowed * 4)) -lt "$COUNT" ]; then

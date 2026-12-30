@@ -48,13 +48,17 @@ theorem joinR (δ : Nat → Auth) (η : Nat → CRow) (r s : Row) (ev : EffectCo
 
 /-- The values of a type.  A function's values are those every call of which, under
     frames no narrower than its row, asks only for what the row admits, is refused by
-    no frame, and gives a value of the result type. -/
+    no frame, and gives a value of the result type.
+    This language has no use of a function at a type, so a type variable has no
+    value here: a caller can pass nothing of a concrete type where one stands, and
+    nothing is proved of a generic function used at a concrete type. -/
 def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) : Ty → Val → Prop
   | .unit, v => v = .unit
   | .str q, v => ∃ s, v = .str s ∧ (q.eval δ).den s
   | .arr a r b, v => ∀ arg, V P δ η a arg → ∀ n fs, Wide fs (r.eval δ η) →
       Good (r.eval δ η) (apply P n fs v arg).2 ∧
       (∀ w, (apply P n fs v arg).1 = .ok w → V P δ η b w)
+  | .tvar _, _ => False
 
 theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) :
@@ -71,6 +75,7 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
     cases t2 with
     | unit => simp [Ty.subP]
     | arr a r b => simp [Ty.subP]
+    | tvar k => simp [Ty.subP]
     | str q2 =>
       constructor
       · intro h v hv
@@ -86,6 +91,7 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
     cases t2 with
     | unit => simp [Ty.subP]
     | str q => simp [Ty.subP]
+    | tvar k => simp [Ty.subP]
     | arr a2 r2 b2 =>
       constructor
       · intro h v hv
@@ -106,6 +112,10 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
           (Wide.mono (fun ev => Row.le_sound hr hδ η ev) hw)
         exact ⟨Good.mono (fun ev => Row.le_sound hr hδ η ev) htr,
                fun w hw' => (ihb b2).2 hb w (hres w hw')⟩
+
+  | tvar j =>
+    intro t2
+    cases t2 <;> simp [Ty.subP, V]
 
 theorem sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
@@ -129,7 +139,15 @@ theorem meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
       · rename_i hs
         cases h
         exact ⟨fun v hv => sub_sound P hδ η hs v hv, fun v hv => hv⟩
-      · cases h
+      · split at h
+        · cases h
+          exact ⟨fun v hv => by
+                   obtain ⟨s, hs, hd⟩ := hv
+                   exact ⟨s, hs, (ATm.inter_sound hd).1⟩,
+                 fun v hv => by
+                   obtain ⟨s, hs, hd⟩ := hv
+                   exact ⟨s, hs, (ATm.inter_sound hd).2⟩⟩
+        · cases h
 
 theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) :
@@ -157,6 +175,7 @@ theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : B
     cases t2 with
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
+    | tvar k => simp [Ty.lub] at h
     | arr a2 r2 b2 =>
       simp only [Ty.lub] at h
       split at h
@@ -175,10 +194,23 @@ theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : B
           exact ⟨Good.mono (fun ev => joinR δ η r1 r2 ev) htr, fun w hw' => h2 w (hres w hw')⟩
       · cases h
 
+  | tvar j =>
+    intro t2 t h
+    cases t2 with
+    | tvar k =>
+      simp only [Ty.lub] at h
+      split at h
+      · cases h
+        exact ⟨fun v hv => hv, fun v hv => hv⟩
+      · cases h
+    | unit => simp [Ty.lub] at h
+    | str q => simp [Ty.lub] at h
+    | arr a r b => simp [Ty.lub] at h
+
 theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat → Auth)
     (η : Nat → CRow) :
     ∀ (t : Ty) (v : Val),
-      V P δ η (t.subst σa σr) v ↔
+      V P δ η (t.subst σa σr []) v ↔
         V P (fun k => (σa.getD k ATm.bot).eval δ) (fun k => (σr.getD k Row.empty).eval δ η) t v := by
   intro t
   induction t with
@@ -198,8 +230,8 @@ theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat �
         (Wide.mono (fun ev => (Row.subst_admits σa σr δ η r ev).mpr) hw)
       exact ⟨Good.mono (fun ev => (Row.subst_admits σa σr δ η r ev).mpr) htr,
              fun w hw' => (ihb w).mpr (hres w hw')⟩
-
 -- What a function value carries is what the use wrote.
+  | tvar k => intro v; simp [Ty.subst, V]
 
 theorem getD_map {α β : Type} (f : α → β) (d : α) :
     ∀ (l : List α) (k : Nat), (l.map f).getD k (f d) = f (l.getD k d)

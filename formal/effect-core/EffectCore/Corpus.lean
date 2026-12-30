@@ -52,7 +52,7 @@ def readUnder (path : Tm) : FunDef :=
 
 def onlyApp : FunDef :=
   { bounds := [], param := .unit, row := fr (exact "cfg/app.toml"), res := strT,
-    body := .app (.app (.fn 0 [exact "cfg/app.toml"] []) (.lit (s "cfg/app.toml"))) (.lit (s ".bak")) }
+    body := .app (.app (.fn 0 [exact "cfg/app.toml"] [] []) (.lit (s "cfg/app.toml"))) (.lit (s ".bak")) }
 
 def h3501 : Entry :=
   { issue := 3501, hole := [readUnder (.cat (.var 1) (.var 0)), onlyApp],
@@ -107,7 +107,51 @@ def promptThenRead (q : ATm) : FunDef :=
 def h2111 : Entry :=
   { issue := 2111, hole := [promptThenRead ATm.bot], control := [promptThenRead (exact "in")] }
 
-def entries : List Entry := [h3496, h3501, h1103, h3382, h2111]
+/- MedakaLang/medaka#2557.  Two closed rows that differ were unified through a generic
+   function.
+
+     cb2 : (Unit -> <> Unit) -> Int          cb2 f = let _ = f () in 0
+     cb3 : (Unit -> <Stdout> Unit) -> Int    cb3 g = 1
+     coerce : a -> a -> a                    coerce x y = y
+     hidden : (Unit -> <Stdout> Unit) -> Int
+     hidden = coerce cb3 cb2
+
+   `hidden` hands a callback that prints to `cb2`, which runs it as pure.  The model
+   has no `Int`; the core side returns `Unit`.  A use of `coerce` writes the type its
+   variable stands for.  At the type of `cb3`, `cb2` is no argument: a function that
+   takes a pure callback is not one that takes any callback.  At the type of `cb2`
+   the use checks, and its result does not take the callback `hidden` is given.  The
+   hole is the first; `narrow2557` is the second.  The control passes `cb3` twice. -/
+def loud : Ty := .arr .unit out .unit
+def quiet : Ty := .arr .unit Row.empty .unit
+
+-- 0: cb2 f = f ()
+def cb2 : FunDef :=
+  { bounds := [], param := quiet, row := Row.empty, res := .unit, body := .app (.var 0) .unit }
+
+-- 1: cb3 g = ()
+def cb3 : FunDef :=
+  { bounds := [], param := loud, row := Row.empty, res := .unit, body := .unit }
+
+-- 2: coerce x = (y => y)
+def coerce : FunDef :=
+  { bounds := [], param := .tvar 0, row := Row.empty, res := .arr (.tvar 0) Row.empty (.tvar 0),
+    body := .lam (.tvar 0) (.var 0) }
+
+/-- 3: `hidden h = coerce cb3 <second> h`, with `coerce` used at the type `at`. -/
+def hiddenWith (at_ : Ty) (second : Nat) : FunDef :=
+  { bounds := [], param := loud, row := Row.empty, res := .unit,
+    body := .app (.app (.app (.fn 2 [] [] [at_]) (.fn 1 [] [] [])) (.fn second [] [] [])) (.var 0) }
+
+def h2557 : Entry :=
+  { issue := 2557,
+    hole := [cb2, cb3, coerce, hiddenWith (.arr loud Row.empty .unit) 0],
+    control := [cb2, cb3, coerce, hiddenWith (.arr loud Row.empty .unit) 1] }
+
+/-- The hole of #2557 with `coerce` used at the type of `cb2`. -/
+def narrow2557 : List FunDef := [cb2, cb3, coerce, hiddenWith (.arr quiet Row.empty .unit) 0]
+
+def entries : List Entry := [h3496, h3501, h1103, h3382, h2111, h2557]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
@@ -119,5 +163,6 @@ def wrong (e : Entry) : Option String :=
 #eval show IO Unit from do
   let bad := entries.filterMap wrong
   unless bad.isEmpty do throw (IO.userError ("; ".intercalate bad))
+  if checkProg narrow2557 then throw (IO.userError "#2557: the checker accepts the hole at the narrow type")
 
 end EffectCore.Corpus

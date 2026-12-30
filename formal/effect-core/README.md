@@ -1,9 +1,9 @@
 # Effect Core
 
 A small model of Medaka's effect rules in Lean 4, with machine-checked proofs. The design is
-`docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1: the
-model covers computed paths, bounded authority binders, row variables, callbacks and the
-run-time file bound, and nothing else yet.
+`docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1 and the
+first feature of its stage 2: the model covers computed paths, bounded authority binders,
+row variables, callbacks, type variables and the run-time file bound, and nothing else yet.
 
 ## Build
 
@@ -48,6 +48,20 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
+## Type variables
+
+A signature may name type variables (`Ty.tvar`), and a use of the function writes a type
+for each (`Tm.fn f as rs ts`, `Ty.subst`). Two types that name a variable compare only
+where they name the same one, so a body can do nothing with a value of such a type but
+pass it on. A type variable stands for any set of values (`ρ` in `EffectCore/Sem.lean`):
+a function is checked once for all of them, and `program_sound` holds whatever they stand
+for.
+
+The model with frames (`EffectCore/Frames/`) has no use of a function at a type. Its checker
+still accepts a function whose signature names a type variable, but a use writes no type for
+it: the variable stays a variable in the caller, nothing of a concrete type can be passed
+where it stands, and the theorems say nothing of a generic function used at a concrete type.
+
 ## The hole corpus
 
 `test/effect_hole_fixtures/INDEX.tsv` lists the 39 historical holes in the effect rules. A
@@ -64,10 +78,12 @@ needs `lake` and a built `./medaka`, and is run each night by the `formal-agreem
 `.github/workflows/nightly.yml` on 20,000 cases.
 
 A case is a program of two to five functions in the fragment the model covers, built from a
-seed (`EffectCore/Gen.lean`). Each body is generated to fit simple types, and its signature
+seed (`EffectCore/Gen.lean`). About one function in five names a type variable: its
+parameter has a variable type, or is a callback or a thunk over one. Each body is
+generated to fit simple types, and its signature
 is the one the model infers for it when every comparison in the body is taken as passed.
 So a signature can lie with nothing done to it, where a body passes a value its callee's
-signature does not take: the model refuses about three in ten of the cases whose
+signature does not take: the model refuses nearly one in four of the cases whose
 signatures were left alone. In nearly one case in two, one signature is also narrowed: a
 label, a pattern, the binder or the row variable is dropped, a pattern is narrowed or
 replaced by the binder, a result is given a qualifier, or the rows of two arrows change
@@ -88,10 +104,12 @@ It also fails when the run could not have found a hole: when the compiler exits 
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
 a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
 its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
-signature, more than 1 in 200 is refused for a reason outside the effect rules, or the
-compiler accepts fewer than half of what the model accepts. A generator that fails or runs
-past its time limit fails the script too, and the message names the seed it stopped on;
-the source of that case, which is written before the case is judged, is printed after it.
+signature, more than 1 in 200 is refused for a reason outside the effect rules, the
+compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
+the model accepts every function and refuses a driver, which is what a driver that does
+not keep the signatures looks like. A generator that fails or runs past its time limit
+fails the script too, and the message names the seed it stopped on; the source of that
+case, which is written before the case is judged, is printed after it.
 
 None of `Surface.lean`, `Gen.lean` and `Solve.lean` is proved, and no theorem depends on
 them. The surface writes no type on a lambda's parameter and none at a use of a function,

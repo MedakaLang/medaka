@@ -1,0 +1,22 @@
+-- The control of MedakaLang/medaka#2557: both arguments of the generic function take a
+-- callback that may print.
+f1 : Unit -> <Stdout> Unit
+f1 () = println "leaked"
+
+cb2 : (Unit -> <> Unit) -> Int
+cb2 f =
+  let _ = f ()
+  0
+
+cb3 : (Unit -> <Stdout> Unit) -> Int
+cb3 g = 1
+
+coerce : a -> a -> a
+coerce x y = y
+
+hidden : (Unit -> <Stdout> Unit) -> Int
+hidden = coerce cb3 cb3
+
+export
+run : Unit -> Int
+run () = hidden f1

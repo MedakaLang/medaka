@@ -41,7 +41,7 @@ def rd : FunDef :=
 -- 1: under : String -> <FileRead "cfg/*"> String ;  under n = rd ("cfg/" ++ n)
 def under : FunDef :=
   { bounds := [], param := strT, row := fr (pat "cfg/"), res := strT,
-    body := .app (.fn 0 [pat "cfg/"] []) (.cat (.lit (s "cfg/")) (.var 0)) }
+    body := .app (.fn 0 [pat "cfg/"] [] []) (.cat (.lit (s "cfg/")) (.var 0)) }
 
 -- 2: twice : (Unit -> <e> Unit) -> <e> Unit
 def twice : FunDef :=
@@ -56,24 +56,24 @@ def own : FunDef :=
 def good : List FunDef := [rd, under, twice, own]
 
 -- accepted: under "app.toml"
-#eval verdict good (.app (.fn 1 [] []) (.lit (s "app.toml")))
+#eval verdict good (.app (.fn 1 [] [] []) (.lit (s "app.toml")))
 -- accepted: twice (\_ => println "hi"), the row variable standing for <Stdout>
-#eval verdict good (.app (.fn 2 [] [out]) (.lam .unit (.print (.lit (s "hi")))))
+#eval verdict good (.app (.fn 2 [] [out] []) (.lam .unit (.print (.lit (s "hi")))))
 -- accepted: own (\_ => readFile "data/x"), the row variable standing for <FileRead "data/x">
-#eval verdict good (.app (.fn 3 [] [fr (.lit [.exact (s "data/x")])]) (.lam .unit (.read (.lit (s "data/x")))))
+#eval verdict good (.app (.fn 3 [] [fr (.lit [.exact (s "data/x")])] []) (.lam .unit (.read (.lit (s "data/x")))))
 
 -- refused: rd used at the whole domain (its bound is "cfg/*")
-#eval verdict good (.app (.fn 0 [ATm.top] []) (.lit (s "/etc/passwd")))
+#eval verdict good (.app (.fn 0 [ATm.top] [] []) (.lit (s "/etc/passwd")))
 -- refused: rd used at "cfg/*" with a text outside it
-#eval verdict good (.app (.fn 0 [pat "cfg/"] []) (.lit (s "/etc/passwd")))
+#eval verdict good (.app (.fn 0 [pat "cfg/"] [] []) (.lit (s "/etc/passwd")))
 -- refused: a callback that reads, passed where the row variable was written as <Stdout>
-#eval verdict good (.app (.fn 2 [] [out]) (.lam .unit (.read (.lit (s "secret")))))
+#eval verdict good (.app (.fn 2 [] [out] []) (.lam .unit (.read (.lit (s "secret")))))
 
 -- refused function: a text appended to a binder's value, read under the binder's authority
 --   ext : (a : String @FileRead "cfg/*") -> <FileRead a> String ;  ext a = rd (a ++ "/../x")
 def ext : FunDef :=
   { bounds := [[.pre (s "cfg/")]], param := .str (.var 0), row := fr (.var 0), res := strT,
-    body := .app (.fn 0 [.var 0] []) (.cat (.var 0) (.lit (s "/../x"))) }
+    body := .app (.fn 0 [.var 0] [] []) (.cat (.var 0) (.lit (s "/../x"))) }
 #eval verdict [rd, ext] .unit
 
 -- refused function: a body with an effect of its own under a row that is only the callback's
@@ -104,6 +104,21 @@ def sneaky : FunDef :=
 def takesPure : Ty := .arr (.arr .unit Row.empty .unit) Row.empty .unit
 def takesLoud : Ty := .arr (.arr .unit out .unit) Row.empty .unit
 #eval (Ty.sub [] takesPure takesLoud, Ty.sub [] takesLoud takesPure)
+
+-- An `if` between two functions whose text parameters do not compare takes a text
+-- both parameters admit (`Ty.meet`), and no other.
+--   pick : String -> String ;  pick c = (if c == "" then keepA else keepB) t
+def cfgOrA : ATm := .lit [.exact (s "a"), .pre (s "cfg/")]
+def cfgOrB : ATm := .lit [.pre (s "cfg/"), .exact (s "b")]
+def pick (t : String) : FunDef :=
+  { bounds := [], param := strT, row := Row.empty, res := strT,
+    body := .app (.ite (.var 0) (.lam (.str cfgOrA) (.var 0)) (.lam (.str cfgOrB) (.var 0)))
+      (.lit (s t)) }
+#eval show IO Unit from do
+  unless checkProg [pick "cfg/x"] do
+    throw (IO.userError "a text both parameters admit is refused")
+  if checkProg [pick "a"] then
+    throw (IO.userError "a text one parameter alone admits is accepted")
 
 #print axioms program_sound_closed
 

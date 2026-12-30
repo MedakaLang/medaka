@@ -32,7 +32,7 @@ DIR="$ROOT/formal/effect-core"
 INDEX="$ROOT/test/effect_hole_fixtures/INDEX.tsv"
 # The entries present when this floor was last raised. Lower it only with the
 # reason in the commit: fewer entries means a hole lost its core side.
-CORE_FLOOR=5
+CORE_FLOOR=6
 
 LAKE=""
 for cand in "$(command -v lake 2>/dev/null || true)" "${ELAN_HOME:-$HOME/.elan}/bin/lake"; do
