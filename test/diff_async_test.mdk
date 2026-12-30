@@ -304,25 +304,29 @@ test "diff_async: wasm build+run matches the same committed stdout for every was
 -- `stall_report` sleeps 100 ms under `liftIO` while another task is parked in
 -- an accept.  The times in the line are not pinned.
 
--- Runs the built fixture `bin` under `env` with `setting` before it.
-runWithEnv : List String ->
-  String ->
-  <Exec, IO> Result String (Int, String, String)
-runWithEnv setting bin = boundedVerbSeconds 30 "env" (setting ++ [bin])
+-- Runs the built fixture `bin` with the stall threshold set to 20 ms.
+expectStallReport : String -> <Exec, IO> Expectation
+expectStallReport bin =
+  match boundedVerbSeconds 30 "env" ["MEDAKA_ASYNC_STALL_MS=20", bin]
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "accepted: True" (chompNewlines out),
+      expectLineContainsAll
+        ["medaka: async stall: ", "began at the extern `sleepMs`"]
+        err,
+    ]
 
-expectStallReport : Result String (Int, String, String) -> Expectation
-expectStallReport (Err e) = fail e
-expectStallReport (Ok (code, out, err)) = expectAll [
-  expectEqual (0, "accepted: True") (code, chompNewlines out),
-  expectLineContainsAll
-    ["medaka: async stall: ", "began at the extern `sleepMs`"]
-    err,
-]
-
-expectNoStallReport : Result String (Int, String, String) -> Expectation
-expectNoStallReport (Err e) = fail e
-expectNoStallReport (Ok (code, out, err)) =
-  expectEqual (0, "accepted: True", "") (code, chompNewlines out, err)
+-- Runs the built fixture `bin` with the variable unset.
+expectNoStallReport : String -> <Exec, IO> Expectation
+expectNoStallReport bin =
+  match boundedVerbSeconds 30 "env" ["-u", "MEDAKA_ASYNC_STALL_MS", bin]
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "accepted: True" (chompNewlines out),
+      expectEqual "" err,
+    ]
 
 test "diff_async: MEDAKA_ASYNC_STALL_MS names the blocking extern, and unset reports nothing" =
   match freshDir ()
@@ -333,13 +337,8 @@ test "diff_async: MEDAKA_ASYNC_STALL_MS names the blocking extern, and unset rep
         Ok _ =>
           let bin = "\{scratch}/stall_report"
           expectAll [
-            labelFail
-              "set"
-              (expectStallReport (runWithEnv ["MEDAKA_ASYNC_STALL_MS=20"] bin)),
-            labelFail
-              "unset"
-              (expectNoStallReport
-                (runWithEnv ["-u", "MEDAKA_ASYNC_STALL_MS"] bin)),
+            labelFail "set" (expectStallReport bin),
+            labelFail "unset" (expectNoStallReport bin),
           ]
       let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
       verdict
