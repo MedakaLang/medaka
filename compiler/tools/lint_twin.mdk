@@ -18,7 +18,9 @@ import frontend.ast.{
   Pat(..),
   RecPatField(..),
   Ty,
+  locLine,
 }
+import frontend.visibility.{exportedValueNames}
 import frontend.ast_walk.{mapChildExprs, mapDeclPats}
 import hash_map.{
   HashMap,
@@ -78,15 +80,9 @@ twinFunsOf scopes declLocs =
   let file = File {
     scopes = scopes,
     signatures = sigTyMapOf decls,
-    exports = nameSetOf (flatMap exportedName decls),
+    exports = nameSetOf (exportedValueNames decls),
   }
   map (twinFun file) (groupBy sameName (flatMap clauseOf declLocs))
-
-exportedName : Decl -> List String
-exportedName (DAttrib _ d) = exportedName d
-exportedName (DTypeSig True name _ _) = [name]
-exportedName (DFunDef True name _ _ _ _) = [name]
-exportedName _ = []
 
 sameName : Clause -> Clause -> Bool
 sameName a b = a.clName == b.clName
@@ -94,11 +90,8 @@ sameName a b = a.clName == b.clName
 clauseOf : (Decl, Option Loc) -> List Clause
 clauseOf (DAttrib _ d, loc) = clauseOf (d, loc)
 clauseOf (d@(DFunDef _ name _ _ _ _), loc) =
-  [Clause { clName = name, clLine = option 1 lineOf loc, clDecl = d }]
+  [Clause { clName = name, clLine = option 1 locLine loc, clDecl = d }]
 clauseOf _ = []
-
-lineOf : Loc -> Int
-lineOf (Loc _ line _ _ _) = line
 
 twinFun : File -> List Clause -> TwinFun
 twinFun _ [] = panic "twinFun: a function has a clause"
