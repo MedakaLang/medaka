@@ -71,7 +71,7 @@ import backend.emit_plan.{
 import backend.emit_support.{
   appParts, appSourceLoc, bindNameMap, bindingOrigin, forEachU, ftPrefix,
   isExactCall, isFallthroughSentinel, isTailCall, labelFallthrough,
-  moduleInitBinds, rngBound, siteLiteralLoc
+  moduleInitBinds, siteLiteralLoc
 }
 import backend.wasm_symbols.{SymbolDefect, WasmShape(..), checkRef, elemNames}
 import backend.wasm_text_coverage.{
@@ -92,7 +92,7 @@ import backend.wasm_emit_impl_entries.{
 import backend.wasm_emit_params.{
   WParam(..), allPlainParams, capLoadAt, codeHeadW, codeParamLoadsW,
   codeParamLocalsW, codeShapeW, selfClosureW, sourceParams, synthParams,
-  synthWParams, syntheticEnv, wParamDecl, wParamId, zipPats
+  synthWParams, syntheticEnv, wParamDecl, wParamId
 }
 import backend.wasm_emit_state.{
   WGapMode(..), WasmEmit(..), emitDemandW, freshLamId, freshWasmEmit,
@@ -112,7 +112,7 @@ import backend.wasm_emit_prog.{
   stampedAppW, userFnBinds, varStamp
 }
 import backend.wasm_emit_gaps.{
-  ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, ptag, unprovidedExternW
+  ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, unprovidedExternW
 }
 import backend.wasm_emit_registry.{
   declareClosuresW, defineFnW, globalW, noteFuncRef, registerW, seedSymbolsW,
@@ -159,8 +159,10 @@ import backend.wasm_emit_dicts.{
   slotIndexW
 }
 import backend.wasm_emit_switch.{
-  branchOrdMapW, conSwitchBodies, conSwitchOpen, conSwitchSlots, ctorTestW,
-  switchFieldOccs
+  branchOrdMapW, conSwitchBodies, conSwitchOpen, conSwitchSlots, switchFieldOccs
+}
+import backend.wasm_emit_pattern.{
+  bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -1260,23 +1262,6 @@ emitClausesRefEnv prog baseEnv name params arity (clauses@[CClause pats body]) =
 emitClausesRefEnv prog baseEnv name params arity clauses =
   emitClauseChainRefEnv prog baseEnv name params arity clauses
 
--- when the single clause's params are plain PVars, alias each to its wasm param:
--- `local.get $<param>; local.set $<srcname>`.  A PVar already named by its source
--- variable (clauseParamNames) IS its own wasm param, so no copy is emitted.  (The
--- source names are declared as locals via clauseLocals.)
-bindParamAliases : Prog -> List Pat -> List WParam -> List String
-bindParamAliases prog pats params =
-  flatMap (aliasOne prog) (zipPats pats params)
-
-aliasOne : Prog -> (Pat, WParam) -> List String
-aliasOne _ (PVar x _ _, a) =
-  if wParamId a == gname x then
-    []
-  else
-    ["local.get $" ++ wParamId a, "local.set $" ++ gname x]
-aliasOne _ (PWild, _) = []
-aliasOne prog _ = gapLP prog "ref-mode: non-plain param in fast-path alias"
-
 -- the fallthrough clause chain.  Each clause: a block `$cl<i>` that tests its
 -- non-PVar params (literal/ctor) against the synthetic positions, binds its PVar
 -- params, and on full match TAIL-emits its body; a failed test `br $cl<i>` falls
@@ -1331,274 +1316,6 @@ emitClauseChainGo prog baseEnv _name params arity cls0 i0 site = go cls0 i0
         ++ indent (tests ++ binds ++ emitRefTail prog env arity body2)
         ++ ["end"]
         ++ go rest (i + 1)
-
--- `ftPrefix` / `labelFallthrough` are the BACKEND-NEUTRAL sentinel-labelling pass —
--- they now live in `backend/emit_support.mdk` and are shared with the LLVM emitter,
--- which had reimplemented the same idea as a mutable "current label" Ref and
--- MISCOMPILED a refutable pattern-guard clause because of it (see the comment there).
-
--- generate (tests, binds, env) for a clause's parameter patterns against the
--- synthetic positional params.  A `br clLabel` on a failed test falls to the next
--- clause.  PLit param → compare the i31 against the constant.  PCon param → test
--- the discriminant + bind fields.  PVar → bind to a local.  PWild → nothing.
-clausePatCodeEnv : Prog ->
-  Env ->
-  List Pat ->
-  List WParam ->
-  String ->
-  (List String, List String, Env)
-clausePatCodeEnv prog baseEnv pats params clLabel =
-  clausePatGo prog (zipPats pats params) clLabel [] [] baseEnv
-
-clausePatGo : Prog ->
-  List (Pat, WParam) ->
-  String ->
-  List String ->
-  List String ->
-  Env ->
-  (List String, List String, Env)
-clausePatGo prog xs0 clLabel tAcc0 bAcc0 env0 = go xs0 tAcc0 bAcc0 env0
-  where
-    go [] tAcc bAcc env = (tAcc, bAcc, env)
-    go ((pat, a) :: rest) tAcc bAcc env =
-      let occ = ["local.get $" ++ wParamId a]
-      let (t, b, env2) = patTestBind prog pat occ clLabel env
-      -- Bound: one step per clause parameter, bounded by the clause arity.
-      -- lint-disable-next-line rule-accumulator-append
-      go rest (tAcc ++ t) (bAcc ++ b) env2
-
--- (tests, binds, env') for matching `pat` against the value snippet `occ`.
-patTestBind : Prog ->
-  Pat ->
-  List String ->
-  String ->
-  Env ->
-  (List String, List String, Env)
-patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
-  where
-    go PWild _occ env = ([], [], env)
-    go (PVar x _ bid) occ env =
-      ([], occ ++ ["local.set $" ++ gname x], envBind x bid env)
-    -- #759: unbox the scrutinee through the $mdk_unbox_int seam (i31 OR $boxint) and
-    -- compare at full i64 width.  An `i31.get_s` + `i32.const n` path truncates to
-    -- 31 bits — for |n| >= 2^30 the `i32.const` overflows (wasm-tools REJECTS the module)
-    -- and a boxed scrutinee ref.casts to i31 and TRAPS.
-    go (PLit (LInt n)) occ env = (
-      occ
-        ++ [
-          unboxIntW prog,
-          "i64.const " ++ intToString n,
-          "i64.ne",
-          "br_if " ++ clLabel,
-        ],
-      [],
-      env,
-    )
-    go (PLit (LBool b)) occ env = (
-      occ
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          "i32.const " ++ (if b then "1" else "0"),
-          "i32.ne",
-          "br_if " ++ clLabel,
-        ],
-      [],
-      env,
-    )
-    -- W9: a `()` (Unit) clause head — Unit is the i31 0 immediate, irrefutable here
-    -- (the type guarantees the value is Unit), so no test and no binding.
-    go (PLit LUnit) _occ env = ([], [], env)
-    -- W9: a Char-literal clause head — a Char is an i31 codepoint immediate (same rep
-    -- as emitLitRef (LChar)); compare the i31 against the codepoint constant.
-    go (PLit (LChar c)) occ env = (
-      occ
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          "i32.const "
-            ++ intToString (charCode (arrayGetUnsafe 0 (stringToChars c))),
-          "i32.ne",
-          "br_if " ++ clLabel,
-        ],
-      [],
-      env,
-    )
-    go (PLit (LString s)) occ env =
-      let cmpSuffix = [
-        rtCallW prog "mdk_str_eq" 2,
-        "i32.eqz",
-        "br_if " ++ clLabel,
-      ]
-      (
-        occ
-          ++ ["ref.cast (ref $str)"]
-          ++ emitLitRef prog (LString s)
-          ++ cmpSuffix,
-        [],
-        env,
-      )
-    go (PLit (LFloat f)) occ env = (
-      occ ++ floatLitOperands f ++ ["f64.ne", "br_if " ++ clLabel],
-      [],
-      env,
-    )
-    -- W10: a constructor clause head — test the discriminant, then descend into each
-    -- field with go . A field pattern can itself be
-    -- refutable (e.g. `Variant cname (ConNamed fs)` — the inner `ConNamed` discriminates
-    -- against a sibling `ConPos` of the same payload type), so the field must emit its own
-    -- discriminant test, else its struct cast runs unconditionally and traps `illegal
-    -- cast` on the sibling shape.  bindConFields only binds (no tests), so it is unsound
-    -- for refutable nested ctors — mirror PCons/PTuple/PList, which recurse via go
-    go (PCon c _ args) occ env =
-      let ctest =
-        ctorTestW
-            prog
-            occ
-            (ctorOrdinal prog c)
-            (ctorArity prog c)
-            (ctorStructName c)
-          ++ ["i32.eqz", "br_if " ++ clLabel]
-      let (ft, fb, env2) = patTestBindCon prog c args occ clLabel env 0
-      (ctest ++ ft, fb, env2)
-    go (PAs x _ bid p) occ env =
-      let setX = occ ++ ["local.set $" ++ gname x]
-      let (t, b, env2) = go p occ (envBind x bid env)
-      (t, setX ++ b, env2)
-    -- W9: a refutable cons-cell clause head `(h :: t)` — the focus must be a Cons
-    -- (ordinal 0; Nil is ordinal 1), else fall to the next clause.  Then test+bind
-    -- the head (field 1) and tail (field 2) recursively (nested patterns may also be
-    -- refutable, e.g. `[x] = (x :: [])`).
-    go (PCons h t) occ env =
-      let consTest =
-        occ ++ ["ref.test (ref $C_Cons)", "i32.eqz", "br_if " ++ clLabel]
-      let hSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
-      let tSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
-      let (ht, hb, env2) = go h hSnip env
-      let (tt, tb, env3) = go t tSnip env2
-      (consTest ++ ht ++ tt, hb ++ tb, env3)
-    -- W9: a refutable fixed-length list clause head `[p0, p1, …]` — descend the Cons
-    -- spine: each element's cell must be a Cons (else fall through), then the final
-    -- tail must be Nil (ordinal 1).
-    go (PList ps) occ env = patTestBindList prog ps occ clLabel env
-    -- W9: a tuple clause head `(p0, p1, …)` — a tuple is single-shape (irrefutable),
-    -- so no test; bind each field (field i+1 of $C_Tup<n>) and recurse for nested
-    -- refutable subpatterns.
-    go (PTuple ps) occ env =
-      patTestBindTuple prog (tupleCtorName (listLen ps)) ps occ clLabel env 0
-    -- G6 (#379): a range pattern `lo..=hi` / `lo..hi`.  PRng canonicalizes to PWild in the
-    -- decision matrix (core_ir_lower's canonPat), so the tree routes to this arm
-    -- UNCONDITIONALLY and marks it patNeedsGuard — the actual comparison must happen here,
-    -- in the guarded-arm re-match.  Peer of llvm_emit's `emitRefutMatch (PRng ...)`.
-    -- One signed i64 test serves both Int and Char (Char = its codepoint, cf. the PLit
-    -- LChar arm above); rngCmpW unboxes via $mdk_unbox_int so NEGATIVE bounds (`-1..1`) and
-    -- Int bounds >= 2^30 are both correct.  Fail-fast, mirroring eval.mdk's inIntRange/inCharRange:
-    -- `v < lo` fails; then `v > hi` (incl) / `v >= hi` (exclusive `..`) fails.
-    go (PRng lo hi incl) occ env = (
-      rngCmpW prog occ (rngBound lo) "i64.lt_s" clLabel
-        ++ rngCmpW
-          prog
-          occ
-          (rngBound hi)
-          (if incl then "i64.gt_s" else "i64.ge_s")
-          clLabel,
-      [],
-      env,
-    )
-    go other _occ _env = gapOr
-      prog
-      ("ref-mode: unsupported clause parameter pattern " ++ ptag other)
-      ([], [], envEmpty)
-
--- one half of a range test: unbox `occ` to i64 and `br_if clLabel` when `cmp` against
--- `bound` holds (i.e. when the value is OUT of range).  `occ` is re-embedded per half —
--- patTestBind's contract already requires it be a cheap re-runnable read.  #759: the
--- $mdk_unbox_int seam (i31 OR $boxint) at full i64 width so an Int bound >= 2^30 neither
--- overflows `i32.const` nor traps a boxed scrutinee's i31 cast; a Char is a small i31
--- codepoint, which $mdk_unbox_int sign-extends exactly as `i31.get_s` did.  `cmp` is the
--- i64 comparator (`i64.lt_s`/`i64.gt_s`/`i64.ge_s`).
-rngCmpW : Prog -> List String -> Int -> String -> String -> List String
-rngCmpW prog occ bound cmp clLabel =
-  occ
-    ++ [
-      unboxIntW prog,
-      "i64.const " ++ intToString bound,
-      cmp,
-      "br_if " ++ clLabel,
-    ]
-
--- (tests, binds, env') for a refutable fixed-length list clause head against `occ`.
--- Each element requires its cell be a Cons; the spine end requires Nil.
-patTestBindList : Prog ->
-  List Pat ->
-  List String ->
-  String ->
-  Env ->
-  (List String, List String, Env)
-patTestBindList prog ps0 occ0 clLabel env0 = go ps0 occ0 env0
-  where
-    go [] occ env = (
-      occ ++ ["ref.test (ref $C_Cons)", "br_if " ++ clLabel],
-      [],
-      env,
-    )
-    go (p :: ps) occ env =
-      let consTest =
-        occ ++ ["ref.test (ref $C_Cons)", "i32.eqz", "br_if " ++ clLabel]
-      let hSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
-      let tSnip = occ ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
-      let (ht, hb, env2) = patTestBind prog p hSnip clLabel env
-      let (tt, tb, env3) = go ps tSnip env2
-      (consTest ++ ht ++ tt, hb ++ tb, env3)
-
--- (tests, binds, env') for a tuple clause head: each field i+1 of $C_Tup<n> (after
--- the i32 tag), recursing into the sub-pattern (which may itself be refutable).
-patTestBindTuple : Prog ->
-  String ->
-  List Pat ->
-  List String ->
-  String ->
-  Env ->
-  Int ->
-  (List String, List String, Env)
-patTestBindTuple prog tc xs0 occ clLabel env0 i0 = go xs0 env0 i0
-  where
-    go [] env _ = ([], [], env)
-    go (p :: rest) env i =
-      let fieldSnip =
-        occ
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName tc) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName tc)} \{intToString (i + 1)}",
-          ]
-      let (ft, fb, env2) = patTestBind prog p fieldSnip clLabel env
-      let (rt, rb, env3) = go rest env2 (i + 1)
-      (ft ++ rt, fb ++ rb, env3)
-
--- (tests, binds, env') for a constructor clause head's fields: field i+1 of the ctor's
--- struct (after the i32 tag), recursing into each sub-pattern with patTestBind so a
--- refutable nested ctor (`ConNamed fs`) emits its own discriminant test+bind.
-patTestBindCon : Prog ->
-  String ->
-  List Pat ->
-  List String ->
-  String ->
-  Env ->
-  Int ->
-  (List String, List String, Env)
-patTestBindCon prog c xs0 occ clLabel env0 i0 = go xs0 env0 i0
-  where
-    go [] env _ = ([], [], env)
-    go (p :: rest) env i =
-      let fieldSnip =
-        occ
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName c) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName c)} \{intToString (i + 1)}",
-          ]
-      let (ft, fb, env2) = patTestBind prog p fieldSnip clLabel env
-      let (rt, rb, env3) = go rest env2 (i + 1)
-      (ft ++ rt, fb ++ rb, env3)
 
 -- ── §W5 typeclass dispatch (dict-passing) ────────────────────────────────────
 -- Parallels the LLVM emitter (emitMethod/emitDictApp/dictWordsOf + emitImpls).
@@ -2660,19 +2377,6 @@ emitFloatBinRef prog env d op l r =
     lf ++ rf ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
   else
     lf ++ rf ++ [wasmFloatArith op, "struct.new $float"]
-
--- ── what a name holds, read from the binder stamps ───────────────────────────
--- Every static numeric fact this emitter acts on is a binder's published
--- runtime type (`DeclFacts.factBinders`), found through the binder's `BinderId`
--- ordinal.  A reference is a name, and the names in `env` are unique only among
--- NESTED binders (`uniqueBinders`): two sibling arms may bind `x` at different
--- types.  So `env` maps each name to the binder it currently denotes
--- (`envBind`), scoped exactly as the name is: an inner binding replaces the
--- outer one in its own scope only.  A fact is never stored under a name.
-
--- [env] extended with the stamped binder [x]
-envBind : String -> BinderId -> Env -> Env
-envBind = WD.envBind
 
 -- the env of a function's plain parameters
 paramEnv : List Pat -> Env
@@ -7073,103 +6777,6 @@ emitLitSwitchRef prog env d dl root foc rest arms xs0 dft idt0 = go xs0 idt0
         ++ go more (idt + 1)
         ++ indentBy idt ["end", "unreachable"]
     go _ _ = gapLP prog "ref-mode: unexpected literal switch head"
-
--- ── pattern binding (leaf re-match) ──────────────────────────────────────────
--- bind a pattern's PVars against the value the snippet `v` produces, emitting struct
--- field extractions.  Returns (instructions that stash bound vars into their locals,
--- extended env).  Mirrors the LLVM bindPattern but stashes into named locals.
-bindPatRef : Prog -> Env -> Pat -> List String -> (List String, Env)
-bindPatRef _prog env PWild _v = ([], env)
-bindPatRef _prog env (PLit _) _v = ([], env)
-bindPatRef _prog env (PVar x _ bid) v =
-  (v ++ ["local.set $" ++ gname x], envBind x bid env)
-bindPatRef prog env (PCon c _ args) v = bindConFields prog env c args v
--- W7: a cons cell — field 1 = head, field 2 = tail (struct $C_Cons).
-bindPatRef prog env (PCons h t) v =
-  let hSnip = v ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
-  let tSnip = v ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
-  let (hb, env2) = bindPatRef prog env h hSnip
-  let (tb, env3) = bindPatRef prog env2 t tSnip
-  (hb ++ tb, env3)
--- W7: a fixed-length list pattern — bind each element by descending the Cons spine.
-bindPatRef prog env (PList ps) v = bindListPat prog env ps v
--- W7: a tuple pattern — field i+1 of the $C_Tup<n> struct.
-bindPatRef prog env (PTuple ps) v =
-  bindTupleFields prog env (tupleCtorName (listLen ps)) ps v 0
-bindPatRef prog env (PAs x _ bid p) v =
-  let setX = v ++ ["local.set $" ++ gname x]
-  let (inner, env2) = bindPatRef prog (envBind x bid env) p v
-  (setX ++ inner, env2)
-bindPatRef prog _env other _v = gapOr
-  prog
-  ("ref-mode: unsupported pattern in match arm (variable / wildcard / constructor / literal): "
-    ++ ptag other)
-  ([], envEmpty)
-
--- bind a fixed-length list pattern `[p0, p1, …]`: p0 = head of v, the rest match the
--- tail recursively (descending Cons cells; the final empty list / Nil is irrefutable
--- here — the decision tree already proved the length).
-bindListPat : Prog -> Env -> List Pat -> List String -> (List String, Env)
-bindListPat _ env [] _ = ([], env)
-bindListPat prog env (p :: ps) v =
-  let hSnip = v ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
-  let tSnip = v ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 2"]
-  let (hb, env2) = bindPatRef prog env p hSnip
-  let (tb, env3) = bindListPat prog env2 ps tSnip
-  (hb ++ tb, env3)
-
--- bind a tuple pattern's fields: field i+1 of $C_Tup<n> (after the i32 tag).
-bindTupleFields : Prog ->
-  Env ->
-  String ->
-  List Pat ->
-  List String ->
-  Int ->
-  (List String, Env)
-bindTupleFields prog env0 tc xs0 v i0 = go env0 xs0 i0
-  where
-    go env [] _ = ([], env)
-    go env (p :: rest) i =
-      let fieldSnippet =
-        v
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName tc) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName tc)} \{intToString (i + 1)}",
-          ]
-      let (cur, env2) = bindPatRef prog env p fieldSnippet
-      let (more, env3) = go env2 rest (i + 1)
-      (cur ++ more, env3)
-
--- bind a constructor pattern's fields: for each field i, extract via ref.cast +
--- struct.get (field i+1, after the i32 tag), then recurse into the sub-pattern.
-bindConFields : Prog ->
-  Env ->
-  String ->
-  List Pat ->
-  List String ->
-  (List String, Env)
-bindConFields prog env c args v = bindConFieldsGo prog env c args v 0
-
-bindConFieldsGo : Prog ->
-  Env ->
-  String ->
-  List Pat ->
-  List String ->
-  Int ->
-  (List String, Env)
-bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
-  where
-    go env [] _ = ([], env)
-    go env (p :: rest) i =
-      let fieldSnippet =
-        v
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName c) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName c)} \{intToString (i + 1)}",
-          ]
-      let (cur, env2) = bindPatRef prog env p fieldSnippet
-      let (more, env3) = go env2 rest (i + 1)
-      (cur ++ more, env3)
 
 findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
