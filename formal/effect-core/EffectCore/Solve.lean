@@ -31,11 +31,14 @@ def U : Nat := 1000
 def tvars : Ty → List Nat
   | .tvar k => [k]
   | .arr a _ b => tvars a ++ tvars b
+  | .tapp f a => tvars f ++ tvars a
   | _ => []
 
 /-- The row variables a type names. -/
 def rowVars : Ty → List Nat
   | .arr a r b => rowVars a ++ r.tail ++ rowVars b
+  | .data _ _ rs => rs.flatMap (·.tail)
+  | .tapp f a => rowVars f ++ rowVars a
   | _ => []
 
 /-- One more than the largest of some variables. -/
@@ -132,6 +135,56 @@ def dup : Tm → Tm
   | .print a => .print (dup a)
   | t => t
 
+-- A local function nothing uses.
+
+/-- The term with each variable above `d` one binder nearer: what stood under a
+    binder that is taken away, when nothing names it. -/
+def lower : Nat → Tm → Tm
+  | d, .var i => .var (if i > d then i - 1 else i)
+  | d, .lam t b => .lam t (lower (d + 1) b)
+  | d, .app f a => .app (lower d f) (lower d a)
+  | d, .letE a b => .letE (lower d a) (lower (d + 1) b)
+  | d, .cat a b => .cat (lower d a) (lower d b)
+  | d, .ite c a b => .ite (lower d c) (lower d a) (lower d b)
+  | d, .read a => .read (lower d a)
+  | d, .print a => .print (lower d a)
+  | _, t => t
+
+/-- Whether a term names a function `p` holds of. -/
+def namesFn (p : Nat → Bool) : Tm → Bool
+  | .fn g _ _ _ => p g
+  | .lam _ b => namesFn p b
+  | .app f a => namesFn p f || namesFn p a
+  | .letE a b => namesFn p a || namesFn p b
+  | .cat a b => namesFn p a || namesFn p b
+  | .ite c a b => namesFn p c || namesFn p a || namesFn p b
+  | .read a => namesFn p a
+  | .print a => namesFn p a
+  | _ => false
+
+/-- The term without the local functions nothing uses that name a method (`p` says
+    which functions are an impl's): a `let` of such a lambda whose variable the rest
+    never names is the rest.  Such a lambda is never applied, so no run enters it.
+    The checker judges it all the same, and Medaka does not judge all of it: the
+    instance a method inside it names is settled where the local function is used.
+    A local function that names no method stays, and is judged.  `Gen.judge` says
+    when a refusal is in the functions taken out only. -/
+def live (p : Nat → Bool) : Tm → Tm
+  | .letE a b =>
+    let a' := live p a
+    let b' := live p b
+    let isLam := match a' with
+      | .lam .. => true
+      | _ => false
+    if isLam && namesFn p a' && uses 0 b' = 0 then lower 0 b' else .letE a' b'
+  | .lam t b => .lam t (live p b)
+  | .app f a => .app (live p f) (live p a)
+  | .cat a b => .cat (live p a) (live p b)
+  | .ite c a b => .ite (live p c) (live p a) (live p b)
+  | .read a => .read (live p a)
+  | .print a => .print (live p a)
+  | t => t
+
 -- Bounds.
 
 inductive C where
@@ -163,6 +216,8 @@ def fresh : Ty → M Ty
     let r ← newR
     let b' ← fresh b
     return .arr a' r b'
+  -- A program is elaborated before it comes here (`Gen.Case.elab`): no data type is left.
+  | t => pure t
 
 /-- One type within another, as bounds on what is unknown in them. -/
 def within : Bool → Ty → Ty → M Unit
@@ -267,6 +322,7 @@ def Sol.ty (s : Sol) : Ty → Ty
   | .tvar k => .tvar k
   | .str q => .str (normA (s.atm q))
   | .arr a r b => .arr (s.ty a) (s.row r) (s.ty b)
+  | t => t
 
 def Sol.tm (s : Sol) : Tm → Tm
   | .lam t b => .lam (s.ty t) (s.tm b)

@@ -101,6 +101,8 @@ def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) (ρ : TEnv) : Ty
       (∀ ev, ev ∈ (apply P n v arg).2 → (r.eval δ η).admits ev) ∧
       (∀ w, (apply P n v arg).1 = .ok w → V P δ η ρ b w)
   | .tvar k, v => ρ k v
+  | .data .., _ => False
+  | .tapp .., _ => False
 
 /-- A term run in an environment: at any fuel its trace is within the row and its
     value, if it gives one, is of the type. -/
@@ -127,6 +129,8 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     | unit => simp [Ty.subP]
     | arr a r b => simp [Ty.subP]
     | tvar k => simp [Ty.subP]
+    | data d as rs => simp [Ty.subP]
+    | tapp f a => simp [Ty.subP]
     | str q2 =>
       constructor
       · intro h v hv
@@ -143,6 +147,8 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     | unit => simp [Ty.subP]
     | str q => simp [Ty.subP]
     | tvar k => simp [Ty.subP]
+    | data d as rs => simp [Ty.subP]
+    | tapp f a => simp [Ty.subP]
     | arr a2 r2 b2 =>
       constructor
       · intro h v hv
@@ -171,6 +177,14 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     | unit => simp [Ty.subP]
     | str q => simp [Ty.subP]
     | arr a r b => simp [Ty.subP]
+    | data d as rs => simp [Ty.subP]
+    | tapp f a => simp [Ty.subP]
+  | data d as rs =>
+    intro t2
+    cases t2 <;> simp [Ty.subP, V]
+  | tapp f a _ _ =>
+    intro t2
+    cases t2 <;> simp [Ty.subP, V]
 
 theorem Ty.sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
@@ -231,6 +245,8 @@ theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ 
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
     | tvar k => simp [Ty.lub] at h
+    | data d as rs => simp [Ty.lub] at h
+    | tapp f a => simp [Ty.lub] at h
     | arr a2 r2 b2 =>
       simp only [Ty.lub] at h
       split at h
@@ -263,6 +279,14 @@ theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ 
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
     | arr a r b => simp [Ty.lub] at h
+    | data d as rs => simp [Ty.lub] at h
+    | tapp f a => simp [Ty.lub] at h
+  | data d as rs =>
+    intro t2 t h
+    cases t2 <;> simp [Ty.lub] at h
+  | tapp f a _ _ =>
+    intro t2 t h
+    cases t2 <;> simp [Ty.lub] at h
 
 -- Substitution: a use of a function reads its type with the use's authorities, rows
 -- and types.
@@ -347,6 +371,8 @@ theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (σt : List 
       exact ⟨fun ev hev => (Row.subst_admits σa σr δ η r ev).mpr (htr ev hev),
              fun w hw => (ihb w).mpr (hres w hw)⟩
   | tvar k => intro v; exact Iff.rfl
+  | data d as rs => intro v; simp [Ty.subst, V]
+  | tapp f a _ _ => intro v; simp [Ty.subst, V]
 
 theorem boundsOk_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) :
     ∀ (as : List ATm) (bs : List Auth), boundsOk B as bs = true →

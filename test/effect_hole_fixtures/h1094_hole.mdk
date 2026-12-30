@@ -1,0 +1,18 @@
+-- MedakaLang/medaka#1094: the effect argument of a data type was not compared, so a
+-- box of a thunk that prints was taken for a box of a pure one.
+data Box (e : Effect) a = MkBox (Unit -> <e> a)
+
+unbox : Box e a -> <e> a
+unbox (MkBox t) = t ()
+
+shout : Unit -> <Stdout> Int
+shout u =
+  let _ = putStr "LEAK\n"
+  7
+
+loud : Unit -> Box <Stdout> Int
+loud u = MkBox shout
+
+export
+quiet : Unit -> Box <> Int
+quiet u = loud ()

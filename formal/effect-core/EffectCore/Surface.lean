@@ -4,13 +4,18 @@
   `FileRead` of the model is a user label of the `Prefix` domain, `Store`, so that a
   pattern is a text here as it is there; the model's `read` is the function `load`
   and its `print` is `say`.  A function of the model with an authority variable is
-  one whose parameter is a binder, `(x0 : String)`, and its row variable is `e0`.
+  one whose parameter is a binder, `(x0 : String)`, or a data type at its authority
+  parameter, where the variable is written `p0`; its row variable is `e0`.
   An interface is `K<k>` with the method `m<k>`; a function with a context takes
   the method as its first parameter in the model and writes `K<k> a0 =>` here.
+  A data type is `D<d>`, with the constructor `MkD<d>` and a function `unD<d>` that
+  takes a value apart by its one pattern; its authority parameter is `p0`, its
+  row parameter `e0`, and an argument is written in that order before the types;
+  the whole domain as an authority argument is `*`.
   Annotations the surface does not write (a lambda's parameter type, what a use of
   a function instantiates its variables with) are dropped: the compiler infers them.
 -/
-import EffectCore.Interfaces
+import EffectCore.Data
 namespace EffectCore.Surface
 open EffectCore
 
@@ -27,42 +32,87 @@ def patS : Pat → String
   | .pre [] => ""
   | .pre t => " " ++ quote (t ++ ['*'])
 
-def atoms (r : Row) : List String :=
+/-- The name of the authority variable where a type is written: a function's is its
+    binder `x0`, a data type's its parameter `p0`. -/
+def avar (inData : Bool) : String := if inData then "p0" else "x0"
+
+def atoms (inData : Bool) (r : Row) : List String :=
   (prune r.fr.lits).map (fun p => "Store" ++ patS p) ++
-    (if r.fr.vars.isEmpty then [] else ["Store x0"]) ++
+    (if r.fr.vars.isEmpty then [] else ["Store " ++ avar inData]) ++
     (if r.out then ["Stdout"] else [])
 
 /-- A row with the space that follows it, or nothing for the empty row. -/
-def rowS (r : Row) : String :=
-  let body := ", ".intercalate (atoms r)
+def rowS (inData : Bool) (r : Row) : String :=
+  let body := ", ".intercalate (atoms inData r)
   if r.tail.isEmpty then (if body.isEmpty then "" else "<" ++ body ++ "> ")
   else if body.isEmpty then "<e0> "
   else "<" ++ body ++ " | e0> "
 
-def strS (q : ATm) : String :=
-  if !q.vars.isEmpty then "String @?"
+/-- A row as an argument of a data type: the empty one is written too. -/
+def rowArgS (inData : Bool) (r : Row) : String :=
+  let body := ", ".intercalate (atoms inData r)
+  if r.tail.isEmpty then "<" ++ body ++ ">"
+  else if body.isEmpty then "<e0>"
+  else "<" ++ body ++ " | e0>"
+
+/-- An authority as an argument of a data type: the variable, or one pattern. -/
+def authArgS (inData : Bool) (q : ATm) : String :=
+  if !q.vars.isEmpty then (if q.lits.isEmpty then avar inData else "?")
+  else match prune q.lits with
+    -- The whole domain is `*`: the text `"*"` is a pattern, which the compiler
+    -- sets below it.
+    | [.pre []] => "*"
+    | [.exact t] => quote t
+    | [.pre t] => quote (t ++ ['*'])
+    | _ => "?"
+
+def strS (inData : Bool) (q : ATm) : String :=
+  if !q.vars.isEmpty then (if inData && q.lits.isEmpty then "String @p0" else "String @?")
   else match prune q.lits with
     | [.pre []] => "String"
     | [p] => "String @Store" ++ patS p
     | _ => "String @?"
 
-def tyS (paren : Bool) : Ty → String
+mutual
+partial def tyV (inData : Bool) (paren : Bool) : Ty → String
   | .unit => "Unit"
-  | .str q => strS q
+  | .str q => strS inData q
   | .arr a r b =>
-    let t := tyS true a ++ " -> " ++ rowS r ++ tyS false b
+    let t := tyV inData true a ++ " -> " ++ rowS inData r ++ tyV inData false b
     if paren then "(" ++ t ++ ")" else t
   | .tvar k => "a" ++ toString k
+  | t =>
+    match t.dataArgs with
+    | some (d, as, rs, ts) =>
+      "D" ++ toString d ++ String.join (as.map fun q => " " ++ authArgS inData q) ++
+        String.join (rs.map fun r => " " ++ rowArgS inData r) ++
+        String.join (ts.map fun a => " " ++ argS inData a)
+    | none => "?"
 
+/-- A type as an argument: in parentheses unless it is one word. -/
+partial def argS (inData : Bool) (t : Ty) : String :=
+  let x := tyV inData true t
+  match t with
+  | .str _ => if x = "String" then x else "(" ++ x ++ ")"
+  | .tapp .. => "(" ++ x ++ ")"
+  | .data _ as rs => if as.isEmpty && rs.isEmpty then x else "(" ++ x ++ ")"
+  | _ => x
+end
+
+def tyS (paren : Bool) (t : Ty) : String := tyV false paren t
+
+/-- A signature.  A function whose parameter is a text its row may name writes it
+    as a binder, `(x0 : String)`; any other function with an authority variable
+    names it `p0`, as a data type does. -/
 def sigS (name : String) (fd : FunDef) : String :=
-  let p := match fd.param, fd.bounds with
-    | .str (.var 0), [b] =>
-      (match prune b with
-       | [.pre []] => "(x0 : String)"
-       | [p] => "(x0 : String @Store" ++ patS p ++ ")"
-       | _ => "(x0 : String @?)")
-    | t, _ => tyS true t
-  name ++ " : " ++ p ++ " -> " ++ rowS fd.row ++ tyS false fd.res
+  match fd.param, fd.bounds with
+  | .str (.var 0), [b] =>
+    let p := match prune b with
+      | [.pre []] => "(x0 : String)"
+      | [p] => "(x0 : String @Store" ++ patS p ++ ")"
+      | _ => "(x0 : String @?)"
+    name ++ " : " ++ p ++ " -> " ++ rowS false fd.row ++ tyS false fd.res
+  | t, _ => name ++ " : " ++ tyV true true t ++ " -> " ++ rowS true fd.row ++ tyV true false fd.res
 
 /-- The name of the variable `i` binders up, with `d` binders in scope. -/
 def var (d i : Nat) : String := "x" ++ toString (d - 1 - i)
@@ -161,6 +211,8 @@ def prelude : String :=
 /-- What a program declares. -/
 inductive Decl where
   | fn (name : String) (fd : FunDef)
+  /-- The data type `d`, with the function that takes its values apart. -/
+  | data (d : Nat) (dd : DataDef)
   /-- The interface `k`. -/
   | iface (k : Nat) (I : Iface)
   /-- An impl of the interface `k` at a head, as the function it defines. -/
@@ -169,8 +221,19 @@ inductive Decl where
       body is a lambda: the rest is what the source writes after the context. -/
   | given (name : String) (k : Nat) (fd : FunDef)
 
+/-- A data type, and the function that takes a value of it apart. -/
+def dataS (d : Nat) (dd : DataDef) : String :=
+  let D := "D" ++ toString d
+  let ps := (if dd.auths = 0 then "" else " (p0 : Authority Store)") ++
+    (if dd.rows = 0 then "" else " (e0 : Effect)") ++
+    String.join ((List.range dd.types).map fun k => " a" ++ toString k)
+  "data " ++ D ++ ps ++ " = Mk" ++ D ++ " " ++ argS true dd.field ++ "\n\n" ++
+    "un" ++ D ++ " : " ++ tyV true true (dd.self d) ++ " -> " ++ tyV true false dd.field ++ "\n" ++
+    "un" ++ D ++ " (Mk" ++ D ++ " x1) = x1\n"
+
 def declS (N : Names) : Decl → String
   | .fn name fd => sigS name fd ++ "\n" ++ bodyS N 0 1 name fd.body ++ "\n"
+  | .data d dd => dataS d dd
   | .iface k I =>
     "interface K" ++ toString k ++ " a0 where\n  m" ++ toString k ++ " : " ++ tyS false I.ty ++ "\n"
   | .impl k head fd =>

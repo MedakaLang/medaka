@@ -1,0 +1,7 @@
+-- The control of MedakaLang/medaka#3502: the text is read as the constructor holds it.
+data Handle (p : Authority FileRead) = Handle (String @p)
+
+export
+readAny : String -> <FileRead "/etc"> Result String String
+readAny x = match Handle "/etc"
+  Handle p => readFile p

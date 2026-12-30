@@ -4,6 +4,7 @@ import EffectCore.Typing
 import EffectCore.Sem
 import EffectCore.Soundness
 import EffectCore.Interfaces
+import EffectCore.Data
 import EffectCore.Examples
 import EffectCore.Frames.Lang
 import EffectCore.Frames.Sound

@@ -12,7 +12,11 @@
 # Fails when
 #   * the compiler accepts a case whose run leaves its declared row (a hole);
 #   * the compiler accepts a case the model refuses (either a hole on a path no
-#     run took, or the model is coarser than the compiler there: read the case);
+#     run took, or the model is coarser than the compiler there: read the case),
+#     unless the model refuses only inside local functions nothing uses that
+#     name a method (the generator marks the case `:unused`): the compiler
+#     settles the instance of a method named there at a use of the local
+#     function, and no run enters it;
 #   * a case went wrong in the tool itself: a run of the model got stuck, a
 #     driver ran otherwise on the terms the checker was given than on the
 #     bodies printed, the run that cuts long texts and stops at a limit
@@ -23,12 +27,18 @@
 #     diagnostic (a crash looks like that);
 #   * the run could not have found a hole: more than 1 case in 200 is refused
 #     with a diagnostic outside the effect rules (a code other than
-#     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
-#     cases the model accepts, fewer than 1 case in 10 has a run that leaves
-#     its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4
-#     has a narrowed signature, fewer than 1 in 4 has an interface, fewer
-#     than 1 in 20 a function under a context or fewer than 1 in 25 one that
-#     uses the method of its context, or in more than 1 case in 100 the model
+#     T-AUTHORITY, T-AUTHORITY-INDEX-MISMATCH and T-EFFECT-*), the compiler
+#     accepts fewer than half of the cases the model accepts, fewer than 1
+#     case in 10 has a run that leaves its row by a read or fewer than 1 in
+#     50 by a print, fewer than 1 in 4 has a changed signature, fewer than 1
+#     in 4 has an interface, fewer than 1 in 20 a function under a context,
+#     fewer than 1 in 25 one that uses the method of its context, fewer than
+#     1 in 4 a data type that a function of the case uses or fewer than 1 in
+#     5 one that a signature names, fewer than 1 in 8 a driver that takes a
+#     result of a data type apart and applies or reads what it held, fewer
+#     than 1 in 100 a signature changed
+#     at a row in a type argument of a data type, or in more than 1 case in
+#     100 the model
 #     accepts every function and refuses a driver (a driver that does not
 #     keep what the signatures say looks like that). (These are judged from
 #     200 cases up.)
@@ -184,7 +194,8 @@ while [ "$i" -lt "$k" ]; do
   i=$((i + 1))
 done | awk -F '\t' '{
   n = split($9, c, ","); kind = "own"
-  for (i = 1; i <= n; i++) if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] !~ /^T-EFFECT-/) kind = "other"
+  for (i = 1; i <= n; i++)
+    if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] != "T-AUTHORITY-INDEX-MISMATCH" && c[i] !~ /^T-EFFECT-/) kind = "other"
   print $0 "\t" kind
 }' > "$WORK/joined.tsv"
 total="$(grep -c . "$WORK/joined.tsv" || true)"
@@ -214,8 +225,10 @@ escaping="$(count '$5 == "escapes"')"
 esc_read="$(count '$6 ~ /\/read/')"
 esc_print="$(count '$6 ~ /\/print/')"
 narrowed="$(count '$4 != "-"')"
+arg_changed="$(count '$4 ~ /\.arg$/')"
 holes="$(count '$5 == "escapes" && $8 == "accept"')"
-suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept"')"
+suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/')"
+unused="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unused$/')"
 coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
 other="$(count '$10 == "other"')"
 model_accepts="$(count '$2 == "accept"')"
@@ -237,12 +250,20 @@ ucount() { awk -F '\t' "$1 { n++ } END { print n + 0 }" "$WORK/units.tsv"; }
 with_iface="$(ucount '$2 > 0')"
 with_context="$(ucount '$3 > 0')"
 context_used="$(ucount '$4 > 0')"
+with_data="$(ucount '$5 > 0')"
+data_used="$(ucount '$5 > 0 && $6 > 0')"
+data_signed="$(ucount '$5 > 0 && $7 > 0')"
+data_apart="$(ucount '$5 > 0 && $8 > 0')"
+# The cases with a data type among those the model accepts and the compiler
+# refuses: the compiler takes an authority or a row argument of a data type as
+# invariant, and the model lets it vary as the field does.
+coarse_data="$(awk -F '\t' 'NR == FNR { if ($5 > 0) d[$1] = 1; next } $2 == "accept" && $8 == "refuse" && $10 == "own" && d[$1] { n++ } END { print n + 0 }' "$WORK/units.tsv" "$WORK/joined.tsv")"
 impl_first="$(count '$2 == "refuse" && $3 ~ /^i/')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
 echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $impl_first the model refuses an impl first; in $driver_first it refuses a driver and no function)"
-echo "  model accepts, compiler refuses      $coarse  (reported, not a failure)"
+echo "  model accepts, compiler refuses      $coarse  (reported, not a failure; $coarse_data of them have a data type)"
 if [ "$coarse" -gt 0 ]; then
   awk -F '\t' '$2 == "accept" && $8 == "refuse" && $10 == "own" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
 fi
@@ -252,6 +273,7 @@ if [ "$other" -gt 0 ]; then
 fi
 echo "  compiler accepts, a run leaves the row  $holes"
 echo "  compiler accepts, model refuses         $suspects"
+echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
 
 fail=0
 if [ "$holes" -gt 0 ]; then
@@ -261,7 +283,7 @@ if [ "$holes" -gt 0 ]; then
 fi
 if [ "$suspects" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $suspects case(s) the model refuses. Each is a hole on a path no run took, or a place where the model is coarser than the compiler."
-  show '$2 == "refuse" && $5 == "inside" && $8 == "accept"'
+  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/'
   fail=1
 fi
 if [ "$unsound_model" -gt 0 ]; then
@@ -294,7 +316,19 @@ if [ "$COUNT" -ge 200 ]; then
     fail=1
   fi
   if [ $((narrowed * 4)) -lt "$COUNT" ]; then
-    echo "formal_agreement: FAIL: $narrowed of $COUNT cases have a narrowed signature, fewer than 1 in 4: the generator no longer makes signatures lie."
+    echo "formal_agreement: FAIL: $narrowed of $COUNT cases have a changed signature, fewer than 1 in 4: the generator no longer makes signatures lie."
+    fail=1
+  fi
+  if [ $((arg_changed * 100)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: $arg_changed of $COUNT cases have a signature changed at a row in a type argument of a data type, fewer than 1 in 100: the run says nothing of how a data type varies in a type parameter."
+    fail=1
+  fi
+  if [ $((data_apart * 8)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: in $data_apart of $COUNT cases a driver takes a result of a data type apart and applies or reads what it held, fewer than 1 in 8: a row written as an argument of a returned data type is one no run is held to."
+    fail=1
+  fi
+  if [ $((data_used * 4)) -lt "$COUNT" ] || [ $((data_signed * 5)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $with_data have a data type, in $data_used a function uses one (fewer than 1 in 4 fails) and in $data_signed a signature names one (fewer than 1 in 5 fails): the generator no longer makes them, so the run says nothing of the rules for data types."
     fail=1
   fi
   if [ $((with_iface * 4)) -lt "$COUNT" ] || [ $((with_context * 20)) -lt "$COUNT" ] || [ $((context_used * 25)) -lt "$COUNT" ]; then
