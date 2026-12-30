@@ -2079,11 +2079,11 @@ jobs:
   # or refuses its control. `test/formal_effect_core.sh` is the whole check; this
   # job only gives it the toolchain, which no other job has.
   #
-  # NOT a required context: adding one is a ruleset edit, a separate step. It is
-  # written as a required job must be all the same, so that step needs no change
-  # here: no job-level `if:` that can skip it, every step guarded, and each guard
-  # led by `needs.detect.result != 'success'` so that a failed `detect` runs the
-  # build instead of reporting green on nothing.
+  # A required context (ruleset 18885875), and written as a required job must
+  # be: no job-level `if:` that can skip it, every step
+  # guarded, and each guard led by `needs.detect.result != 'success'` so that a
+  # failed `detect` runs the build instead of reporting green on nothing.
+  # `test/diff_compiler_ci_guard_failsafe.sh` holds it to that shape.
   #
   # The toolchain is not cached. It is about 3 GB unpacked and this job runs only
   # where `formal_touched` says the diff reaches it (and on the daily full run).
