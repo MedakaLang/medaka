@@ -74,7 +74,7 @@ import string.{
   sliceClamped,
   toChars,
 }
-import char.{isDigit}
+import char.{isDigit, toDigit}
 import u8 as U8
 
 -- # Types
@@ -376,43 +376,38 @@ skip2 st v =
 
 -- Leading (?ims) groups, read before parsing because the flags they set are
 -- fixed for the whole pattern.  Returns the offset the pattern proper starts
--- at plus the three flags.
-scanFlags : Array Char -> Int -> Bool -> Bool -> Bool -> (Int, Bool, Bool, Bool)
-scanFlags cs i fold multi dotAll =
+-- at plus the flags.
+data Flags = Flags { fold : Bool, multi : Bool, dotAll : Bool }
+
+scanFlags : Array Char -> Int -> Flags -> (Int, Flags)
+scanFlags cs i flags =
   if i + 2 < arrayLength cs
     && arrayGetUnsafe i cs == '('
     && arrayGetUnsafe (i + 1) cs == '?'
     && isFlagChar
-      (arrayGetUnsafe
-        (i + 2)
-        cs) then match scanFlagChars cs (i + 2) fold multi dotAll
-    None => (i, fold, multi, dotAll)
-    Some (j, f2, m2, s2) => scanFlags cs j f2 m2 s2
+      (arrayGetUnsafe (i + 2) cs) then match scanFlagChars cs (i + 2) flags
+    None => (i, flags)
+    Some (j, more) => scanFlags cs j more
   else
-    (i, fold, multi, dotAll)
+    (i, flags)
 
 isFlagChar : Char -> Bool
 isFlagChar c = c == 'i' || c == 'm' || c == 's'
 
-scanFlagChars : Array Char ->
-  Int ->
-  Bool ->
-  Bool ->
-  Bool ->
-  Option (Int, Bool, Bool, Bool)
-scanFlagChars cs k fold multi dotAll =
+scanFlagChars : Array Char -> Int -> Flags -> Option (Int, Flags)
+scanFlagChars cs k flags =
   if k >= arrayLength cs then
     None
   else
     let c = arrayGetUnsafe k cs
     if c == 'i' then
-      scanFlagChars cs (k + 1) True multi dotAll
+      scanFlagChars cs (k + 1) Flags { flags | fold = True }
     else if c == 'm' then
-      scanFlagChars cs (k + 1) fold True dotAll
+      scanFlagChars cs (k + 1) Flags { flags | multi = True }
     else if c == 's' then
-      scanFlagChars cs (k + 1) fold multi True
+      scanFlagChars cs (k + 1) Flags { flags | dotAll = True }
     else if c == ')' then
-      Some (k + 1, fold, multi, dotAll)
+      Some (k + 1, flags)
     else
       None
 
@@ -717,25 +712,13 @@ hexGo st n acc =
     None =>
       failAt st "incomplete hexadecimal escape"
       None
-    Some c => match hexValue c
+    Some c => match toDigit c
       None =>
         failAt st "incomplete hexadecimal escape"
         None
       Some v =>
         advance st
         hexGo st (n - 1) (acc * 16 + v)
-
-hexValue : Char -> Option Int
-hexValue c =
-  let n = charCode c
-  if n >= 48 && n <= 57 then
-    Some (n - 48)
-  else if n >= 97 && n <= 102 then
-    Some (n - 87)
-  else if n >= 65 && n <= 70 then
-    Some (n - 55)
-  else
-    None
 
 -- `\u{HEX}`, and `\x{HEX}` as RE2 spells it; [letter] names the escape in
 -- the messages.
@@ -770,7 +753,7 @@ braceHexGo st letter = go
         None =>
           failAt st "\\\{letter}{ is missing its closing brace"
           None
-        Some c => match hexValue c
+        Some c => match toDigit c
           None =>
             failAt st "\\\{letter}{ is missing its closing brace"
             None
@@ -1233,22 +1216,17 @@ flagSet rs negated flags =
 codesOf : String -> Array Char
 codesOf s = toChars s
 
+-- Whether a match may be any span of the subject, or must be all of it.
+data Anchoring = Anywhere | Whole deriving (Eq)
+
 searchFrom : Regex ->
   Array Char ->
   Int ->
-  Bool ->
-  Bool ->
+  Anchoring ->
   Ref Int ->
   Option (Array Int)
-searchFrom re codes startAt anchorStart anchorEnd steps =
-  searchWindow
-    re
-    codes
-    (0, arrayLength codes)
-    startAt
-    anchorStart
-    anchorEnd
-    steps
+searchFrom re codes startAt anchoring steps =
+  searchWindow re codes (0, arrayLength codes) startAt anchoring steps
 
 -- `^`, `$` and `\b` mean the ends of the WINDOW, not of the buffer, so a
 -- slice grades the same as that slice standing alone.
@@ -1256,15 +1234,14 @@ searchWindow : Regex ->
   Array Char ->
   (Int, Int) ->
   Int ->
-  Bool ->
-  Bool ->
+  Anchoring ->
   Ref Int ->
   Option (Array Int)
-searchWindow re codes window startAt anchorStart anchorEnd steps =
+searchWindow re codes window startAt anchoring steps =
   vmSearch
-    (newVm re codes window anchorEnd steps)
+    (newVm re codes window (anchoring == Whole) steps)
     startAt
-    (anchorStart || startsAtBol re)
+    (anchoring == Whole || startsAtBol re)
 
 newVm : Regex -> Array Char -> (Int, Int) -> Bool -> Ref Int -> Vm
 newVm re codes (lo, hi) anchorEnd steps =
@@ -1432,7 +1409,7 @@ atOffsets offsets slots = arrayMakeWith (arrayLength slots) (i =>
 findSteps : Regex -> String -> Int
 findSteps re s =
   let steps = Ref 0
-  match searchFrom re (codesOf s) 0 False False steps
+  match searchFrom re (codesOf s) 0 Anywhere steps
     -- Only the count threaded through `steps` matters, found or not.
     None => !steps
     Some _ => !steps
@@ -1487,14 +1464,12 @@ lacksRequiredBytes re bytes start end = lacksFrom start re.requiredBytes
       None => True
       Some at => lacksFrom (at + B.length lit) rest
 
-matchOnce : Regex -> String -> Int -> Bool -> Bool -> Option Match
-matchOnce re s startAt anchorStart anchorEnd =
+matchOnce : Regex -> String -> Int -> Anchoring -> Option Match
+matchOnce re s startAt anchoring =
   if lacksRequired re s then
     None
   else
-    map
-      (mkMatch re s)
-      (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
+    map (mkMatch re s) (searchFrom re (codesOf s) startAt anchoring (Ref 0))
 
 -- # Compiling a pattern
 
@@ -1508,7 +1483,8 @@ export
 compile : String -> Result RegexError Regex
 compile pattern =
   let cs = toChars pattern
-  let (start, fold, multi, dotAll) = scanFlags cs 0 False False False
+  let noFlags = Flags { fold = False, multi = False, dotAll = False }
+  let (start, Flags { fold, multi, dotAll }) = scanFlags cs 0 noFlags
   let st = PState {
     pat = cs,
     pos = Ref start,
@@ -1662,7 +1638,7 @@ export
 isMatch : Regex -> String -> Bool
 isMatch re s =
   not (lacksRequired re s)
-    && isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
+    && isSome (searchFrom re (codesOf s) 0 Anywhere (Ref 0))
 
 {- | Whether the pattern matches the whole subject.
 
@@ -1676,8 +1652,7 @@ isMatch re s =
 export
 isFullMatch : Regex -> String -> Bool
 isFullMatch re s =
-  not (lacksRequired re s)
-    && isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
+  not (lacksRequired re s) && isSome (searchFrom re (codesOf s) 0 Whole (Ref 0))
 
 {- | The leftmost match, or `None` when the pattern does not match.
 
@@ -1687,7 +1662,7 @@ isFullMatch re s =
    None -}
 export
 find : Regex -> String -> Option Match
-find re s = matchOnce re s 0 False False
+find re s = matchOnce re s 0 Anywhere
 
 -- Leftmost-first, not leftmost-longest: the alternation's order decides.
 -- > map (m => (m : Match).text) (find (compileOrPanic "a|ab") "ab")
@@ -1754,7 +1729,7 @@ searchGrowing re s n lo skip w0 = go w0
    None -}
 export
 fullMatch : Regex -> String -> Option Match
-fullMatch re s = matchOnce re s 0 True True
+fullMatch re s = matchOnce re s 0 Whole
 
 {- | Every match, left to right, none of them overlapping.
 
@@ -1837,7 +1812,7 @@ isFullMatchBytes start end re bytes =
   else
     let (lo, hi) = clampWindow (B.length bytes) start end
     let (codes, _) = windowCodes bytes lo hi hi
-    isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
+    isSome (searchWindow re codes (0, arrayLength codes) 0 Whole (Ref 0))
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
