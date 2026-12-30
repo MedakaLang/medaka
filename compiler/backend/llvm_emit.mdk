@@ -109,6 +109,13 @@ import backend.float_reads.{FloatReads, floatReads}
 import backend.global_plan.{ModuleInit, initialisedModules}
 import backend.impl_groups.{ImplClauseGroup}
 import backend.let_group_uses.{closureUses}
+import backend.llvm_emit_boxes.{
+  untagInt, tagInt, ensureFloatDot, boxFloat, u64CellTag, i64CellTag, boxU64,
+  boxI64, boxW64, w64LTy, unboxU64, unboxFloat, tagW32, boxesHandedOn,
+  loadBoxSlot, rawOfWord, wordOfRaw, tagU32, tagI32, untagU32, u32Const,
+  copyDouble, openBoxSlot, boxSlot, floatBox, unpackFloat, packFloat,
+  emitRawWordRet, emitJoinedRet
+}
 import backend.llvm_emit_calls.{
   wordProto, directCallWith, checkedDirectCall, directCall, wordCall, rtLine,
   i64Ops, symRef, sourceCallModifier, closureCall, nativeIndirectCall,
@@ -675,122 +682,6 @@ runtimeCtorsOfType ty =
       else
         [])
     [RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering]
-
--- ── tag / box helpers (the value-representation, made concrete) ──────────────
--- untag an immediate int word -> raw i64 (arithmetic shift, preserves sign).
-untagInt : Emit -> String -> String
-untagInt e v =
-  let r = freshReg e
-  emit e "  \{r} = ashr i64 \{v}, 1"
-  r
-
--- tag a raw i64 -> immediate int word ((x << 1) | 1).
-tagInt : Emit -> String -> String
-tagInt e v =
-  let s = freshReg e
-  emit e "  \{s} = shl i64 \{v}, 1"
-  let r = freshReg e
-  emit e "  \{r} = or i64 \{s}, 1"
-  r
-
--- Normalise a float lexeme so it always contains a decimal point in the mantissa,
--- which LLVM requires to distinguish a floating-point constant from an integer.
--- Examples: "1e-05" → "1.0e-05", "1e+12" → "1.0e+12", "100" → "100.0".
--- Lexemes that already contain "." are returned unchanged.
--- Special values "nan", "inf", "-inf" are returned unchanged (adding ".0" would
--- corrupt them — LLVM accepts these bare).
-ensureFloatDot : String -> String
-ensureFloatDot s =
-  if startsWith "nan" s || startsWith "inf" s || startsWith "-inf" s then
-    s
-  else match stringIndexOf "." s
-    Some _ => s
-    None => match stringIndexOf "e" s
-      Some i =>
-        "\{stringSlice 0 i s}.0e\{stringSlice (i + 1) (stringLength s) s}"
-      None => match stringIndexOf "E" s
-        Some i =>
-          "\{stringSlice 0 i s}.0E\{stringSlice (i + 1) (stringLength s) s}"
-        None => s ++ ".0"
-
--- box a double -> a heap cell {i64 header, double}; word = pointer-as-i64.
--- The cell is POINTER-FREE (tag + raw double), so allocate it atomic — Boehm
--- never scans its 8 payload bytes for pointers during mark (sound; no false
--- retention from float bit patterns).
-boxFloat : Emit -> String -> String
-boxFloat e d =
-  let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc_atomic" (i64Ops ["16"]))
-  emit e ("  store i64 2, ptr " ++ p)
-  let dp = freshReg e
-  emit e "  \{dp} = getelementptr i8, ptr \{p}, i64 8"
-  emit e "  store double \{d}, ptr \{dp}"
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  w
-
--- The header of a boxed `U64` cell, `{ i64 header, i64 payload }` in Float's cell
--- shape: reserved type-id 5 (`reservedTypeBase` below), which no constructor tag
--- reaches.  runtime/medaka_rt.c spells the same word as MDK_U64_TAG and pins it to
--- `MDK_TAG(5, 0)` with a _Static_assert.
-u64CellTag : Int
-u64CellTag = (reservedTypeBase + 5) * ctorTagShift
-
--- The header of a boxed `I64` cell: U64's shape and payload under reserved
--- type-id 6.  runtime/medaka_rt.c spells the same word as MDK_I64_TAG and pins
--- it to `MDK_TAG(6, 0)`.
-i64CellTag : Int
-i64CellTag = (reservedTypeBase + 6) * ctorTagShift
-
--- box a raw 64-bit payload -> a U64 cell word.  Pointer-free, as boxFloat's is.
-boxU64 : Emit -> String -> String
-boxU64 e x = boxCell64 e u64CellTag x
-
--- box a raw 64-bit payload -> an I64 cell word.
-boxI64 : Emit -> String -> String
-boxI64 e x = boxCell64 e i64CellTag x
-
--- box a 64-bit payload under the U64 or I64 header, as `signed` says.
-boxW64 : Emit -> Bool -> String -> String
-boxW64 e signed x = if signed then boxI64 e x else boxU64 e x
-
--- the LTy of a U64 or I64 cell word.
-w64LTy : Bool -> LTy
-w64LTy signed = if signed then LTI64 else LTU64
-
-boxCell64 : Emit -> Int -> String -> String
-boxCell64 e tag x =
-  let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc_atomic" (i64Ops ["16"]))
-  emit e "  store i64 \{intToString tag}, ptr \{p}"
-  let xp = freshReg e
-  emit e "  \{xp} = getelementptr i8, ptr \{p}, i64 8"
-  emit e "  store i64 \{x}, ptr \{xp}"
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  w
-
--- unbox a U64 or I64 cell word -> its raw 64-bit payload.
-unboxU64 : Emit -> String -> String
-unboxU64 e v =
-  let p = freshReg e
-  emit e "  \{p} = inttoptr i64 \{v} to ptr"
-  let xp = freshReg e
-  emit e "  \{xp} = getelementptr i8, ptr \{p}, i64 8"
-  let x = freshReg e
-  emit e "  \{x} = load i64, ptr \{xp}"
-  x
-
--- unbox a float word -> the stored double.
-unboxFloat : Emit -> String -> String
-unboxFloat e v =
-  let p = freshReg e
-  emit e "  \{p} = inttoptr i64 \{v} to ptr"
-  let dp = freshReg e
-  emit e "  \{dp} = getelementptr i8, ptr \{p}, i64 8"
-  let d = freshReg e
-  emit e "  \{d} = load double, ptr \{dp}"
-  d
 
 -- ── expressions ─────────────────────────────────────────────────────────────
 emitExpr : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
@@ -1561,11 +1452,6 @@ emitU64RawApp e env ex (CVar f _, args)
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
 
--- an `i32` register of kind `k` -> its tagged word.
-tagW32 : Emit -> RawKind -> String -> String
-tagW32 e RawI32 r = tagI32 e r
-tagW32 e _ r = tagU32 e r
-
 rawWorkerRet : RawWorker -> RawKind
 rawWorkerRet (RawWorker _ _ r) = r
 
@@ -1633,24 +1519,6 @@ emitRawArgs e env last kinds0 args0 = map ((ty, op) => if ty == "slot" then ("i6
       (rawKindTy k, op) :: go ks rest
     go _ _ = []
 
--- the locals that keep their box and stand in a position that takes one.
-boxesHandedOn : OrdMap (String, LTy) ->
-  List RawKind ->
-  List CExpr ->
-  List String
-boxesHandedOn env kinds args = flatMap handed (zip kinds args)
-  where
-    handed (RawF64B, CVar x _) = match omLookup x env
-      Some (_, LTFloatS) => [x]
-      _ => []
-    handed _ = []
-
-loadBoxSlot : Emit -> String -> String
-loadBoxSlot e reg =
-  let w = freshReg e
-  emit e "  \{w} = load i64, ptr \{boxSlot reg}"
-  w
-
 -- the worker of `f` whose result is an `i32` (a U32 or an I32).
 rawWorkerReturning32 : Emit -> String -> Int -> Option (String, RawWorker)
 rawWorkerReturning32 e f n = do
@@ -1714,26 +1582,6 @@ emitRawBlock e env0 k xs0 = go env0 xs0
       _ => go (emitBlockLead e env s rest) rest
     go _ [] = rawOfWord e k (fst (gapE e "empty block"))
 
--- a word as a value of kind `k`: a U64 cell's payload, a U32 word's `i32`.
-rawOfWord : Emit -> RawKind -> String -> String
-rawOfWord e RawU64 w = unboxU64 e w
-rawOfWord e RawU32 w = untagU32 e w
-rawOfWord e RawI32 w = untagU32 e w
-rawOfWord e RawF64 w = unboxFloat e w
-rawOfWord e RawF64B w = packFloat e (unboxFloat e w, w)
-rawOfWord _ RawWord w = w
-
--- a value of kind `k` as a word: rawOfWord's inverse.
-wordOfRaw : Emit -> RawKind -> String -> String
-wordOfRaw e RawU64 r = boxU64 e r
-wordOfRaw e RawU32 r = tagU32 e r
-wordOfRaw e RawI32 r = tagI32 e r
-wordOfRaw e RawF64 r = boxFloat e r
-wordOfRaw e RawF64B r =
-  let (d, w) = unpackFloat e r
-  floatBox e d w
-wordOfRaw _ RawWord r = r
-
 -- `a` as a value of kind `k`.
 emitRawAs : Emit -> OrdMap (String, LTy) -> RawKind -> CExpr -> String
 emitRawAs e env RawU64 a = emitU64Raw e env a
@@ -1793,53 +1641,6 @@ staticIsU64 e env ex0 = go ex0
         else
           isSome (rawWorkerReturning e f (lengthS args) RawU64)
       _ => False
-
--- ── U32 as native i32 (N5) ──────────────────────────────────────────────────
--- A `U32` is Int's tagged word at every boundary (argument, result, array
--- slot, capture).  Inside an expression it is an `i32`: `emitU32Raw` computes a
--- U32-valued expression on `i32` registers, so `+ - *` wrap modulo 2^32 by
--- themselves and need no mask, and the word is untagged and truncated once at a
--- leaf and zero-extended and retagged once at the root (`tagU32`).  A `let`
--- keeps the `i32` (LTU32U).  The `u32` module's operations are Medaka over the
--- kernels (`u32Truncate`, `u32ToInt` and the `int`-prefixed bit primitives), so
--- a small `U32`-returning function is unfolded by the Core pass
--- (`inline-small-calls`) and its body computes on the `i32`s too; a rotate by a
--- constant amount reaches LLVM as the `shl`/`lshr`/`or` it turns into one rotate.
--- An `I32` is computed on the same `i32` registers: the bits of `+ - *` and of
--- every leaf are the same, and the sign shows only in `/` and `%` (read from each
--- node's own stamp) and where a value is retagged (`tagI32`).
-
--- an `i32` U32 register -> its tagged word.
-tagU32 : Emit -> String -> String
-tagU32 e r =
-  let z = freshReg e
-  emit e "  \{z} = zext i32 \{r} to i64"
-  tagInt e z
-
--- an `i32` I32 register -> its tagged word.
-tagI32 : Emit -> String -> String
-tagI32 e r =
-  let z = freshReg e
-  emit e "  \{z} = sext i32 \{r} to i64"
-  tagInt e z
-
--- a tagged U32 or I32 word -> its `i32`.  The payload is in `0 .. 2^32 - 1` or
--- in `-2^31 .. 2^31 - 1`, so the truncation keeps all of it.
-untagU32 : Emit -> String -> String
-untagU32 e w =
-  let u = freshReg e
-  emit e "  \{u} = lshr i64 \{w}, 1"
-  let t = freshReg e
-  emit e "  \{t} = trunc i64 \{u} to i32"
-  t
-
--- An Int literal as an `i32` constant: the value is in `0 .. 2^32 - 1`
--- wherever a U32 is expected and in `-2^31 .. 2^31 - 1` wherever an I32 is,
--- spelled in `i32`'s signed range.
-u32Const : Int -> String
-u32Const n =
-  let m = bitAnd n 4294967295
-  intToString (if m >= 2147483648 then m - 4294967296 else m)
 
 -- The `i32` of a U32- or I32-valued expression.
 emitU32Raw : Emit -> OrdMap (String, LTy) -> CExpr -> String
@@ -1942,68 +1743,6 @@ bindFloat e env x ex scope =
 -- many `let`s searches from each of them.
 floatLetBudget : Int
 floatLetBudget = 400
-
--- a register that holds the constant [d].
-copyDouble : Emit -> String -> String
-copyDouble e d =
-  let r = freshReg e
-  emit e "  \{r} = bitcast double \{d} to double"
-  r
-
--- Open the slot that keeps the box of the `double` in [reg], holding the box word
--- [w] ("0" for none), and give the type of a local in it.
-openBoxSlot : Emit -> String -> String -> LTy
-openBoxSlot e reg w =
-  emitEntryAlloca e "  \{boxSlot reg} = alloca i64"
-  emit e "  store i64 \{w}, ptr \{boxSlot reg}"
-  LTFloatS
-
-boxSlot : String -> String
-boxSlot reg = reg ++ ".box"
-
--- The box of the `double` [d]: the word [w], or a new one when [w] is 0.
-floatBox : Emit -> String -> String -> String
-floatBox e d w =
-  let sym = LN.llvmName LN.LFloatBox
-  if not (omHasKey sym !e.sharedCallHelpers) then
-    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
-    withProgramScope e (_ => emitFloatBoxHelper e sym)
-  let r = freshReg e
-  let call = directCallWith e NoTailCall (Generated sym) "i64" [
-    ("double", d),
-    ("i64", w),
-  ]
-  emit e "  \{r} = \{call}"
-  r
-
-emitFloatBoxHelper : Emit -> String -> Unit
-emitFloatBoxHelper e sym =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  defineHeaderAs
-    e
-    "define internal"
-    LiftedDefine
-    sym
-    (FuncProto
-      TailCC
-      "i64"
-      [LlvmParam "double" "%d", LlvmParam "i64" "%box"]
-      " alwaysinline")
-  emit e "entry:"
-  emit e "  %none = icmp eq i64 %box, 0"
-  emit e "  br i1 %none, label %make, label %have"
-  emit e "have:"
-  emit e "  ret i64 %box"
-  emit e "make:"
-  let w = boxFloat e "%d"
-  emit e "  ret i64 \{w}"
-  closeDefine e
-  emit e ""
-  lamsRef e := (bufRef e).value ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
 
 -- The word bound to binder [bid], read at the binder's stamp where the word's
 -- own type is only `LTNum` (the result of a call to a polymorphic function).
@@ -3248,25 +2987,6 @@ emitFloatPair e env ex = match ex
     boxedPair () =
       let (w, _) = emitExpr e env ex
       (unboxFloat e w, w)
-
--- the `{ double, i64 }` a Float result travels as (RawF64B), taken apart and put
--- together.
-unpackFloat : Emit -> String -> (String, String)
-unpackFloat e r =
-  let d = freshReg e
-  emit e "  \{d} = extractvalue \{rawKindTy RawF64B} \{r}, 0"
-  let w = freshReg e
-  emit e "  \{w} = extractvalue \{rawKindTy RawF64B} \{r}, 1"
-  (d, w)
-
-packFloat : Emit -> (String, String) -> String
-packFloat e (d, w) =
-  let ty = rawKindTy RawF64B
-  let half = freshReg e
-  emit e "  \{half} = insertvalue \{ty} undef, double \{d}, 0"
-  let r = freshReg e
-  emit e "  \{r} = insertvalue \{ty} \{half}, i64 \{w}, 1"
-  r
 
 -- A call whose result is a double before it is a word, as `emitFloatPair`: the
 -- conversion `intToFloat`, a math function of the C runtime, a function whose
@@ -11321,10 +11041,6 @@ rawParamEnv e (x :: rest) tys (k :: ks) i =
   omInsert x (arg, lty) (rawParamEnv e rest tys2 ks (i + 1))
 rawParamEnv _ _ _ _ _ = omEmpty
 
--- return an already-emitted word in the worker's result kind.
-emitRawWordRet : Emit -> RawKind -> String -> Unit
-emitRawWordRet e k v = emit e "  ret \{rawKindTy k} \{rawOfWord e k v}"
-
 emitFnClause : Emit -> String -> List Pat -> CExpr -> Unit
 emitFnClause e name pats body =
   let ptys = match sigLookup e name
@@ -11491,15 +11207,6 @@ emitTailClauseTree e env self arity clauses site =
   let word = emitClauseResult e env arity clauses "" site
   emitJoinedRet e self word
   e.clauseReturn := saved
-
--- Return the word the arms of a tail `match` joined with.  Every arm of a define
--- with a raw result returns for itself, so nothing reaches its join.
-emitJoinedRet : Emit -> TailDefine -> String -> Unit
-emitJoinedRet e self word =
-  if isRawWord (tailDefineRet self) then
-    emit e ("  ret i64 " ++ word)
-  else
-    emit e "  unreachable"
 
 -- A leaf in the tail position of the define `self`.  An application the
 -- lowering flagged as the tail call (`isTailCall`) returns its result from the
