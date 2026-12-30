@@ -1,5 +1,5 @@
 # META
-source_lines=531
+source_lines=548
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -47,9 +47,12 @@ import async.{
   Async,
   Wait,
   liftIO,
+  onCancel,
   spawn,
   sleep,
   awaitAny,
+  attempt,
+  checkpoint,
   waitRead,
   waitWrite,
 }
@@ -80,9 +83,10 @@ within d =
   deferMap (deadline => Limit deadline CancelToken.never) (Deadline.after d)
 
 -- The error a limited operation must stop with now, cancellation first, or
--- `None` while it may go on.
+-- `None` while it may go on.  A cancelled task does not ask: its token may
+-- have been cancelled by a finalizer of the cancellation that ends it.
 stopped : Limit -> Async <Clock | e> (Option IoError)
-stopped limit = liftIO (_ => stoppedNow limit)
+stopped limit = attempt (_ => stoppedNow limit)
 
 stoppedNow : Limit -> <Clock> Option IoError
 stoppedNow (Limit deadline token) =
@@ -121,17 +125,22 @@ connect host port =
 startConnect : (host : String) ->
   Int ->
   Async <Net host | e> (Result String (Connection host))
-startConnect host port = liftIO (u => netConnectStart host port)
+startConnect host port = attempt (u => netConnectStart host port)
 
 connectStarted : Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
 connectStarted (Err e) = deferPure (Err (fromHostText e))
-connectStarted (Ok conn) = connectPending conn
+connectStarted (Ok conn) = onCancel (connectPending conn) (closeQuietly conn)
+
+-- Closes a socket nobody will hear the outcome for: the task that held it was
+-- cancelled.
+closeQuietly : Connection h -> Async <Net h | e> Unit
+closeQuietly conn = deferMap (_ => ()) (close conn)
 
 connectPending : Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectPending conn =
-  deferThen (liftIO (u => netConnectCheck conn)) (step => connectStep conn step)
+connectPending conn = deferThen (attempt (u => netConnectCheck conn)) (step =>
+  connectStep conn step)
 
 -- `Ok None` is a lookup or a handshake still in flight, which is why the check is asked
 -- again after every wake rather than trusted to mean readiness: a woken task
@@ -185,12 +194,13 @@ connectLimitedStarted : Limit ->
   Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
 connectLimitedStarted _ (Err e) = deferPure (Err (fromHostText e))
-connectLimitedStarted limit (Ok conn) = connectLimited limit conn
+connectLimitedStarted limit (Ok conn) =
+  onCancel (connectLimited limit conn) (closeQuietly conn)
 
 connectLimited : Limit ->
   Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectLimited limit conn = deferThen (liftIO (u =>
+connectLimited limit conn = deferThen (attempt (u =>
   netConnectCheck conn)) (step =>
   connectLimitedStep limit conn step)
 
@@ -209,7 +219,8 @@ connectLimitedStep _ conn (Err e) = abandonConnect conn (fromHostText e)
 -- The socket belongs to the wrapper until a `Connection` reaches the caller,
 -- so a give-up path that left it open would leak one descriptor per failed
 -- dial — a server that proxies would run out of them while every dial still
--- looked like an ordinary error.
+-- looked like an ordinary error.  A dial that is cancelled gives up the same
+-- way, in `connectStarted`.
 abandonConnect : Connection h ->
   IoError ->
   Async <Net h | e> (Result IoError (Connection h))
@@ -222,7 +233,7 @@ abandonConnect conn why = deferThen (close conn) (_ => deferPure (Err why))
 export
 accept : Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))
 accept lis =
-  deferThen (liftIO (u => tryAccept lis)) (step => acceptStep lis step)
+  deferThen (attempt (u => tryAccept lis)) (step => acceptStep lis step)
 
 tryAccept : Listener a -> <Net a> Result String (Option (Connection a))
 tryAccept lis = do
@@ -251,11 +262,11 @@ recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)
 
 -- One non-blocking attempt as an `Async` step, shared by `recv` and the
--- deadline-bearing loop below.
+-- deadline-bearing loop below.  A cancelled task does not make it.
 pendingRecv : Connection h ->
   Int ->
   Async <Net h | e> (Result String (Option Bytes))
-pendingRecv conn n = liftIO (u => tryRecv conn n)
+pendingRecv conn n = attempt (u => tryRecv conn n)
 
 tryRecv : Connection h -> Int -> <Net h> Result String (Option Bytes)
 tryRecv conn n = do
@@ -347,7 +358,7 @@ sendWindow : Connection h ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Int)
-sendWindow conn bb off end = deferThen (liftIO (u =>
+sendWindow conn bb off end = deferThen (attempt (u =>
   trySend conn bb off end)) (step =>
   sendStep conn bb off end step)
 
@@ -379,11 +390,13 @@ sendAll : Connection h ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendAll conn bytes =
-  sendFrom conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+  checkpoint (sendFrom conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
 
 -- The loop keeps an offset into the one block rather than slicing it, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
--- length, not its length squared.
+-- length, not its length squared.  Each chunk is an `attempt`: a socket that
+-- takes every chunk at once never parks the task, and a cancelled one would
+-- send the whole payload.
 sendFrom : Connection h ->
   ByteBlock ->
   Int ->
@@ -393,7 +406,7 @@ sendFrom conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    deferThen (liftIO (u => trySend conn bb off end)) (step =>
+    deferThen (attempt (u => trySend conn bb off end)) (step =>
       sendFromStep conn bb off end step)
 
 sendFromStep : Connection h ->
@@ -440,7 +453,8 @@ sendAllLimited : Limit ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendAllLimited limit conn bytes =
-  sendLimited limit conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+  checkpoint
+    (sendLimited limit conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
 
 -- The limit is checked before every attempt, so no round of work runs past
 -- it unobserved.
@@ -464,7 +478,7 @@ sendLimitedTry : Limit ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendLimitedTry limit conn bb off end = deferThen (liftIO (u =>
+sendLimitedTry limit conn bb off end = deferThen (attempt (u =>
   trySend conn bb off end)) (step =>
   sendLimitedStep limit conn bb off end step)
 
@@ -505,7 +519,8 @@ closeListener lis = liftIO (u => N.closeListener lis)
 {- | Accepts connections until `accept` fails, running `handle` on each in
    a task of its own and closing the connection when the handler finishes.
 
-   A failure in `handle` closes that connection and the loop continues. With
+   A failure in `handle` closes that connection and the loop continues, and
+   so does a handler that is cancelled. With
    too many files open to accept another connection, the loop waits a moment
    and tries again, while the running handlers close theirs. Any other failure
    in `accept`, including the listener being closed, ends the loop with the
@@ -531,11 +546,13 @@ serveStep lis handle (Err e) =
 handleThenClose : (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Connection a ->
   Async <Clock, Net a | e> Unit
-handleThenClose handle conn =
-  deferThen (handle conn) (_ => deferMap (_ => ()) (close conn))
+handleThenClose handle conn = deferThen (onCancel
+  (handle conn)
+  (closeQuietly conn)) (_ =>
+  closeQuietly conn)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "onCancel" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "attempt" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -554,7 +571,7 @@ handleThenClose handle conn =
 (DTypeSig false "within" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Limit"))))
 (DFunDef false "within" ((PVar "d")) (EApp (EApp (EVar "deferMap") (ELam ((PVar "deadline")) (EApp (EApp (EVar "Limit") (EVar "deadline")) (EVar "CancelToken.never")))) (EApp (EVar "Deadline.after") (EVar "d"))))
 (DTypeSig false "stopped" (TyFun (TyCon "Limit") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Option") (TyCon "IoError")))))
-(DFunDef false "stopped" ((PVar "limit")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "stoppedNow") (EVar "limit")))))
+(DFunDef false "stopped" ((PVar "limit")) (EApp (EVar "attempt") (ELam (PWild) (EApp (EVar "stoppedNow") (EVar "limit")))))
 (DTypeSig false "stoppedNow" (TyFun (TyCon "Limit") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyCon "IoError")))))
 (DFunDef false "stoppedNow" ((PCon "Limit" (PVar "deadline") (PVar "token"))) (EIf (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (EApp (EVar "Some") (EVar "cancelledError")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "timedOutError")) (EVar "None"))))
 (DTypeSig false "parkLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
@@ -565,12 +582,14 @@ handleThenClose handle conn =
 (DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "host"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
 (DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "deferMap") (EApp (EVar "about") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "startConnect") (EVar "host")) (EVar "port"))) (ELam ((PVar "started")) (EApp (EVar "connectStarted") (EVar "started"))))))
 (DTypeSig false "startConnect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "host"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "host")))))))
-(DFunDef false "startConnect" ((PVar "host") (PVar "port")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "netConnectStart") (EVar "host")) (EVar "port")))))
+(DFunDef false "startConnect" ((PVar "host") (PVar "port")) (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EVar "netConnectStart") (EVar "host")) (EVar "port")))))
 (DTypeSig false "connectStarted" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "h"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))
 (DFunDef false "connectStarted" ((PCon "Err" (PVar "e"))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
-(DFunDef false "connectStarted" ((PCon "Ok" (PVar "conn"))) (EApp (EVar "connectPending") (EVar "conn")))
+(DFunDef false "connectStarted" ((PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "onCancel") (EApp (EVar "connectPending") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn"))))
+(DTypeSig false "closeQuietly" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyCon "Unit"))))
+(DFunDef false "closeQuietly" ((PVar "conn")) (EApp (EApp (EVar "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))
 (DTypeSig false "connectPending" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))
-(DFunDef false "connectPending" ((PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "connectStep") (EVar "conn")) (EVar "step")))))
+(DFunDef false "connectPending" ((PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "connectStep") (EVar "conn")) (EVar "step")))))
 (DTypeSig false "connectStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Unit"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "connectStep" ((PVar "conn") (PCon "Ok" (PCon "None"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn")))))) (ELam (PWild) (EApp (EVar "connectPending") (EVar "conn")))))
 (DFunDef false "connectStep" ((PVar "conn") (PCon "Ok" (PCon "Some" PWild))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "conn"))))
@@ -583,9 +602,9 @@ handleThenClose handle conn =
 (DFunDef false "connectFrom" ((PVar "limit") (PVar "host") (PVar "port")) (EApp (EApp (EVar "deferMap") (EApp (EVar "about") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "startConnect") (EVar "host")) (EVar "port"))) (ELam ((PVar "started")) (EApp (EApp (EVar "connectLimitedStarted") (EVar "limit")) (EVar "started"))))))
 (DTypeSig false "connectLimitedStarted" (TyFun (TyCon "Limit") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "h"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "connectLimitedStarted" (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
-(DFunDef false "connectLimitedStarted" ((PVar "limit") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn")))
+(DFunDef false "connectLimitedStarted" ((PVar "limit") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "onCancel") (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn"))))
 (DTypeSig false "connectLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
-(DFunDef false "connectLimited" ((PVar "limit") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "connectLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "step")))))
+(DFunDef false "connectLimited" ((PVar "limit") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "connectLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "step")))))
 (DTypeSig false "connectLimitedStep" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Unit"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))))
 (DFunDef false "connectLimitedStep" ((PVar "limit") (PVar "conn") (PCon "Ok" (PCon "None"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "stopped") (EVar "limit"))) (ELam ((PVar "reason")) (EMatch (EVar "reason") (arm (PCon "Some" (PVar "err")) () (EApp (EApp (EVar "abandonConnect") (EVar "conn")) (EVar "err"))) (arm (PCon "None") () (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "parkLimited") (EVar "limit")) (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn"))))) (ELam (PWild) (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn")))))))))
 (DFunDef false "connectLimitedStep" (PWild (PVar "conn") (PCon "Ok" (PCon "Some" PWild))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "conn"))))
@@ -593,7 +612,7 @@ handleThenClose handle conn =
 (DTypeSig false "abandonConnect" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "IoError") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "abandonConnect" ((PVar "conn") (PVar "why")) (EApp (EApp (EVar "deferThen") (EApp (EVar "close") (EVar "conn"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "why"))))))
 (DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))))))
-(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "tryAccept") (EVar "lis"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "acceptStep") (EVar "lis")) (EVar "step")))))
+(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "tryAccept") (EVar "lis"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "acceptStep") (EVar "lis")) (EVar "step")))))
 (DTypeSig false "tryAccept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Connection") (TyVar "a")))))))
 (DFunDef false "tryAccept" ((PVar "lis")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblockListener") (EVar "lis")) (EVar "True"))) (ELam (PWild) (EMatch (EApp (EVar "netTryAccept") (EVar "lis")) (arm (PCon "Ok" (PCon "Some" (PVar "c"))) () (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "Some") (EVar "c")))) (EApp (EApp (EVar "netSetNonblock") (EVar "c")) (EVar "True")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
 (DTypeSig false "acceptStep" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Connection") (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a")))))))
@@ -603,7 +622,7 @@ handleThenClose handle conn =
 (DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
 (DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "pendingRecv") (EVar "conn")) (EVar "n"))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "recvStep") (EVar "conn")) (EVar "n")) (EVar "step")))))
 (DTypeSig false "pendingRecv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes")))))))
-(DFunDef false "pendingRecv" ((PVar "conn") (PVar "n")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "tryRecv") (EVar "conn")) (EVar "n")))))
+(DFunDef false "pendingRecv" ((PVar "conn") (PVar "n")) (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EVar "tryRecv") (EVar "conn")) (EVar "n")))))
 (DTypeSig false "tryRecv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes")))))))
 (DFunDef false "tryRecv" ((PVar "conn") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblock") (EVar "conn")) (EVar "True"))) (ELam (PWild) (EMatch (EApp (EApp (EVar "netTryRecvBytes") (EVar "conn")) (EVar "n")) (arm (PCon "Ok" (PCon "Some" (PVar "bb"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "adoptByteBlockUnsafe") (EVar "bb"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
 (DTypeSig false "recvStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))))
@@ -626,7 +645,7 @@ handleThenClose handle conn =
 (DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
 (DFunDef false "send" ((PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "sendWindow") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
 (DTypeSig false "sendWindow" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))))
-(DFunDef false "sendWindow" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
+(DFunDef false "sendWindow" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
 (DTypeSig false "trySend" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DFunDef false "trySend" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblock") (EVar "conn")) (EVar "True"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "netTrySendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DTypeSig false "sendStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))))))
@@ -634,9 +653,9 @@ handleThenClose handle conn =
 (DFunDef false "sendStep" (PWild PWild PWild PWild (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "n"))))
 (DFunDef false "sendStep" (PWild PWild PWild PWild (PCon "Err" (PVar "e"))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
 (DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "sendAll" ((PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
+(DFunDef false "sendAll" ((PVar "conn") (PVar "bytes")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes")))))
 (DTypeSig false "sendFrom" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
-(DFunDef false "sendFrom" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendFromStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step"))))))
+(DFunDef false "sendFrom" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendFromStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step"))))))
 (DTypeSig false "sendFromStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
 (DFunDef false "sendFromStep" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "None"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn")))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DFunDef false "sendFromStep" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EVar "bb")) (EBinOp "+" (EVar "off") (EVar "n"))) (EVar "end")))
@@ -646,11 +665,11 @@ handleThenClose handle conn =
 (DTypeSig true "sendAllUntil" (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
 (DFunDef false "sendAllUntil" ((PVar "deadline") (PVar "token") (PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EVar "sendAllLimited") (EApp (EApp (EVar "Limit") (EVar "deadline")) (EVar "token"))) (EVar "conn")) (EVar "bytes")))
 (DTypeSig false "sendAllLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
-(DFunDef false "sendAllLimited" ((PVar "limit") (PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
+(DFunDef false "sendAllLimited" ((PVar "limit") (PVar "conn") (PVar "bytes")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes")))))
 (DTypeSig false "sendLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
 (DFunDef false "sendLimited" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EVar "deferThen") (EApp (EVar "stopped") (EVar "limit"))) (ELam ((PVar "reason")) (EMatch (EVar "reason") (arm (PCon "Some" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedTry") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))))))
 (DTypeSig false "sendLimitedTry" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
-(DFunDef false "sendLimitedTry" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
+(DFunDef false "sendLimitedTry" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
 (DTypeSig false "sendLimitedStep" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))))
 (DFunDef false "sendLimitedStep" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "None"))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "parkLimited") (EVar "limit")) (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DFunDef false "sendLimitedStep" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EBinOp "+" (EVar "off") (EVar "n"))) (EVar "end")))
@@ -667,10 +686,10 @@ handleThenClose handle conn =
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))))
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
-(DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EVar "handle") (EVar "conn"))) (ELam (PWild) (EApp (EApp (EVar "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))))
+(DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "handle") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn")))) (ELam (PWild) (EApp (EVar "closeQuietly") (EVar "conn")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "onCancel" false) (mem "spawn" false) (mem "sleep" false) (mem "awaitAny" false) (mem "attempt" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -689,7 +708,7 @@ handleThenClose handle conn =
 (DTypeSig false "within" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Limit"))))
 (DFunDef false "within" ((PVar "d")) (EApp (EApp (EMethodRef "deferMap") (ELam ((PVar "deadline")) (EApp (EApp (EVar "Limit") (EVar "deadline")) (EVar "CancelToken.never")))) (EApp (EVar "Deadline.after") (EVar "d"))))
 (DTypeSig false "stopped" (TyFun (TyCon "Limit") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Option") (TyCon "IoError")))))
-(DFunDef false "stopped" ((PVar "limit")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "stoppedNow") (EVar "limit")))))
+(DFunDef false "stopped" ((PVar "limit")) (EApp (EVar "attempt") (ELam (PWild) (EApp (EVar "stoppedNow") (EVar "limit")))))
 (DTypeSig false "stoppedNow" (TyFun (TyCon "Limit") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyCon "IoError")))))
 (DFunDef false "stoppedNow" ((PCon "Limit" (PVar "deadline") (PVar "token"))) (EIf (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (EApp (EVar "Some") (EVar "cancelledError")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "timedOutError")) (EVar "None"))))
 (DTypeSig false "parkLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
@@ -700,12 +719,14 @@ handleThenClose handle conn =
 (DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "host"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
 (DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EMethodRef "deferMap") (EApp (EVar "about") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "startConnect") (EVar "host")) (EVar "port"))) (ELam ((PVar "started")) (EApp (EVar "connectStarted") (EVar "started"))))))
 (DTypeSig false "startConnect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "host"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "host")))))))
-(DFunDef false "startConnect" ((PVar "host") (PVar "port")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "netConnectStart") (EVar "host")) (EVar "port")))))
+(DFunDef false "startConnect" ((PVar "host") (PVar "port")) (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EVar "netConnectStart") (EVar "host")) (EVar "port")))))
 (DTypeSig false "connectStarted" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "h"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))
 (DFunDef false "connectStarted" ((PCon "Err" (PVar "e"))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
-(DFunDef false "connectStarted" ((PCon "Ok" (PVar "conn"))) (EApp (EVar "connectPending") (EVar "conn")))
+(DFunDef false "connectStarted" ((PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "onCancel") (EApp (EVar "connectPending") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn"))))
+(DTypeSig false "closeQuietly" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyCon "Unit"))))
+(DFunDef false "closeQuietly" ((PVar "conn")) (EApp (EApp (EMethodRef "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))
 (DTypeSig false "connectPending" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))
-(DFunDef false "connectPending" ((PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "connectStep") (EVar "conn")) (EVar "step")))))
+(DFunDef false "connectPending" ((PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "connectStep") (EVar "conn")) (EVar "step")))))
 (DTypeSig false "connectStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Unit"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "connectStep" ((PVar "conn") (PCon "Ok" (PCon "None"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn")))))) (ELam (PWild) (EApp (EVar "connectPending") (EVar "conn")))))
 (DFunDef false "connectStep" ((PVar "conn") (PCon "Ok" (PCon "Some" PWild))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "conn"))))
@@ -718,9 +739,9 @@ handleThenClose handle conn =
 (DFunDef false "connectFrom" ((PVar "limit") (PVar "host") (PVar "port")) (EApp (EApp (EMethodRef "deferMap") (EApp (EVar "about") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "startConnect") (EVar "host")) (EVar "port"))) (ELam ((PVar "started")) (EApp (EApp (EVar "connectLimitedStarted") (EVar "limit")) (EVar "started"))))))
 (DTypeSig false "connectLimitedStarted" (TyFun (TyCon "Limit") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Connection") (TyVar "h"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "connectLimitedStarted" (PWild (PCon "Err" (PVar "e"))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
-(DFunDef false "connectLimitedStarted" ((PVar "limit") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn")))
+(DFunDef false "connectLimitedStarted" ((PVar "limit") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "onCancel") (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn"))))
 (DTypeSig false "connectLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
-(DFunDef false "connectLimited" ((PVar "limit") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "connectLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "step")))))
+(DFunDef false "connectLimited" ((PVar "limit") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "netConnectCheck") (EVar "conn"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "connectLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "step")))))
 (DTypeSig false "connectLimitedStep" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Unit"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h"))))))))
 (DFunDef false "connectLimitedStep" ((PVar "limit") (PVar "conn") (PCon "Ok" (PCon "None"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "stopped") (EVar "limit"))) (ELam ((PVar "reason")) (EMatch (EVar "reason") (arm (PCon "Some" (PVar "err")) () (EApp (EApp (EVar "abandonConnect") (EVar "conn")) (EVar "err"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "parkLimited") (EVar "limit")) (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn"))))) (ELam (PWild) (EApp (EApp (EVar "connectLimited") (EVar "limit")) (EVar "conn")))))))))
 (DFunDef false "connectLimitedStep" (PWild (PVar "conn") (PCon "Ok" (PCon "Some" PWild))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "conn"))))
@@ -728,7 +749,7 @@ handleThenClose handle conn =
 (DTypeSig false "abandonConnect" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "IoError") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "h")))))))
 (DFunDef false "abandonConnect" ((PVar "conn") (PVar "why")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "close") (EVar "conn"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "why"))))))
 (DTypeSig true "accept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))))))
-(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "tryAccept") (EVar "lis"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "acceptStep") (EVar "lis")) (EVar "step")))))
+(DFunDef false "accept" ((PVar "lis")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EVar "tryAccept") (EVar "lis"))))) (ELam ((PVar "step")) (EApp (EApp (EVar "acceptStep") (EVar "lis")) (EVar "step")))))
 (DTypeSig false "tryAccept" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Connection") (TyVar "a")))))))
 (DFunDef false "tryAccept" ((PVar "lis")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblockListener") (EVar "lis")) (EVar "True"))) (ELam (PWild) (EMatch (EApp (EVar "netTryAccept") (EVar "lis")) (arm (PCon "Ok" (PCon "Some" (PVar "c"))) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "Some") (EVar "c")))) (EApp (EApp (EVar "netSetNonblock") (EVar "c")) (EVar "True")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
 (DTypeSig false "acceptStep" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "Connection") (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a")))))))
@@ -738,7 +759,7 @@ handleThenClose handle conn =
 (DTypeSig true "recv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))))))
 (DFunDef false "recv" ((PVar "conn") (PVar "n")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "pendingRecv") (EVar "conn")) (EVar "n"))) (ELam ((PVar "step")) (EApp (EApp (EApp (EVar "recvStep") (EVar "conn")) (EVar "n")) (EVar "step")))))
 (DTypeSig false "pendingRecv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes")))))))
-(DFunDef false "pendingRecv" ((PVar "conn") (PVar "n")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "tryRecv") (EVar "conn")) (EVar "n")))))
+(DFunDef false "pendingRecv" ((PVar "conn") (PVar "n")) (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EVar "tryRecv") (EVar "conn")) (EVar "n")))))
 (DTypeSig false "tryRecv" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes")))))))
 (DFunDef false "tryRecv" ((PVar "conn") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblock") (EVar "conn")) (EVar "True"))) (ELam (PWild) (EMatch (EApp (EApp (EVar "netTryRecvBytes") (EVar "conn")) (EVar "n")) (arm (PCon "Ok" (PCon "Some" (PVar "bb"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "adoptByteBlockUnsafe") (EVar "bb"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e")))))))
 (DTypeSig false "recvStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Bytes"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))))
@@ -761,7 +782,7 @@ handleThenClose handle conn =
 (DTypeSig true "send" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
 (DFunDef false "send" ((PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "sendWindow") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
 (DTypeSig false "sendWindow" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))))
-(DFunDef false "sendWindow" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
+(DFunDef false "sendWindow" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
 (DTypeSig false "trySend" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DFunDef false "trySend" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "netSetNonblock") (EVar "conn")) (EVar "True"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "netTrySendBytesFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DTypeSig false "sendStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))))))
@@ -769,9 +790,9 @@ handleThenClose handle conn =
 (DFunDef false "sendStep" (PWild PWild PWild PWild (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "n"))))
 (DFunDef false "sendStep" (PWild PWild PWild PWild (PCon "Err" (PVar "e"))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EVar "fromHostText") (EVar "e")))))
 (DTypeSig true "sendAll" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "sendAll" ((PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
+(DFunDef false "sendAll" ((PVar "conn") (PVar "bytes")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes")))))
 (DTypeSig false "sendFrom" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
-(DFunDef false "sendFrom" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendFromStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step"))))))
+(DFunDef false "sendFrom" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EVar "sendFromStep") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step"))))))
 (DTypeSig false "sendFromStep" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
 (DFunDef false "sendFromStep" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "None"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn")))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DFunDef false "sendFromStep" ((PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EApp (EApp (EApp (EVar "sendFrom") (EVar "conn")) (EVar "bb")) (EBinOp "+" (EVar "off") (EVar "n"))) (EVar "end")))
@@ -781,11 +802,11 @@ handleThenClose handle conn =
 (DTypeSig true "sendAllUntil" (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
 (DFunDef false "sendAllUntil" ((PVar "deadline") (PVar "token") (PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EVar "sendAllLimited") (EApp (EApp (EVar "Limit") (EVar "deadline")) (EVar "token"))) (EVar "conn")) (EVar "bytes")))
 (DTypeSig false "sendAllLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Bytes") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
-(DFunDef false "sendAllLimited" ((PVar "limit") (PVar "conn") (PVar "bytes")) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes"))))
+(DFunDef false "sendAllLimited" ((PVar "limit") (PVar "conn") (PVar "bytes")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (ELit (LInt 0))) (EApp (EVar "B.length") (EVar "bytes")))))
 (DTypeSig false "sendLimited" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
 (DFunDef false "sendLimited" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EIf (EBinOp ">=" (EVar "off") (EVar "end")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "stopped") (EVar "limit"))) (ELam ((PVar "reason")) (EMatch (EVar "reason") (arm (PCon "Some" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "err")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedTry") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))))))
 (DTypeSig false "sendLimitedTry" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))))
-(DFunDef false "sendLimitedTry" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
+(DFunDef false "sendLimitedTry" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "trySend") (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end"))))) (ELam ((PVar "step")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sendLimitedStep") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")) (EVar "step")))))
 (DTypeSig false "sendLimitedStep" (TyFun (TyCon "Limit") (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "h"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))))
 (DFunDef false "sendLimitedStep" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "None"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "parkLimited") (EVar "limit")) (EApp (EVar "waitWrite") (EApp (EVar "socketFd") (EVar "conn"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EVar "off")) (EVar "end")))))
 (DFunDef false "sendLimitedStep" ((PVar "limit") (PVar "conn") (PVar "bb") (PVar "off") (PVar "end") (PCon "Ok" (PCon "Some" (PVar "n")))) (EApp (EApp (EApp (EApp (EApp (EVar "sendLimited") (EVar "limit")) (EVar "conn")) (EVar "bb")) (EBinOp "+" (EVar "off") (EVar "n"))) (EVar "end")))
@@ -802,4 +823,4 @@ handleThenClose handle conn =
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))))
 (DFunDef false "serveStep" ((PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EVar "serve") (EVar "lis")) (EVar "handle")))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
-(DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "handle") (EVar "conn"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "close") (EVar "conn"))))))
+(DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "handle") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn")))) (ELam (PWild) (EApp (EVar "closeQuietly") (EVar "conn")))))

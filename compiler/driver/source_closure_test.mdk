@@ -221,6 +221,14 @@ test "what a checked module is made by holds every file the loader reads for the
               (withEdit "compiler/backend/llvm_emit.mdk" texts)),
         ),
         (
+          "an edit to the check verb names another compiler",
+          expectNotEqual
+            (closureDigest checkMadeBy texts)
+            (closureDigest
+              checkMadeBy
+              (withEdit "compiler/tools/check_verb.mdk" texts)),
+        ),
+        (
           "an edit to the linter names the same one",
           expectEqual
             (closureDigest checkMadeBy texts)

@@ -115,6 +115,6 @@ Writes all of `bytes`, parking whenever standard output is full.
 Every result carries the number of bytes written so far, and so does a
 failure, in the second half of its `Err`. To resume after a write that
 stopped early, write the rest of `bytes`, from that count on. A write
-can be cancelled or time out just as its last byte goes out, so compare
-the count with the length of `bytes` before resuming.
+that has put every byte out answers that it finished, whatever has become
+of its deadline and its token by then.
 

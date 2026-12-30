@@ -153,7 +153,9 @@ the pipe is full.
 
 A write that stops early reports how many bytes it had written, and so
 does a failed one, in the second half of its `Err`. To resume, write the
-rest of `bytes`, from that count on.
+rest of `bytes`, from that count on. A write that has put every byte out
+answers `Written`, whatever has become of its deadline and its token by
+then.
 
 ### `drainUntil`
 
@@ -235,6 +237,10 @@ token is cancelled first, the launch is aborted, and the result says
 whether that finished. An `Err` is a launch that failed on its own, as
 `process.start` reports it.
 
+A task cancelled while it waits here, by an `async.timeout` or
+`async.until` around it, aborts the launch before it ends, so the child
+does not run on without an owner.
+
 Any number of tasks may be starting a program at one time. The runtime
 queues a few launches at once, and a call that finds the queue full
 parks until there is room.
@@ -277,7 +283,8 @@ the kill ended is still `Killed`.
 
 `KillTimedOut` leaves the process running and undisposed, since a kill
 is not always immediate. There is no `CancelToken`: a stop is cleanup,
-and is not itself cancelled. A child started with `process.OwnGroup`
+and is not itself cancelled, by a token or with the task that asked for
+it. A child started with `process.OwnGroup`
 takes its group with it. A signal or wait that fails is an `Err`, and so
 is stopping a child that has already been collected.
 

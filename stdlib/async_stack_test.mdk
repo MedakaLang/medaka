@@ -1,5 +1,5 @@
--- Large-input tests for `concurrentAtMost` and `withPermit` of
--- `stdlib/async.mdk`.
+-- Large-input tests for `concurrentAtMost`, `withPermit` and the unwinding of
+-- a cancelled task of `stdlib/async.mdk`.
 --
 -- These run lists of 20,000 tasks through a pool or a semaphore, which the tree evaluator
 -- cannot do in reasonable time: it has no tail-call optimisation and caps call
@@ -8,11 +8,18 @@
 
 import async.{
   Async,
+  Event,
+  awaitAny,
+  bracket,
   concurrent,
   concurrentAtMost,
   liftIO,
+  newEvent,
   newSemaphore,
   run,
+  setEventInPlace,
+  until,
+  waitEvent,
   withPermit,
   yield,
 }
@@ -62,3 +69,31 @@ leaveOne : Ref Int -> Int -> Int
 leaveOne inside k =
   inside := !inside - 1
   k
+
+-- `task` inside `depth` brackets, one inside the other, each counted in `open`
+-- while it is held.
+nested : Ref Int -> Int -> Async e Unit -> Async e Unit
+nested open depth task =
+  fold
+    (inner _ =>
+      bracket
+        (liftIO (_ => open := !open + 1))
+        (_ => liftIO (_ => open := !open - 1))
+        (_ => inner))
+    task
+    [1..=depth]
+
+-- Notes how many brackets are held, cancels the region the task is in, and
+-- waits, so all of them are released in the one turn the task is cancelled in.
+cancelsItself : Ref Int -> Ref Int -> Event -> Async e Unit
+cancelsItself open peak stop = deferThen (liftIO (_ =>
+  peak := !open
+  setEventInPlace stop)) (_ => awaitAny [waitEvent (newEvent ())])
+
+test "a task cancelled inside 20,000 nested brackets releases every one of them" =
+  let open = Ref 0
+  let peak = Ref 0
+  let stop = newEvent ()
+  let task = nested open 20000 (cancelsItself open peak stop)
+  let answer = run (until (waitEvent stop) task)
+  expectEqual (None, 20000, 0) (answer, !peak, !open)

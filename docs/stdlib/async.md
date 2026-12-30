@@ -23,13 +23,24 @@ run at once. A `Semaphore` made with `newSemaphore` limits the same way
 for tasks that wait for each other: each takes a permit with
 `withPermit` only around its own work.
 
+`timeout` runs a task for at most a duration, and `until` runs one
+until a wait is satisfied. A task they end early is cancelled, and the
+tasks it spawned with it: each stops where it next waits or yields, and
+the code after that point does not run. `bracket` and `finally` hold
+what has to happen either way, such as closing a connection, and
+`onCancel` what has to be undone only then. A task cannot tell that it
+is being cancelled, and cannot go on afterwards: one that should be
+asked to stop and decide for itself takes a token of
+`async.cancel_token` instead.
+
 `run` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A
 program with a `main : Async e Unit` is run through `runMain`
 automatically. The `net_async`, `process_async` and `stdio_async`
 modules do input and output on top of this one, and `async.deadline`,
-`async.cancel_token` and `async.channel` hold time limits, cancellation
-and channels between tasks.
+`async.cancel_token`, `async.channel` and `async.task` hold deadlines,
+tokens that ask a task to stop, channels between tasks, and waits for a
+spawned task.
 
 ## `Wait`
 
@@ -102,7 +113,8 @@ yield : Async e Unit
 
 Lets the other runnable tasks take a turn, then continues.
 
-With no other task to run, it does nothing.
+With no other task to run, it does nothing. A task that has been
+cancelled ends here, as it does where it waits.
 
 ## `sleep`
 
@@ -124,7 +136,10 @@ spawn child
 
 Starts `child` as a task of its own and continues at once.
 
-`run` returns only after every spawned task has finished.
+`run` returns only after every spawned task has finished. A task
+spawned inside a `timeout` or an `until` belongs to it: it is cancelled
+with it, and the `timeout` or `until` answers only after the task has
+ended.
 
 ## `spawnTask`
 
@@ -135,7 +150,9 @@ spawnTask act
 
 Starts `act` as a task of its own and returns a handle to its value.
 
-Pass the handle to `await` to read the value once the task finishes.
+Pass the handle to `await` to read the value once the task finishes. The
+task belongs to the `timeout` or `until` it is spawned inside, as one
+started with `spawn` does.
 
 ## `awaitAny`
 
@@ -150,6 +167,44 @@ It does not say which one, and a task can wake with none of them
 satisfied, so check again after waking and park again when the work
 still cannot proceed. Waiting on a descriptor together with a deadline
 is how an operation gives up after a time limit.
+
+A cancelled task ends here, whether or not one of `waits` is satisfied
+by then. Look at what the task waited for with `attempt` after the wake,
+not with `liftIO`: the other tasks take a turn between the wake and the
+look. An operation that another task completes by handing it something
+waits with `awaitHandOff` instead.
+
+## `awaitHandOff`
+
+```
+awaitHandOff : (Unit -> Bool) -> List (Wait e) -> (Unit -> <e> a) -> Async e a
+awaitHandOff served waits settle
+```
+
+Parks the task until any one of `waits` is satisfied and then calls
+`settle`, for an operation that another task completes by handing it
+something that is lost unless the task goes on, such as a value put in
+its slot.
+
+`served` says whether that has happened, and `settle` gives what the
+operation knows once it has woken. A cancelled task that has not been
+served ends at the wake, or before `settle` is called if it is cancelled
+between the two. One that has been served goes on: its operation has
+taken place, whoever served it has gone on as if it had, and so the task
+answers, to end where its next operation begins. A wait that ended for
+any other reason, such as a deadline or a closed channel, does not let a
+cancelled task go on.
+
+Make the first look of the operation with `attempt`, so that a cancelled
+task does not join the line at all, and leave the line with `onCancel`.
+What the task can give back, as a permit can be passed to the next task
+that waits, needs no such wait: wait with `awaitAny` and give it back in
+`onCancel`.
+
+```medaka
+> let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (awaitHandOff (_ => isSome !slot) [waitEvent turn] (_ => !slot))
+Some 7
+```
 
 ## `waitRead`
 
@@ -290,7 +345,12 @@ await t
 
 The value of a spawned task, parking until the task has finished.
 
-Awaiting a task that has already finished continues at once.
+Awaiting a task that has already finished continues at once. A task that
+was cancelled has no value: awaiting one is a mistake in the program and
+panics. A task cancelled with the one it awaits does not get that far: it
+ends here, as at any other wait. Code under `shield` or in a finalizer
+is not cancelled, so there `await` panics on a task that was. `Task.join`
+of `async.task` answers `None` for a cancelled task instead.
 
 ### `waitTask`
 
@@ -312,6 +372,18 @@ finished : Task a -> Option a
 
 The value of a spawned task that has finished, or `None` while it is
 still running. It does not park.
+
+### `wasCancelled`
+
+```
+wasCancelled : Task a -> Bool
+```
+
+Whether the task was cancelled before it finished.
+
+A task is cancelled when the `timeout` or `until` it was spawned inside
+is. `finished` answers `None` for such a task, as it does for one still
+running.
 
 ### `concurrent`
 
@@ -389,6 +461,9 @@ back when `task` finishes. Tasks that wait are served in the order they
 began to wait, and a permit given back while tasks wait goes to the first
 of them, so a task arriving at that moment does not overtake it.
 
+A task cancelled while it waits takes no permit: one passed to it as
+it is cancelled goes on to the next task that waits.
+
 A task that is waiting for another task cannot hold a permit while it
 waits: take the permit only around the work, after the awaits. Using
 `withPermit` on a semaphore of one permit inside a `withPermit` on the
@@ -406,6 +481,205 @@ share two permits and never more than two are inside at once:
 > let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in run (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
 2
 ```
+
+## Cancelling
+
+### `checkpoint`
+
+```
+checkpoint : Async e a -> Async e a
+checkpoint task
+```
+
+Ends the task here if it has been cancelled, and otherwise is `task`.
+
+Every operation of this module and of the modules built on it that can
+wait ends a cancelled task where it begins, whether or not it has to
+wait this time: with this, or with `attempt` when it begins by looking
+at what it waits for. Put a `checkpoint` in a loop that would otherwise
+reach no such operation, as a loop whose every wait is under `shield` or
+in a finalizer does not. It adds no step, and inside `shield` or a
+finalizer it does nothing.
+
+```medaka
+> run (checkpoint (deferPure 7))
+7
+```
+
+### `attempt`
+
+```
+attempt : (Unit -> <e> a) -> Async e a
+attempt act
+```
+
+A task that calls `act` and finishes with its result, unless the task
+has been cancelled: then it ends here, and `act` is not called.
+
+It is `liftIO` for the call with which an operation looks at what it
+waits for: a queue, a socket, a flag that another task sets. The test of
+cancellation and the call are one step, so no other task runs between
+them. After `checkpoint`, a `liftIO` is called a turn of the scheduler
+later, and in that turn a finalizer of the same cancellation may close a
+channel or cancel a token. The task would take what its own cancellation
+did for the answer to its operation, and go on with it.
+
+Make each look of an operation that can wait with it: the first, and
+the one after every wake. It takes the steps of `liftIO`, and inside
+`shield` or a finalizer it is `liftIO`.
+
+```medaka
+> run (attempt (_ => 7))
+7
+```
+
+### `until`
+
+```
+until : Wait e -> Async e a -> Async e (Option a)
+until trigger task
+```
+
+Runs `task` until `trigger` is satisfied.
+
+Once the trigger is satisfied, the task and those it spawned are
+cancelled. The answer is `None` when one of them was cut short by that,
+and comes after the last of them has ended. It is `Some` with the task's
+value when the task and every task it spawned ran to their end.
+
+A cancelled task ends at the next operation that can wait: a `sleep`, an
+`await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
+channel or socket operation, or at a `yield`. It ends there whether or
+not the operation has to wait this time, and the code after that point
+does not run. A task that is running when it is cancelled goes on until
+then. A task cancelled while it waits inside such an operation ends when
+it wakes, and the operation has not happened. There is one exception. A
+send on a channel whose value a receiver took and a receive that a
+sender handed a value have happened, though the task has not woken yet:
+such an operation completes, and the task ends at the next one. So a
+value that another task hands over is not lost, and a send that is cut
+short has not sent. A permit passed to a task that was cancelled while
+it waited for one is not kept: it goes on to the next task that waits.
+Nothing else lets a cancelled task past a wait: not a channel that
+closed, nor a task it awaits that ended. What has to happen either way
+belongs in `bracket` or `finally`. Nothing in the task can observe the
+cancellation or go on after it.
+
+An `until` that has its value answers it, though the task around it was
+cancelled meanwhile; that task then ends at its next operation.
+
+The cancellation arrives a turn of the scheduler after the trigger is
+satisfied. A task that is running then may begin one more operation
+first, and so may the task of an `until` whose trigger was satisfied
+before it began.
+
+```medaka
+> let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
+Some 7
+> let stop = newEvent () in let never = newEvent () in run (deferThen (liftIO (_ => setEventInPlace stop)) (_ => until (waitEvent stop) (deferThen (awaitAny [waitEvent never]) (_ => deferPure 7))))
+None
+```
+
+### `timeout`
+
+```
+timeout : Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)
+timeout d task
+```
+
+Runs `task` for at most `d`.
+
+The answer is `None` when the time ran out first; the task and those it
+spawned have then been cancelled, as `until` describes.
+
+```medaka
+> run (timeout (millis 50) (deferPure 7))
+Some 7
+> run (timeout (millis 5) (deferThen (sleep (hours 1)) (_ => deferPure 7)))
+None
+```
+
+### `bracket`
+
+```
+bracket : Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a
+bracket acquire release use
+```
+
+Runs `use` on what `acquire` answers, and `release` on it afterwards.
+
+`release` runs once: after `use` has finished, or when the task is
+cancelled inside `use`. It is not cancelled itself, nor are the tasks it
+spawns, and it may wait. When the task is cancelled, the first step of
+`release` runs in that same turn, with no other task in between, so a
+release that only has to undo a registration does it in one `liftIO`
+step; a release around this one starts in the turn this one ends. A
+release that should not wait for long takes a `timeout` of its own.
+
+A task that `use` spawned is cancelled with it, so a `release` that
+waits for such a task reads it with `async.task.join`: `await` panics on
+a task that was cancelled.
+
+`acquire` can be cancelled like any other task, and `release` then does
+not run: an `acquire` that holds something across a wait releases it
+itself. No task runs between the end of `acquire` and the start of `use`.
+
+```medaka
+> let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (bracket (note "open") (_ => note "close") (_ => note "use")) in !log
+["close", "use", "open"]
+```
+
+### `finally`
+
+```
+finally : Async e a -> Async e Unit -> Async e a
+finally task cleanup
+```
+
+Runs `task`, and `cleanup` after it whether the task finished or was
+cancelled.
+
+`cleanup` runs as the release of a `bracket` does.
+
+```medaka
+> let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (finally (note "work") (note "cleanup")) in !log
+["cleanup", "work"]
+```
+
+### `onCancel`
+
+```
+onCancel : Async e a -> Async e Unit -> Async e a
+onCancel task cleanup
+```
+
+Runs `task`, and `cleanup` only if the task is cancelled before it
+finishes.
+
+`cleanup` runs as the release of a `bracket` does. Use it for what a
+task has set up and would have undone itself further on.
+
+### `shield`
+
+```
+shield : Async e a -> Async e a
+shield task
+```
+
+Runs `task` to its end even if the task around it is cancelled
+meanwhile.
+
+The cancellation takes effect at the first operation that can wait
+after `task` has finished, and not at the end of `task` itself, so what
+follows a shielded step can use its value. A loop that does nothing but
+shielded work reaches no such operation and is never cancelled: give it
+a `checkpoint`. Tasks spawned inside are shielded with it. A shielded
+task that waits for long holds up the `timeout` or `until` that is
+trying to end, so shield only what must not be cut in two.
+
+A task spawned outside the shield may be cancelled while the shielded
+one runs, so read it with `async.task.join`: `await` panics on a task
+that was cancelled.
 
 ### `run`
 

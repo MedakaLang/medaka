@@ -157,18 +157,19 @@ suites = [
   -- assertions count there.
   ("array", (66, VmAndNative)),
   ("array_test", (10, VmAndNative)),
-  ("async", (20, Vm)),
+  ("async", (26, Vm)),
   ("async/cancel_token", (6, VmAndNative)),
   ("async/cancel_token_test", (8, VmAndNative)),
   ("async/channel", (3, VmAndNative)),
   ("async/channel_test", (32, VmAndNative)),
   ("async/deadline", (5, VmAndNative)),
   ("async/deadline_test", (11, VmAndNative)),
-  ("async/task", (1, VmAndNative)),
-  ("async/task_test", (5, VmAndNative)),
+  ("async/task", (2, VmAndNative)),
+  ("async/task_test", (8, VmAndNative)),
+  ("async_cancel_test", (67, VmAndNative)),
   ("async_event_test", (5, VmAndNative)),
-  ("async_stack_test", (4, NativeSpeed)),
-  ("async_test", (41, VmAndNative)),
+  ("async_stack_test", (5, NativeSpeed)),
+  ("async_test", (44, VmAndNative)),
   ("benchmark", (2, VmAndNative)),
   ("benchmark_test", (15, VmAndNative)),
   ("char", (31, VmAndNative)),
@@ -191,10 +192,11 @@ suites = [
   ("net/ip_prefix_test", (12, VmAndNative)),
   ("net/socket_addr", (2, VmAndNative)),
   ("net/socket_addr_test", (6, VmAndNative)),
+  ("net_async_cancel_test", (7, NativeCapability)),
   ("parser", (35, VmAndNative)),
   ("parser_stack_test", (4, NativeSpeed)),
   ("parser_test", (49, VmAndNative)),
-  ("process_async_test", (12, NativeCapability)),
+  ("process_async_test", (36, NativeCapability)),
   ("process", (1, VmAndNative)),
   ("process_test", (3, NativeCapability)),
   -- The RFC 4648 vectors and the canonical-rejection checks. Neither of the
@@ -300,7 +302,7 @@ suites = [
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
   ("set_test", (13, VmAndNative)),
-  ("signal_test", (9, NativeCapability)),
+  ("signal_test", (11, NativeCapability)),
   ("string_stack_test", (1, NativeSpeed)),
   ("string_test", (21, VmAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
@@ -603,7 +605,7 @@ test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
 test "stdlib/array_test.mdk executed >= 10 assertions" =
   floorExpectation "array_test"
 
-test "stdlib/async.mdk executed >= 20 assertions" = floorExpectation "async"
+test "stdlib/async.mdk executed >= 26 assertions" = floorExpectation "async"
 
 test "stdlib/async/cancel_token.mdk executed >= 6 assertions" =
   floorExpectation "async/cancel_token"
@@ -623,19 +625,22 @@ test "stdlib/async/deadline.mdk executed >= 5 assertions" =
 test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
   floorExpectation "async/deadline_test"
 
-test "stdlib/async/task.mdk executed >= 1 assertions" =
+test "stdlib/async/task.mdk executed >= 2 assertions" =
   floorExpectation "async/task"
 
-test "stdlib/async/task_test.mdk executed >= 5 assertions" =
+test "stdlib/async/task_test.mdk executed >= 8 assertions" =
   floorExpectation "async/task_test"
+
+test "stdlib/async_cancel_test.mdk executed >= 67 assertions" =
+  floorExpectation "async_cancel_test"
 
 test "stdlib/async_event_test.mdk executed >= 5 assertions" =
   floorExpectation "async_event_test"
 
-test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
+test "stdlib/async_stack_test.mdk executed >= 5 assertions" =
   floorExpectation "async_stack_test"
 
-test "stdlib/async_test.mdk executed >= 41 assertions" =
+test "stdlib/async_test.mdk executed >= 44 assertions" =
   floorExpectation "async_test"
 
 test "stdlib/benchmark.mdk executed >= 2 assertions" =
@@ -701,6 +706,9 @@ test "stdlib/net/socket_addr.mdk executed >= 2 assertions" =
 test "stdlib/net/socket_addr_test.mdk executed >= 6 assertions" =
   floorExpectation "net/socket_addr_test"
 
+test "stdlib/net_async_cancel_test.mdk executed >= 7 assertions" =
+  floorExpectation "net_async_cancel_test"
+
 test "stdlib/parser.mdk executed >= 35 assertions" = floorExpectation "parser"
 
 test "stdlib/parser_stack_test.mdk executed >= 4 assertions" =
@@ -709,7 +717,7 @@ test "stdlib/parser_stack_test.mdk executed >= 4 assertions" =
 test "stdlib/parser_test.mdk executed >= 49 assertions" =
   floorExpectation "parser_test"
 
-test "stdlib/process_async_test.mdk executed >= 12 assertions" =
+test "stdlib/process_async_test.mdk executed >= 36 assertions" =
   floorExpectation "process_async_test"
 
 test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
@@ -951,7 +959,7 @@ test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
 
-test "stdlib/signal_test.mdk executed >= 9 assertions" =
+test "stdlib/signal_test.mdk executed >= 11 assertions" =
   floorExpectation "signal_test"
 
 test "stdlib/string_stack_test.mdk executed >= 1 assertions" =
